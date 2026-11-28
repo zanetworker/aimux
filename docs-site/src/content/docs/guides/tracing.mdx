@@ -27,6 +27,8 @@ aimux has two trace data paths:
 1. **File-based** (display): Parses provider log files for full response text. This is what you see in the trace view.
 2. **OTEL receiver** (export): Collects live telemetry on port 4318 for re-export. Claude Code sends events via the OTEL logs protocol (no response text due to Anthropic privacy design).
 
+One process listens for telemetry on this machine. When the collector (`aimux collect`, a background service) runs, it is that process: the TUI and the dashboard do not listen, and read what the collector received, so several TUIs see the same data and the ledger sees every event. A TUI opened later still gets what arrived before it, up to 64 MB kept in the collector's memory; what the collector received is handed only to a reader on this machine. With no collector, or one from an older build, the TUI listens itself as before. Restarting the collector empties what it keeps for readers: a TUI or dashboard that is already open keeps what it has loaded, and one opened afterwards starts empty until new events arrive. Traces read from transcripts are not affected. The collector hands what it received only to a caller on this machine that presents its token, which it writes at start to `~/.aimux/collector-replay.token`, readable by you alone.
+
 Enable the receiver:
 
 ```yaml

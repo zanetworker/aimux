@@ -347,10 +347,18 @@ func NewApp() App {
 	// Start OTEL receiver if enabled
 	if cfg.OTELReceiver.Enabled {
 		app.otelReceiver = aimuxotel.NewReceiverWithKeys(app.otelStore, cfg.OTELReceiverPort(), keysByService)
-		if cfg.Remote.Backend == "openshell" {
-			app.otelReceiver.SetBindAll(true)
+		// One receiver on the machine: when the collector runs and keeps what it receives, this TUI reads from it
+		// and does not listen, so the collector (and with it the ledger) sees every event. With no collector,
+		// or an older one, it listens itself as before.
+		mirror := &aimuxotel.Mirror{URL: aimuxotel.CollectorURL(cfg.OTELReceiverPort()), Into: app.otelReceiver, TokenPath: aimuxotel.ReplayTokenPath(aimuxConfigDir())}
+		if mirror.Available(context.Background()) {
+			go mirror.Run(context.Background())
+		} else {
+			if cfg.Remote.Backend == "openshell" {
+				app.otelReceiver.SetBindAll(true)
+			}
+			_ = app.otelReceiver.Start()
 		}
-		_ = app.otelReceiver.Start()
 	}
 
 	// Initialize compose engine for OpenShell sandbox operations

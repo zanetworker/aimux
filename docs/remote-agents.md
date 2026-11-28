@@ -181,7 +181,7 @@ The Mac layout (iTerm2 window, tab and pane of an open session, `internal/termin
 
 ### OTEL Trace Forwarding
 
-OTEL env vars are injected via `--env` flags at sandbox creation time. The endpoint is `http://host.openshell.internal:<port>` so traces cross the sandbox network boundary. The session ID (a UUID) is injected via:
+OTEL env vars are injected via `--env` flags at sandbox creation time. The endpoint is `http://host.openshell.internal:<port>` so traces cross the sandbox network boundary when a receiver listens there: the TUI's own does, with the OpenShell backend; the collector service listens on this machine only, and while it runs the TUI does not listen. The session ID (a UUID) is injected via:
 
 - `OTEL_RESOURCE_ATTRIBUTES=aimux.session_id=<uuid>`
 - `OTEL_EXPORTER_OTLP_HEADERS=X-Aimux-Session-Id=<uuid>`

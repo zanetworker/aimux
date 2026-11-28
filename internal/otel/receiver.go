@@ -40,6 +40,8 @@ type ReceiverHealth struct {
 	LedgerFailed  uint64 `json:"ledger_failed,omitempty"`
 	LedgerRefused uint64 `json:"ledger_refused,omitempty"`
 	LedgerOff     bool   `json:"ledger_off,omitempty"`
+	// Replay: this receiver keeps what it receives for readers on this machine, so they need not listen.
+	Replay bool `json:"replay,omitempty"`
 }
 
 // Receiver is an OTLP/HTTP trace receiver that listens for incoming spans
@@ -61,7 +63,8 @@ type Receiver struct {
 	debugLog   []string   // recent request log for diagnostics
 	bindAll    bool       // bind to 0.0.0.0 instead of 127.0.0.1 (for remote sandbox access)
 
-	facts *ledgerFacts // what the ledger learns from events; nil: nothing is written
+	facts  *ledgerFacts // what the ledger learns from events; nil: nothing is written
+	replay *replayLog   // the requests kept for readers on this machine; nil: none are kept
 }
 
 // SetLedger makes the receiver write what only the harness knows (a tool call's duration and class of failure,
@@ -121,23 +124,13 @@ func (r *Receiver) SetBindAll(v bool) {
 // Start begins listening for OTLP/HTTP trace data on the configured port.
 // Non-blocking -- runs the server in a goroutine.
 func (r *Receiver) Start() error {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/health", r.handleHealth)
-	mux.HandleFunc("/v1/traces", r.handleTraces)
-	mux.HandleFunc("/v1/logs", r.handleLogs)
-	mux.HandleFunc("/v1/metrics", r.handleMetrics) // accept but ignore metrics
-	mux.HandleFunc("/debug", r.handleDebug)        // diagnostic endpoint
-	mux.HandleFunc("/v1/hooks", r.handleHooks)     // hook events from agents
-	// Catch-all: some agents may send to "/" instead of signal-specific paths.
-	mux.HandleFunc("/", r.handleFallback)
-
 	bindAddr := "127.0.0.1"
 	if r.bindAll {
 		bindAddr = "0.0.0.0"
 	}
 	r.server = &http.Server{
 		Addr:         fmt.Sprintf("%s:%d", bindAddr, r.port),
-		Handler:      r.loggingMiddleware(mux),
+		Handler:      r.loggingMiddleware(r.routes()),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	}
@@ -150,6 +143,21 @@ func (r *Receiver) Start() error {
 	}()
 
 	return nil
+}
+
+// routes is the receiver's handlers by path, the same whether a request arrives or is replayed into it.
+func (r *Receiver) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", r.handleHealth)
+	mux.HandleFunc(replayPath, r.handleReplay)
+	mux.HandleFunc("/v1/traces", r.handleTraces)
+	mux.HandleFunc("/v1/logs", r.handleLogs)
+	mux.HandleFunc("/v1/metrics", r.handleMetrics) // accept but ignore metrics
+	mux.HandleFunc("/debug", r.handleDebug)        // diagnostic endpoint
+	mux.HandleFunc("/v1/hooks", r.handleHooks)     // hook events from agents
+	// Catch-all: some agents may send to "/" instead of signal-specific paths.
+	mux.HandleFunc("/", r.handleFallback)
+	return mux
 }
 
 func (r *Receiver) handleHealth(w http.ResponseWriter, req *http.Request) {
@@ -168,6 +176,7 @@ func (r *Receiver) handleHealth(w http.ResponseWriter, req *http.Request) {
 		health.LastSpanAt = &lastSpanAt
 	}
 	r.facts.health(&health)
+	health.Replay = r.replay != nil
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(health)
@@ -190,6 +199,9 @@ func (r *Receiver) loggingMiddleware(next http.Handler) http.Handler {
 			r.debugLog = r.debugLog[len(r.debugLog)-50:]
 		}
 		r.mu.Unlock()
+		if r.replay != nil && keepable(req) {
+			r.replay.keep(req)
+		}
 		next.ServeHTTP(w, req)
 	})
 }
