@@ -27,6 +27,8 @@ func (claudeCode) CleanArgs() []string {
 	return []string{"--setting-sources", "", "--strict-mcp-config"}
 }
 
+func (claudeCode) SessionArgs(id string) []string { return []string{"--session-id", id} }
+
 func (claudeCode) Config(c Capabilities, l Launch) (Spec, error) {
 	switch l.Mode {
 	case ModeHeadless:

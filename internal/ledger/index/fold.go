@@ -119,7 +119,7 @@ func (f *folder) line(l ledger.Line, counts *fileCounts) error {
 			counts.unmatched++
 			return nil
 		}
-		args := append([]any{l.Session}, facts(at, l.Harness, l.HarnessVersion, l.Place, l.Sandbox, l.StartedBy)...)
+		args := append([]any{l.Session}, facts(at, l.Harness, l.HarnessVersion, l.Place, l.Sandbox, l.StartedBy, l.Profile, l.ProfileDigest)...)
 		_, err := f.sess.Exec(append(args, at, at)...)
 		return err
 	case ledger.KindAgent:
@@ -167,7 +167,8 @@ func (f *folder) line(l ledger.Line, counts *fileCounts) error {
 // flush writes the running figures and ends the folder's statements.
 func (f *folder) flush() error {
 	for id, s := range f.sessions {
-		args := append([]any{id}, facts(s.harnessAt, s.harness, "", "", "", "")...)
+		// The harness a session's calls name, and no other fact: one empty value per remaining session fact.
+		args := append([]any{id}, facts(s.harnessAt, append([]string{s.harness}, make([]string, len(sessionFacts)-1)...)...)...)
 		if _, err := f.sess.Exec(append(args, s.first, s.last)...); err != nil {
 			return err
 		}

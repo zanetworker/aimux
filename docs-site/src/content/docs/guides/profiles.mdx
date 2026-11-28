@@ -165,6 +165,8 @@ aimux spawn --profile base --dry-run --json  # what would start, and what the ho
 
 A provider typed beside `--profile` must be the profile's own, a named config from `agents.yaml` is not looked up, and `--runtime` or `--environment` other than local is refused. A migrated v1 profile whose old provider is not Claude (`model.provider: codex`) is refused: its harness is still Claude Code. A profile with `runs: sandbox`, `acp` or `run` is refused with where it starts (`aimux remote serve`). For limits that hold, use a `runs: sandbox` profile: see [Enforced and cooperative](#enforced-and-cooperative).
 
+The session is recorded as it starts. Claude Code is started under a session id aimux picks (`--session-id`), and the ledger gets a line with the profile's name and digest, so `aimux timeline <session>` names the profile (`... · host · profile base`) before the session has made a call. With `--json` the answer carries `session_id`. If the ledger cannot be written the session still starts, and the command says so on stderr.
+
 The TUI and dashboard launchers do not take a profile yet.
 
 ## Commands

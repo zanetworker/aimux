@@ -27,8 +27,10 @@ import (
 )
 
 const (
-	// Name is the index's file in the ledger folder.
-	Name = "index.db"
+	// Name is the index's file in the ledger folder. It carries the schema's version: two builds of aimux run at
+	// once on a machine (a dashboard left open, a newer command line), and with one file each would drop and
+	// rebuild the other's tables on every read.
+	Name = "index-v" + schemaVersion + ".db"
 	// headLen is how much of a file's start is remembered, to tell a file that grew from one that was replaced.
 	headLen = 4096
 	// chunkLines is how many lines one transaction folds, so a first build of a large ledger commits as it goes.

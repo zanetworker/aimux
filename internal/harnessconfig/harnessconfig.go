@@ -76,6 +76,8 @@ type HostAdapter interface {
 	// CleanArgs are the flags that start the harness with nothing of the owner's: no settings, skills or hooks,
 	// and no MCP servers from any configuration.
 	CleanArgs() []string
+	// SessionArgs are the flags that start the harness under a session id chosen beforehand (a UUID).
+	SessionArgs(id string) []string
 }
 
 // For returns the adapter for a harness name.
