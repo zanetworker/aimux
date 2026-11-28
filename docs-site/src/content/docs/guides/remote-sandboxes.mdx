@@ -132,7 +132,7 @@ Click any existing sandbox card to re-open its session terminal. aimux reconnect
 
 ### Traces
 
-The **Trace** tab shows turns from the session. Replies are read from the sandbox's session JSONL file via `openshell sandbox exec`. If a receiver the sandbox can reach is running, turns are populated in real-time; otherwise they appear after Claude responds. With a local gateway on Podman both the collector and the TUI's own receiver are reachable (see the endpoint's row below). aimux allows the endpoint in the sandbox's policy when it launches the sandbox; a failure to do so is in the debug log.
+The preview pane and the **Trace** tab show a Claude Code session in a sandbox as they show a local one. aimux reads the sandbox's own transcript through the gateway (`openshell sandbox exec`): the session it started there, or, for a sandbox started some other way, the one written most recently. Nothing has to be sent from the sandbox and it need not be able to reach your machine, so a sandbox on a cluster is read the same way as a local one. Only what was added since the last read is fetched, at most every 5 seconds per sandbox, into `~/.aimux/sandbox-transcripts/<sandbox>/`. Telemetry, when a sandbox sends it, fills the trace before the transcript exists. A sandbox is listed under its own name.
 
 ## Sandbox Lifecycle
 

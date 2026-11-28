@@ -454,8 +454,13 @@ func (s *Server) handleGetTrace(w http.ResponseWriter, r *http.Request) {
 
 	var matched *agent.Agent
 	for i := range agents {
-		if agents[i].SessionID == sessionID || fmt.Sprintf("%d", agents[i].PID) == sessionID {
-			matched = &agents[i]
+		// A sandbox has no process here, so every sandbox's process id is 0: it is found by its session id or
+		// its own name, never by that number.
+		ag := &agents[i]
+		byPID := ag.PID != 0 && fmt.Sprintf("%d", ag.PID) == sessionID
+		bySandbox := ag.Location == "remote" && ag.SandboxName != "" && ag.SandboxName == sessionID
+		if (ag.SessionID != "" && ag.SessionID == sessionID) || byPID || bySandbox {
+			matched = ag
 			break
 		}
 	}
@@ -479,7 +484,7 @@ func (s *Server) handleGetTrace(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		turns = controller.RemoteTraceParser(s.otelStore, sid, sandboxName)
+		turns = s.remoteTraces().Turns(sid, sandboxName)
 	} else {
 		sessionFile := matched.SessionFile
 		providerName := matched.ProviderName

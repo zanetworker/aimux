@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/zanetworker/aimux/internal/agent"
@@ -140,5 +141,29 @@ func TestFilterAgents_ByShortDir(t *testing.T) {
 	}
 	if got[0].ShortProject() != "alpha" {
 		t.Errorf("got %q, want alpha", got[0].ShortProject())
+	}
+}
+
+// A row is found by what it shows: its name (a sandbox's own, a session's numbered one) and where it runs.
+func TestFilterAgents_ByShownNameAndPlace(t *testing.T) {
+	agents := []agent.Agent{
+		{Name: "ops-agent", SandboxName: "ops-agent", Location: "remote", WorkingDir: "/sandbox", ProviderName: "claude"},
+		{Name: "aimux-research", SandboxName: "aimux-research", Location: "remote", WorkingDir: "/sandbox", ProviderName: "claude"},
+		{Name: "research #2", WorkingDir: "/Users/me/research", ProviderName: "claude", Location: "local"},
+	}
+	names := func(query string) string {
+		var out []string
+		for _, a := range FilterAgents(agents, query) {
+			out = append(out, a.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	for query, want := range map[string]string{
+		"ops-agent": "ops-agent", "OPS": "ops-agent", "remote": "ops-agent,aimux-research",
+		"research": "aimux-research,research #2", "#2": "research #2", "local": "research #2", "nothing-like-it": "",
+	} {
+		if got := names(query); got != want {
+			t.Errorf("filter %q: %q, want %q", query, got, want)
+		}
 	}
 }

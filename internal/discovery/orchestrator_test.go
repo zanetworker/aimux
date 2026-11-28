@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"slices"
 	"context"
 	"testing"
 
@@ -181,5 +182,21 @@ func TestOrchestrator_MixedProviderAndEnvironment(t *testing.T) {
 	}
 	if len(agents) != 2 {
 		t.Fatalf("expected 2 agents, got %d", len(agents))
+	}
+}
+
+// A sandbox is named by its owner, and every sandbox works in the same folder: it keeps its name, where sessions
+// that share a folder are numbered.
+func TestAssignUniqueSuffixes_ASandboxKeepsItsName(t *testing.T) {
+	agents := []agent.Agent{
+		{Name: "ops-agent", WorkingDir: "/sandbox", Location: "remote", SandboxName: "ops-agent"},
+		{Name: "aimux-research", WorkingDir: "/sandbox", Location: "remote", SandboxName: "aimux-research"},
+		{Name: "sandbox", WorkingDir: "/Users/me/sandbox"},
+		{Name: "sandbox", WorkingDir: "/Users/me/other/sandbox"},
+	}
+	assignUniqueSuffixes(agents)
+	got := []string{agents[0].Name, agents[1].Name, agents[2].Name, agents[3].Name}
+	if want := []string{"ops-agent", "aimux-research", "sandbox #1", "sandbox #2"}; !slices.Equal(got, want) {
+		t.Errorf("names %v, want %v", got, want)
 	}
 }

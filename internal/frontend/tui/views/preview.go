@@ -114,14 +114,14 @@ func (p *PreviewPane) SetAgent(a *agent.Agent) tea.Cmd {
 		p.stopLoad()
 		return nil
 	}
-	if p.agent != nil && p.agent.PID == a.PID {
+	if p.agent != nil && sameRow(p.agent, a) {
 		fileChanged := a.SessionFile != p.agent.SessionFile
 		p.agent = a
 		if p.logsView != nil && !fileChanged {
 			p.logsView.SetSessionCost(a.EstCostUSD)
 			return nil
 		}
-		if a.SessionFile == "" || p.parser == nil {
+		if !hasTrace(a) || p.parser == nil {
 			p.logsView = nil
 			p.stopLoad()
 			return nil
@@ -155,12 +155,24 @@ func (p *PreviewPane) SetAgent(a *agent.Agent) tea.Cmd {
 		p.cachedPodLogs = ""
 		p.cachedPodPID = 0
 	}
-	if a.SessionFile == "" || p.parser == nil {
+	if !hasTrace(a) || p.parser == nil {
 		p.logsView = nil
 		p.stopLoad()
 		return nil
 	}
 	return p.startTrace(a)
+}
+
+// sameRow reports whether two agents are the same row of the list. Sandboxes have no process on this machine, so
+// their process id is the same for all of them and the sandbox's name tells them apart.
+func sameRow(a, b *agent.Agent) bool {
+	return a.PID == b.PID && a.SandboxName == b.SandboxName
+}
+
+// hasTrace reports whether a row has a conversation to load: a transcript on this machine, or a sandbox, whose
+// transcript its parser reads from the sandbox.
+func hasTrace(a *agent.Agent) bool {
+	return a.SessionFile != "" || (a.Location == "remote" && a.SandboxName != "")
 }
 
 // startTrace shows an empty trace for a and returns the command loading it.
@@ -377,6 +389,9 @@ func (p *PreviewPane) renderHeader() string {
 
 	// Agent name line
 	name := a.ShortProject()
+	if a.SandboxName != "" {
+		name = a.SandboxName // every sandbox works in the same folder; its own name says which it is
+	}
 	if name == "" {
 		name = "(unknown)"
 	}

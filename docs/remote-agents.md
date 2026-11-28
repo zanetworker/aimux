@@ -99,6 +99,8 @@ Both implement the same `Backend` interface (5 methods), so all MCP tools and co
 
 ### Trace and Reply Enrichment
 
+The trace of a sandbox session is read in this order. First, the sandbox's own transcript: `sandboxsync.Syncer` copies it through the gateway (`openshell sandbox exec`) to `~/.aimux/sandbox-transcripts/<sandbox>/`, the session aimux started or, for a sandbox started some other way, the newest, and it is parsed as a local transcript is. Second, for the moments before a transcript exists, the telemetry of that session id. `controller.RemoteTraces` does both for the TUI and the dashboard. The enrichment described below is the older path, used only where no transcript reader is set.
+
 Claude Code's OTEL telemetry emits `user_prompt`, `api_request`, `tool_result`, and `api_error` events, but **not** the model's reply text. To show replies in the trace pane, aimux reads the sandbox's session JSONL file:
 
 1. `FetchSessionReplies()` runs `openshell sandbox exec -- cat /sandbox/.claude/projects/-sandbox/<uuid>.jsonl`
@@ -144,7 +146,7 @@ internal/
   controller/                 Shared business logic (all frontends use these)
     session_store.go          Persistent sandbox->UUID mapping
     agent_command.go          RemoteAgentCommand (--session-id / --resume)
-    remote_trace.go           RemoteTraceParser (OTEL + session-file fallback)
+    remote_trace.go           RemoteTraces (the sandbox's transcript, then telemetry); RemoteTraceParser (the older OTEL + session-file path)
     kill.go                   DetermineKillAction, ExecuteKillSandbox
     remote.go                 RemoteLaunchSession, RemoteSpawn, RemoteScaleDown
 
@@ -173,7 +175,7 @@ All frontends share the same backend packages. No business logic lives in fronte
 | Launch remote sandbox | compose.LaunchInSandbox | compose.LaunchInSandbox | compose.LaunchInSandbox | compose.Backend |
 | Interactive terminal | terminal.OpenShellExecBackend | terminal.OpenShellExecBackend via WebSocket | N/A | N/A |
 | Session UUID pinning | controller.SessionStore | controller.SessionStore | N/A | N/A |
-| Trace enrichment | controller.RemoteTraceParser | controller.RemoteTraceParser | N/A | N/A |
+| Trace | controller.RemoteTraces | controller.RemoteTraces | N/A | N/A |
 | Agent command (--session-id/--resume) | controller.RemoteAgentCommand | controller.RemoteAgentCommand | N/A | N/A |
 | Kill sandbox | controller.ExecuteKillSandbox | controller.ExecuteKillSandbox | controller.ExecuteKillSandbox | compose.Backend |
 
