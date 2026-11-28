@@ -28,6 +28,8 @@ func newCostCmd() *cobra.Command {
 			"in it. The COST column reads unpriced: the counts are real, prices are not applied yet.\n" +
 			"SERVED is the model that answered. ASKED AS lists the names the client used when they differ from it,\n" +
 			"which is how a Claude model name answered by another engine shows.\n" +
+			"--by tool counts tool calls instead: per tool, MCP tools under their server, how many failed, and the time\n" +
+			"they took where the harness reported one. It keeps an index (index.db) beside the ledger's files.\n" +
 			"What the ledger could not show (calls with no session, unreadable or missing lines) is listed under the table.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -40,6 +42,16 @@ func newCostCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory for the ledger: %w", err)
 			}
+			if opts.By == controller.MeterByTool {
+				tools, err := controller.ToolMeter(filepath.Join(home, ".aimux", "ledger"), opts)
+				if errors.Is(err, controller.ErrAmbiguousSession) {
+					return err
+				}
+				if err != nil {
+					return fmt.Errorf("read the ledger: %w", err)
+				}
+				return writeToolCost(cmd.OutOrStdout(), tools, since, jsonOutput)
+			}
 			report, err := controller.Meter(filepath.Join(home, ".aimux", "ledger"), opts)
 			if errors.Is(err, controller.ErrAmbiguousSession) {
 				return err
@@ -51,9 +63,9 @@ func newCostCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "24h", "How far back: a duration such as 90m, 24h or 7d, or all")
-	cmd.Flags().StringVar(&by, "by", "session", "Group by session, model, day or role (main, subagent, background)")
+	cmd.Flags().StringVar(&by, "by", "session", "Group model calls by session, model, day or role (main, subagent, background), or count tool calls by tool")
 	_ = cmd.RegisterFlagCompletionFunc("by", cobra.FixedCompletions(
-		[]string{string(controller.MeterBySession), string(controller.MeterByModel), string(controller.MeterByDay), string(controller.MeterByRole)}, cobra.ShellCompDirectiveNoFileComp))
+		[]string{string(controller.MeterBySession), string(controller.MeterByModel), string(controller.MeterByDay), string(controller.MeterByRole), string(controller.MeterByTool)}, cobra.ShellCompDirectiveNoFileComp))
 	cmd.Flags().StringVar(&session, "session", "", "Only this session: its id, or the start of it")
 	return cmd
 }
@@ -63,7 +75,7 @@ func costOptions(since, by, session string, now time.Time) (controller.MeterOpti
 	opts, err := controller.ParseMeterOptions(since, by, session, now)
 	switch {
 	case errors.Is(err, controller.ErrMeterBy):
-		return opts, fmt.Errorf("unknown --by %q: choose session, model, day or role", by)
+		return opts, fmt.Errorf("unknown --by %q: choose session, model, day, role or tool", by)
 	case errors.Is(err, controller.ErrMeterSince):
 		return opts, fmt.Errorf("unknown --since %q: use a duration such as 90m, 24h or 7d, or all", since)
 	}
@@ -174,6 +186,101 @@ func writeCost(out io.Writer, report controller.MeterReport, by controller.Meter
 	}
 	_, err := io.WriteString(out, text.String())
 	return err
+}
+
+// writeToolCost prints the tool calls of the ledger: a row per tool, then what could not be counted.
+func writeToolCost(out io.Writer, report controller.ToolReport, since string, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if report.Rows == nil {
+			report.Rows = []controller.ToolRow{}
+		}
+		return enc.Encode(report)
+	}
+	window := "in the last " + since
+	if since == "all" {
+		window = "all recorded"
+	}
+	var text strings.Builder
+	if len(report.Rows) == 0 {
+		_, _ = fmt.Fprintf(&text, "No tool calls recorded %s.\n", window)
+		if report.Files == 0 {
+			text.WriteString("The model proxy writes the ledger once it runs a build that has it: aimux upgrade model-proxy\n")
+		} else {
+			text.WriteString("Tool calls are recorded from the model proxy build that added them: aimux upgrade model-proxy\n")
+		}
+	} else {
+		if since == "all" {
+			text.WriteString("Tool calls, all recorded\n\n")
+		} else {
+			_, _ = fmt.Fprintf(&text, "Tool calls %s\n\n", window)
+		}
+		table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(table, "TOOL\tSERVER\tCALLS\tFAILED\tTIME\tTIMED")
+		cells := func(name, server string, r controller.ToolRow) {
+			_, _ = fmt.Fprintf(table, "%s\t%s\t%d\t%d\t%s\t%s\n", name, server, r.Calls, r.Failed, toolTime(r), fmt.Sprintf("%d of %d", r.Timed, r.Calls))
+		}
+		for _, r := range report.Rows {
+			name, server := printable(r.Tool), printable(r.Server)
+			if name == "" {
+				name = "(not named)"
+			}
+			if server == "" {
+				server = "-"
+			}
+			cells(cut(name, 40), cut(server, 24), r)
+		}
+		cells("total", "", report.Total)
+		_ = table.Flush()
+	}
+	var notes []string
+	if report.Total.Timed < report.Total.Calls && report.Total.Calls > 0 {
+		notes = append(notes, "TIME sums the calls whose duration is known (TIMED); the harness reports it, and not for every call")
+	}
+	if report.NotReturned > 0 {
+		notes = append(notes, plural(report.NotReturned, "call", "calls")+" a model asked for never came back (in no row)")
+	}
+	if report.Reported > 0 {
+		notes = append(notes, plural(report.Reported, "call", "calls")+" reported by a harness with no record of the call (in no row)")
+	}
+	if report.Unmatched > 0 {
+		notes = append(notes, plural(report.Unmatched, "line", "lines")+" that could be tied to no call")
+	}
+	if report.Skipped > 0 {
+		notes = append(notes, plural(report.Skipped, "line", "lines")+" skipped: written by another version of aimux")
+	}
+	if report.Torn > 0 {
+		notes = append(notes, plural(report.Torn, "line", "lines")+" not whole")
+	}
+	if report.Missing > 0 {
+		notes = append(notes, plural(report.Missing, "line", "lines")+" missing from the ledger's numbering")
+	}
+	if report.Incomplete {
+		notes = append(notes, "totals are incomplete")
+	}
+	if len(notes) > 0 {
+		text.WriteString("\n" + strings.Join(notes, "\n") + "\n")
+	}
+	_, err := io.WriteString(out, text.String())
+	return err
+}
+
+// toolTime is the time a row's timed calls took, or "-" when none of them has a duration.
+func toolTime(r controller.ToolRow) string {
+	if r.Timed == 0 {
+		return "-"
+	}
+	d := time.Duration(r.DurationMs) * time.Millisecond
+	switch {
+	case d < time.Second:
+		return fmt.Sprintf("%dms", r.DurationMs)
+	case d < time.Minute:
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	case d < time.Hour:
+		return fmt.Sprintf("%.1fm", d.Minutes())
+	}
+	return fmt.Sprintf("%.1fh", d.Hours())
 }
 
 // totalCells is the last row: the sums, with nothing under the name columns.

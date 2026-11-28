@@ -1282,6 +1282,22 @@ func TestHandleMeter(t *testing.T) {
 	if code, report, _ = get("?since=all&session=7c2a"); code != http.StatusOK || len(report.Rows) != 1 || report.Total.Requests != 1 {
 		t.Fatalf("one session: %d %+v", code, report)
 	}
+	// By tool it is the ledger's tool calls, the report `aimux cost --by tool` prints.
+	tools, err := ledger.OpenWriter(dir, "model-proxy-7397")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for call, outcome := range map[string]string{"t1": ledger.OutcomeOK, "t2": ledger.OutcomeError} {
+		tools.Write(ledger.Line{Kind: ledger.KindToolCall, Session: "0b61f1d5-one", Call: call, At: now.Add(-time.Hour), ToolName: "search", ToolServer: "slack", Outcome: outcome})
+	}
+	_ = tools.Close()
+	rec := httptest.NewRecorder()
+	s.handleMeter(rec, httptest.NewRequest(http.MethodGet, "/api/meter?by=tool&since=7d", nil))
+	var byTool controller.ToolReport
+	_ = json.Unmarshal(rec.Body.Bytes(), &byTool)
+	if rec.Code != http.StatusOK || len(byTool.Rows) != 1 || byTool.Rows[0] != (controller.ToolRow{Server: "slack", Tool: "search", Calls: 2, Failed: 1}) || byTool.Files != 2 {
+		t.Fatalf("by tool: %d %s", rec.Code, rec.Body.String())
+	}
 	// What cannot be read as asked is a 400 that says what to send instead, never an empty report.
 	for _, bad := range []string{"?by=week", "?since=soon"} {
 		if code, _, body := get(bad); code != http.StatusBadRequest || !strings.Contains(body, "error") {

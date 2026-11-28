@@ -128,7 +128,7 @@ func TestCostOptions(t *testing.T) {
 			t.Errorf("--since %s: %v, %v; want %v", since, opts.Since, err, want)
 		}
 	}
-	if _, err := costOptions("24h", "week", "", now); err == nil || !strings.Contains(err.Error(), "session, model, day or role") {
+	if _, err := costOptions("24h", "week", "", now); err == nil || !strings.Contains(err.Error(), "session, model, day, role or tool") {
 		t.Fatalf("--by week: %v", err)
 	}
 	for _, bad := range []string{"soon", "-3h", "0", "99999999d"} {
@@ -165,5 +165,52 @@ func TestCost_ByRole(t *testing.T) {
 	}
 	if _, err := costOptions("7d", "role", "", time.Now()); err != nil {
 		t.Errorf("--by role refused: %v", err)
+	}
+}
+
+func TestCost_ByTool(t *testing.T) {
+	report := controller.ToolReport{
+		Rows: []controller.ToolRow{
+			{Tool: "Bash", Calls: 41, Failed: 3, Timed: 40, DurationMs: 95_000},
+			{Server: "slack", Tool: "search", Calls: 7, Timed: 0},
+			{Tool: "", Calls: 1},
+		},
+		Total:       controller.ToolRow{Calls: 49, Failed: 3, Timed: 40, DurationMs: 95_000},
+		NotReturned: 2, Reported: 1, Files: 2,
+	}
+	var out bytes.Buffer
+	if err := writeToolCost(&out, report, "7d", false); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"Tool calls in the last 7d",
+		"TOOL         SERVER  CALLS  FAILED  TIME  TIMED",
+		"Bash         -       41     3       1.6m  40 of 41",
+		"search       slack   7      0       -     0 of 7",
+		"(not named)  -       1      0       -     0 of 1",
+		"total                49     3       1.6m  40 of 49",
+		"2 calls a model asked for never came back",
+		"1 call reported by a harness with no record of the call",
+		"TIME sums the calls whose duration is known",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+	// Nothing yet: it says why, and which command changes that.
+	out.Reset()
+	_ = writeToolCost(&out, controller.ToolReport{Files: 1}, "24h", false)
+	if !strings.Contains(out.String(), "No tool calls recorded in the last 24h.") || !strings.Contains(out.String(), "aimux upgrade model-proxy") {
+		t.Errorf("empty: %s", out.String())
+	}
+	out.Reset()
+	_ = writeToolCost(&out, controller.ToolReport{}, "24h", true)
+	var decoded controller.ToolReport
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil || decoded.Rows == nil {
+		t.Errorf("JSON: %v %s", err, out.String())
+	}
+	if opts, err := costOptions("7d", "tool", "", time.Now()); err != nil || opts.By != controller.MeterByTool {
+		t.Errorf("--by tool: %+v %v", opts, err)
 	}
 }

@@ -109,7 +109,7 @@ func TestCompletion_FixedNames(t *testing.T) {
 	}
 	got, _ := by(nil, nil, "")
 	slices.Sort(got)
-	if !slices.Equal(got, []string{"day", "model", "role", "session"}) {
+	if !slices.Equal(got, []string{"day", "model", "role", "session", "tool"}) {
 		t.Errorf("cost --by: %v", got)
 	}
 }

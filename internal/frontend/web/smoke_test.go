@@ -108,6 +108,7 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		"/api/costs",
 		"/api/meter",
 		"/api/meter?by=role&since=7d",
+		"/api/meter?by=tool&since=7d",
 		"/api/services",
 		"/api/proxy/doctor",
 		"/api/engines",

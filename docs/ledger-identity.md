@@ -102,7 +102,7 @@ A model call that failed carries `http.response.status_code`, the status the ses
 
 ## The index
 
-The files are the truth and stay append-only text. Beside them, `index.db` (SQLite, `internal/ledger/index`) holds the same facts in tables, so a reader asks one place and a chart is one grouped query. It is built from the files, follows them as they grow, and can be deleted at any time: `index.Rebuild` or the next `Refresh` builds it again. It holds nothing the files do not, and less: `switch` and `verdict` lines and a few fields (the HTTP status, the limit a call met) are in the files only. Nothing reads it yet; the meter still reads the files and moves to it with `aimux cost --by tool`.
+The files are the truth and stay append-only text. Beside them, `index.db` (SQLite, `internal/ledger/index`) holds the same facts in tables, so a reader asks one place and a chart is one grouped query. It is built from the files, follows them as they grow, and can be deleted at any time: `index.Rebuild` or the next `Refresh` builds it again. It holds nothing the files do not, and less: `switch` and `verdict` lines and a few fields (the HTTP status, the limit a call met) are in the files only. `aimux cost --by tool` reads it (`controller.ToolMeter`); the model-call meter still reads the files.
 
 | Table or view | What a row is |
 |---|---|
