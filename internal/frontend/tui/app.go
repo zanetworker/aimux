@@ -1538,6 +1538,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return a.navigateBack()
 	case "enter", " ":
+		// Enter on a call in the Timeline -> the same moment in the session's trace
+		if a.currentView == viewWaterfall && msg.String() == "enter" {
+			return a.openTraceAtSelectedCall()
+		}
 		// Enter in file diff view -> back to file picker
 		if a.currentView == viewAgents && a.previewPane != nil && a.previewPane.IsDiffExpanded() {
 			a.previewPane.DiffPickerBack()

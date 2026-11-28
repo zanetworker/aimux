@@ -37,6 +37,13 @@ func TestFindings_Text(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
 		}
 	}
+	// What a service needs is a sentence, and is shown whole.
+	out.Reset()
+	_ = writeFindings(&out, controller.FindingsReport{Files: 1, Findings: []controller.UsageFinding{{ID: "services", Level: controller.FindingWarn, Title: "1 service needs attention",
+		Rows: []controller.FindingRow{{Name: "model proxy: build 394 is older than the CLI (398)", Value: "aimux upgrade model-proxy"}}}}}, "7d", false)
+	if !strings.Contains(out.String(), "model proxy: build 394 is older than the CLI (398)  aimux upgrade model-proxy") {
+		t.Errorf("a service's line was cut:\n%s", out.String())
+	}
 	// Nothing found is said, and so is the reason there is little to find from.
 	out.Reset()
 	_ = writeFindings(&out, controller.FindingsReport{Findings: []controller.UsageFinding{}}, "24h", false)

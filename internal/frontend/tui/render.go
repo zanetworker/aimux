@@ -54,7 +54,7 @@ func (a App) View() string {
 	case viewSystem:
 		a.headerView.SetHint("j/k:scroll  d/u:page  r:refresh  Esc:back")
 	case viewWaterfall:
-		a.headerView.SetHint("j/k:move  [/]:turn  0:all  r:refresh  Esc:back")
+		a.headerView.SetHint("j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back")
 	case viewHelp:
 		a.headerView.SetHint("Esc:back  q:quit")
 	}

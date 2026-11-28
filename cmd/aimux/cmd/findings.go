@@ -18,6 +18,9 @@ import (
 	"github.com/zanetworker/aimux/internal/environment"
 )
 
+// findingNameWidth is the room a finding's row gives its name: enough for what a service needs, said in full.
+const findingNameWidth = 72
+
 // findingsReadLimit bounds the reads outside the ledger: the services and the sandbox list.
 const findingsReadLimit = 6 * time.Second
 
@@ -130,9 +133,9 @@ func writeFindings(out io.Writer, report controller.FindingsReport, since string
 			for _, row := range f.Rows {
 				width = max(width, len([]rune(printable(row.Name))))
 			}
-			width = min(width, 48)
+			width = min(width, findingNameWidth)
 			for _, row := range f.Rows {
-				_, _ = fmt.Fprintf(&text, "    %-*s  %s\n", width, cut(printable(row.Name), 48), printable(row.Value))
+				_, _ = fmt.Fprintf(&text, "    %-*s  %s\n", width, cut(printable(row.Name), findingNameWidth), printable(row.Value))
 			}
 			if f.Fix != "" {
 				_, _ = fmt.Fprintf(&text, "    do: %s\n", printable(f.Fix))
