@@ -246,6 +246,9 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 	if config.ledger != nil {
 		var change *ledger.Line
 		facts := callFactsOfMessages(r, request, turn.Effort)
+		// A call that got here naming another model than Codex was let through as side work (the main
+		// conversation is refused above), and is recorded as that: what answers it is not what it named.
+		facts.SideWork = request.Model != "" && !strings.HasPrefix(request.Model, "codex:")
 		call, change = startModelCall(config.turns, facts, engineCodex, "codex:"+turn.Model)
 		if change != nil {
 			config.ledger.Write(*change)

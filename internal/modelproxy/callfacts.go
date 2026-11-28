@@ -20,6 +20,9 @@ type CallFacts struct {
 	// SessionFromBody: the session id came in the request's own metadata, which the main conversation and a
 	// subagent carry. A call that names its session only in a header is one the harness makes on the side.
 	SessionFromBody bool
+	// SideWork: the proxy took this call for the harness's own side work whatever it carries: one that names a
+	// model its shell cannot reach, offers no tools, and is answered by another model on that ground.
+	SideWork bool
 	// Agent is the subagent's id, as the harness names it; empty for any other call. AgentParent is the subagent
 	// that started it, when one did.
 	Agent       string
@@ -56,7 +59,7 @@ func RoleOf(f CallFacts) string {
 	switch {
 	case f.Agent != "":
 		return RoleSubagent
-	case !f.SessionFromBody:
+	case !f.SessionFromBody, f.SideWork:
 		return RoleBackground
 	}
 	return RoleMain

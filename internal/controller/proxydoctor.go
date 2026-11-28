@@ -69,6 +69,13 @@ type ProxyFacts struct {
 	ShellThrough  bool
 	ShellEngine   string
 	ShellEngineOn *bool
+
+	// Served is the check that main conversations were answered by the model they named, over the last 7 days,
+	// from the ledger; nil when it was not run. ServedError is why it could not be.
+	Served      *ServedReport
+	ServedError string
+	// StartedAt is when the proxy that answers started; zero when none answers or it did not say.
+	StartedAt time.Time
 }
 
 // CallFailure is one kind of failed request: who was asked, what came back, how often.
@@ -106,6 +113,10 @@ const codexCheckStale = 15 * time.Minute
 // DiagnoseProxy judges what was read about a model proxy: one finding per thing that breaks in practice, each
 // with the command that fixes it. When nothing answers, only what can be known without an answer is reported.
 func DiagnoseProxy(f ProxyFacts) []ProxyFinding {
+	return append(diagnoseProxy(f), servedFinding(f)...)
+}
+
+func diagnoseProxy(f ProxyFacts) []ProxyFinding {
 	var out []ProxyFinding
 	add := func(id, level, detail, fix string) {
 		out = append(out, ProxyFinding{ID: id, Level: level, Detail: detail, Fix: fix})
