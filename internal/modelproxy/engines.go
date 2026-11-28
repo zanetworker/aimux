@@ -361,6 +361,7 @@ func serveForwardedMessage(w http.ResponseWriter, r, out *http.Request, path str
 	if call != nil {
 		finishModelCall(call, timing.started, timing.firstByte, result.Usage, failure, timing.status)
 		call.ResponseModel, call.UsageUnknown, call.Limit = ledgerModel(result.Model), !result.UsageKnown, result.Limit
+		call.Asks, call.Reasoned, call.Request = result.Asks, result.Reasoned, result.RequestID
 		// A report only: the answer has gone to the session as the upstream gave it.
 		if config.onLimit == OnLimitReport && result.Limit == limitPlan {
 			call.OnLimit = onLimitReport(facts, withProxyKey)

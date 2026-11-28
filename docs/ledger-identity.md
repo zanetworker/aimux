@@ -29,7 +29,7 @@ A session is the parent of everything. Inside it, agents form a tree: the main c
 
 A fact of a session or an agent is written once on its own line, and again, with its time, when it changes; a reader takes the one in force at the time of a call. So a fact that arrives later, an identity among them, reaches every call without a call line changing. A line never has a field only one harness can fill: what a harness cannot supply is left out.
 
-A tool call carries the harness's id for it as `call`, the model call that asked for it as `aimux.asked_by`, its tool as `gen_ai.tool.name` and, for an MCP tool, its server as `aimux.tool.server`. A model call may carry the upstream's own id for the request as `aimux.request`, and `aimux.reasoned` when the engine's answer shows whether it reasoned.
+A tool call carries the harness's id for it as `call`, its tool as `gen_ai.tool.name` and, for an MCP tool, its server as `aimux.tool.server`. A model call names the tool calls its answer asked for in `aimux.asks`, by id. That list ties a tool call to the model call behind it without anything being remembered between the two, and an id in it with no tool call of its own is one that was asked for and never returned. A model call may carry the upstream's own id for the request as `aimux.request`, and `aimux.reasoned` when the engine's answer shows whether it reasoned.
 
 Every line says how it was learned (`aimux.learned`): `seen` when aimux carried the call itself, `reported` when the harness said so, `verified` when a supervisor outside the agent recorded it. `seen` means the call passed through aimux; whether a tool succeeded is still what the harness put in its result.
 
@@ -40,7 +40,7 @@ Every line says how it was learned (`aimux.learned`): `seen` when aimux carried 
 | `model_call` | model proxy | session, turn, and a call id the proxy mints. A subagent's call carries its parent's session and its agent id and is marked as a side call. A background call has no session in its request body; its session comes from the `X-Claude-Code-Session-Id` header |
 | `session` | model proxy | the session; written once, and again when a fact of it changes |
 | `agent` | model proxy (the parent), later the collector (the kind) | session and agent |
-| `tool_call` (primary) | model proxy, from the request that brings the result back | session, turn, the agent that made it (`root` for the main conversation), the harness's call id, and the event id (the call id and `:returned`). `aimux.asked_by` is not written yet |
+| `tool_call` (primary) | model proxy, from the request that brings the result back | session, turn, the agent that made it (`root` for the main conversation), the harness's call id, and the event id (the call id and `:returned`). Which model call asked for it is read from that call's `aimux.asks` |
 | `tool_call` (primary) | collector, from a hook | session, turn, the harness's call id, and the event id |
 | `tool_call` (primary) | tool gateway, in a sandbox | run, session and call id. A call from an admin-token caller has no session |
 | `tool_call` (secondary) | MCP proxy | the call id when the MCP request carries it; the proxy does not know the session today |

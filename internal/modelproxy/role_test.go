@@ -74,7 +74,7 @@ func TestStartModelCall_TheSameFromAnyFront(t *testing.T) {
 		one, changeOne := startModelCall(a, read, engine, "")
 		two, changeTwo := startModelCall(b, byHand, engine, "")
 		one.Call, two.Call = "", ""
-		if *one != *two || (changeOne == nil) != (changeTwo == nil) {
+		if !reflect.DeepEqual(*one, *two) || (changeOne == nil) != (changeTwo == nil) {
 			t.Fatalf("%s: %+v\n    and %+v", engine, one, two)
 		}
 		if one.Role != RoleMain || one.Side {

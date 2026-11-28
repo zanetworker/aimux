@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -186,13 +187,13 @@ func TestHandler_OwnLoginGoesToAnthropic(t *testing.T) {
 	line := lines[0]
 	want := ledger.Line{
 		Kind: ledger.KindModelCall, Session: "0b61f1d5-own-login", Turn: "1", Harness: "claude-code", Role: RoleMain,
-		Agent: ledger.AgentRoot, Learned: ledger.LearnedSeen,
+		Agent: ledger.AgentRoot, Learned: ledger.LearnedSeen, Reasoned: new(bool), // the answer was read, and held no reasoning
 		RequestModel: "claude-sonnet-5-5", ResponseModel: "claude-sonnet-5-5", Engine: engineAnthropic,
 		InputTokens: 1200 + 90000 + 300, CacheRead: 90000, CacheWrite: 300, OutputTokens: 40, Outcome: ledger.OutcomeOK,
 	}
 	got := line
 	got.Schema, got.SemConv, got.At, got.Writer, got.Seq, got.Call, got.TTFBMillis, got.DurationMs = "", "", want.At, "", 0, "", 0, 0
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ledger line =\n%+v\nwant\n%+v", got, want)
 	}
 	if !strings.HasPrefix(line.Call, "mc_") || line.Estimated || line.UsageUnknown {

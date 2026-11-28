@@ -23,10 +23,15 @@ const (
 // Messages response, streamed or not, plain or gzip-compressed; anything else passes unread. It never reports an
 // error, so it cannot slow or break the copy it is attached to.
 type usageReader struct {
-	kind usageKind
-	sse  sseUsage
-	body []byte // a non-streamed body, dropped once read
-	full bool   // body passed maxUsageBody: its usage stays unknown
+	// asks is the tool calls the answer asked for, by id; reasoned, whether it held reasoning; blocks, whether
+	// any block of it was read at all.
+	asks     []string
+	reasoned bool
+	blocks   bool
+	kind     usageKind
+	sse      sseUsage
+	body     []byte // a non-streamed body, dropped once read
+	full     bool   // body passed maxUsageBody: its usage stays unknown
 
 	gz     *io.PipeWriter // set when the body is gzip: Write feeds it, a goroutine parses what comes out
 	gzDone chan struct{}
@@ -178,7 +183,9 @@ func (s *sseUsage) wanted() bool {
 	if bytes.HasPrefix(s.line, []byte("event:")) {
 		return true
 	}
-	return bytes.HasPrefix(s.line, []byte("data:")) && (s.event == "message_start" || s.event == "message_delta")
+	// content_block_start opens a block and names its kind, and for a tool its id and name; what the block
+	// holds comes in later events, which are skipped.
+	return bytes.HasPrefix(s.line, []byte("data:")) && (s.event == "message_start" || s.event == "message_delta" || s.event == "content_block_start")
 }
 
 func (u *usageReader) endLine() {
@@ -192,12 +199,17 @@ func (u *usageReader) endLine() {
 	}
 	if data, ok := bytes.CutPrefix(line, []byte("data:")); ok && kept {
 		var event struct {
-			Message messageUsage   `json:"message"`
-			Usage   *reportedUsage `json:"usage"`
+			Message messageUsage    `json:"message"`
+			Usage   *reportedUsage  `json:"usage"`
+			Block   json.RawMessage `json:"content_block"`
 		}
 		if json.Unmarshal(data, &event) == nil {
 			u.record(event.Message)
 			u.record(messageUsage{Usage: event.Usage})
+			var block answerBlock
+			if len(event.Block) > 0 && json.Unmarshal(event.Block, &block) == nil {
+				u.note(block)
+			}
 		}
 		return
 	}
@@ -210,6 +222,44 @@ func (u *usageReader) endLine() {
 type messageUsage struct {
 	Model string         `json:"model"`
 	Usage *reportedUsage `json:"usage"`
+}
+
+// answerBlock is the little of an answer's content block that is kept: its kind, and for a tool the model asks
+// for, the id it gives the call. What the block holds is not decoded.
+type answerBlock struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+// maxAsks bounds the tool calls noted from one answer.
+const maxAsks = 256
+
+// note takes one block of the answer: a tool the model asks for, or reasoning.
+func (u *usageReader) note(block answerBlock) {
+	u.blocks = true
+	switch block.Type {
+	case "tool_use":
+		if id := ledgerID(block.ID); id != "" && len(u.asks) < maxAsks {
+			u.asks = append(u.asks, id)
+		}
+	case "thinking", "redacted_thinking":
+		u.reasoned = true
+	}
+}
+
+// asked is the tool calls the answer asked for, by the ids it gave them, and whether it reasoned. reasoned is
+// nil when the answer could not be read as one this reader follows: not known is never said as "did not". Call
+// it after result.
+func (u *usageReader) asked() (asks []string, reasoned *bool) {
+	if !u.blocks && !u.known {
+		return nil, nil
+	}
+	// An answer cut off before its end may have reasoned in the part that never came: only a yes is known.
+	if !u.complete() && !u.reasoned {
+		return u.asks, nil
+	}
+	did := u.reasoned
+	return u.asks, &did
 }
 
 // reportedUsage tells a figure that was absent from one that was zero: a later event restates only some figures.
@@ -252,9 +302,22 @@ func (u *usageReader) result() (model string, usage Usage, known bool) {
 			<-u.gzDone
 		}
 		if u.kind == usageJSON {
-			var message messageUsage
+			// The content is decoded apart from the usage, so a block of an unexpected shape costs the
+			// asks and never the token figures.
+			var message struct {
+				messageUsage
+				Content json.RawMessage `json:"content"`
+			}
 			if json.Unmarshal(u.body, &message) == nil {
-				u.record(message)
+				u.record(message.messageUsage)
+				var blocks []json.RawMessage
+				_ = json.Unmarshal(message.Content, &blocks)
+				for _, raw := range blocks {
+					var block answerBlock
+					if json.Unmarshal(raw, &block) == nil {
+						u.note(block)
+					}
+				}
 			}
 			u.body = nil
 		}

@@ -185,6 +185,9 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 	// call is the ledger line for this request, set once the request is known to be a model call.
 	var call *ledger.Line
 	var added []ledger.Line
+	// asks is the tool calls this answer asked for, by id. Whether Codex reasoned is not shown in its answer, so
+	// the line says nothing of it.
+	var asks []string
 	var usage Usage
 	var session *sessionInput
 	var failure, model, effort string
@@ -210,6 +213,9 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 			})
 			if call != nil {
 				finishModelCall(call, timing.started, timing.firstByte, usage, failure, timing.status)
+				if failure == "" { // an answer that failed was not delivered as one: the harness runs none of it
+					call.Asks = asks
+				}
 				writeCall(config, added, call)
 			}
 		}()
@@ -250,6 +256,9 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 			reason = "tool_use"
 			if name, ok := turn.ToolNames[event.Tool.Name]; ok {
 				event.Tool.Name = name
+			}
+			if id := ledgerID(event.Tool.ID); id != "" && len(asks) < maxAsks {
+				asks = append(asks, id)
 			}
 		}
 		if request.Stream {
