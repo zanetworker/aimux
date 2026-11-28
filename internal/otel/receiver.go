@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zanetworker/aimux/internal/ledger"
 	"github.com/zanetworker/aimux/internal/subagent"
 	collectorlogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	collectorpb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
@@ -33,6 +34,12 @@ type ReceiverHealth struct {
 	Version    string     `json:"version"`
 	StartedAt  time.Time  `json:"started_at"`
 	LastSpanAt *time.Time `json:"last_span_at,omitempty"`
+	// The ledger, when the collector writes to it: its latest line's number, writes that failed, events of a kind
+	// it keeps that lacked the ids to place them, and off when its file could not be opened at start.
+	LedgerSeq     uint64 `json:"ledger_seq,omitempty"`
+	LedgerFailed  uint64 `json:"ledger_failed,omitempty"`
+	LedgerRefused uint64 `json:"ledger_refused,omitempty"`
+	LedgerOff     bool   `json:"ledger_off,omitempty"`
 }
 
 // Receiver is an OTLP/HTTP trace receiver that listens for incoming spans
@@ -53,6 +60,31 @@ type Receiver struct {
 	otherCount int        // number of other requests received
 	debugLog   []string   // recent request log for diagnostics
 	bindAll    bool       // bind to 0.0.0.0 instead of 127.0.0.1 (for remote sandbox access)
+
+	facts *ledgerFacts // what the ledger learns from events; nil: nothing is written
+}
+
+// SetLedger makes the receiver write what only the harness knows (a tool call's duration and class of failure,
+// a subagent's kind) to w. A nil w records that a ledger was wanted and could not be opened: health says off.
+// Call it before Start.
+func (r *Receiver) SetLedger(w *ledger.Writer) {
+	r.facts = &ledgerFacts{writer: w, wanted: true}
+}
+
+// noteLedger hands an event to the ledger's facts, under the name the harness gave it (the stored span's name
+// may be rewritten for display). It reads the span and changes nothing in it.
+func (r *Receiver) noteLedger(lr *logspb.LogRecord, span *Span) {
+	if r.facts == nil || span == nil {
+		return
+	}
+	event := lr.EventName
+	if event == "" {
+		event, _ = span.Attrs["event.name"].(string)
+	}
+	if i := strings.LastIndex(event, "."); i >= 0 {
+		event = event[i+1:]
+	}
+	r.facts.note(event, span.Attrs, span.Start)
 }
 
 // NewReceiverWithKeys creates a new OTLP/HTTP receiver with per-service
@@ -135,6 +167,7 @@ func (r *Receiver) handleHealth(w http.ResponseWriter, req *http.Request) {
 		lastSpanAt = lastSpanAt.UTC()
 		health.LastSpanAt = &lastSpanAt
 	}
+	r.facts.health(&health)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(health)
@@ -381,6 +414,7 @@ func (r *Receiver) handleLogs(w http.ResponseWriter, req *http.Request) {
 			for _, logRecord := range scopeLogs.LogRecords {
 				span := logRecordToSpan(logRecord, resourceAttrs)
 				if span != nil {
+					r.noteLedger(logRecord, span)
 					r.enrichSubagent(span)
 					r.store.Add(span)
 				}
@@ -556,6 +590,7 @@ func (r *Receiver) handleFallback(w http.ResponseWriter, req *http.Request) {
 				for _, lr := range sl.LogRecords {
 					span := logRecordToSpan(lr, resourceAttrs)
 					if span != nil {
+						r.noteLedger(lr, span)
 						r.enrichSubagent(span)
 						r.store.Add(span)
 					}

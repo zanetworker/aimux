@@ -65,7 +65,7 @@ func timelineLedger(t *testing.T, base time.Time) string {
 	for _, l := range []ledger.Line{
 		{Kind: ledger.KindAgent, Session: s, Agent: "a1", AgentType: "general-purpose", At: at(4), Learned: ledger.LearnedReported},
 		{Kind: ledger.KindAgent, Session: s, Agent: "a2", AgentType: "code-reviewer", At: at(4), Learned: ledger.LearnedReported},
-		{Kind: ledger.KindToolCall, Secondary: true, Session: s, Call: "t-bash", DurationMs: 1800, At: at(3), Learned: ledger.LearnedReported},
+		{Kind: ledger.KindToolCall, Secondary: true, Session: s, Call: "t-bash", DurationMs: 1800, ErrorType: "ShellError", At: at(3), Learned: ledger.LearnedReported},
 		{Kind: ledger.KindSession, Session: "ffff0000-direct", Harness: "claude-code", At: at(30), Learned: ledger.LearnedReported},
 		{Kind: ledger.KindToolCall, Secondary: true, Session: "ffff0000-direct", Call: "t-x", ToolName: "Bash", DurationMs: 5, At: at(31), Learned: ledger.LearnedReported},
 	} {
@@ -117,7 +117,7 @@ func TestTimeline(t *testing.T) {
 		t.Fatalf("no entry %s", call)
 		return TimelineEntry{}
 	}
-	if e := entry("t-bash"); e.What != "Bash" || e.Outcome != ledger.OutcomeError || !e.DurationKnown || e.DurationMs != 1800 || e.Agent != "root" {
+	if e := entry("t-bash"); e.What != "Bash" || e.Outcome != ledger.OutcomeError || e.ErrorType != "ShellError" || !e.DurationKnown || e.DurationMs != 1800 || e.Agent != "root" {
 		t.Errorf("t-bash: %+v", e)
 	}
 	if e := entry("t-mcp"); e.What != "search" || e.Server != "slack" || e.DurationKnown {

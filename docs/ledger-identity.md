@@ -39,7 +39,8 @@ Every line says how it was learned (`aimux.learned`): `seen` when aimux carried 
 |---|---|---|
 | `model_call` | model proxy | session, turn, and a call id the proxy mints. A subagent's call carries its parent's session and its agent id and is marked as a side call. A background call has no session in its request body; its session comes from the `X-Claude-Code-Session-Id` header |
 | `session` | model proxy | the session; written once, and again when a fact of it changes |
-| `agent` | model proxy (the parent), later the collector (the kind) | session and agent |
+| `agent` | model proxy (the parent); collector (the kind, from an `api_request` or `subagent_completed` event) | session and agent |
+| `tool_call` (secondary, `reported`) | collector, from a `tool_result` event | session, the harness's call id, the subagent, the harness's turn id as `aimux.prompt_id`; it lends the record its duration and class of failure |
 | `tool_call` (primary) | model proxy, from the request that brings the result back | session, turn, the agent that made it (`root` for the main conversation), the harness's call id, and the event id (the call id and `:returned`). Which model call asked for it is read from that call's `aimux.asks` |
 | `tool_call` (primary) | collector, from a hook | session, turn, the harness's call id, and the event id |
 | `tool_call` (primary) | tool gateway, in a sandbox | run, session and call id. A call from an admin-token caller has no session |
@@ -117,3 +118,9 @@ The files are the truth and stay append-only text. Beside them, `index.db` (SQLi
 `Refresh` reads each file from where it stopped to its last whole line, so a line still being written is left for the next call. A file that is shorter than what was read, starts differently, or is gone was replaced, and the whole index is then built again. A fact said twice keeps the later line's word, whatever order the lines arrive in. Processes may refresh at once.
 
 Measured on a simulated year (two million lines, one writer): a first build takes 23 s, a refresh after one new line 1.3 ms, and a count of the last day's tool calls with a sum of its tokens 5 ms.
+
+## What the collector reads
+
+The collector (`aimux collect`) writes to `collector.jsonl` what only the harness knows. From a `tool_result` event it reads the session, the call id, the tool's name (not for an MCP tool, which the harness calls `mcp_tool`), the duration, whether it succeeded and the class of a failure, the turn id and the subagent. From an `api_request` or `subagent_completed` event of a subagent it reads the session, the subagent, its kind and its parent. It reads no other attribute: an event's prompt, tool input, tool parameters, error text, email and account ids are never looked at. Each fact is written once while the collector runs. Its `/health` reports `ledger_seq`, `ledger_failed`, `ledger_refused` (events of these kinds without the ids to place them) and `ledger_off`. `aimux collect --ledger=false` writes nothing.
+
+With the collector off, the timeline is complete: every call is there from the model proxy, and durations and kinds read as not known.

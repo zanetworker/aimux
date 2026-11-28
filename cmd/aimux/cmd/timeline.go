@@ -47,7 +47,8 @@ func newTimelineCmd() *cobra.Command {
 			"calls and the models that answered, how many answers reasoned, its tokens, its tool calls and\n" +
 			"failures, its MCP servers, and the time its tools took where the harness reported one.\n\n" +
 			"Both show names, counts and timings, never a prompt, an answer, a command or a path: the ledger holds\n" +
-			"none. A session that talked to its provider directly is not in the ledger.",
+			"none. The calls are what the model proxy recorded, so a session that talked to its provider directly\n" +
+			"has none; durations and a subagent's kind are what the collector recorded from its telemetry.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if by != "call" && by != "agent" {
@@ -168,8 +169,12 @@ func writeTimeline(out io.Writer, report controller.TimelineReport, asJSON bool)
 					what += " · " + printable(e.Effort)
 				}
 			}
+			outcome := printable(e.Outcome)
+			if e.ErrorType != "" {
+				outcome += " (" + printable(e.ErrorType) + ")"
+			}
 			_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.At.Local().Format("15:04:05"), shortAgent(e.Agent), cut(what, 48),
-				printable(e.Outcome), took(e.DurationMs, e.DurationKnown), tokens, printable(e.Learned))
+				outcome, took(e.DurationMs, e.DurationKnown), tokens, printable(e.Learned))
 		}
 		_ = table.Flush()
 	}

@@ -31,7 +31,7 @@ TIME      AGENT         WHAT                         OUTCOME  TOOK       TOKENS 
 |---|---|
 | `AGENT` | `root` is the session's main conversation, an id is a subagent, `background` is the harness's own side work |
 | `WHAT` | the model that answered, with `reasoned` when the answer held reasoning, else the effort; or, indented, a tool, with its MCP server before it |
-| `TOOK` | a model call's duration; a tool call's when the harness reported one, else `not known` |
+| `TOOK` | a model call's duration; a tool call's when the harness reported one, else `not known`. The collector (`aimux collect`) records it from the session's telemetry, with a subagent's kind |
 | `LEARNED` | `seen`: the model proxy carried it. `reported`: the harness said so |
 
 A tool call is listed under the model call that asked for it, even when its result came back later. Under the table it says how many tool calls a model asked for that never came back, and whether the proxy has no record of the session's calls.
