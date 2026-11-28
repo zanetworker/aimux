@@ -69,14 +69,15 @@ func newModelProxyEnvCmd() *cobra.Command {
 			}
 			// The Codex model's context window, from Codex's own list of its models: Claude Code would take a
 			// million tokens for a model it does not know.
-			// A shell set for one Codex model is told that model's window. A shell where a session may be moved to
-			// any of them is told the smallest, which is safe for all.
+			// A shell set for one Codex model is told that model's window. A shell with both engines is told the
+			// window of the Codex models its sessions can be on: the one its /model picker offers and the one the
+			// shell itself pins, the smaller of the two.
 			if home, err := os.UserHomeDir(); err == nil && !o.off {
 				cache := modelproxy.CodexModelsCache(home, os.Getenv)
 				if o.codex {
 					o.contextWindow, _ = modelproxy.CodexContextWindow(cache, cmp.Or(o.model, modelproxy.DefaultCodexModel))
 				} else {
-					o.contextWindow, _ = modelproxy.CodexSmallestWindow(cache)
+					o.contextWindow, _ = modelproxy.CodexShellWindow(cache, modelproxy.DefaultCodexModel, os.Getenv("ANTHROPIC_MODEL"))
 				}
 			}
 			// The subagent role from the config file, when the file reads without a problem. A file that does not

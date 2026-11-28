@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // Codex keeps its own copy of a conversation and shortens it as it goes, so the prompt size it reports is the
@@ -169,6 +170,23 @@ func SessionEnvWindow(tokens int) []string {
 		"export " + ContextWindowVar + "='" + value + "'",
 		"export " + ContextWindowMarker + "='" + value + "'",
 	}
+}
+
+// CodexShellWindow is the window to tell a shell whose sessions can be on the Codex models named: the smallest
+// among those Codex's list knows. A name may carry the codex: prefix; one that is empty or names another kind of
+// model is passed over. When the list knows none of them, it is the smallest of every model in the list, which
+// is safe for any. ok is false when nothing usable is known.
+func CodexShellWindow(cachePath string, models ...string) (tokens int, ok bool) {
+	for _, model := range models {
+		model = strings.TrimPrefix(model, "codex:")
+		if window, known := CodexContextWindow(cachePath, model); known && (!ok || window < tokens) {
+			tokens, ok = window, true
+		}
+	}
+	if ok {
+		return tokens, true
+	}
+	return CodexSmallestWindow(cachePath)
 }
 
 // CodexSmallestWindow is the smallest window among the models in Codex's list: the one that is safe to tell a

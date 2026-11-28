@@ -200,3 +200,34 @@ func TestConversationTokens_DeepNesting(t *testing.T) {
 		t.Errorf("deeply nested content = %d tokens, want its length over four", got)
 	}
 }
+
+// A shell is told the window of the Codex models its sessions can be on: the one in the /model picker and the one
+// the shell pins. The smallest of every model in Codex's list was told before, which gave a session on a model
+// that takes 475,000 tokens a window of 258,400: it looked full at half its room.
+func TestCodexShellWindow(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "models_cache.json")
+	if err := os.WriteFile(cache, []byte(`{"models":[
+		{"slug":"gpt-6.2-sol","context_window":500000,"effective_context_window_percent":95},
+		{"slug":"gpt-6.2-astra","context_window":272000,"effective_context_window_percent":95},
+		{"slug":"gpt-6-sol","context_window":272000,"effective_context_window_percent":95}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		models []string
+		want   int
+	}{
+		"the picker's model":                       {[]string{"gpt-6.2-sol"}, 475000},
+		"the picker's and the same one pinned":     {[]string{"gpt-6.2-sol", "codex:gpt-6.2-sol"}, 475000},
+		"a smaller model pinned beside it":         {[]string{"gpt-6.2-sol", "codex:gpt-6.2-astra"}, 258400},
+		"a Claude model pinned is not a Codex one": {[]string{"gpt-6.2-sol", "claude-opus-5-5", ""}, 475000},
+		"none of them known: the smallest of all":  {[]string{"gpt-9", "codex:nope"}, 258400},
+		"no model named: the smallest of all":      {nil, 258400},
+	} {
+		if got, ok := CodexShellWindow(cache, c.models...); !ok || got != c.want {
+			t.Errorf("%s: %d, %v; want %d", name, got, ok, c.want)
+		}
+	}
+	if _, ok := CodexShellWindow(filepath.Join(t.TempDir(), "none.json"), "gpt-6.2-sol"); ok {
+		t.Error("no file gave a window")
+	}
+}
