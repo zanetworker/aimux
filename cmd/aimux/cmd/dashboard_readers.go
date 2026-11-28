@@ -64,14 +64,25 @@ func EnginesReader(home, cwd string) func(context.Context) (any, error) {
 	}
 }
 
+// systemFindingsWindow is how far back the System screen looks for what is worth a look.
+const systemFindingsWindow = 7 * 24 * time.Hour
+
 // SystemReader reads the whole machine at once for a frontend that shows it on one screen, as the TUI does: the
 // services, the proxy's diagnosis, the engines and roles, and the last day's model calls by role, each from the
 // function its command prints from. The four are read side by side; one that fails says why and leaves the rest.
 func SystemReader(home, version, cwd string) func(context.Context) controller.SystemSnapshot {
 	doctor := ProxyDoctorReader(home, version)
+	findings := FindingsReader(home, version)
 	return func(ctx context.Context) controller.SystemSnapshot {
 		snap := controller.SystemSnapshot{At: time.Now()}
 		var reads sync.WaitGroup
+		reads.Go(func() {
+			report, err := findings(ctx, time.Now().Add(-systemFindingsWindow))
+			snap.Findings = report
+			if err != nil {
+				snap.FindingsErr = err.Error()
+			}
+		})
 		reads.Go(func() {
 			cfg, _ := config.Load(config.DefaultPath())
 			snap.Services = controller.ServicesOverview(ctx, version, defaultStatusProbes(defaultStatusEnv(home, version, cfg)), 2*time.Second)

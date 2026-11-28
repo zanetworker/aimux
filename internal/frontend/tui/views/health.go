@@ -52,10 +52,13 @@ func (v *HealthView) SetSize(w, h int) {
 
 // View renders the health dashboard.
 func (v *HealthView) View() string {
-	var b strings.Builder
+	return healthTitleStyle.Render("System Health") + "\n\n" + v.Body() + "\n" + healthDimStyle.Render("  Press Esc to return")
+}
 
-	b.WriteString(healthTitleStyle.Render("System Health"))
-	b.WriteString("\n\n")
+// Body is the harnesses and the infrastructure without the screen's own title and footer, for the System screen,
+// which shows it as one of its sections.
+func (v *HealthView) Body() string {
+	var b strings.Builder
 
 	// Group by kind.
 	var locals, infras []provider.ProviderHealth
@@ -153,9 +156,6 @@ func (v *HealthView) View() string {
 			b.WriteString("\n")
 		}
 	}
-
-	b.WriteString("\n")
-	b.WriteString(healthDimStyle.Render("  Press Esc to return"))
 
 	return b.String()
 }

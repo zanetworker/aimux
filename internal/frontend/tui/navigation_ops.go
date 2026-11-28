@@ -131,6 +131,22 @@ func (a App) readSystem() tea.Msg {
 	return systemMsg(a.systemReader(ctx))
 }
 
+// systemHealthMsg is the harnesses installed and the state of the sandboxes' gateway, for the System view.
+type systemHealthMsg provider.SystemHealth
+
+// readSystemHealth reads what the Health screen shows, off the UI thread: it runs each harness's binary for its
+// version and asks the gateway, which can take seconds. The counts of running agents are taken now.
+func (a App) readSystemHealth() tea.Cmd {
+	counts := make(map[string]int)
+	for _, ag := range a.instances {
+		counts[ag.ProviderName]++
+	}
+	providers, remote := a.providers, provider.RemoteHealthConfig{Backend: a.cfg.Remote.Backend, Gateway: a.cfg.Remote.Gateway}
+	return func() tea.Msg {
+		return systemHealthMsg(provider.GatherHealthWithRemote(providers, counts, remote))
+	}
+}
+
 // openSystem opens the System view and starts a reading. The view keeps its last reading until the new one
 // arrives, and says it is reading when it has none.
 func (a App) openSystem() (tea.Model, tea.Cmd) {
@@ -139,7 +155,7 @@ func (a App) openSystem() (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	model, _ := a.navigateTo(viewSystem, "System")
-	return model, a.readSystem
+	return model, tea.Batch(a.readSystem, a.readSystemHealth())
 }
 
 // waterfallMsg is one reading of a session's calls from the ledger, for the Timeline view.

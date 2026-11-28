@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/provider"
 )
 
 func systemSnapshot(now time.Time) controller.SystemSnapshot {
@@ -117,7 +118,8 @@ func TestSystemView_Scrolls(t *testing.T) {
 	v.SetSize(140, 200)
 	all := strings.Split(strings.TrimRight(v.View(), "\n"), "\n")
 	v.SetSize(140, 10)
-	if got := strings.Split(strings.TrimRight(v.View(), "\n"), "\n"); len(got) != 10 || got[0] != all[0] {
+	// Counted as drawn: the last of the ten lines may be the blank one between two sections.
+	if got := strings.Split(v.View(), "\n"); len(got) != 10 || got[0] != all[0] {
 		t.Fatalf("the top of a short screen: %d lines, first %q", len(got), got[0])
 	}
 	v.Scroll(3)
@@ -197,5 +199,57 @@ func TestSystemView_UncountedCallsAreNotNoCalls(t *testing.T) {
 	out := v.View()
 	if strings.Contains(out, "No model calls passed the proxy") || !strings.Contains(out, "Not in the table: 4 with no session.") {
 		t.Errorf("four calls with no session:\n%s", out)
+	}
+}
+
+// The System screen opens with what is worth a look, each finding with what to do, and carries what the Health
+// screen showed: the harnesses installed and the sandboxes' gateway. One screen answers "is anything wrong".
+func TestSystemView_FindingsFirstAndHealthFoldedIn(t *testing.T) {
+	now := time.Date(2026, 11, 28, 20, 0, 0, 0, time.Local)
+	snap := systemSnapshot(now)
+	snap.Findings = controller.FindingsReport{Findings: []controller.UsageFinding{
+		{ID: "failing-tools", Level: controller.FindingWarn, Title: "1 tool fails often",
+			Rows: []controller.FindingRow{{Name: "Bash", Value: "8 of 20 failed (40%)"}}, Fix: "aimux timeline 0b61f1d5-full   (the session where Bash failed most)"},
+		{ID: "slow-tools", Level: controller.FindingNote, Title: "where tool time goes",
+			Rows: []controller.FindingRow{{Name: "Bash\x1b[31m", Value: "54.1m over 228 calls, 14.2s each"}}, Fix: "aimux cost --by tool"},
+	}}
+	v := NewSystemView()
+	v.SetNow(func() time.Time { return now })
+	v.SetSize(150, 200)
+	v.SetSnapshot(snap)
+	v.SetHealth(provider.SystemHealth{Providers: []provider.ProviderHealth{
+		{Name: "claude", Kind: "local", BinaryOK: true, BinaryPath: "/Users/me/.local/bin/claude", Version: "2.1.332", Agents: 39},
+	}})
+	view := v.View()
+	for _, want := range []string{
+		"WORTH A LOOK", "aimux findings",
+		"! 1 tool fails often", "8 of 20 failed (40%)", "do: aimux timeline 0b61f1d5-full",
+		"where tool time goes", "54.1m over 228 calls",
+		"HARNESSES AND SANDBOXES", "/Users/me/.local/bin/claude", "2.1.332",
+		"SERVICES",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("missing %q in:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "\x1b[31m") {
+		t.Error("a control sequence from a finding was written to the screen")
+	}
+	if strings.Index(view, "WORTH A LOOK") > strings.Index(view, "SERVICES") {
+		t.Error("the findings are not first")
+	}
+	if strings.Contains(view, "Press Esc to return") || strings.Contains(view, "System Health") {
+		t.Errorf("the Health screen's own title or footer is on the System screen")
+	}
+	// Nothing found is said in a line; a read that failed says why.
+	snap.Findings = controller.FindingsReport{Findings: []controller.UsageFinding{}}
+	v.SetSnapshot(snap)
+	if !strings.Contains(v.View(), "Nothing worth a look in the last 7 days.") {
+		t.Errorf("no findings:\n%s", v.View())
+	}
+	snap.FindingsErr = "the ledger is locked"
+	v.SetSnapshot(snap)
+	if !strings.Contains(v.View(), "Could not be read: the ledger is locked") {
+		t.Errorf("findings unread:\n%s", v.View())
 	}
 }
