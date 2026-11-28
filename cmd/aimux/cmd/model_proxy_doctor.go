@@ -25,6 +25,9 @@ import (
 )
 
 // doctorDeps is what the proxy's doctor reads outside the process.
+// servedCheckSpan is how far back the diagnosis looks for calls answered by another model than they named.
+const servedCheckSpan = 7 * 24 * time.Hour
+
 type doctorDeps struct {
 	key      func(context.Context) (string, error)
 	getenv   func(string) string
@@ -42,9 +45,11 @@ func newModelProxyDoctorCmd() *cobra.Command {
 			"build is older than this aimux, whether it holds the stored key, whether the Codex login still works,\n" +
 			"whether its engines are the ones the config file states, whether the ledger is written, how the calls of\n" +
 			"the last hour went (a rate limit, a refused login, an upstream that cannot be reached), and whether the\n" +
-			"shell it runs in points at an engine that is off. Each line has a state (ok, warn, fail), and where a\n" +
+			"shell it runs in points at an engine that is off, and whether the main-conversation calls of the last 7\n" +
+			"days were answered by the model they named (served). Each line has a state (ok, warn, fail), and where a\n" +
 			"command fixes it, that command follows; a rate limit, for one, has none. It reads only: nothing is started, restarted or changed, and no\n" +
-			"tokens are spent. The proxy key is sent only to a listener that first proved it holds the same key.\n" +
+			"tokens are spent; the one file it may write is the index beside the ledger (~/.aimux/ledger/index.db), a\n" +
+			"copy built from the ledger that can be deleted at any time. The proxy key is sent only to a listener that first proved it holds the same key.\n" +
 			"Exits 1 when something is failing; a warning alone exits 0.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -103,6 +108,16 @@ func proxyDoctorReport(ctx context.Context, port int, d doctorDeps, shell bool) 
 	if err != nil {
 		return controller.ProxyReport{}, err
 	}
+	// Whether sessions were answered by the model they named, from the ledger: it is every proxy's record, so it
+	// is read whichever port was asked, and whether or not that proxy answers.
+	if d.home != "" {
+		served, err := controller.ServedMismatches(filepath.Join(d.home, ".aimux", "ledger"), facts.Now.Add(-servedCheckSpan))
+		if err != nil {
+			facts.ServedError = err.Error()
+		} else {
+			facts.Served = &served
+		}
+	}
 	findings := controller.DiagnoseProxy(facts)
 	if !shell {
 		findings = slices.DeleteFunc(findings, func(f controller.ProxyFinding) bool { return f.ID == "shell" })
@@ -147,6 +162,7 @@ func gatherProxyFacts(ctx context.Context, port int, d doctorDeps) (controller.P
 	switch {
 	case err == nil && live.Service == modelproxy.LivenessService:
 		facts.Answers, facts.Build, facts.Status, facts.Engines = controller.ProxyAnswers, live.Version, live.Status, live.Engines
+		facts.StartedAt = live.StartedAt
 		facts.LedgerOff, facts.LedgerFailed = live.LedgerOff, live.LedgerFailed
 		switch {
 		case live.Proof == "":

@@ -82,7 +82,7 @@ func TestLedger_OneLinePerAnsweredRequest(t *testing.T) {
 	t.Cleanup(func() { _ = requests.Close() })
 	p := newLedgerProxy(t, WithRequestLog(requests))
 
-	res := p.call(t, "claude-sonnet-5-5", "0b61f1d5-full-session-id", "hello", map[string]string{"User-Agent": "claude-cli/2.1.0 (external, cli)"})
+	res := p.call(t, "codex:"+defaultModel, "0b61f1d5-full-session-id", "hello", map[string]string{"User-Agent": "claude-cli/2.1.0 (external, cli)"})
 	if res.Code != http.StatusOK {
 		t.Fatalf("HTTP %d: %s", res.Code, res.Body)
 	}
@@ -96,7 +96,7 @@ func TestLedger_OneLinePerAnsweredRequest(t *testing.T) {
 		Schema: ledger.Schema, SemConv: ledger.SemConv, Writer: "model-proxy", Seq: 2, At: got.At, Kind: ledger.KindModelCall,
 		Session: "0b61f1d5-full-session-id", Turn: "1", Call: got.Call, Harness: "claude-code", Role: RoleMain,
 		Agent: ledger.AgentRoot, Learned: ledger.LearnedSeen,
-		RequestModel: "claude-sonnet-5-5", ResponseModel: "codex:" + defaultModel, Engine: "codex", Effort: got.Effort,
+		RequestModel: "codex:" + defaultModel, ResponseModel: "codex:" + defaultModel, Engine: "codex", Effort: got.Effort,
 		InputTokens: 17, OutputTokens: 3, TTFBMillis: got.TTFBMillis, DurationMs: got.DurationMs, Outcome: ledger.OutcomeOK,
 	}
 	if !reflect.DeepEqual(got, want) || !strings.HasPrefix(got.Call, "mc_") || len(got.Call) < 10 || got.TTFBMillis < 0 || got.At.IsZero() {

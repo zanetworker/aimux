@@ -84,6 +84,11 @@ func TestCodexAnswers_NameTheModelThatAnswered(t *testing.T) {
 	for _, l := range p.lines(t) {
 		if l.Kind == ledger.KindModelCall {
 			asked = append(asked, l.RequestModel+">"+l.ResponseModel)
+			// What another model answered is never recorded as a main conversation's call: the check that main
+			// conversations got the model they named must not count the harness's own title for the session.
+			if l.RequestModel != l.ResponseModel && (l.Role == RoleMain || !l.Side) {
+				t.Errorf("a call answered by another model is recorded as %q, side %v", l.Role, l.Side)
+			}
 		}
 	}
 	want := "claude-haiku-5-5>codex:" + defaultModel

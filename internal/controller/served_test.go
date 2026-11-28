@@ -1,0 +1,128 @@
+package controller
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/ledger"
+)
+
+func TestSameModel(t *testing.T) {
+	for _, c := range []struct {
+		asked, served string
+		same          bool
+	}{
+		{"claude-opus-5-5", "claude-opus-5-5", true},
+		{"claude-sonnet-5-5", "claude-sonnet-5-5-20261001", true}, // a provider's dated name for it
+		{"claude-sonnet-5-5[1m]", "claude-sonnet-5-5", true},      // the window is not another model
+		{"codex:gpt-6.2-sol", "codex:gpt-6.2-sol", true},
+		{"enmaas:rits/deepseek-ai/DeepSeek-V4", "rits/deepseek-ai/DeepSeek-V4", true}, // the upstream's prefix
+		{"claude-opus-5-5", "codex:gpt-6.2-sol", false},
+		{"claude-fable-5-2", "claude-opus-5-5", false},
+		{"claude-opus-5", "claude-opus-5-5", false}, // a longer name that is another model, not a date
+		{"claude-opus-5-5", "", true},               // nothing answered: a failure, not a substitution
+		{"", "codex:gpt-6.2-sol", true},             // nothing was named
+	} {
+		if got := SameModel(c.asked, c.served); got != c.same {
+			t.Errorf("SameModel(%q, %q) = %v", c.asked, c.served, got)
+		}
+	}
+}
+
+func TestServedMismatches(t *testing.T) {
+	now := time.Now().UTC()
+	call := func(session, role, agent, asked, served string, ago time.Duration) ledger.Line {
+		return ledger.Line{Kind: ledger.KindModelCall, Session: session, Role: role, Agent: agent, Side: role != "main", Call: "m" + session + asked + ago.String(),
+			At: now.Add(-ago), RequestModel: asked, ResponseModel: served, Engine: "codex", Outcome: ledger.OutcomeOK}
+	}
+	var lines []ledger.Line
+	for i := range 3 {
+		lines = append(lines, call("146917eb-whats-new", "main", ledger.AgentRoot, "claude-opus-5-5", "codex:gpt-6.2-sol", time.Duration(i+1)*time.Hour))
+	}
+	lines = append(lines,
+		call("146917eb-whats-new", "main", ledger.AgentRoot, "claude-fable-5-2", "codex:gpt-6.2-sol", 30*time.Hour),
+		call("146917eb-whats-new", "main", ledger.AgentRoot, "codex:gpt-6.2-sol", "codex:gpt-6.2-sol", 40*time.Hour),
+		call("0b61f1d5-fine", "main", ledger.AgentRoot, "claude-sonnet-5-5", "claude-sonnet-5-5-20261001", time.Hour),
+		call("0b61f1d5-fine", "main", ledger.AgentRoot, "claude-sonnet-5-5", "", time.Hour), // failed: nothing answered
+		// Side work answered by another model is allowed, and counted apart.
+		call("0b61f1d5-fine", "background", "", "claude-haiku-5-5", "codex:gpt-6.2-sol", time.Hour),
+		call("0b61f1d5-fine", "subagent", "a1", "claude-haiku-5-5", "codex:gpt-6.2-sol", time.Hour),
+		call("old-session", "main", ledger.AgentRoot, "claude-opus-5-5", "codex:gpt-6.2-sol", 30*24*time.Hour),
+	)
+	dir := meterLedger(t, lines...)
+	got, err := ServedMismatches(dir, now.Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MainCalls != 6 || got.MainMismatched != 4 || got.SideMismatched != 2 || len(got.Main) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	// The most recent first, each naming the session in full so it can be looked up.
+	if m := got.Main[0]; m.Session != "146917eb-whats-new" || m.Asked != "claude-opus-5-5" || m.Served != "codex:gpt-6.2-sol" || m.Calls != 3 || !m.LastAt.Equal(now.Add(-time.Hour).Truncate(time.Millisecond)) {
+		t.Errorf("first %+v", m)
+	}
+	if m := got.Main[1]; m.Asked != "claude-fable-5-2" || m.Calls != 1 {
+		t.Errorf("second %+v", m)
+	}
+	all, _ := ServedMismatches(dir, time.Time{})
+	if all.MainMismatched != 5 || len(all.Main) != 3 {
+		t.Errorf("all recorded: %+v", all)
+	}
+	empty, err := ServedMismatches(t.TempDir()+"/none", time.Time{})
+	if err != nil || empty.MainCalls != 0 || empty.Main == nil {
+		t.Errorf("no ledger: %+v %v", empty, err)
+	}
+}
+
+// The diagnosis says whether every main-conversation call was answered by the model it named.
+func TestDiagnoseProxy_SaysWhetherModelsWereSubstituted(t *testing.T) {
+	now := time.Now()
+	finding := func(f ProxyFacts) ProxyFinding {
+		for _, x := range DiagnoseProxy(f) {
+			if x.ID == "served" {
+				return x
+			}
+		}
+		return ProxyFinding{}
+	}
+	base := ProxyFacts{Port: 7385, Now: now, Answers: ProxyNoAnswer}
+	if got := finding(base); got.ID != "" {
+		t.Errorf("nothing was read and a finding was made: %+v", got)
+	}
+	base.Served = &ServedReport{MainCalls: 120, Main: []ServedMismatch{}}
+	if got := finding(base); got.Level != FindingOK || !strings.Contains(got.Detail, "all 120") || got.Fix != "" {
+		t.Errorf("clean: %+v", got)
+	}
+	base.Served = &ServedReport{MainCalls: 0, Main: []ServedMismatch{}}
+	if got := finding(base); got.Level != FindingOK || !strings.Contains(got.Detail, "no main-conversation calls") {
+		t.Errorf("nothing recorded: %+v", got)
+	}
+	base.Served = &ServedReport{MainCalls: 300, MainMismatched: 52, Main: []ServedMismatch{
+		{Session: "146917eb-1666-4076-9ba6-9c7cf9ccbf7a", Asked: "claude-opus-5-5", Served: "codex:gpt-6.2-sol", Calls: 49, LastAt: now},
+		{Session: "7fa75cf6-aaaa", Asked: "claude-sonnet-5-5", Served: "codex:gpt-6.2-sol", Calls: 3, LastAt: now},
+	}}
+	got := finding(base)
+	for _, want := range []string{"52 of 300", "2 sessions", "146917eb", "claude-opus-5-5", "codex:gpt-6.2-sol", "49"} {
+		if got.Level != FindingFail || !strings.Contains(got.Detail, want) {
+			t.Errorf("substituted: lacks %q: %+v", want, got)
+		}
+	}
+	if !strings.Contains(got.Fix, "aimux timeline 146917eb") {
+		t.Errorf("fix: %q", got.Fix)
+	}
+	// All of it from before the running proxy started: said, and not a thing to fix. One since then is.
+	base.StartedAt = now.Add(time.Minute)
+	if got := finding(base); got.Level != FindingWarn || !strings.Contains(got.Detail, "52 of 300") || !strings.Contains(got.Detail, "none since the running proxy started") || strings.Contains(got.Fix, "upgrade") {
+		t.Errorf("history: %+v", got)
+	}
+	base.StartedAt = now.Add(-time.Minute)
+	if got := finding(base); got.Level != FindingFail {
+		t.Errorf("since the start: %+v", got)
+	}
+	base.StartedAt = time.Time{}
+	base.Served, base.ServedError = nil, "the index could not be opened"
+	if got := finding(base); got.Level != FindingWarn || !strings.Contains(got.Detail, "could not be checked") {
+		t.Errorf("unreadable: %+v", got)
+	}
+}

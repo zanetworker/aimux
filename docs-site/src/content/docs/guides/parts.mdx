@@ -282,7 +282,7 @@ The dashboard's server gives three of these reports as JSON, from the functions 
 | Address | The command it matches | What it answers with |
 |---|---|---|
 | `GET /api/services` | `aimux status --json` | The same document: `cli_build`, `services` (each with its `state`, `build` and `address`) and `attention`, what is wrong with the command that fixes it |
-| `GET /api/proxy/doctor` | `aimux model proxy doctor --json` | The same document (`port`, `verdict`, `allowance` once the proxy has seen an answer that states it, `findings`, each with a `level`, a `detail` and, where a command fixes it, a `fix`) with one difference: the finding about the shell is left out, since a page is not in one, so the `verdict` is the worst of the others |
+| `GET /api/proxy/doctor` | `aimux model proxy doctor --json` | The same document (`port`, `verdict`, `allowance` once the proxy has seen an answer that states it, `findings`, each with a `level`, a `detail` and, where a command fixes it, a `fix`) with one difference: the finding about the shell is left out, since a page is not in one, so the `verdict` is the worst of the others Both read only, except that they may create or refresh the index beside the ledger (`~/.aimux/ledger/index.db`), which the `served` check reads |
 | `GET /api/engines` | `aimux engine list --json` | The same document: `engines`, `roles` and `subagents`. The subagent definitions are those of your home folder and of the folder the dashboard was started in |
 
 When one of them cannot be read (a config file with a problem, a secret store that is locked), the answer is a 500 with an `error` saying why. The dashboard's [System tab](/guides/web-dashboard/#system) shows all three.
