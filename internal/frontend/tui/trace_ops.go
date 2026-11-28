@@ -120,19 +120,6 @@ func (a App) previewParserForRemote(otelSessionID, sandboxName string) views.Tra
 	return a.remoteParser(otelSessionID, sandboxName, false)
 }
 
-// localSessionIDs are the session IDs of the local agents in the list.
-func (a App) localSessionIDs() map[string]bool {
-	localIDs := make(map[string]bool)
-	if a.agentsView != nil {
-		for _, ag := range a.agentsView.Agents() {
-			if ag.Location != "remote" && ag.SessionID != "" {
-				localIDs[ag.SessionID] = true
-			}
-		}
-	}
-	return localIDs
-}
-
 // remoteTraces reads a sandbox session's trace: its own transcript through the gateway, then telemetry.
 func (a App) remoteTraces() controller.RemoteTraces {
 	traces := controller.RemoteTraces{Store: a.otelStore, Sync: a.sandboxSync}
