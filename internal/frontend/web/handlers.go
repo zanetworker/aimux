@@ -1263,6 +1263,58 @@ func (s *Server) handleFocus(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(res)
 }
 
+// ledgerFolder is where the ledger is read from: what SetLedgerDir said, else ~/.aimux/ledger.
+func (s *Server) ledgerFolder() (string, error) {
+	if s.ledgerDir != "" {
+		return s.ledgerDir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", errors.New("the home folder is not known, so the ledger cannot be found")
+	}
+	return filepath.Join(home, ".aimux", "ledger"), nil
+}
+
+// sessionReport answers a request that names one session (?session=, an id or the start of one) with what read
+// returns for it: 404 when the ledger holds no such session, 400 when the start names several.
+func sessionReport[T any](s *Server, w http.ResponseWriter, r *http.Request, read func(dir, session string) (T, error)) {
+	w.Header().Set("Content-Type", "application/json")
+	dir, err := s.ledgerFolder()
+	status := http.StatusInternalServerError
+	if err == nil {
+		var report T
+		if report, err = read(dir, r.URL.Query().Get("session")); err == nil {
+			if encodeErr := json.NewEncoder(w).Encode(report); encodeErr != nil {
+				debuglog.Log("encode session report: %v", encodeErr)
+			}
+			return
+		}
+		switch {
+		case errors.Is(err, controller.ErrNoSession):
+			status = http.StatusNotFound
+		case errors.Is(err, controller.ErrAmbiguousSession):
+			status = http.StatusBadRequest
+		}
+	}
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+// handleTimeline serves GET /api/timeline?session=: what happened in one session, each model call and the tool
+// calls it asked for; with by=agent, the session summed per agent as a tree. They are the reports `aimux timeline`
+// prints, from the same functions.
+func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("by") {
+	case "", "call":
+		sessionReport(s, w, r, controller.Timeline)
+	case "agent":
+		sessionReport(s, w, r, controller.SessionProfile)
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		http.Error(w, `{"error":"unknown by: choose call or agent"}`, http.StatusBadRequest)
+	}
+}
+
 // handleMeter serves the ledger's meter: the model calls that passed the model proxy, summed per session, model,
 // day or role. It is the report `aimux cost` prints, from the same function, so the two cannot disagree. Query:
 // since (a duration, a number of days as 7d, or all; default 24h), by (session, model, day or role, or tool for the ledger's tool calls as `aimux cost --by tool` prints them; default

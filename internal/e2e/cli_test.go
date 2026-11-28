@@ -257,6 +257,23 @@ func TestCostByToolJSON(t *testing.T) {
 	}
 }
 
+// aimux timeline on a session the ledger does not hold says so and exits non-zero, in both views; --by takes
+// call or agent.
+func TestTimelineUnknownSession(t *testing.T) {
+	for _, args := range [][]string{{"timeline", "nope"}, {"timeline", "nope", "--by", "agent", "--json"}} {
+		cmd := exec.Command(binaryPath, args...)
+		cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "no such session in the ledger") {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+	out, err := exec.Command(binaryPath, "timeline", "x", "--by", "week").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "choose call or agent") {
+		t.Errorf("timeline --by week: %v\n%s", err, out)
+	}
+}
+
 func TestCostBadBy(t *testing.T) {
 	out, err := exec.Command(binaryPath, "cost", "--by", "week").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "session, model, day, role or tool") {

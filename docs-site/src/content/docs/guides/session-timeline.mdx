@@ -1,0 +1,57 @@
+---
+title: Session Timeline
+description: What happened in a session, call by call or summed per agent, read from the ledger.
+---
+
+`aimux timeline <session>` shows one session from the ledger: every model call, and under each the tool calls its answer asked for. `<session>` is the session's id or the start of it.
+
+```bash
+aimux timeline ab0d9df9              # every call, in order
+aimux timeline ab0d9df9 --by agent   # the session summed per agent, as a tree
+aimux timeline ab0d9df9 --json       # either view as JSON
+```
+
+It reads what the model proxy recorded, so it covers sessions that go through the proxy. It shows names, counts, timings and outcomes. It never shows a prompt, an answer, a command or a file path: the ledger holds none.
+
+## Every call, in order
+
+```text
+Session ab0d9df9-e400-407c-8182-0078c82d4962 · claude-code 2.1.332 · host · 2026-11-28 13:49 to 13:50
+  a5cc4826e23… (general-purpose), started by root
+
+TIME      AGENT         WHAT                         OUTCOME  TOOK       TOKENS                           LEARNED
+13:49:34  root          claude-sonnet-5-5 · reasoned ok       3.4s       67.1k in, 20.3k cached, 161 out  seen
+13:49:40  root            Bash                       ok       4.2s       -                                seen
+13:49:40  root            Bash                       error    not known  -                                seen
+13:49:59  root            aimux: list_sessions       ok       not known  -                                seen
+13:50:01  a5cc4826e23…  claude-haiku-5-5 · medium    ok       1.4s       71.4k in, 0 cached, 80 out       seen
+```
+
+| Column | Meaning |
+|---|---|
+| `AGENT` | `root` is the session's main conversation, an id is a subagent, `background` is the harness's own side work |
+| `WHAT` | the model that answered, with `reasoned` when the answer held reasoning, else the effort; or, indented, a tool, with its MCP server before it |
+| `TOOK` | a model call's duration; a tool call's when the harness reported one, else `not known` |
+| `LEARNED` | `seen`: the model proxy carried it. `reported`: the harness said so |
+
+A tool call is listed under the model call that asked for it, even when its result came back later. Under the table it says how many tool calls a model asked for that never came back, and whether the proxy has no record of the session's calls.
+
+## Per agent
+
+```text
+AGENT            KIND             MODEL CALLS  REASONED   IN      CACHED  OUT  TOOLS  FAILED  TOOL TIME
+root             -                8            3 of 6     149.0k  531.9k  646  7      1       4.2s (1 of 7)
+  a5cc4826e23…   general-purpose  2            0 of 2     79.2k   71.4k   102  1      0       not known
+session                           8            3 of 6     149.0k  531.9k  646  7      1       4.2s (1 of 7)
+
+root
+  models: claude-sonnet-5-5 ×6
+  tools: Bash ×2 (1 failed), Agent ×1, Read ×1, aimux: list_sessions ×1
+  MCP servers: aimux ×1
+```
+
+The session is the parent. Each subagent is under the agent that started it, and a row's figures include the agents under it. `REASONED` counts the answers that reasoned out of those that show it; answers from an engine that does not show it are named apart as `not known`. A subagent marked `*` had no stated parent and is placed under `root`.
+
+## From the dashboard and from other tools
+
+The dashboard's server gives the same reports at `GET /api/timeline?session=<id>` and `GET /api/timeline?session=<id>&by=agent`, from the same functions. The JSON carries a `version` (`aimux.timeline/1` for the calls, `aimux.profile/1` per agent) and full ids: the session and each agent in both, and each call in the call-by-call report (the per-agent one holds counts). A note or a judgment can be attached to one and found again. `incomplete` is true when the ledger had lines that could not be read, so the report may be short.

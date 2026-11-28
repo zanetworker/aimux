@@ -40,6 +40,7 @@ func init() {
 	rootCmd.AddCommand(newStatusCmd())
 	rootCmd.AddCommand(newUpgradeCmd())
 	rootCmd.AddCommand(newCostCmd())
+	rootCmd.AddCommand(newTimelineCmd())
 }
 
 func Execute(version string) {

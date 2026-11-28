@@ -1298,6 +1298,29 @@ func TestHandleMeter(t *testing.T) {
 	if rec.Code != http.StatusOK || len(byTool.Rows) != 1 || byTool.Rows[0] != (controller.ToolRow{Server: "slack", Tool: "search", Calls: 2, Failed: 1}) || byTool.Files != 2 {
 		t.Fatalf("by tool: %d %s", rec.Code, rec.Body.String())
 	}
+	// GET /api/timeline is one session: every call in order, or by=agent the session per agent.
+	timeline := func(query string) (int, string) {
+		rec := httptest.NewRecorder()
+		s.handleTimeline(rec, httptest.NewRequest(http.MethodGet, "/api/timeline"+query, nil))
+		return rec.Code, rec.Body.String()
+	}
+	code, body = timeline("?session=0b61f1d5")
+	var tl controller.TimelineReport
+	_ = json.Unmarshal([]byte(body), &tl)
+	if code != http.StatusOK || tl.Version != controller.TimelineVersion || tl.Session.ID != "0b61f1d5-one" || len(tl.Entries) != 4 {
+		t.Fatalf("timeline: %d %s", code, body)
+	}
+	code, body = timeline("?session=0b61f1d5&by=agent")
+	var profile controller.Profile
+	_ = json.Unmarshal([]byte(body), &profile)
+	if code != http.StatusOK || profile.Version != controller.ProfileVersion || profile.Total.ModelCalls != 2 || profile.Total.ToolCalls != 2 || profile.Agents[0].ID != "root" {
+		t.Fatalf("timeline by agent: %d %s", code, body)
+	}
+	for query, want := range map[string]int{"?session=nope": http.StatusNotFound, "": http.StatusNotFound, "?session=0b61f1d5&by=week": http.StatusBadRequest} {
+		if code, body := timeline(query); code != want || !strings.Contains(body, "error") {
+			t.Errorf("timeline%s: %d %s, want %d", query, code, body, want)
+		}
+	}
 	// What cannot be read as asked is a 400 that says what to send instead, never an empty report.
 	for _, bad := range []string{"?by=week", "?since=soon"} {
 		if code, _, body := get(bad); code != http.StatusBadRequest || !strings.Contains(body, "error") {
