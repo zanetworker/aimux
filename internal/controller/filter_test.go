@@ -149,7 +149,7 @@ func TestFilterAgents_ByShownNameAndPlace(t *testing.T) {
 	agents := []agent.Agent{
 		{Name: "ops-agent", SandboxName: "ops-agent", Location: "remote", WorkingDir: "/sandbox", ProviderName: "claude"},
 		{Name: "aimux-research", SandboxName: "aimux-research", Location: "remote", WorkingDir: "/sandbox", ProviderName: "claude"},
-		{Name: "research #2", WorkingDir: "/Users/me/research", ProviderName: "claude", Location: "local"},
+		{Name: "research #2", WorkingDir: "/Users/me/research", ProviderName: "claude", Location: "local", SessionID: "146917eb-1666-4076-9ba6-9c7cf9ccbf7a"},
 	}
 	names := func(query string) string {
 		var out []string
@@ -160,7 +160,7 @@ func TestFilterAgents_ByShownNameAndPlace(t *testing.T) {
 	}
 	for query, want := range map[string]string{
 		"ops-agent": "ops-agent", "OPS": "ops-agent", "remote": "ops-agent,aimux-research",
-		"research": "aimux-research,research #2", "#2": "research #2", "local": "research #2", "nothing-like-it": "",
+		"research": "aimux-research,research #2", "#2": "research #2", "146917eb": "research #2", "146917EB-16": "research #2", "1469": "", "local": "research #2", "nothing-like-it": "",
 	} {
 		if got := names(query); got != want {
 			t.Errorf("filter %q: %q, want %q", query, got, want)

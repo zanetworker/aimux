@@ -51,13 +51,23 @@ func newTimelineCmd() *cobra.Command {
 			"has none; durations and a subagent's kind are what the collector recorded from its telemetry.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if by != "call" && by != "agent" {
-				return fmt.Errorf("unknown --by %q: choose call or agent", by)
+			if by != "call" && by != "agent" && by != "span" {
+				return fmt.Errorf("unknown --by %q: choose call, agent or span", by)
+			}
+			if by == "span" && !jsonOutput {
+				return errors.New("--by span is the data the Timeline screens draw: add --json, or press w on a session in aimux")
 			}
 			cmd.SilenceUsage = true
 			dir, err := ledgerDir()
 			if err != nil {
 				return err
+			}
+			if by == "span" {
+				spans, err := controller.SessionWaterfall(dir, args[0])
+				if err != nil {
+					return sessionReadError(err)
+				}
+				return writeJSON(cmd.OutOrStdout(), spans)
 			}
 			if by == "agent" {
 				profile, err := controller.SessionProfile(dir, args[0])
@@ -73,8 +83,8 @@ func newTimelineCmd() *cobra.Command {
 			return writeTimeline(cmd.OutOrStdout(), report, jsonOutput)
 		},
 	}
-	cmd.Flags().StringVar(&by, "by", "call", "call: every call in order; agent: the session summed per agent, as a tree")
-	_ = cmd.RegisterFlagCompletionFunc("by", cobra.FixedCompletions([]string{"call", "agent"}, cobra.ShellCompDirectiveNoFileComp))
+	cmd.Flags().StringVar(&by, "by", "call", "call: every call in order; agent: the session summed per agent, as a tree; span: every call as a stretch of time (with --json)")
+	_ = cmd.RegisterFlagCompletionFunc("by", cobra.FixedCompletions([]string{"call", "agent", "span"}, cobra.ShellCompDirectiveNoFileComp))
 	return cmd
 }
 

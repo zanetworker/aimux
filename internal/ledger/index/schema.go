@@ -8,7 +8,7 @@ import (
 
 // schemaVersion names the shape of the tables below. An index of another version is dropped and built again
 // from the files: nothing in it is the truth.
-const schemaVersion = "3"
+const schemaVersion = "4"
 
 // sessionFacts and agentFacts are the columns that hold a fact, each with the time of the line that said it, so
 // that the latest word wins whatever order the lines arrive in.
@@ -59,6 +59,9 @@ func schemaSQL() []string {
 		`CREATE INDEX tool_rows_at ON tool_rows (at)`,
 		`CREATE INDEX tool_rows_call ON tool_rows (call)`,
 		`CREATE TABLE asks (session TEXT NOT NULL, call TEXT NOT NULL, model_call TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (session, call))`,
+		// reported_at is when the harness said the call finished (the report's own time), 0 when it said nothing:
+		// the record's at is when the model proxy saw the result, which for calls run together is when the
+		// slowest of them finished.
 		// tool_calls is the tool calls that count, by ledger.Count's rules: the record of each, with what a line
 		// of the same session knew that the record lacks, and the model call that asked for it; and a witness
 		// that is the only line of its call.
@@ -67,7 +70,8 @@ func schemaSQL() []string {
 				CASE WHEN p.error_type != '' THEN p.error_type ELSE COALESCE(s.error_type, '') END AS error_type,
 				CASE WHEN p.duration_ms != 0 THEN p.duration_ms ELSE COALESCE(s.duration_ms, 0) END AS duration_ms,
 				CASE WHEN p.prompt != '' THEN p.prompt ELSE COALESCE(s.prompt, '') END AS prompt,
-				p.learned, COALESCE(a.model_call, '') AS asked_by
+				p.learned, COALESCE(a.model_call, '') AS asked_by,
+				COALESCE(s.at, 0) AS reported_at
 			FROM tool_rows p
 			LEFT JOIN tool_rows s ON p.secondary = 0 AND p.session != '' AND s.secondary = 1 AND s.session = p.session AND s.k = p.k
 			LEFT JOIN asks a ON p.session != '' AND a.session = p.session AND a.call = p.call

@@ -1,0 +1,179 @@
+package views
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/controller"
+)
+
+func testWaterfall() controller.Waterfall {
+	t0 := time.Date(2026, 11, 28, 13, 49, 34, 0, time.Local)
+	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
+	yes := true
+	return controller.Waterfall{
+		Session: controller.TimelineSession{ID: "0b61f1d5-full-session-id", Harness: "claude-code", HarnessVersion: "2.1.332", Place: "host"},
+		Agents: []controller.WaterfallAgent{
+			{ID: "root", Total: controller.ProfileSums{ModelCalls: 3, Reasoned: 1, NotReasoned: 2, InputTokens: 149000, OutputTokens: 646, ToolCalls: 4, ToolFailed: 1, ToolTimed: 3, ToolMs: 7130}},
+			{ID: "a5cc4826e23", Parent: "root", Type: "general-purpose", Depth: 1, Total: controller.ProfileSums{ModelCalls: 1, NotReasoned: 1, InputTokens: 71000, OutputTokens: 80, ToolCalls: 1, ToolTimed: 1, ToolMs: 30}},
+		},
+		Spans: []controller.WaterfallSpan{
+			{ID: "m1", Kind: controller.TimelineModel, Agent: "root", Name: "claude-sonnet-5-5", Turn: "1", Start: at(0), End: at(4), Timed: true, Outcome: "ok", Reasoned: &yes, InputTokens: 67000, OutputTokens: 161, Learned: "seen"},
+			{ID: "t1", Kind: controller.TimelineTool, Agent: "root", Depth: 1, Name: "Bash", Turn: "1", Start: at(4), End: at(8), Timed: true, Outcome: "ok", AskedBy: "m1", Learned: "seen"},
+			{ID: "t2", Kind: controller.TimelineTool, Agent: "root", Depth: 1, Name: "Bash", Turn: "1", Start: at(4), End: at(7), Timed: true, Outcome: "error", ErrorType: "ShellError", AskedBy: "m1"},
+			{ID: "t3", Kind: controller.TimelineTool, Agent: "root", Depth: 1, Name: "list_sessions", Server: "aimux", Turn: "1", Start: at(12), End: at(12), Outcome: "ok", AskedBy: "m1"},
+			{ID: "m2", Kind: controller.TimelineModel, Agent: "a5cc4826e23", Depth: 1, Name: "claude-haiku-5-5", Turn: "1", Start: at(12), End: at(14), Timed: true, Outcome: "ok", InputTokens: 71000, OutputTokens: 80},
+			{ID: "m3", Kind: controller.TimelineModel, Agent: "root", Name: "claude-sonnet-5-5", Turn: "2", Start: at(3600), End: at(3602), Timed: true, Outcome: "ok", InputTokens: 428, OutputTokens: 3},
+		},
+		Turns: []controller.WaterfallTurn{{Turn: "1", Start: at(0), End: at(16), Spans: 5}, {Turn: "2", Start: at(3600), End: at(3602), Spans: 1}},
+		Start: at(0), End: at(3602), NotSeen: []string{}, NotReturned: []string{"t9"},
+	}
+}
+
+// barOf is the bar part of the line that holds label: where its marks start and how many there are.
+func barOf(t *testing.T, view, label string) (from, n int, mark string) {
+	t.Helper()
+	for _, line := range strings.Split(view, "\n") {
+		if !strings.Contains(line, label) {
+			continue
+		}
+		runes := []rune(line)
+		for i, r := range runes {
+			if r == '█' {
+				if n == 0 {
+					from, mark = i, string(r)
+				}
+				n++
+			}
+		}
+		return from, n, mark
+	}
+	t.Fatalf("no line with %q in:\n%s", label, view)
+	return 0, 0, ""
+}
+
+func TestActivityView_DrawsTheTurnAsAWaterfall(t *testing.T) {
+	v := NewWaterfallView()
+	v.SetSize(140, 40)
+	v.SetWaterfall(testWaterfall())
+	v.ShowTurn("1")
+	view := v.View()
+	for _, want := range []string{
+		"0b61f1d5-full-session-id", "claude-code 2.1.332", "host",
+		"AGENT", "MODEL CALLS", "REASONED", "TOOL TIME",
+		"general-purpose", "1 of 3", "7.1s (3 of 4)",
+		"Turn 1 of 2", "16.0s",
+		"claude-sonnet-5-5 · reasoned", "aimux: list_sessions", "ShellError",
+		"1 tool call a model asked for never came back",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("missing %q in:\n%s", want, view)
+		}
+	}
+	// The second turn's call is not in this window.
+	if strings.Count(view, "claude-sonnet-5-5") != 1 {
+		t.Errorf("another turn's call is drawn:\n%s", view)
+	}
+	// Bars sit on one axis: the model call first, both tools it asked for starting where it ended and overlapping
+	// each other, the longer one longer.
+	mFrom, mLen, _ := barOf(t, view, "claude-sonnet-5-5")
+	okFrom, okLen, _ := barOf(t, view, "Bash  ")
+	errFrom, errLen, _ := barOf(t, view, "ShellError")
+	near := func(a, b int) bool { return a-b <= 1 && b-a <= 1 } // a column either way is rounding
+	if mLen == 0 || !near(okFrom, mFrom+mLen) || errFrom != okFrom || okLen <= errLen || !near(okLen, mLen) {
+		t.Errorf("model %d+%d, bash %d+%d, failed bash %d+%d", mFrom, mLen, okFrom, okLen, errFrom, errLen)
+	}
+	// A call nobody timed is a mark, not a bar.
+	for _, line := range strings.Split(view, "\n") {
+		if strings.Contains(line, "aimux: list_sessions") && (strings.Contains(line, "█") || !strings.HasSuffix(strings.TrimRight(line, " "), "·")) {
+			t.Errorf("an untimed call is not a single mark: %q", line)
+		}
+	}
+	// Whole session: both turns on one axis.
+	v.ShowTurn("")
+	if view = v.View(); strings.Count(view, "claude-sonnet-5-5") != 2 || !strings.Contains(view, "Whole session") {
+		t.Errorf("whole session:\n%s", view)
+	}
+}
+
+func TestActivityView_FollowsMovesAndFits(t *testing.T) {
+	v := NewWaterfallView()
+	v.SetSize(140, 40)
+	if !strings.Contains(v.View(), "Reading") {
+		t.Errorf("before anything is read: %q", v.View())
+	}
+	act := testWaterfall()
+	v.SetWaterfall(act)
+	// It opens on the latest turn, and stays on the latest as the session goes on.
+	if !strings.Contains(v.View(), "Turn 2 of 2") {
+		t.Errorf("it did not open on the latest turn:\n%s", v.View())
+	}
+	act.Turns = append(act.Turns, controller.WaterfallTurn{Turn: "3", Start: act.End, End: act.End.Add(time.Second), Spans: 1})
+	act.Spans = append(act.Spans, controller.WaterfallSpan{ID: "m4", Kind: controller.TimelineModel, Agent: "root", Name: "claude-opus-5-5", Turn: "3", Start: act.End, End: act.End.Add(time.Second), Timed: true})
+	v.SetWaterfall(act)
+	if !strings.Contains(v.View(), "Turn 3 of 3") || !strings.Contains(v.View(), "claude-opus-5-5") {
+		t.Errorf("it did not follow the new turn:\n%s", v.View())
+	}
+	// Once the owner steps back it stays where they put it.
+	v.StepTurn(-1)
+	v.SetWaterfall(act)
+	if !strings.Contains(v.View(), "Turn 2 of 3") {
+		t.Errorf("it left the turn the owner chose:\n%s", v.View())
+	}
+	v.StepTurn(-5)
+	if !strings.Contains(v.View(), "Turn 1 of 3") {
+		t.Errorf("stepping past the first turn:\n%s", v.View())
+	}
+	// The cursor names a span, for the detail line and for jumping to it in the trace.
+	v.Move(1)
+	if sel := v.Selected(); sel == nil || sel.ID != "t1" || !strings.Contains(v.View(), "asked by m1") {
+		t.Errorf("selected %+v\n%s", v.Selected(), v.View())
+	}
+	v.Move(100)
+	if sel := v.Selected(); sel == nil || sel.ID != "m2" {
+		t.Errorf("past the end: %+v", v.Selected())
+	}
+	// A short and narrow screen: every line fits, and the selected row is on it.
+	v.SetSize(60, 12)
+	lines := strings.Split(strings.TrimRight(v.View(), "\n"), "\n")
+	if len(lines) > 12 {
+		t.Errorf("%d lines on a 12-line screen", len(lines))
+	}
+	for _, line := range lines {
+		if n := len([]rune(line)); n > 60 {
+			t.Errorf("a %d-column line on a 60-column screen: %q", n, line)
+		}
+	}
+	if !strings.Contains(v.View(), "claude-ha") {
+		t.Errorf("the selected row is off the screen:\n%s", v.View())
+	}
+	// A session the proxy never saw says so.
+	v.SetSize(140, 40)
+	v.SetWaterfall(controller.Waterfall{Session: controller.TimelineSession{ID: "ffff"}, NotSeen: []string{"model calls", "tool calls"}})
+	if !strings.Contains(v.View(), "no record of this session's model calls or tool calls") {
+		t.Errorf("not seen:\n%s", v.View())
+	}
+	v.SetError("no such session in the ledger: \"abc\"")
+	if !strings.Contains(v.View(), "no such session in the ledger") {
+		t.Errorf("an error:\n%s", v.View())
+	}
+}
+
+// A session with many subagents keeps the table short and says how many it left out.
+func TestWaterfallView_ManyAgentsDoNotPushTheCallsOff(t *testing.T) {
+	act := testWaterfall()
+	for i := range 20 {
+		act.Agents = append(act.Agents, controller.WaterfallAgent{ID: "sub-" + string(rune('a'+i)), Parent: "root", Depth: 1})
+	}
+	v := NewWaterfallView()
+	v.SetSize(140, 30)
+	v.SetWaterfall(act)
+	view := v.View()
+	if !strings.Contains(view, "and 16 more agents") || strings.Contains(view, "sub-t") || !strings.Contains(view, "claude-sonnet-5-5") {
+		t.Errorf("many agents:\n%s", view)
+	}
+	if n := len(strings.Split(strings.TrimRight(view, "\n"), "\n")); n > 30 {
+		t.Errorf("%d lines on a 30-line screen", n)
+	}
+}

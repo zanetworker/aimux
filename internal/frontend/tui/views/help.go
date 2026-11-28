@@ -65,6 +65,7 @@ func (v *HelpView) View() string {
 	writeHelp(&b, "j/k", "Move cursor down/up")
 	writeHelp(&b, "Enter", "Open split view (trace + session)")
 	writeHelp(&b, "t", "Open trace viewer (full screen)")
+	writeHelp(&b, "w", "Open the timeline: every model and tool call on a clock, from the ledger")
 	writeHelp(&b, "c", "Cost dashboard")
 	writeHelp(&b, "T", "Tasks view")
 	writeHelp(&b, "S", "Sessions browser (past sessions)")

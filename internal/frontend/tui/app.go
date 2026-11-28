@@ -52,6 +52,7 @@ const (
 	viewHealth
 	viewPlugin
 	viewSystem
+	viewWaterfall
 )
 
 // tickMsg triggers periodic refresh.
@@ -122,6 +123,9 @@ type App struct {
 	helpView       *views.HelpView
 	healthView     *views.HealthView
 	systemView     *views.SystemView
+	waterfallView  *views.WaterfallView // one session's calls on a clock, from the ledger
+	waterfallOf    string               // the session it shows
+	waterfallAt    time.Time            // when the reading on the screen began
 	// systemReader reads this machine for the System view; nil when the program that built the app gave none.
 	systemReader func(context.Context) controller.SystemSnapshot
 
@@ -323,6 +327,7 @@ func NewApp() App {
 		helpView:         views.NewHelpView(),
 		healthView:       views.NewHealthView(),
 		systemView:       views.NewSystemView(),
+		waterfallView:    views.NewWaterfallView(),
 		tasksView:        views.NewTasksView(),
 		layout:           NewLayout(0, 0),
 		orchestrator:     orch,
@@ -492,8 +497,23 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
+	case waterfallMsg:
+		// An answer for a session the owner has left is dropped, and so is one read before the one on the screen.
+		if msg.session == a.waterfallOf && !msg.at.Before(a.waterfallAt) {
+			a.waterfallAt = msg.at
+			if msg.err != "" {
+				a.waterfallView.SetError(msg.err)
+			} else {
+				a.waterfallView.SetWaterfall(msg.act)
+			}
+		}
+		return a, nil
+
 	case tickMsg:
 		cmds := []tea.Cmd{a.discoverUnlessRunning, a.tick()}
+		if a.currentView == viewWaterfall && a.waterfallOf != "" {
+			cmds = append(cmds, a.readWaterfall(a.waterfallOf)) // a running session's timeline follows it
+		}
 		if a.cfg.Remote.Backend == "openshell" {
 			cmds = append(cmds, a.checkOpenShellStatus)
 		}
@@ -1389,6 +1409,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if a.currentView == viewAgents {
 			return a.openLogsForSelected()
 		}
+	case "w":
+		if a.currentView == viewAgents {
+			return a.openWaterfall(a.agentsView.Selected())
+		}
 	case "c":
 		if a.currentView == viewAgents {
 			return a.navigateTo(viewCosts, "Costs")
@@ -1678,6 +1702,25 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case viewTasks:
 		if a.tasksView != nil {
 			a.tasksView.HandleKey(msg.String())
+		}
+	case viewWaterfall:
+		switch msg.String() {
+		case "j", "down":
+			a.waterfallView.Move(1)
+		case "k", "up":
+			a.waterfallView.Move(-1)
+		case "d":
+			a.waterfallView.Move(10)
+		case "u":
+			a.waterfallView.Move(-10)
+		case "]", "l", "right":
+			a.waterfallView.StepTurn(1)
+		case "[", "h", "left":
+			a.waterfallView.StepTurn(-1)
+		case "0":
+			a.waterfallView.ToggleAll()
+		case "r":
+			return a, a.readWaterfall(a.waterfallOf)
 		}
 	case viewSystem:
 		switch msg.String() {

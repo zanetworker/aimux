@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -139,6 +140,46 @@ func (a App) openSystem() (tea.Model, tea.Cmd) {
 	}
 	model, _ := a.navigateTo(viewSystem, "System")
 	return model, a.readSystem
+}
+
+// waterfallMsg is one reading of a session's calls from the ledger, for the Timeline view.
+type waterfallMsg struct {
+	at      time.Time // when the read began: a read that began earlier never replaces a later one
+	session string
+	act     controller.Waterfall
+	err     string
+}
+
+// readWaterfall reads a session's calls off the UI thread: the ledger's index is brought up to date and asked,
+// a few milliseconds, and the answer comes back as a message.
+func (a App) readWaterfall(session string) tea.Cmd {
+	dir := filepath.Join(aimuxConfigDir(), "ledger")
+	return func() tea.Msg {
+		began := time.Now()
+		act, err := controller.SessionWaterfall(dir, session)
+		switch {
+		case errors.Is(err, controller.ErrNoSession):
+			return waterfallMsg{at: began, session: session, err: "The ledger has no record of this session: its calls did not go through the model proxy."}
+		case err != nil:
+			return waterfallMsg{at: began, session: session, err: "The ledger could not be read: " + err.Error()}
+		}
+		return waterfallMsg{at: began, session: session, act: act}
+	}
+}
+
+// openWaterfall opens the Timeline view on an agent's session: every model call and tool call on a clock.
+func (a App) openWaterfall(ag *agent.Agent) (tea.Model, tea.Cmd) {
+	if ag == nil {
+		return a, nil
+	}
+	if !controller.UUIDValid(ag.SessionID) {
+		a.statusHint = "This row has no session id yet, so there is nothing to look up in the ledger"
+		return a, nil
+	}
+	a.waterfallView = views.NewWaterfallView()
+	a.waterfallOf, a.waterfallAt = ag.SessionID, time.Time{}
+	model, _ := a.navigateTo(viewWaterfall, "Timeline ["+ag.Name+"]")
+	return model, a.readWaterfall(ag.SessionID)
 }
 
 func (a App) openHealth() (tea.Model, tea.Cmd) {

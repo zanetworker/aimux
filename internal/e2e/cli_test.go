@@ -269,7 +269,7 @@ func TestTimelineUnknownSession(t *testing.T) {
 		}
 	}
 	out, err := exec.Command(binaryPath, "timeline", "x", "--by", "week").CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "choose call or agent") {
+	if err == nil || !strings.Contains(string(out), "choose call, agent or span") {
 		t.Errorf("timeline --by week: %v\n%s", err, out)
 	}
 }

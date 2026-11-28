@@ -67,6 +67,9 @@ type TimelineEntry struct {
 	DurationMs    int64  `json:"duration_ms"`
 	DurationKnown bool   `json:"duration_known"`
 	Outcome       string `json:"outcome,omitempty"`
+	// EndedAt is when the harness reported a tool call finished; zero when it reported nothing. At is when the
+	// model proxy saw the result come back, which for calls run together is when the slowest finished.
+	EndedAt time.Time `json:"ended_at,omitzero"`
 	// ErrorType is the class of a failed tool call, as the harness names it (ShellError); never its text.
 	ErrorType string `json:"error_type,omitempty"`
 	Learned   string `json:"learned,omitempty"` // seen, reported or verified
@@ -227,12 +230,15 @@ func readSession(dir, given string) (sessionData, error) {
 		}); err != nil {
 		return d, err
 	}
-	if err := each(db, `SELECT call, agent, at, turn, tool, server, outcome, error_type, duration_ms, learned, asked_by FROM tool_calls WHERE session = ? ORDER BY at, k`, []any{id},
+	if err := each(db, `SELECT call, agent, at, turn, tool, server, outcome, error_type, duration_ms, learned, asked_by, reported_at FROM tool_calls WHERE session = ? ORDER BY at, k`, []any{id},
 		func(scan func(...any) error) error {
 			e := TimelineEntry{Kind: TimelineTool}
-			var at int64
-			if err := scan(&e.Call, &e.Agent, &at, &e.Turn, &e.What, &e.Server, &e.Outcome, &e.ErrorType, &e.DurationMs, &e.Learned, &e.AskedBy); err != nil {
+			var at, reported int64
+			if err := scan(&e.Call, &e.Agent, &at, &e.Turn, &e.What, &e.Server, &e.Outcome, &e.ErrorType, &e.DurationMs, &e.Learned, &e.AskedBy, &reported); err != nil {
 				return err
+			}
+			if reported > 0 {
+				e.EndedAt = time.UnixMilli(reported).UTC()
 			}
 			e.At, e.DurationKnown = time.UnixMilli(at).UTC(), e.DurationMs > 0
 			d.tools = append(d.tools, e)
@@ -391,11 +397,16 @@ type Profile struct {
 
 // SessionProfile sums one session per agent, read through the index beside the ledger.
 func SessionProfile(dir, session string) (Profile, error) {
-	profile := Profile{Version: ProfileVersion, Agents: []*ProfileAgent{}, NotSeen: []string{}}
 	tl, err := Timeline(dir, session)
 	if err != nil {
-		return profile, err
+		return Profile{Version: ProfileVersion, Agents: []*ProfileAgent{}, NotSeen: []string{}}, err
 	}
+	return profileOf(tl), nil
+}
+
+// profileOf sums a session's timeline per agent.
+func profileOf(tl TimelineReport) Profile {
+	profile := Profile{Version: ProfileVersion, Agents: []*ProfileAgent{}, NotSeen: []string{}}
 	profile.Session, profile.NotSeen, profile.NotReturned, profile.Reported = tl.Session, tl.NotSeen, len(tl.NotReturned), tl.Reported
 	profile.Incomplete = tl.Incomplete
 
@@ -540,5 +551,5 @@ func SessionProfile(dir, session string) (Profile, error) {
 	for _, a := range profile.Agents {
 		profile.Total = profile.Total.plus(total(a))
 	}
-	return profile, nil
+	return profile
 }
