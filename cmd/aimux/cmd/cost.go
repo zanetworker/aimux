@@ -29,7 +29,7 @@ func newCostCmd() *cobra.Command {
 			"SERVED is the model that answered. ASKED AS lists the names the client used when they differ from it,\n" +
 			"which is how a Claude model name answered by another engine shows.\n" +
 			"--by tool counts tool calls instead: per tool, MCP tools under their server, how many failed, and the time\n" +
-			"they took where the harness reported one. It keeps an index (index.db) beside the ledger's files.\n" +
+			"they took where the harness reported one. It keeps an index (index-v<N>.db) beside the ledger's files.\n" +
 			"--by subagent lists subagent runs by their kind and by what their tools show they did: asked to change\n" +
 			"files, gathers (the web or an MCP server), runs commands, or reads. It says what a run used, not what\n" +
 			"it achieved.\n" +

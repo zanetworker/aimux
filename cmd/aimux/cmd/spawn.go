@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
@@ -61,6 +63,8 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				if fromProfile, err = controller.HostProfileLaunch(m, provider, model); err != nil {
 					return err
 				}
+				// The session gets an id now, so the ledger can say which profile it came from.
+				fromProfile = fromProfile.WithSession(uuid.NewString())
 				provider, model = fromProfile.Provider, fromProfile.Model
 				if dir == "" {
 					dir = fromProfile.Dir
@@ -140,6 +144,9 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 					}
 					if fromProfile.Profile != "" {
 						result["profile"], result["profile_digest"] = fromProfile.Profile, fromProfile.Digest
+						if fromProfile.Session != "" {
+							result["session_id"] = fromProfile.Session
+						}
 						result["extra_args"], result["not_enforced"] = append([]string{}, fromProfile.Args...), append([]string{}, fromProfile.NotEnforced...)
 					}
 					b, _ := json.MarshalIndent(result, "", "  ")
@@ -182,6 +189,14 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 			if err != nil {
 				return fmt.Errorf("spawn failed: %w", err)
 			}
+			if fromProfile.Session != "" {
+				// The session has started: a ledger that cannot be written is said, never a reason to fail.
+				if home, herr := os.UserHomeDir(); herr != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %v\n", fromProfile.Profile, herr)
+				} else if rerr := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), fromProfile, time.Now()); rerr != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %v\n", fromProfile.Profile, rerr)
+				}
+			}
 
 			if jsonOutput {
 				result := map[string]any{
@@ -189,6 +204,12 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 					"pid":          pid,
 					"tmux_session": tmuxSession,
 					"dir":          dir,
+				}
+				if fromProfile.Profile != "" {
+					result["profile"] = fromProfile.Profile
+					if fromProfile.Session != "" {
+						result["session_id"] = fromProfile.Session
+					}
 				}
 				b, _ := json.MarshalIndent(result, "", "  ")
 				if deliverTarget != "" && deliverTarget != "stdout" {

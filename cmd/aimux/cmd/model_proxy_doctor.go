@@ -48,7 +48,7 @@ func newModelProxyDoctorCmd() *cobra.Command {
 			"shell it runs in points at an engine that is off, and whether the main-conversation calls of the last 7\n" +
 			"days were answered by the model they named (served). Each line has a state (ok, warn, fail), and where a\n" +
 			"command fixes it, that command follows; a rate limit, for one, has none. It reads only: nothing is started, restarted or changed, and no\n" +
-			"tokens are spent; the one file it may write is the index beside the ledger (~/.aimux/ledger/index.db), a\n" +
+			"tokens are spent; the one file it may write is the index beside the ledger (~/.aimux/ledger/index-v<N>.db), a\n" +
 			"copy built from the ledger that can be deleted at any time. The proxy key is sent only to a listener that first proved it holds the same key.\n" +
 			"Exits 1 when something is failing; a warning alone exits 0.",
 		Args: cobra.NoArgs,

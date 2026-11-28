@@ -23,6 +23,9 @@ type HostLaunch struct {
 	Profile  string // the profile's name
 	Digest   string // the manifest's digest, what a record of the session carries
 	Provider string // the provider that launches its harness: "claude", "codex"
+	Harness  string // the profile's harness, as the ledger names it: "claude-code"
+	// Session is the session id the harness is started under, set by WithSession; empty when it chose its own.
+	Session string
 	Model    string // the model to start with; empty: the harness's own default
 	Dir      string // the profile's working directory, empty when it names none; not a permission
 	// Args are the harness's flags the profile adds to its command.
@@ -62,7 +65,7 @@ func HostProfileLaunch(m profile.Manifest, provider, model string) (HostLaunch, 
 	if len(m.Tools) > 0 {
 		return HostLaunch{}, fmt.Errorf("%w: profile %q lists tool sets, which reach a session through the tool gateway of a sandbox", ErrProfileUnsupported, m.Name)
 	}
-	launch := HostLaunch{Profile: m.Name, Digest: m.Digest(), Provider: want, Model: model, Dir: m.Dir}
+	launch := HostLaunch{Profile: m.Name, Digest: m.Digest(), Provider: want, Harness: m.Harness, Model: model, Dir: m.Dir}
 	if m.Model.Name != "" {
 		launch.Model = m.Model.Name
 	}

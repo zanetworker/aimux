@@ -28,6 +28,8 @@ TIME      AGENT         WHAT                         OUTCOME  TOOK       TOKENS 
 13:50:01  a5cc4826e23…  claude-haiku-5-5 · medium    ok       1.4s       71.4k in, 0 cached, 80 out       seen
 ```
 
+The first line is the session: its id, harness and version, where it runs, and, when it was started with `aimux spawn --profile`, `profile <name>`. Such a session is listed from the moment it starts, before any call has passed the proxy. With `--json` these are `session.profile` and `session.profile_digest`.
+
 | Column | Meaning |
 |---|---|
 | `AGENT` | `root` is the session's main conversation, an id is a subagent, `background` is the harness's own side work |

@@ -3,10 +3,14 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zanetworker/aimux/internal/config"
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/ledger"
 	"github.com/zanetworker/aimux/internal/spawn"
 )
 
@@ -169,7 +173,8 @@ func TestSpawnCmd_MissingProvider(t *testing.T) {
 	}
 }
 
-// runSpawn runs `aimux spawn` with args against the builtin profiles only, and returns what was launched.
+// runSpawn runs `aimux spawn` with args against the builtin profiles only, and returns what was launched. The
+// caller sets HOME: a launch from a profile writes to the ledger under it.
 func runSpawn(t *testing.T, asJSON bool, args ...string) (launched *spawn.LaunchOpts, stdout, stderr string, err error) {
 	t.Helper()
 	t.Setenv("AIMUX_PROFILE_DIR", t.TempDir())
@@ -191,13 +196,14 @@ func runSpawn(t *testing.T, asJSON bool, args ...string) (launched *spawn.Launch
 
 // A session is started from a profile: the profile names the agent, so no provider is typed.
 func TestSpawnCmd_Profile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // a launch from a profile writes to the ledger under HOME
 	launched, _, stderr, err := runSpawn(t, false, "--profile", "coding", "--dir", "/tmp")
-	if err != nil || launched == nil || launched.Provider != "claude" || launched.Profile != "coding" || len(launched.ExtraArgs) != 0 || stderr != "" {
+	if err != nil || launched == nil || launched.Provider != "claude" || launched.Profile != "coding" || len(launched.ExtraArgs) != 2 || launched.ExtraArgs[0] != "--session-id" || stderr != "" {
 		t.Fatalf("coding: %+v, stderr %q, err %v", launched, stderr, err)
 	}
 	// base starts clean, and says once what a host cannot hold.
 	launched, _, stderr, err = runSpawn(t, false, "--profile", "base", "--dir", "/tmp")
-	if err != nil || launched == nil || strings.Join(launched.ExtraArgs, "|") != "--setting-sources||--strict-mcp-config" {
+	if err != nil || launched == nil || !strings.HasPrefix(strings.Join(launched.ExtraArgs, "|"), "--setting-sources||--strict-mcp-config|--session-id|") {
 		t.Fatalf("base: %+v, err %v", launched, err)
 	}
 	if !strings.Contains(stderr, "network") || !strings.Contains(stderr, "not enforced on the host") || strings.Count(stderr, "network:") != 1 {
@@ -209,7 +215,7 @@ func TestSpawnCmd_Profile(t *testing.T) {
 	if err != nil || launched != nil || json.Unmarshal([]byte(stdout), &plan) != nil {
 		t.Fatalf("dry run: launched %v, err %v, out %s", launched != nil, err, stdout)
 	}
-	if plan["provider"] != "claude" || plan["profile"] != "base" || plan["profile_digest"] == "" || len(plan["extra_args"].([]any)) != 3 || len(plan["not_enforced"].([]any)) != 1 {
+	if plan["provider"] != "claude" || plan["profile"] != "base" || plan["profile_digest"] == "" || len(plan["extra_args"].([]any)) != 5 || plan["session_id"] == "" || len(plan["not_enforced"].([]any)) != 1 {
 		t.Errorf("dry run: %v", plan)
 	}
 	// Without a profile nothing about one is in the answer, as before.
@@ -220,6 +226,7 @@ func TestSpawnCmd_Profile(t *testing.T) {
 }
 
 func TestSpawnCmd_ProfileRefusals(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // a launch from a profile writes to the ledger under HOME
 	for name, tc := range map[string]struct {
 		args []string
 		says string
@@ -239,6 +246,7 @@ func TestSpawnCmd_ProfileRefusals(t *testing.T) {
 
 // A config in agents.yaml named like the profile's provider does not replace what the profile resolved.
 func TestSpawnCmd_ProfileIgnoresNamedConfigs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // a launch from a profile writes to the ledger under HOME
 	t.Setenv("AIMUX_PROFILE_DIR", t.TempDir())
 	var launched *spawn.LaunchOpts
 	c := newSpawnCmd([]string{"claude", "codex"}, func(opts spawn.LaunchOpts) (int, string, error) {
@@ -252,5 +260,33 @@ func TestSpawnCmd_ProfileIgnoresNamedConfigs(t *testing.T) {
 	defer rootCmd.RemoveCommand(c)
 	if err := rootCmd.Execute(); err != nil || launched == nil || launched.Provider != "claude" || launched.Prompt != "" {
 		t.Fatalf("launched %+v, err %v", launched, err)
+	}
+}
+
+// A session started from a profile is in the ledger at once, under the id it was started with: the timeline
+// names its profile before the session has made a call.
+func TestSpawnCmd_ProfileIsRecorded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	launched, _, stderr, err := runSpawn(t, false, "--profile", "base", "--dir", "/tmp")
+	if err != nil || launched == nil {
+		t.Fatalf("err %v, stderr %s", err, stderr)
+	}
+	id := launched.ExtraArgs[len(launched.ExtraArgs)-1]
+	report, err := controller.Timeline(filepath.Join(home, ".aimux", "ledger"), id)
+	if err != nil || report.Session.Profile != "base" || !strings.HasPrefix(report.Session.ProfileDigest, "sha256:") || report.Session.Place != "host" {
+		t.Fatalf("timeline of %s: %+v, %v", id, report.Session, err)
+	}
+	if heading := sessionHeading(report.Session); !strings.Contains(heading, "profile base") {
+		t.Errorf("heading %q", heading)
+	}
+	// A dry run records nothing.
+	before, _ := os.ReadDir(filepath.Join(home, ".aimux", "ledger"))
+	if _, _, _, err := runSpawn(t, true, "--profile", "coding", "--dry-run", "--dir", "/tmp"); err != nil {
+		t.Fatal(err)
+	}
+	lines, _, _ := ledger.ReadDir(filepath.Join(home, ".aimux", "ledger"))
+	if len(lines) != 1 || len(before) == 0 {
+		t.Errorf("%d ledger lines after a dry run, want the one launch", len(lines))
 	}
 }

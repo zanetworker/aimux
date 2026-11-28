@@ -90,6 +90,9 @@ type Line struct {
 	Sandbox        string `json:"aimux.sandbox,omitempty"`
 	PlaceRequest   string `json:"aimux.place_request,omitempty"`
 	StartedBy      string `json:"aimux.started_by,omitempty"`
+	// The profile a session was started from and that profile's digest then, when aimux started it from one.
+	Profile       string `json:"aimux.profile,omitempty"`
+	ProfileDigest string `json:"aimux.profile_digest,omitempty"`
 	// Role is the kind of work a model call was: "main" (the session's main conversation), "subagent" or
 	// "background". A line written before roles were recorded has none.
 	Role  string `json:"aimux.role,omitempty"`
