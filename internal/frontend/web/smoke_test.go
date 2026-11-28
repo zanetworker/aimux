@@ -114,6 +114,7 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		"/api/timeline?session=nonexistent&by=agent",
 		"/api/timeline?session=nonexistent&by=span&turn=latest",
 		"/api/services",
+		"/api/findings",
 		"/api/proxy/doctor",
 		"/api/engines",
 		"/api/teams",

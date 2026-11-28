@@ -93,6 +93,8 @@ type MachineReaders struct {
 	ProxyDoctor func(context.Context) (controller.ProxyReport, error)
 	// Engines is the document `aimux engine list --json` prints: engines, roles and subagent definitions.
 	Engines func(context.Context) (any, error)
+	// Findings is the report `aimux findings --json` prints: what is worth a look since a time, and what to do.
+	Findings func(context.Context, time.Time) (controller.FindingsReport, error)
 }
 
 func (s *Server) SetMachineReaders(m MachineReaders) { s.machine = m }
@@ -255,6 +257,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/costs", s.handleCosts)
 	mux.HandleFunc("GET /api/meter", s.handleMeter)
 	mux.HandleFunc("GET /api/timeline", s.handleTimeline)
+	mux.HandleFunc("GET /api/findings", s.handleFindings)
 	mux.HandleFunc("GET /api/services", s.handleServices)
 	mux.HandleFunc("GET /api/proxy/doctor", s.handleProxyDoctor)
 	mux.HandleFunc("GET /api/engines", s.handleEngines)
