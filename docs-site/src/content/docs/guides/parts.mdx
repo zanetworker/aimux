@@ -3,7 +3,7 @@ title: Parts and Their Settings
 description: Say in one file which parts of aimux are on and how, and have aimux make the background services match.
 ---
 
-aimux is made of parts: the sessions dashboard, the inference proxy, the MCP proxy, phone access, sandboxes. Some of them need a background service. The `parts:` section of `~/.aimux/config.yaml` says which parts you want on and how, and `aimux setup --apply` makes the services match. The services it manages today are the launchd jobs of the model proxy (the inference proxy part) and the MCP proxy; only the model proxy has settings beyond on and off.
+aimux is made of parts: the sessions dashboard, the inference proxy, the MCP proxy, the collector, phone access, sandboxes. Some of them need a background service. The `parts:` section of `~/.aimux/config.yaml` says which parts you want on and how, and `aimux setup --apply` makes the services match. The services it manages today are the launchd jobs of the model proxy (the inference proxy part), the MCP proxy and the collector; only the model proxy has settings beyond on and off.
 
 Nothing here is required. With no `parts:` section, aimux manages no service and each one runs as it was installed.
 
@@ -27,6 +27,8 @@ parts:
         key: {keychain: {item: enmaas-key}}
         enabled: true
   mcp-proxy:
+    enabled: true
+  collector:
     enabled: true
 ```
 
@@ -75,6 +77,8 @@ Two verbs for two things. `enable` and `disable` switch something that exists, a
 Each command that changes something (all of these but `list`) changes the file, shows what that means for the services, and makes them match, asking before a restart. `--yes` agrees in advance, and `--no-apply` only changes the file, for `aimux setup --apply` to pick up later. If you answer no to the restart, or there is nobody to ask and no `--yes`, the file keeps the change and the service keeps running as it was; the command says so, exits 1, and names `aimux setup --apply` as what applies it. With `--no-apply --json` it prints `{"schema_version": 1, "changed": ..., "applied": false}`.
 
 `aimux disable inference-proxy` stops the model proxy, after asking, and tells launchd to keep it off; sessions that go through it get no answer until `aimux enable inference-proxy` starts it again from the same job file, which is not changed. The MCP proxy is more than a job, since Claude Code's server entries point at it, so it is turned off with its own command, `aimux mcp proxy uninstall`, which gives Claude Code its servers back; `aimux disable mcp-proxy` says so and exits 1.
+
+The collector (`collector`) is a part too: it receives your sessions' telemetry, keeps traces, and writes to the ledger what only the harness knows (a tool call's duration, a subagent's kind). It has one setting, `enabled`. `aimux enable collector` takes its job under management as it is, with no restart; `aimux disable collector` stops it and keeps it off, after which sessions still run, and the ledger still records the calls that go through the model proxy, with durations and kinds not known. Like the other parts, `enabled: false` in the file means stopped and kept off, and a part the file does not name is left as it is.
 
 A command about one part or one engine applies only that part: what the file says about another part waits for `aimux setup --apply`, so a stop you staged with `--no-apply` or answered no to is never carried out as a side effect of something else. A proxy that is turned off is skipped by `aimux upgrade`, which says so and still upgrades the others; it is upgraded once it is on again, and naming it on the command line while it is off exits 1. A proxy started by hand, with no job, is not aimux's to stop: the command says it still answers.
 

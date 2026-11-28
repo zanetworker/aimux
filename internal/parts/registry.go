@@ -54,6 +54,8 @@ var parts = []Part{
 		About: "records each model call that passes it, and lets a session be answered by another engine"},
 	{ID: "mcp-proxy", Name: "MCP proxy", Available: true, Services: []string{"mcp-proxy"},
 		About: "one shared copy of each MCP server, started on demand"},
+	{ID: "collector", Name: "Collector", Available: true, Services: []string{"collector"},
+		About: "receives your sessions' telemetry: traces, and what the ledger learns from them"},
 	{ID: "phone-access", Name: "Phone access", Available: true,
 		About: "your sessions from your phone, through Tailscale"},
 	{ID: "sandboxes", Name: "Sandboxes", Available: true, Services: []string{"tool-gateway"},
