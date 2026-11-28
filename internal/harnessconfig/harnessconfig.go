@@ -71,6 +71,13 @@ type Adapter interface {
 	Config(c Capabilities, l Launch) (Spec, error)
 }
 
+// HostAdapter is an Adapter that can also start its harness on the owner's machine from a profile.
+type HostAdapter interface {
+	// CleanArgs are the flags that start the harness with nothing of the owner's: no settings, skills or hooks,
+	// and no MCP servers from any configuration.
+	CleanArgs() []string
+}
+
 // For returns the adapter for a harness name.
 func For(name string) (Adapter, error) {
 	if name == "claude-code" {

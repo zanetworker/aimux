@@ -20,6 +20,13 @@ type claudeCode struct{}
 
 func (claudeCode) Name() string { return "claude-code" }
 
+// CleanArgs: no user, project or local settings (so no skills or hooks of the owner's), and only the MCP servers
+// of --mcp-config, of which there is none. Settings sources and MCP discovery are separate in Claude Code, so
+// one flag without the other still loads a project's .mcp.json.
+func (claudeCode) CleanArgs() []string {
+	return []string{"--setting-sources", "", "--strict-mcp-config"}
+}
+
 func (claudeCode) Config(c Capabilities, l Launch) (Spec, error) {
 	switch l.Mode {
 	case ModeHeadless:

@@ -82,12 +82,13 @@ Save named configuration bundles for reuse. These are v1 profiles; `aimux profil
 
 ```bash
 aimux profile save work --provider claude --model opus --dir ~/project
+aimux profile migrate            # write it as a v2 profile
 aimux spawn --profile work
 aimux profile get work --json
 aimux profile delete work
 ```
 
-Explicit flags override profile values.
+`aimux spawn --profile <name>` starts a session from a v2 [profile](/guides/profiles/#starting-a-session-from-a-profile) that runs on the host. The profile names the agent, so no provider is typed. A flag that contradicts the profile (another provider, another model than the one it pins) is refused, not applied over it. `--dry-run --json` adds `profile`, `profile_digest`, `extra_args` and `not_enforced` to the plan.
 
 ## Delivery Targets
 

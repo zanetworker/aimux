@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -85,6 +86,37 @@ func TestSessionsList(t *testing.T) {
 	}
 	if _, ok := result["sessions"]; !ok {
 		t.Error("expected 'sessions' field in JSON output")
+	}
+}
+
+// A session started from a profile: the profile names the agent, and a sandboxed one is refused with where it starts.
+func TestSpawnProfileDryRun(t *testing.T) {
+	cmd := exec.Command(binaryPath, "spawn", "--profile", "base", "--dry-run", "--json", "--dir", "/tmp")
+	cmd.Env = append(os.Environ(), "AIMUX_PROFILE_DIR="+t.TempDir())
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("spawn --profile base --dry-run: %v\n%s%s", err, out, stderr.String())
+	}
+	var result map[string]interface{}
+	if err := json.Unmarshal(out, &result); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, out)
+	}
+	if result["provider"] != "claude" || result["profile"] != "base" || result["dry_run"] != true {
+		t.Errorf("plan: %v", result)
+	}
+	if notes, _ := result["not_enforced"].([]interface{}); len(notes) != 1 {
+		t.Errorf("not_enforced: %v", result["not_enforced"])
+	}
+	if !strings.Contains(stderr.String(), "not enforced on the host") {
+		t.Errorf("stderr does not say what the host does not hold: %q", stderr.String())
+	}
+
+	cmd = exec.Command(binaryPath, "spawn", "--profile", "research", "--dry-run")
+	cmd.Env = append(os.Environ(), "AIMUX_PROFILE_DIR="+t.TempDir())
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "aimux remote serve") {
+		t.Errorf("a sandboxed profile: err %v, out %s", err, out)
 	}
 }
 
