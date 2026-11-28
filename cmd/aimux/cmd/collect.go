@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zanetworker/aimux/internal/config"
+	"github.com/zanetworker/aimux/internal/ledger"
 	aimuxotel "github.com/zanetworker/aimux/internal/otel"
 )
 
@@ -20,6 +21,7 @@ const idleCompact = 30 * time.Minute
 func newCollectCmd() *cobra.Command {
 	var port int
 	var flushInterval time.Duration
+	var writeLedger bool
 
 	cmd := &cobra.Command{
 		Use:   "collect",
@@ -40,6 +42,17 @@ func newCollectCmd() *cobra.Command {
 
 			store := aimuxotel.NewSpanStore()
 			receiver := aimuxotel.NewReceiverWithVersion(store, port, rootCmd.Version)
+			if writeLedger {
+				// What only the harness knows goes to the ledger. A ledger that cannot be opened is said in
+				// health and on stderr; the collector still receives.
+				writer, err := ledger.OpenWriter(filepath.Join(home, ".aimux", "ledger"), "collector")
+				if err != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "aimux collect: the ledger is off: %v\n", err)
+				} else {
+					defer func() { _ = writer.Close() }()
+				}
+				receiver.SetLedger(writer)
+			}
 			if err := receiver.Start(); err != nil {
 				return fmt.Errorf("start receiver on :%d: %w", port, err)
 			}
@@ -75,6 +88,7 @@ func newCollectCmd() *cobra.Command {
 	}
 
 	cmd.Flags().IntVar(&port, "port", 0, "OTEL receiver port (default: from config or 4318)")
+	cmd.Flags().BoolVar(&writeLedger, "ledger", true, "Write what only the harness knows to the ledger: a tool call's duration and class of failure, a subagent's kind")
 	cmd.Flags().DurationVar(&flushInterval, "flush-interval", 10*time.Second, "How often to write tracker JSON")
 
 	return cmd

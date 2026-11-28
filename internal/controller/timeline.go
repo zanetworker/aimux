@@ -67,7 +67,9 @@ type TimelineEntry struct {
 	DurationMs    int64  `json:"duration_ms"`
 	DurationKnown bool   `json:"duration_known"`
 	Outcome       string `json:"outcome,omitempty"`
-	Learned       string `json:"learned,omitempty"` // seen, reported or verified
+	// ErrorType is the class of a failed tool call, as the harness names it (ShellError); never its text.
+	ErrorType string `json:"error_type,omitempty"`
+	Learned   string `json:"learned,omitempty"` // seen, reported or verified
 	// A model call.
 	Engine   string `json:"engine,omitempty"`
 	Effort   string `json:"effort,omitempty"`
@@ -225,11 +227,11 @@ func readSession(dir, given string) (sessionData, error) {
 		}); err != nil {
 		return d, err
 	}
-	if err := each(db, `SELECT call, agent, at, turn, tool, server, outcome, duration_ms, learned, asked_by FROM tool_calls WHERE session = ? ORDER BY at, k`, []any{id},
+	if err := each(db, `SELECT call, agent, at, turn, tool, server, outcome, error_type, duration_ms, learned, asked_by FROM tool_calls WHERE session = ? ORDER BY at, k`, []any{id},
 		func(scan func(...any) error) error {
 			e := TimelineEntry{Kind: TimelineTool}
 			var at int64
-			if err := scan(&e.Call, &e.Agent, &at, &e.Turn, &e.What, &e.Server, &e.Outcome, &e.DurationMs, &e.Learned, &e.AskedBy); err != nil {
+			if err := scan(&e.Call, &e.Agent, &at, &e.Turn, &e.What, &e.Server, &e.Outcome, &e.ErrorType, &e.DurationMs, &e.Learned, &e.AskedBy); err != nil {
 				return err
 			}
 			e.At, e.DurationKnown = time.UnixMilli(at).UTC(), e.DurationMs > 0

@@ -25,7 +25,8 @@ func (s *Server) WithLedger(r LedgerReaders) *Server {
 	return s
 }
 
-const ledgerScope = "It reads the ledger: what the model proxy recorded of sessions that go through it. It holds names, ids, " +
+const ledgerScope = "It reads the ledger: what the model proxy recorded of sessions that go through it, with what the collector " +
+	"learned from their telemetry (a tool call's duration, a subagent's kind). It holds names, ids, " +
 	"counts, timings and outcomes, never a prompt, an answer, a command or a file path; for what was said, use get_session. "
 
 func usageTool() mcp.Tool {
@@ -37,7 +38,7 @@ func usageTool() mcp.Tool {
 		mcp.WithString("since", mcp.Description("How far back: a duration such as 90m, 24h or 7d, or all. Default 24h.")),
 		mcp.WithString("by", mcp.Description("session (default), model, day, role, tool or subagent.")),
 		mcp.WithString("session_id", mcp.Description("Only this session: its id, or the start of it.")),
-		mcp.WithNumber("limit", mcp.Description("At most this many rows (and runs), largest first; default 200, at most 1000. What was left out is counted in rows_omitted and runs_omitted; the total covers everything.")),
+		mcp.WithNumber("limit", mcp.Description("At most this many rows (the largest) and, by subagent, runs (in order of session and agent); default 200, at most 1000. What was left out is counted in rows_omitted and runs_omitted; the total covers everything.")),
 		mcp.WithReadOnlyHintAnnotation(true),
 	)
 }
