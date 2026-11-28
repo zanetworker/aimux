@@ -32,6 +32,25 @@ var (
 	errNoCredential  = errors.New("invalid or missing proxy key")
 )
 
+// failureModelNotServed is the kind of failure recorded for a main-conversation request refused because the model
+// it named is not the one that would answer.
+const failureModelNotServed = "model_not_served"
+
+// modelNotServed says why a main conversation's request was refused, and the two ways out. named comes from the
+// request, so it is shown only when it looks like a model name.
+func modelNotServed(named string) string {
+	shown := ledgerModel(named)
+	if shown == "" {
+		shown = "the model this session names"
+	}
+	return fmt.Sprintf("%s cannot be reached from this session, and it is not answered by another model in its place. "+
+		"This shell gives Claude Code only the aimux proxy key, so every call goes to Codex. "+
+		"To stay on Codex, pick the Codex entry in /model or restart with: claude --model codex:%s. "+
+		"To use Claude models, start the session from a shell set with: eval \"$(aimux model proxy env)\" "+
+		"(it keeps your Claude login, so Claude names go to Anthropic and codex: names to Codex; "+
+		"aimux engine list shows whether the anthropic engine is on).", shown, defaultModel)
+}
+
 // SessionEnv is the shell lines that point Claude Code sessions started from that shell at the proxy on port, for
 // both engines: the base URL carries the proxy key as its path prefix, and the two variables that would make
 // Claude Code use something other than the owner's Claude login are unset. Nothing is said about the model.
