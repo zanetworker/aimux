@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/plugin"
+	"github.com/zanetworker/aimux/internal/sandboxsync"
 	"github.com/zanetworker/aimux/internal/search"
 	"github.com/zanetworker/aimux/internal/spawn"
 	"github.com/zanetworker/aimux/internal/tasks"
@@ -38,6 +40,9 @@ type Server struct {
 	recentDirsFn     func(int) []RecentDirInfo
 	// machine reads this machine's services, proxy diagnosis and engines; see SetMachineReaders.
 	machine MachineReaders
+	// sandboxSync keeps local copies of sandbox transcripts, read through the gateway; made on first use.
+	sandboxSync *sandboxsync.Syncer
+	sandboxOnce sync.Once
 	// ledgerDir is where /api/meter reads the ledger; empty: ~/.aimux/ledger.
 	ledgerDir string
 	searchFn         func(query string, includeAutomated bool) ([]search.Result, error)
@@ -58,6 +63,24 @@ func NewServer(port int) *Server {
 }
 
 // SetFocuser replaces how the server raises an agent's terminal pane.
+// remoteTraces reads a sandbox session's trace: its own transcript through the gateway, then telemetry.
+func (s *Server) remoteTraces() controller.RemoteTraces {
+	s.sandboxOnce.Do(func() {
+		dir := ".aimux"
+		if home, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(home, ".aimux")
+		}
+		s.sandboxSync = controller.NewSandboxSync(dir)
+	})
+	traces := controller.RemoteTraces{Store: s.otelStore, Sync: s.sandboxSync}
+	if s.providerLookupFn != nil {
+		if p := s.providerLookupFn("claude"); p != nil {
+			traces.Parse = p.ParseTrace
+		}
+	}
+	return traces
+}
+
 // SetLedgerDir says where the ledger is read from, for /api/meter. Unset, it is ~/.aimux/ledger.
 func (s *Server) SetLedgerDir(dir string) { s.ledgerDir = dir }
 

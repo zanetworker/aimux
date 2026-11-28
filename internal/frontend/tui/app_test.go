@@ -1077,10 +1077,11 @@ func TestParserForRemote_DirectLookup(t *testing.T) {
 	}
 }
 
-// TestParserForRemote_FallbackFindsRemote verifies that when
-// aimux.session_id is NOT in the span attributes (Claude SDK didn't
-// forward it), the fallback scan finds the remote session's data.
-func TestParserForRemote_FallbackFindsRemote(t *testing.T) {
+// A sandbox whose session has no events of its own shows nothing. The store is the collector's now and holds
+// every session's events, so "the one conversation that is not a local session" is as likely another sandbox's
+// or another terminal's as this one's; a session whose id was not passed on is found by its transcript instead
+// (controller.RemoteTraces).
+func TestParserForRemote_NeverShowsAnotherSessionsEvents(t *testing.T) {
 	store := aimuxotel.NewSpanStore()
 
 	// Add spans under Claude's own session.id (no aimux.session_id)
@@ -1119,15 +1120,9 @@ func TestParserForRemote_FallbackFindsRemote(t *testing.T) {
 
 	// Direct lookup for our generated ID will fail (no alias)
 	parser := app.parserForRemote("aimux-remote-claude-99999", "")
-	turns, err := parser("")
-	if !errors.Is(err, views.ErrLiveTrace) { // OTEL turns are live
-		t.Fatalf("parser error: %v", err)
-	}
-	if len(turns) != 1 {
-		t.Fatalf("expected 1 turn via fallback, got %d", len(turns))
-	}
-	if turns[0].UserLines[0] != "remote fallback" {
-		t.Errorf("UserLines = %v, want [remote fallback]", turns[0].UserLines)
+	turns, _ := parser("")
+	if len(turns) != 0 {
+		t.Fatalf("%d turns of another session shown for a sandbox that has none: %+v", len(turns), turns)
 	}
 }
 

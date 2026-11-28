@@ -28,6 +28,7 @@ import (
 	aimuxotel "github.com/zanetworker/aimux/internal/otel"
 	"github.com/zanetworker/aimux/internal/plugin"
 	"github.com/zanetworker/aimux/internal/provider"
+	"github.com/zanetworker/aimux/internal/sandboxsync"
 	"github.com/zanetworker/aimux/internal/session"
 	"github.com/zanetworker/aimux/internal/spawn"
 	"github.com/zanetworker/aimux/internal/subagent"
@@ -213,6 +214,7 @@ type App struct {
 	// OTEL receiver (optional)
 	otelReceiver   *aimuxotel.Receiver
 	otelStore      *aimuxotel.SpanStore
+	sandboxSync    *sandboxsync.Syncer // local copies of sandbox transcripts, read through the gateway
 	lastEnrichTime time.Time
 
 	// Startup cache: tracks which PIDs came from cache (stale) vs fresh discovery
@@ -334,6 +336,7 @@ func NewApp() App {
 		ctrl:             ctrl,
 		launchDir:        launchDir,
 		otelStore:        aimuxotel.NewSpanStore(),
+		sandboxSync:      controller.NewSandboxSync(aimuxConfigDir()),
 		environments:     envs,
 		instances:        cachedAgents,
 		staleAgents:      staleAgents,

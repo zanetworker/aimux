@@ -294,3 +294,47 @@ func TestLogsViewReload_NoTurnsKeepsAsking(t *testing.T) {
 		t.Errorf("calls = %d, want 2", n)
 	}
 }
+
+// A sandbox's session has no file on this machine and no process here: its trace is still loaded, by a parser
+// that reads it from the sandbox, and two sandboxes are two rows though neither has a process id.
+func TestPreview_ASandboxRowLoadsItsTraceWithoutALocalFile(t *testing.T) {
+	asked := map[string]int{}
+	var current string
+	p := NewPreviewPane()
+	p.SetSize(80, 30)
+	setParser := func(sandbox string) {
+		current = sandbox
+		p.SetParser(func(string) ([]trace.Turn, error) {
+			asked[sandbox]++
+			return []trace.Turn{{Number: 1, UserLines: []string{"from " + sandbox}}}, nil
+		})
+	}
+	load := func(a *agent.Agent) bool {
+		setParser(a.SandboxName)
+		cmd := p.SetAgent(a)
+		if cmd == nil {
+			return false
+		}
+		return p.ApplyLoaded(cmd().(PreviewLoadedMsg))
+	}
+	ops := &agent.Agent{Name: "ops-agent", SandboxName: "ops-agent", Location: "remote", WorkingDir: "/sandbox"}
+	research := &agent.Agent{Name: "aimux-research", SandboxName: "aimux-research", Location: "remote", WorkingDir: "/sandbox"}
+	if !load(ops) || asked["ops-agent"] != 1 || !strings.Contains(p.View(), "from ops-agent") || !strings.Contains(strings.SplitN(p.View(), "\n", 2)[0], "ops-agent") {
+		t.Fatalf("the first sandbox: asked %v\n%s", asked, p.View())
+	}
+	// Moving to another sandbox is a change of row.
+	if !load(research) || asked["aimux-research"] != 1 || !strings.Contains(p.View(), "from aimux-research") || strings.Contains(p.View(), "from ops-agent") {
+		t.Fatalf("the second sandbox (parser for %s): asked %v\n%s", current, asked, p.View())
+	}
+	// The same row again is not parsed again by SetAgent; Reload is what refreshes it.
+	if cmd := p.SetAgent(research); cmd != nil {
+		t.Error("the same sandbox row was loaded again by SetAgent")
+	}
+	if cmd := p.Reload(); cmd == nil {
+		t.Error("a sandbox's trace is not refreshed: its transcript grows where no local file shows it")
+	}
+	// A local session with no file still shows the placeholder.
+	if cmd := p.SetAgent(&agent.Agent{Name: "new", PID: 7}); cmd != nil || !strings.Contains(p.View(), "No conversation data") {
+		t.Errorf("a local row with no file: %v\n%s", cmd != nil, p.View())
+	}
+}

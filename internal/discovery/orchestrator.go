@@ -149,6 +149,9 @@ func assignUniqueSuffixes(agents []agent.Agent) {
 	// Count how many agents share each project name.
 	counts := make(map[string]int)
 	for _, a := range agents {
+		if a.SandboxName != "" {
+			continue // a sandbox has a name of its own, and every sandbox works in the same folder
+		}
 		name := strings.ToLower(a.ShortProject())
 		counts[name]++
 	}
@@ -157,7 +160,7 @@ func assignUniqueSuffixes(agents []agent.Agent) {
 	seen := make(map[string]int) // name -> next suffix number
 	for i := range agents {
 		name := strings.ToLower(agents[i].ShortProject())
-		if counts[name] <= 1 {
+		if agents[i].SandboxName != "" || counts[name] <= 1 {
 			continue
 		}
 		seen[name]++

@@ -108,62 +108,37 @@ func (a App) fileThenOTEL(parse views.TraceParser, sessionIDs func() []string) v
 	}
 }
 
+// parserForRemote reads a sandbox session's trace for the trace view, which parses on the thread it draws on: it
+// takes the copy of the transcript as it stands and never waits for the gateway.
 func (a App) parserForRemote(otelSessionID, sandboxName string) views.TraceParser {
-	return a.remoteParser(otelSessionID, sandboxName, a.localSessionIDs)
+	return a.remoteParser(otelSessionID, sandboxName, true)
 }
 
 // previewParserForRemote is parserForRemote for the preview pane, which
-// parses on another goroutine: the local session IDs are taken now.
+// parses on another goroutine and so can wait for the sandbox to be read.
 func (a App) previewParserForRemote(otelSessionID, sandboxName string) views.TraceParser {
-	ids := a.localSessionIDs()
-	return a.remoteParser(otelSessionID, sandboxName, func() map[string]bool { return ids })
+	return a.remoteParser(otelSessionID, sandboxName, false)
 }
 
-// localSessionIDs are the session IDs of the local agents in the list.
-func (a App) localSessionIDs() map[string]bool {
-	localIDs := make(map[string]bool)
-	if a.agentsView != nil {
-		for _, ag := range a.agentsView.Agents() {
-			if ag.Location != "remote" && ag.SessionID != "" {
-				localIDs[ag.SessionID] = true
-			}
-		}
+// remoteTraces reads a sandbox session's trace: its own transcript through the gateway, then telemetry.
+func (a App) remoteTraces() controller.RemoteTraces {
+	traces := controller.RemoteTraces{Store: a.otelStore, Sync: a.sandboxSync}
+	if p := a.providerFor("claude"); p != nil {
+		traces.Parse = p.ParseTrace
 	}
-	return localIDs
+	return traces
 }
 
-func (a App) remoteParser(otelSessionID, sandboxName string, localSessionIDs func() map[string]bool) views.TraceParser {
+// remoteParser reads the trace of one sandbox's session, and only that one's: its own transcript, then the
+// telemetry of its own session id. A sandbox with neither shows nothing, never another session's events.
+func (a App) remoteParser(otelSessionID, sandboxName string, noWait bool) views.TraceParser {
 	return func(_ string) ([]trace.Turn, error) {
-		// Shared path: direct OTEL lookup + session-file fallback.
-		turns := controller.RemoteTraceParser(a.otelStore, otelSessionID, sandboxName)
+		traces := a.remoteTraces()
+		traces.NoWait = noWait
+		turns := traces.Turns(otelSessionID, sandboxName)
 		if len(turns) > 0 {
 			return turns, views.ErrLiveTrace
 		}
-
-		// TUI-specific: when the session ID injection failed, scan all
-		// conversations and exclude known local sessions to find the
-		// remote one by elimination.
-		if a.otelStore != nil && a.otelStore.HasData() {
-			localIDs := localSessionIDs()
-			for _, convID := range a.otelStore.ConversationIDs() {
-				if localIDs[convID] {
-					continue
-				}
-				root := a.otelStore.GetByConversation(convID)
-				if root == nil {
-					continue
-				}
-				turns := aimuxotel.SpansToTurns(root)
-				if len(turns) > 0 {
-					if sandboxName != "" {
-						replies := aimuxotel.FetchSessionReplies(sandboxName, otelSessionID)
-						aimuxotel.EnrichTurnsWithReplies(turns, replies)
-					}
-					return turns, views.ErrLiveTrace
-				}
-			}
-		}
-
 		return liveTurns(turns)
 	}
 }
@@ -212,13 +187,45 @@ func (a App) exportOTEL() (tea.Model, tea.Cmd) {
 // jumpToSession opens the selected agent's session in a separate terminal pane
 // (iTerm split or tmux pane). Used for providers like Codex whose TUI can't embed.
 
-func (a App) openLogsForAgent(ag *agent.Agent, sessionFile string) (tea.Model, tea.Cmd) {
-	p := a.providerFor(ag.ProviderName)
-	var parser views.TraceParser
-	if p != nil {
-		parser = a.parserForProvider(p)
+// traceParserFor is what reads an agent's trace: a sandbox's from the sandbox, any other from its provider's
+// transcript on this machine.
+func (a App) traceParserFor(ag *agent.Agent) views.TraceParser {
+	if ag.Location == "remote" && ag.SandboxName != "" {
+		sessionID := ag.SessionID
+		if !controller.UUIDValid(sessionID) {
+			sessionID = a.remoteSessionIDs.Get(ag.SandboxName)
+		}
+		return a.parserForRemote(sessionID, ag.SandboxName)
 	}
-	a.logsView = views.NewLogsView(ag.PID, sessionFile, parser)
+	if p := a.providerFor(ag.ProviderName); p != nil {
+		return a.parserForProvider(p)
+	}
+	return nil
+}
+
+// traceKey names an agent's trace for what is kept about it (annotations, notes): its session id, else its
+// sandbox's name, else its process id. Sandboxes have no process here, so the process id alone would give every
+// sandbox the same key.
+func traceKey(ag *agent.Agent) string {
+	switch {
+	case ag.SessionID != "":
+		return ag.SessionID
+	case ag.SandboxName != "":
+		return "sandbox-" + ag.SandboxName
+	}
+	return fmt.Sprintf("pid-%d", ag.PID)
+}
+
+// traceCrumb is how the trace view's title names its agent.
+func traceCrumb(ag *agent.Agent) string {
+	if ag.SandboxName != "" {
+		return ag.SandboxName
+	}
+	return fmt.Sprintf("PID %d", ag.PID)
+}
+
+func (a App) openLogsForAgent(ag *agent.Agent, sessionFile string) (tea.Model, tea.Cmd) {
+	a.logsView = views.NewLogsView(ag.PID, sessionFile, a.traceParserFor(ag))
 	a.logsView.SetSessionCost(ag.EstCostUSD)
 	contentHeight := a.height - a.headerView.Height()
 	if contentHeight < 1 {
@@ -227,10 +234,7 @@ func (a App) openLogsForAgent(ag *agent.Agent, sessionFile string) (tea.Model, t
 	a.logsView.SetSize(a.width, contentHeight)
 
 	// Set up evaluation store
-	sessionID := ag.SessionID
-	if sessionID == "" {
-		sessionID = fmt.Sprintf("pid-%d", ag.PID)
-	}
+	sessionID := traceKey(ag)
 	a.evalSessionID = sessionID
 	a.evalStore = evaluation.NewStore(sessionID)
 	annotations, _ := a.evalStore.Load()
@@ -262,11 +266,7 @@ func (a App) openLogsForSelected() (tea.Model, tea.Cmd) {
 			sessionFile = p.FindSessionFile(*selected)
 		}
 	}
-	var parser views.TraceParser
-	if p != nil {
-		parser = a.parserForProvider(p)
-	}
-	a.logsView = views.NewLogsView(selected.PID, sessionFile, parser)
+	a.logsView = views.NewLogsView(selected.PID, sessionFile, a.traceParserFor(selected))
 	a.logsView.SetSessionCost(selected.EstCostUSD)
 	contentHeight := a.height - a.headerView.Height()
 	if contentHeight < 1 {
@@ -275,10 +275,7 @@ func (a App) openLogsForSelected() (tea.Model, tea.Cmd) {
 	a.logsView.SetSize(a.width, contentHeight)
 
 	// Set up evaluation store and load existing annotations
-	sessionID := selected.SessionID
-	if sessionID == "" {
-		sessionID = fmt.Sprintf("pid-%d", selected.PID)
-	}
+	sessionID := traceKey(selected)
 	a.evalSessionID = sessionID
 	a.evalStore = evaluation.NewStore(sessionID)
 	annotations, _ := a.evalStore.Load()
@@ -293,7 +290,7 @@ func (a App) openLogsForSelected() (tea.Model, tea.Cmd) {
 	a.logsView.SetAnnotations(annotMap)
 	a.logsView.SetNotes(noteMap)
 
-	return a.navigateTo(viewLogs, fmt.Sprintf("Logs [PID %d]", selected.PID))
+	return a.navigateTo(viewLogs, "Logs ["+traceCrumb(selected)+"]")
 }
 
 func (a App) activeTraceTurns() []trace.Turn {
