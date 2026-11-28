@@ -333,18 +333,23 @@ func stripAnsi(s string) string {
 	return b.String()
 }
 
-// allowOTELEndpoint updates the sandbox egress policy to permit OTEL
-// traffic from the agent process (node) to the host collector.
-func allowOTELEndpoint(sandboxName, hostPort string) error {
-	args := []string{"policy", "update", sandboxName,
+// otelPolicyArgs is the one policy update that lets the agent process reach the host's telemetry receiver: the
+// endpoint, read-write. Allow rules are not sent with it: OpenShell refuses the two in one update, and the
+// endpoint alone is enough for the receiver to be reached (checked against OpenShell 0.1.7).
+func otelPolicyArgs(sandboxName, hostPort string) []string {
+	return []string{"policy", "update", sandboxName,
 		"--add-endpoint", hostPort + ":read-write:rest:enforce",
 		"--binary", "/usr/bin/node",
 		"--binary", "/usr/local/bin/node",
 		"--binary", "/usr/local/bin/claude",
-		"--add-allow", hostPort + ":POST:/**",
-		"--add-allow", hostPort + ":GET:/**",
 		"--wait", "--timeout", "15",
 	}
+}
+
+// allowOTELEndpoint updates the sandbox egress policy to permit OTEL
+// traffic from the agent process (node) to the host collector.
+func allowOTELEndpoint(sandboxName, hostPort string) error {
+	args := otelPolicyArgs(sandboxName, hostPort)
 	cmd := exec.Command("openshell", args...) // #nosec G204
 	out, err := cmd.CombinedOutput()
 	if err != nil {

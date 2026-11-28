@@ -156,6 +156,12 @@ func (l *replayLog) page(after uint64) replayPage {
 	return page
 }
 
+// ownerAsks reports whether a request presents the token only the collector's owner can read. A receiver that
+// keeps nothing for readers has no token, and nobody is its owner.
+func (r *Receiver) ownerAsks(req *http.Request) bool {
+	return r.replay != nil && subtle.ConstantTimeCompare([]byte(req.Header.Get(ReplayTokenHeader)), []byte(r.replay.token)) == 1
+}
+
 // handleReplay serves GET /v1/replay?after=N. What was received may hold prompts, so it is handed only to a
 // caller on this machine, whatever address the receiver listens on.
 func (r *Receiver) handleReplay(w http.ResponseWriter, req *http.Request) {
@@ -168,7 +174,7 @@ func (r *Receiver) handleReplay(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "replay is for this machine only", http.StatusForbidden)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(req.Header.Get(ReplayTokenHeader)), []byte(r.replay.token)) != 1 {
+	if !r.ownerAsks(req) {
 		http.Error(w, "replay is for the collector's owner: present its token", http.StatusForbidden)
 		return
 	}
