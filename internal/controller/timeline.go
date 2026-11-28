@@ -89,7 +89,8 @@ type TimelineReport struct {
 	// NotSeen names what the model proxy has no record of for this session ("model calls", "tool calls"): it
 	// talked to its provider directly, or ran before the proxy recorded them.
 	NotSeen []string `json:"not_seen"`
-	// NotReturned is the tool calls an answer asked for that have no record of their own.
+	// NotReturned is the tool calls an answer asked for that have no record of their own, though the agent that
+	// asked went on to another model call.
 	NotReturned []string `json:"not_returned"`
 	// Reported is how many tool calls a harness reported that nothing recorded. They are in no entry.
 	Reported int `json:"reported"`
@@ -163,7 +164,7 @@ type sessionData struct {
 	agents  []TimelineAgent
 	models  []TimelineEntry
 	tools   []TimelineEntry
-	asked   []string // every call id an answer asked for
+	asked   [][2]string // every call id an answer asked for, with the model call that asked
 	reports int
 	partial bool // the index skipped lines, or a writer's numbering has holes
 }
@@ -237,10 +238,10 @@ func readSession(dir, given string) (sessionData, error) {
 		}); err != nil {
 		return d, err
 	}
-	if err := each(db, `SELECT call FROM asks WHERE session = ? ORDER BY at, call`, []any{id}, func(scan func(...any) error) error {
-		var call string
-		err := scan(&call)
-		d.asked = append(d.asked, call)
+	if err := each(db, `SELECT call, model_call FROM asks WHERE session = ? ORDER BY at, call`, []any{id}, func(scan func(...any) error) error {
+		var call, by string
+		err := scan(&call, &by)
+		d.asked = append(d.asked, [2]string{call, by})
 		return err
 	}); err != nil {
 		return d, err
@@ -296,9 +297,20 @@ func Timeline(dir, session string) (TimelineReport, error) {
 	for _, block := range blocks {
 		report.Entries = append(report.Entries, block...)
 	}
-	for _, call := range d.asked {
-		if !returned[call] {
-			report.NotReturned = append(report.NotReturned, call)
+	// Asked for, no record of its own, and the agent that asked has made a model call since: it moved on without
+	// it. An ask of an agent's latest call may still be running.
+	asker := map[string]TimelineEntry{}
+	latest := map[string]time.Time{}
+	for _, m := range d.models {
+		asker[m.Call] = m
+		if m.At.After(latest[m.Agent]) {
+			latest[m.Agent] = m.At
+		}
+	}
+	for _, ask := range d.asked {
+		by, known := asker[ask[1]]
+		if !returned[ask[0]] && known && latest[by.Agent].After(by.At) {
+			report.NotReturned = append(report.NotReturned, ask[0])
 		}
 	}
 	if len(d.models) == 0 {

@@ -52,7 +52,8 @@ func timelineLedger(t *testing.T, base time.Time) string {
 		model(12, "a2", "m-a2-2", "codex:gpt-6.2-sol", 310, 0, 31, nil),
 		tool(13, ledger.AgentRoot, "t-a1", "Agent", "", ledger.OutcomeOK),
 		tool(13, ledger.AgentRoot, "t-a2", "Agent", "", ledger.OutcomeOK),
-		model(14, ledger.AgentRoot, "m2", "claude-opus-5-5", 2000, 1500, 200, yesNo(true)),
+		// The session's last answer asks for a tool that is still running: not "never came back".
+		model(14, ledger.AgentRoot, "m2", "claude-opus-5-5", 2000, 1500, 200, yesNo(true), "t-running"),
 		ledger.Line{Kind: ledger.KindSession, Session: "0b61f1d5-another", Harness: "codex", At: at(20), Learned: ledger.LearnedSeen},
 	)
 	// What the harness reported: the kinds of the subagents, how long the Bash call took, and a session the
@@ -130,6 +131,14 @@ func TestTimeline(t *testing.T) {
 	}
 	if len(tl.NotSeen) != 0 || len(tl.NotReturned) != 0 {
 		t.Errorf("not seen %v, not returned %v", tl.NotSeen, tl.NotReturned)
+	}
+
+	// One that an earlier answer asked for and that never came is named, once its agent has moved on.
+	lost := meterLedger(t,
+		ledger.Line{Kind: ledger.KindModelCall, Session: "s-lost", Agent: ledger.AgentRoot, Call: "m1", At: base, Outcome: ledger.OutcomeOK, Asks: []string{"t-lost"}},
+		ledger.Line{Kind: ledger.KindModelCall, Session: "s-lost", Agent: ledger.AgentRoot, Call: "m2", At: base.Add(time.Second), Outcome: ledger.OutcomeOK, Asks: []string{"t-now"}})
+	if got, err := Timeline(lost, "s-lost"); err != nil || strings.Join(got.NotReturned, ",") != "t-lost" {
+		t.Errorf("not returned: %v %v", got.NotReturned, err)
 	}
 
 	// A session the proxy never saw says so, and shows what was reported.

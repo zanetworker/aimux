@@ -1298,6 +1298,14 @@ func TestHandleMeter(t *testing.T) {
 	if rec.Code != http.StatusOK || len(byTool.Rows) != 1 || byTool.Rows[0] != (controller.ToolRow{Server: "slack", Tool: "search", Calls: 2, Failed: 1}) || byTool.Files != 2 {
 		t.Fatalf("by tool: %d %s", rec.Code, rec.Body.String())
 	}
+	// By subagent it is the ledger's subagent runs, as `aimux cost --by subagent` prints them.
+	rec = httptest.NewRecorder()
+	s.handleMeter(rec, httptest.NewRequest(http.MethodGet, "/api/meter?by=subagent&since=7d", nil))
+	var work controller.SubagentReport
+	_ = json.Unmarshal(rec.Body.Bytes(), &work)
+	if rec.Code != http.StatusOK || work.Total.Runs != 1 || work.Runs[0].Agent != "a1" || work.Runs[0].Did != controller.DidNotRecorded {
+		t.Fatalf("by subagent: %d %s", rec.Code, rec.Body.String())
+	}
 	// GET /api/timeline is one session: every call in order, or by=agent the session per agent.
 	timeline := func(query string) (int, string) {
 		rec := httptest.NewRecorder()

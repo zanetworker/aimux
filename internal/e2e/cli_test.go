@@ -276,7 +276,7 @@ func TestTimelineUnknownSession(t *testing.T) {
 
 func TestCostBadBy(t *testing.T) {
 	out, err := exec.Command(binaryPath, "cost", "--by", "week").CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "session, model, day, role or tool") {
+	if err == nil || !strings.Contains(string(out), "session, model, day, role, tool or subagent") {
 		t.Fatalf("cost --by week: %v\n%s", err, out)
 	}
 }

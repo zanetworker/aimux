@@ -30,6 +30,9 @@ func newCostCmd() *cobra.Command {
 			"which is how a Claude model name answered by another engine shows.\n" +
 			"--by tool counts tool calls instead: per tool, MCP tools under their server, how many failed, and the time\n" +
 			"they took where the harness reported one. It keeps an index (index.db) beside the ledger's files.\n" +
+			"--by subagent lists subagent runs by their kind and by what their tools show they did: asked to change\n" +
+			"files, gathers (the web or an MCP server), runs commands, or reads. It says what a run used, not what\n" +
+			"it achieved.\n" +
 			"What the ledger could not show (calls with no session, unreadable or missing lines) is listed under the table.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -41,6 +44,16 @@ func newCostCmd() *cobra.Command {
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return fmt.Errorf("find the home directory for the ledger: %w", err)
+			}
+			if opts.By == controller.MeterBySubagent {
+				work, err := controller.SubagentWork(filepath.Join(home, ".aimux", "ledger"), opts)
+				if errors.Is(err, controller.ErrAmbiguousSession) || errors.Is(err, controller.ErrNoSession) {
+					return err
+				}
+				if err != nil {
+					return fmt.Errorf("read the ledger: %w", err)
+				}
+				return writeSubagentCost(cmd.OutOrStdout(), work, since, jsonOutput)
 			}
 			if opts.By == controller.MeterByTool {
 				tools, err := controller.ToolMeter(filepath.Join(home, ".aimux", "ledger"), opts)
@@ -63,9 +76,9 @@ func newCostCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "24h", "How far back: a duration such as 90m, 24h or 7d, or all")
-	cmd.Flags().StringVar(&by, "by", "session", "Group model calls by session, model, day or role (main, subagent, background), or count tool calls by tool")
+	cmd.Flags().StringVar(&by, "by", "session", "Group model calls by session, model, day or role (main, subagent, background); tool: tool calls per tool; subagent: subagent runs by kind and what they did")
 	_ = cmd.RegisterFlagCompletionFunc("by", cobra.FixedCompletions(
-		[]string{string(controller.MeterBySession), string(controller.MeterByModel), string(controller.MeterByDay), string(controller.MeterByRole), string(controller.MeterByTool)}, cobra.ShellCompDirectiveNoFileComp))
+		[]string{string(controller.MeterBySession), string(controller.MeterByModel), string(controller.MeterByDay), string(controller.MeterByRole), string(controller.MeterByTool), string(controller.MeterBySubagent)}, cobra.ShellCompDirectiveNoFileComp))
 	cmd.Flags().StringVar(&session, "session", "", "Only this session: its id, or the start of it")
 	return cmd
 }
@@ -75,7 +88,7 @@ func costOptions(since, by, session string, now time.Time) (controller.MeterOpti
 	opts, err := controller.ParseMeterOptions(since, by, session, now)
 	switch {
 	case errors.Is(err, controller.ErrMeterBy):
-		return opts, fmt.Errorf("unknown --by %q: choose session, model, day, role or tool", by)
+		return opts, fmt.Errorf("unknown --by %q: choose session, model, day, role, tool or subagent", by)
 	case errors.Is(err, controller.ErrMeterSince):
 		return opts, fmt.Errorf("unknown --since %q: use a duration such as 90m, 24h or 7d, or all", since)
 	}
@@ -261,6 +274,51 @@ func writeToolCost(out io.Writer, report controller.ToolReport, since string, as
 	}
 	if len(notes) > 0 {
 		text.WriteString("\n" + strings.Join(notes, "\n") + "\n")
+	}
+	_, err := io.WriteString(out, text.String())
+	return err
+}
+
+// writeSubagentCost prints the subagent runs of the ledger by kind and by what their tools show they did.
+func writeSubagentCost(out io.Writer, report controller.SubagentReport, since string, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
+	}
+	window := "in the last " + since
+	if since == "all" {
+		window = "all recorded"
+	}
+	var text strings.Builder
+	if len(report.Rows) == 0 {
+		_, _ = fmt.Fprintf(&text, "No subagent runs recorded %s.\n", window)
+		if report.Files == 0 {
+			text.WriteString("The model proxy writes the ledger once it runs a build that has it: aimux upgrade model-proxy\n")
+		}
+	} else {
+		if since == "all" {
+			text.WriteString("Subagent runs, all recorded\n\n")
+		} else {
+			_, _ = fmt.Fprintf(&text, "Subagent runs %s\n\n", window)
+		}
+		table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(table, "KIND\tDID\tRUNS\tMODEL CALLS\tTOOL CALLS\tTOKENS")
+		for _, r := range report.Rows {
+			_, _ = fmt.Fprintf(table, "%s\t%s\t%d\t%d\t%d\t%s\n", cut(printable(r.Type), 32), r.Did, r.Runs, r.ModelCalls, r.ToolCalls, costCount(r.Tokens))
+		}
+		_, _ = fmt.Fprintf(table, "total\t\t%d\t%d\t%d\t%s\n", report.Total.Runs, report.Total.ModelCalls, report.Total.ToolCalls, costCount(report.Total.Tokens))
+		_ = table.Flush()
+		text.WriteString("\nDID is read from the tools a run used: what it used, not what it achieved. TOKENS is input, cached included, and output.\n")
+		for _, r := range report.Rows {
+			if r.Type == "unknown" {
+				text.WriteString("unknown: nothing recorded the run's kind; the harness reports it, through the collector.\n")
+				break
+			}
+		}
+	}
+	if report.Incomplete {
+		text.WriteString("The ledger has lines that could not be read, so this may be short.\n")
 	}
 	_, err := io.WriteString(out, text.String())
 	return err
