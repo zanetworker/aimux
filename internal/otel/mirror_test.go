@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -226,5 +227,47 @@ func TestReplay_ALargeRequestIsStillReceivedWhole(t *testing.T) {
 	mirror := &Mirror{URL: CollectorURL(collector.Port()), Into: NewReceiver(NewSpanStore(), 0), TokenPath: tokenPath(t)}
 	if n, err := mirror.Poll(context.Background()); err != nil || n != 0 {
 		t.Errorf("a reader was handed %d requests (err %v); the large one is not kept", n, err)
+	}
+}
+
+// A sandbox is allowed to send telemetry to the receiver, and through Podman it arrives from this machine's own
+// address. The diagnostics page can show what other sessions said, so beyond its counts it is the owner's alone:
+// it takes the token a sandbox cannot read.
+func TestDebug_IsTheOwnersBeyondItsCounts(t *testing.T) {
+	collector, _ := startCollector(t, 1<<20)
+	postLogs(t, collector.Port(), logRecord("user_prompt", time.Now(), map[string]any{"session.id": "0b61f1d5-secret-session", "prompt": "SECRET prompt"}))
+	token, err := os.ReadFile(tokenPath(t)) //nolint:gosec // G304: the test's temp folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(port int, query, given string) string {
+		req, _ := http.NewRequest(http.MethodGet, CollectorURL(port)+"/debug"+query, nil)
+		if given != "" {
+			req.Header.Set(ReplayTokenHeader, given)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+	for _, query := range []string{"", "?events=1", "?turns=1"} {
+		for name, given := range map[string]string{"no token": "", "a wrong token": strings.Repeat("0", 64)} {
+			out := get(collector.Port(), query, given)
+			if !strings.Contains(out, "logs: 1") || strings.Contains(out, "SECRET") || strings.Contains(out, "0b61f1d5-secret-session") || strings.Contains(out, "POST /v1/logs") {
+				t.Errorf("/debug%s with %s:\n%s", query, name, out)
+			}
+		}
+	}
+	if out := get(collector.Port(), "?events=1", string(token)); !strings.Contains(out, "0b61f1d5-secret-session") || !strings.Contains(out, "POST /v1/logs") {
+		t.Errorf("the owner's read:\n%s", out)
+	}
+	// A receiver with no token (a TUI's own) has no owner to tell apart: counts only, for anyone.
+	plain, _ := startCollector(t, 0)
+	postLogs(t, plain.Port(), logRecord("user_prompt", time.Now(), map[string]any{"session.id": "0b61f1d5-secret-session", "prompt": "SECRET prompt"}))
+	if out := get(plain.Port(), "?events=1", string(token)); !strings.Contains(out, "logs: 1") || strings.Contains(out, "SECRET") || strings.Contains(out, "0b61f1d5-secret-session") {
+		t.Errorf("a receiver with no token:\n%s", out)
 	}
 }

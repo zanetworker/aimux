@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,6 +85,25 @@ func TestSandboxImage_DefaultsToWingmanImage(t *testing.T) {
 	} {
 		if got := sandboxImage(tc.opt, tc.engine); got != tc.want {
 			t.Errorf("sandboxImage(%q, %q) = %q, want %q", tc.opt, tc.engine, got, tc.want)
+		}
+	}
+}
+
+// OpenShell refuses a policy update that adds an endpoint and allow rules together ("--add-endpoint cannot be
+// combined with --add-allow or --add-deny"), and aimux sent both: the update failed, the sandbox could not reach
+// the receiver, and no telemetry left it. The endpoint, read-write, is the whole update.
+func TestOTELPolicyArgs_AreOneUpdateOpenShellAccepts(t *testing.T) {
+	args := otelPolicyArgs("my-sandbox", "host.openshell.internal:4318")
+	want := []string{"policy", "update", "my-sandbox",
+		"--add-endpoint", "host.openshell.internal:4318:read-write:rest:enforce",
+		"--binary", "/usr/bin/node", "--binary", "/usr/local/bin/node", "--binary", "/usr/local/bin/claude",
+		"--wait", "--timeout", "15"}
+	if !slices.Equal(args, want) {
+		t.Fatalf("args %v\nwant %v", args, want)
+	}
+	for _, flag := range []string{"--add-allow", "--add-deny"} {
+		if slices.Contains(args, flag) {
+			t.Errorf("%s cannot be sent with --add-endpoint", flag)
 		}
 	}
 }

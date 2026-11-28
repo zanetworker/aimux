@@ -207,7 +207,7 @@ func (r *Receiver) loggingMiddleware(next http.Handler) http.Handler {
 }
 
 // handleDebug returns receiver diagnostics as plain text.
-// Access via: curl http://localhost:4318/debug
+// Access via: curl -H "X-Aimux-Replay-Token: $(cat ~/.aimux/collector-replay.token)" http://127.0.0.1:4318/debug
 // Add ?events=1 to dump all stored events with attributes.
 func (r *Receiver) handleDebug(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
@@ -221,6 +221,14 @@ func (r *Receiver) handleDebug(w http.ResponseWriter, req *http.Request) {
 	_, _ = fmt.Fprintf(w, "port: %d\n", r.port)
 	_, _ = fmt.Fprintf(w, "traces: %d, logs: %d, other: %d\n", traces, logs, other)
 	_, _ = fmt.Fprintf(w, "store entries: %d\n", r.store.TraceCount())
+	// Everything below names sessions or shows what they said. A sandbox may send telemetry here, and through a
+	// local container runtime it arrives from this machine's own address, so the address proves nothing: the rest
+	// is for a caller that presents the owner's token.
+	if !r.ownerAsks(req) {
+		_, _ = fmt.Fprintf(w, "\nsessions, recent requests and events are shown to the owner: send the token in %s as the %s header\n",
+			"~/.aimux/collector-replay.token", ReplayTokenHeader)
+		return
+	}
 	_, _ = fmt.Fprintf(w, "store conversations: %s\n", strings.Join(r.store.ConversationIDs(), ", "))
 	_, _ = fmt.Fprintf(w, "\n--- recent requests (%d) ---\n", len(logCopy))
 	for _, entry := range logCopy {
