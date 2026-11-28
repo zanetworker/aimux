@@ -9,12 +9,14 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/provider"
 )
 
 // SystemView is the :system screen: the background services, the model proxy's diagnosis, the engines and roles,
 // and the last day's model calls by role. It is what `aimux status`, `aimux model proxy doctor`,
 // `aimux engine list` and `aimux cost --by role` print, from one controller.SystemSnapshot, and it only shows.
 type SystemView struct {
+	health        *provider.SystemHealth // the harnesses and the sandboxes' gateway; nil: not read
 	snap          *controller.SystemSnapshot
 	width, height int
 	offset        int // lines scrolled past
@@ -29,6 +31,10 @@ func (v *SystemView) SetSnapshot(s controller.SystemSnapshot) {
 	s = plainSnapshot(s)
 	v.snap = &s
 }
+
+// SetHealth gives the screen the harnesses installed and the state of the sandboxes' gateway, what the Health
+// screen shows, as one of its sections.
+func (v *SystemView) SetHealth(h provider.SystemHealth) { v.health = &h }
 
 // ReadAt is when the reading on the screen was taken; zero when there is none yet.
 func (v *SystemView) ReadAt() time.Time {
@@ -96,6 +102,44 @@ func (v *SystemView) page() string {
 	note := func(text string) { sentence("  ", text, func(s string) string { return healthDimStyle.Render(s) }) }
 	header := func(format string, columns ...any) {
 		b.WriteString(healthSectionStyle.Render("  "+fmt.Sprintf(format, columns...)) + "\n")
+	}
+
+	section("WORTH A LOOK", "aimux findings")
+	switch {
+	case s.FindingsErr != "":
+		unread(s.FindingsErr)
+	case len(s.Findings.Findings) == 0:
+		note("Nothing worth a look in the last 7 days.")
+	}
+	for i, f := range s.Findings.Findings {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		mark, render := "  ", asIs
+		if f.Level == controller.FindingWarn {
+			mark, render = "! ", func(s string) string { return systemWarnStyle.Render(s) }
+		}
+		sentence("  "+mark, f.Title, render)
+		width := 0
+		for _, row := range f.Rows {
+			width = max(width, lipgloss.Width(row.Name))
+		}
+		width = min(width, 44)
+		for _, row := range f.Rows {
+			sentence(fmt.Sprintf("      %-*s  ", width, row.Name), row.Value, asIs)
+		}
+		if f.Fix != "" {
+			sentence("      do: ", f.Fix, func(s string) string { return healthDimStyle.Render(s) })
+		}
+	}
+	if s.Findings.Incomplete {
+		note("The ledger has lines that could not be read, so this may be short.")
+	}
+
+	if v.health != nil {
+		section("HARNESSES AND SANDBOXES", "")
+		health := HealthView{health: *v.health}
+		b.WriteString(strings.TrimRight(health.Body(), "\n") + "\n")
 	}
 
 	section("SERVICES", "aimux status")
@@ -352,5 +396,17 @@ func plainSnapshot(s controller.SystemSnapshot) controller.SystemSnapshot {
 		rows[i] = r
 	}
 	s.Meter.Rows = rows
+	s.FindingsErr = plain(s.FindingsErr)
+	found := make([]controller.UsageFinding, len(s.Findings.Findings))
+	for i, f := range s.Findings.Findings {
+		f.ID, f.Level, f.Title, f.Fix = plain(f.ID), plain(f.Level), plain(f.Title), plain(f.Fix)
+		rows := make([]controller.FindingRow, len(f.Rows))
+		for j, r := range f.Rows {
+			rows[j] = controller.FindingRow{Name: plain(r.Name), Value: plain(r.Value)}
+		}
+		f.Rows = rows
+		found[i] = f
+	}
+	s.Findings.Findings = found
 	return s
 }

@@ -11,6 +11,23 @@ import (
 	"github.com/zanetworker/aimux/internal/controller"
 )
 
+// deliver runs a command, or every command of a batch, and gives the app each message: opening the System view
+// starts two reads side by side, the machine and the harnesses.
+func deliver(a App, cmd tea.Cmd) App {
+	if cmd == nil {
+		return a
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, each := range batch {
+			a = deliver(a, each)
+		}
+		return a
+	}
+	model, _ := a.Update(msg)
+	return model.(App)
+}
+
 // :system (and M from the agents list) opens the System view and reads the machine off the UI thread; the
 // reading arrives as a message and is shown; r reads again; j and k scroll.
 func TestSystemView_OpensReadsAndRefreshes(t *testing.T) {
@@ -34,9 +51,9 @@ func TestSystemView_OpensReadsAndRefreshes(t *testing.T) {
 	if out := a.systemView.View(); !strings.Contains(out, "Reading this machine") || reads != 0 {
 		t.Fatalf("before the reading arrives (reads %d):\n%s", reads, out)
 	}
-	model, _ = a.Update(cmd())
-	a = model.(App)
-	if out := a.systemView.View(); reads != 1 || !strings.Contains(out, "model proxy") || !strings.Contains(out, "SERVICES") {
+	a = deliver(a, cmd)
+	// Both reads have arrived: the machine, and the harnesses the Health screen showed.
+	if out := a.systemView.View(); reads != 1 || !strings.Contains(out, "model proxy") || !strings.Contains(out, "SERVICES") || !strings.Contains(out, "HARNESSES AND SANDBOXES") {
 		t.Fatalf("after the reading (reads %d):\n%s", reads, out)
 	}
 
@@ -46,7 +63,7 @@ func TestSystemView_OpensReadsAndRefreshes(t *testing.T) {
 	if cmd == nil || !strings.Contains(a.systemView.View(), "model proxy") {
 		t.Fatal("r did not start a read, or cleared the screen")
 	}
-	if _, _ = a.Update(cmd()); reads != 2 {
+	if deliver(a, cmd); reads != 2 {
 		t.Fatalf("reads after r: %d", reads)
 	}
 

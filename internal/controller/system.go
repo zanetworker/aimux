@@ -87,6 +87,10 @@ type SystemSnapshot struct {
 
 	Meter    MeterReport
 	MeterErr string
+
+	// Findings is what is worth a look in the last week, and what to do about each.
+	Findings    FindingsReport
+	FindingsErr string
 }
 
 // MeterNotes says what a meter report's figures leave out or cannot vouch for, a sentence each; none when there

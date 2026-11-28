@@ -716,6 +716,10 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
+	case systemHealthMsg:
+		a.systemView.SetHealth(provider.SystemHealth(msg))
+		return a, nil
+
 	case systemMsg:
 		// Two reads can be in flight; the one taken earlier never replaces the one taken later.
 		if snap := controller.SystemSnapshot(msg); !snap.At.Before(a.systemView.ReadAt()) {
@@ -1482,8 +1486,9 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 	case "H":
+		// Health is a section of the System screen now; the key still works, and :health opens the old screen.
 		if a.currentView == viewAgents {
-			return a.openHealth()
+			return a.openSystem()
 		}
 	case "M":
 		if a.currentView == viewAgents {
@@ -1734,7 +1739,7 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.systemView.Scroll(-10)
 		case "r":
 			a.statusHint = "Reading this machine..."
-			return a, a.readSystem
+			return a, tea.Batch(a.readSystem, a.readSystemHealth())
 		}
 	case viewPlugin:
 		if a.pluginView != nil {
