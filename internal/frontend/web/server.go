@@ -231,6 +231,7 @@ func (s *Server) Start() error {
 
 	mux.HandleFunc("GET /api/costs", s.handleCosts)
 	mux.HandleFunc("GET /api/meter", s.handleMeter)
+	mux.HandleFunc("GET /api/timeline", s.handleTimeline)
 	mux.HandleFunc("GET /api/services", s.handleServices)
 	mux.HandleFunc("GET /api/proxy/doctor", s.handleProxyDoctor)
 	mux.HandleFunc("GET /api/engines", s.handleEngines)

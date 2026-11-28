@@ -1,11 +1,7 @@
 package controller
 
 import (
-	"errors"
 	"fmt"
-	"os"
-
-	"github.com/zanetworker/aimux/internal/ledger/index"
 )
 
 // MeterByTool groups by tool: the tool calls of the ledger, where every other grouping is of its model calls.
@@ -44,17 +40,11 @@ type ToolReport struct {
 // report, and none is made by asking.
 func ToolMeter(dir string, opts MeterOptions) (ToolReport, error) {
 	report := ToolReport{Rows: []ToolRow{}}
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return report, nil
-	}
-	ix, err := index.Open(dir)
-	if err != nil {
+	ix, ok, err := openLedgerIndex(dir)
+	if err != nil || !ok {
 		return report, err
 	}
 	defer func() { _ = ix.Close() }()
-	if err := ix.Refresh(); err != nil {
-		return report, err
-	}
 	stats := ix.Stats()
 	report.Files, report.Torn, report.Skipped, report.Unmatched, report.Missing = stats.Files, stats.Torn, stats.Skipped, stats.Unmatched, int(min(stats.Missing, 1<<31)) // #nosec G115 -- bounded
 	report.Incomplete = stats.Torn > 0 || stats.Skipped > 0 || stats.Missing > 0

@@ -23,6 +23,7 @@ export default defineConfig({
 					{ label: 'Remote Sandboxes', slug: 'guides/remote-sandboxes' },
 						{ label: 'Tracing & Annotations', slug: 'guides/tracing' },
 						{ label: 'Cost Tracking', slug: 'guides/cost-tracking' },
+						{ label: 'Session Timeline', slug: 'guides/session-timeline' },
 						{ label: 'Notifications', slug: 'guides/notifications' },
 						{ label: 'Plugins', slug: 'guides/plugins' },
 						{ label: 'Tasks Integration', slug: 'guides/tasks' },
