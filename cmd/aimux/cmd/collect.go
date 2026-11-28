@@ -18,6 +18,9 @@ import (
 // collector saves its totals and drops its spans from memory.
 const idleCompact = 30 * time.Minute
 
+// collectReplayBytes is how much received telemetry the collector keeps in memory for readers on this machine.
+const collectReplayBytes = 64 << 20
+
 func newCollectCmd() *cobra.Command {
 	var port int
 	var flushInterval time.Duration
@@ -42,6 +45,11 @@ func newCollectCmd() *cobra.Command {
 
 			store := aimuxotel.NewSpanStore()
 			receiver := aimuxotel.NewReceiverWithVersion(store, port, rootCmd.Version)
+			// The one receiver on this machine: the TUI and the dashboard read what it received instead of
+			// listening themselves.
+			if err := receiver.KeepForReplay(collectReplayBytes, aimuxotel.ReplayTokenPath(filepath.Join(home, ".aimux"))); err != nil {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "aimux collect: readers cannot share this receiver: %v\n", err)
+			}
 			if writeLedger {
 				// What only the harness knows goes to the ledger. A ledger that cannot be opened is said in
 				// health and on stderr; the collector still receives.

@@ -430,7 +430,13 @@ func createWebServer(port int) *web.Server {
 
 	configDir := filepath.Join(os.Getenv("HOME"), ".aimux")
 	s.SetSessionStore(controller.NewSessionStore(configDir))
-	s.SetOTELStore(aimuxotel.NewSpanStore())
+	// The dashboard never listens for telemetry: it reads what the collector received, when one runs.
+	otelStore := aimuxotel.NewSpanStore()
+	s.SetOTELStore(otelStore)
+	if cfg.OTELReceiver.Enabled {
+		mirror := &aimuxotel.Mirror{URL: aimuxotel.CollectorURL(cfg.OTELReceiverPort()), Into: aimuxotel.NewReceiver(otelStore, 0), TokenPath: aimuxotel.ReplayTokenPath(configDir)}
+		go mirror.Run(context.Background())
+	}
 
 	allPlugins := plugin.Builtins()
 	if custom, err := plugin.ScanPlugins(plugin.DefaultPluginsDir()); err == nil {

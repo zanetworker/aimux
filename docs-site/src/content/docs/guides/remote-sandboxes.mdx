@@ -132,7 +132,7 @@ Click any existing sandbox card to re-open its session terminal. aimux reconnect
 
 ### Traces
 
-The **Trace** tab shows turns from the session. Replies are read from the sandbox's session JSONL file via `openshell sandbox exec`. If the OTEL receiver is running, turns are populated in real-time; otherwise they appear after Claude responds.
+The **Trace** tab shows turns from the session. Replies are read from the sandbox's session JSONL file via `openshell sandbox exec`. If a receiver the sandbox can reach is running, turns are populated in real-time; otherwise they appear after Claude responds. The TUI's own receiver is one; the collector service listens on this machine only and is not (see the endpoint's row below).
 
 ## Sandbox Lifecycle
 
@@ -164,6 +164,6 @@ aimux injects these into every sandbox at launch:
 | `ANTHROPIC_BASE_URL` | `https://inference.local` | Routes model traffic through gateway proxy |
 | `ANTHROPIC_API_KEY` | `placeholder` | Required by SDK but not used (gateway authenticates) |
 | `CLAUDE_CODE_ENABLE_TELEMETRY` | `1` | Enables OTEL export for trace view |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://host.openshell.internal:4318` | aimux's OTEL receiver on the host |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://host.openshell.internal:4318` | aimux's OTEL receiver on the host. While the collector service runs, the TUI does not listen and the collector listens on this machine only, so a sandbox's telemetry does not arrive; stop the collector (`aimux disable collector`) to have the TUI receive it. The collector receiving from sandboxes is not built yet |
 
 Do **not** set `CLAUDE_CODE_USE_VERTEX` or inject host Vertex credentials — the gateway's inference proxy handles authentication, and leaking host credentials into the sandbox would bypass it.
