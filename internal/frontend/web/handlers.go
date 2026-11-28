@@ -1292,7 +1292,7 @@ func sessionReport[T any](s *Server, w http.ResponseWriter, r *http.Request, rea
 		switch {
 		case errors.Is(err, controller.ErrNoSession):
 			status = http.StatusNotFound
-		case errors.Is(err, controller.ErrAmbiguousSession):
+		case errors.Is(err, controller.ErrAmbiguousSession), errors.Is(err, controller.ErrSessionBy):
 			status = http.StatusBadRequest
 		}
 	}
@@ -1304,15 +1304,9 @@ func sessionReport[T any](s *Server, w http.ResponseWriter, r *http.Request, rea
 // calls it asked for; with by=agent, the session summed per agent as a tree. They are the reports `aimux timeline`
 // prints, from the same functions.
 func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Query().Get("by") {
-	case "", "call":
-		sessionReport(s, w, r, controller.Timeline)
-	case "agent":
-		sessionReport(s, w, r, controller.SessionProfile)
-	default:
-		w.Header().Set("Content-Type", "application/json")
-		http.Error(w, `{"error":"unknown by: choose call or agent"}`, http.StatusBadRequest)
-	}
+	sessionReport(s, w, r, func(dir, session string) (any, error) {
+		return controller.SessionView(dir, session, r.URL.Query().Get("by"))
+	})
 }
 
 // handleMeter serves the ledger's meter: the model calls that passed the model proxy, summed per session, model,
@@ -1326,36 +1320,10 @@ func (s *Server) handleMeter(w http.ResponseWriter, r *http.Request) {
 		since = "24h"
 	}
 	w.Header().Set("Content-Type", "application/json")
-	opts, err := controller.ParseMeterOptions(since, query.Get("by"), query.Get("session"), time.Now())
+	dir, err := s.ledgerFolder()
 	if err == nil {
-		dir := s.ledgerDir
-		if dir == "" {
-			home, homeErr := os.UserHomeDir()
-			if homeErr != nil {
-				http.Error(w, `{"error":"the home folder is not known, so the ledger cannot be found"}`, http.StatusInternalServerError)
-				return
-			}
-			dir = filepath.Join(home, ".aimux", "ledger")
-		}
-		if opts.By == controller.MeterBySubagent {
-			var work controller.SubagentReport
-			if work, err = controller.SubagentWork(dir, opts); err == nil {
-				if encodeErr := json.NewEncoder(w).Encode(work); encodeErr != nil {
-					debuglog.Log("encode meter response: %v", encodeErr)
-				}
-				return
-			}
-		} else if opts.By == controller.MeterByTool {
-			var tools controller.ToolReport
-			if tools, err = controller.ToolMeter(dir, opts); err == nil {
-				if encodeErr := json.NewEncoder(w).Encode(tools); encodeErr != nil {
-					debuglog.Log("encode meter response: %v", encodeErr)
-				}
-				return
-			}
-		} else if report, meterErr := controller.Meter(dir, opts); meterErr != nil {
-			err = meterErr
-		} else {
+		var report any
+		if report, err = controller.Usage(dir, since, query.Get("by"), query.Get("session"), time.Now()); err == nil {
 			if encodeErr := json.NewEncoder(w).Encode(report); encodeErr != nil {
 				debuglog.Log("encode meter response: %v", encodeErr)
 			}

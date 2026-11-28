@@ -24,6 +24,8 @@ type Server struct {
 	// index for archive-only sessions; 0: defaultArchivePageSize and
 	// defaultArchiveMaxPages.
 	archivePageSize, archiveMaxPages int
+	// ledger reads for get_usage and get_session_timeline; a nil reader leaves its tool out.
+	ledger LedgerReaders
 }
 
 // The index is read for archive-only sessions in pages of this many rows,
@@ -53,6 +55,12 @@ func (s *Server) Register(srv *server.MCPServer) {
 	srv.AddTool(listTool(), s.handleList)
 	srv.AddTool(continueTool(), s.handleContinue)
 	srv.AddTool(virtualTool(), s.handleVirtual)
+	if s.ledger.Usage != nil {
+		srv.AddTool(usageTool(), s.handleUsage)
+	}
+	if s.ledger.Session != nil {
+		srv.AddTool(timelineTool(), s.handleTimeline)
+	}
 }
 
 const noPaths = "Never build ~/.claude/projects/<slug>/<id>.jsonl paths by hand: a session is stored " +

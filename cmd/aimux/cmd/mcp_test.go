@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -15,7 +16,9 @@ import (
 	mcplib "github.com/mark3labs/mcp-go/server"
 
 	"github.com/zanetworker/aimux/internal/config"
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/search"
+	"github.com/zanetworker/aimux/internal/sessionmcp"
 )
 
 func TestBuildAgentsServer_MissingRedisURL(t *testing.T) {
@@ -50,7 +53,7 @@ const sessionTools = "continue_session,create_virtual_session,get_session,list_s
 
 func TestNewServeMCP_SessionsOnly(t *testing.T) {
 	var notes bytes.Buffer
-	srv := newServeMCP(false, agentsFlags{}, &config.Config{}, testService(t), nil, &notes)
+	srv := newServeMCP(false, agentsFlags{}, &config.Config{}, testService(t), nil, sessionmcp.LedgerReaders{}, &notes)
 	if got := toolNames(srv); got != sessionTools {
 		t.Errorf("tools = %s, want %s", got, sessionTools)
 	}
@@ -68,14 +71,14 @@ func TestMCPCatalog(t *testing.T) {
 		t.Fatalf("created %+v, want %s", c.Created, want)
 	}
 	var notes bytes.Buffer
-	if got := toolNames(newServeMCP(false, agentsFlags{}, &config.Config{}, testService(t), c, &notes)); got != sessionTools {
+	if got := toolNames(newServeMCP(false, agentsFlags{}, &config.Config{}, testService(t), c, sessionmcp.LedgerReaders{}, &notes)); got != sessionTools {
 		t.Errorf("tools = %s, want %s", got, sessionTools)
 	}
 }
 
 func TestNewServeMCP_AgentsFailureKeepsSessions(t *testing.T) {
 	var notes bytes.Buffer
-	srv := newServeMCP(true, agentsFlags{backend: "k8s"}, &config.Config{}, testService(t), nil, &notes)
+	srv := newServeMCP(true, agentsFlags{backend: "k8s"}, &config.Config{}, testService(t), nil, sessionmcp.LedgerReaders{}, &notes)
 	if got := toolNames(srv); got != sessionTools {
 		t.Errorf("tools = %s, want only the session tools", got)
 	}
@@ -143,5 +146,23 @@ func TestMCPExecutor_KeepsStdioClean(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "LEAK") {
 		t.Errorf("child output should go to stderr, got %q", stderr.String())
+	}
+}
+
+// With a home, the server also offers the two ledger tools, which read what `aimux cost` and `aimux timeline` read.
+func TestServeMCP_LedgerTools(t *testing.T) {
+	var notes bytes.Buffer
+	dir := filepath.Join(t.TempDir(), "ledger")
+	srv := newServeMCP(false, agentsFlags{}, &config.Config{}, testService(t), nil, mcpLedger(dir), &notes)
+	if got := toolNames(srv); got != "continue_session,create_virtual_session,get_session,get_session_timeline,get_usage,list_sessions,search_sessions" {
+		t.Errorf("tools = %s", got)
+	}
+	// No ledger yet: usage is an empty report, a session is not found.
+	readers := mcpLedger(dir)
+	if report, err := readers.Usage("24h", "tool", ""); err != nil || report.(controller.ToolReport).Files != 0 {
+		t.Errorf("usage with no ledger: %+v %v", report, err)
+	}
+	if _, err := readers.Session("nope", "call"); !errors.Is(err, controller.ErrNoSession) {
+		t.Errorf("session with no ledger: %v", err)
 	}
 }
