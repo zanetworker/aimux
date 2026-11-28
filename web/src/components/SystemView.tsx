@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  activityText, ago, buildNumber, engineWords, isCommand, meterNotes, shortTokens, verdictLine,
-  type DoctorDoc, type EnginesDoc, type MeterDoc, type ServicesDoc,
+  activityText, ago, buildNumber, engineWords, isCommand, meterNotes, noFindings, shortTokens, toolNotes, toolTime, verdictLine,
+  type DoctorDoc, type EnginesDoc, type FindingsDoc, type MeterDoc, type ServicesDoc, type SubagentDoc, type ToolDoc,
 } from './system';
 
 // The System page: what `aimux status`, `aimux model proxy doctor`, `aimux engine list` and `aimux cost` print,
@@ -284,14 +284,99 @@ function Spend() {
   );
 }
 
+// What is worth a look, each finding with what to do about it: what `aimux findings` prints, and the first
+// section of the TUI's System view. A warning can break or cost now; a note is good to know.
+function Findings() {
+  const [since, setSince] = useState<typeof SINCE[number]>('7d');
+  const { data, error } = useJSON<FindingsDoc>(`/api/findings?since=${since}`, 30000);
+  const findings = data?.findings ?? [];
+  return (
+    <Section title="Worth a look" command={`aimux findings --since ${since}`} error={error}>
+      <div style={{ display: 'flex', gap: 16 }}>
+        <Choice label="Since" options={SINCE} value={since} onChange={setSince} />
+      </div>
+      {data && findings.length === 0 && <Note>{noFindings(data, since)}</Note>}
+      {findings.map(f => (
+        <div key={f.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--fg)' }}>
+            <span aria-hidden style={{ width: 7, height: 7, borderRadius: '50%', flexShrink: 0, background: f.level === 'warn' ? 'var(--orange)' : 'var(--fg-3)' }} />
+            <span style={{ fontWeight: 600 }}>{f.title}</span>
+            {f.level === 'warn' && <span style={{ fontSize: 10, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--orange)' }}>warning</span>}
+          </div>
+          <table style={{ borderCollapse: 'collapse', marginLeft: 15, width: 'max-content', maxWidth: '100%' }}>
+            <tbody>
+              {f.rows.map(r => (
+                <tr key={r.name + r.value}>
+                  <td style={{ ...cell, ...mono, padding: '2px 16px 2px 0' }}>{r.name}</td>
+                  <td style={{ ...cell, padding: '2px 0', color: 'var(--fg-2)' }}>{f.id === 'services' ? <Fix>{r.value}</Fix> : r.value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {f.fix && <div style={{ marginLeft: 15, fontSize: 12, color: 'var(--fg-2)' }}>Do: <Fix>{f.fix}</Fix></div>}
+        </div>
+      ))}
+      {data?.incomplete && <Note>The ledger has lines that could not be read, so this may be short.</Note>}
+    </Section>
+  );
+}
+
+// The ledger's tool calls per tool, and its subagent runs by what they did: what `aimux cost --by tool` and
+// `--by subagent` print.
+function Tools() {
+  const [since, setSince] = useState<typeof SINCE[number]>('7d');
+  const tools = useJSON<ToolDoc>(`/api/meter?since=${since}&by=tool`, 30000);
+  const subagents = useJSON<SubagentDoc>(`/api/meter?since=${since}&by=subagent`, 30000);
+  const rows = tools.data?.rows ?? [];
+  const runs = subagents.data?.rows ?? [];
+  return (
+    <Section title="Tool calls and subagents" command={`aimux cost --since ${since} --by tool`} error={tools.error ?? subagents.error}>
+      <div style={{ display: 'flex', gap: 16 }}>
+        <Choice label="Since" options={SINCE} value={since} onChange={setSince} />
+      </div>
+      {rows.length > 0 && (
+        <Table head={['Tool', 'Server', 'Calls', 'Failed', 'Time']} right={[2, 3, 4]}>
+          {rows.map(r => (
+            <tr key={(r.server ?? '') + '/' + r.tool} style={row}>
+              <td style={{ ...cell, ...mono }}>{r.tool || <span style={{ color: 'var(--fg-3)' }}>not named</span>}</td>
+              <td style={{ ...cell, color: 'var(--fg-2)' }}>{r.server || '-'}</td>
+              <td style={numeric}>{r.calls}</td>
+              <td style={{ ...numeric, color: r.failed ? 'var(--orange)' : 'var(--fg-3)' }}>{r.failed}</td>
+              <td style={numeric}>{toolTime(r)}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {tools.data && toolNotes(tools.data).length > 0 && <Note>{toolNotes(tools.data).join(' ')}</Note>}
+      {runs.length > 0 && (
+        <Table head={['Subagent kind', 'Did', 'Runs', 'Model calls', 'Tool calls', 'Tokens']} right={[2, 3, 4, 5]}>
+          {runs.map(r => (
+            <tr key={r.type + '/' + r.did} style={row}>
+              <td style={{ ...cell, ...mono }}>{r.type}</td>
+              <td style={{ ...cell, color: 'var(--fg-2)' }}>{r.did}</td>
+              <td style={numeric}>{r.runs}</td>
+              <td style={numeric}>{r.model_calls}</td>
+              <td style={numeric}>{r.tool_calls}</td>
+              <td style={numeric}>{shortTokens(r.tokens)}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {runs.length > 0 && <Note>"Did" is read from the tools a run used: what it used, not what it achieved. Tokens are input, cached included, and output.</Note>}
+    </Section>
+  );
+}
+
 export function SystemView() {
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px 40px' }}>
       <div style={{ maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 36 }}>
+        <Findings />
         <Services />
         <Doctor />
         <Engines />
         <Spend />
+        <Tools />
       </div>
     </div>
   );
