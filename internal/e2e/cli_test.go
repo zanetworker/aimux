@@ -232,9 +232,34 @@ func TestCostJSON(t *testing.T) {
 	}
 }
 
+// By tool, with no ledger yet: an empty, complete report, exit 0, and no ledger folder made by asking.
+func TestCostByToolJSON(t *testing.T) {
+	home := t.TempDir()
+	cmd := exec.Command(binaryPath, "cost", "--by", "tool", "--json")
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("cost --by tool --json failed: %v\n%s", err, out)
+	}
+	var report struct {
+		Rows        []json.RawMessage `json:"rows"`
+		Incomplete  bool              `json:"incomplete"`
+		NotReturned *int              `json:"not_returned"`
+	}
+	if err := json.Unmarshal(out, &report); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+	if report.Rows == nil || len(report.Rows) != 0 || report.Incomplete || report.NotReturned == nil {
+		t.Fatalf("unexpected report: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".aimux", "ledger")); err == nil {
+		t.Error("asking made a ledger folder")
+	}
+}
+
 func TestCostBadBy(t *testing.T) {
 	out, err := exec.Command(binaryPath, "cost", "--by", "week").CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "session, model, day or role") {
+	if err == nil || !strings.Contains(string(out), "session, model, day, role or tool") {
 		t.Fatalf("cost --by week: %v\n%s", err, out)
 	}
 }

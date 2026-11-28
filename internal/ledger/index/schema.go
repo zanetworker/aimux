@@ -8,7 +8,7 @@ import (
 
 // schemaVersion names the shape of the tables below. An index of another version is dropped and built again
 // from the files: nothing in it is the truth.
-const schemaVersion = "2"
+const schemaVersion = "3"
 
 // sessionFacts and agentFacts are the columns that hold a fact, each with the time of the line that said it, so
 // that the latest word wins whatever order the lines arrive in.
@@ -49,6 +49,7 @@ func schemaSQL() []string {
 			outcome TEXT NOT NULL, learned TEXT NOT NULL, PRIMARY KEY (writer, seq))`,
 		`CREATE INDEX model_calls_at ON model_calls (at)`,
 		`CREATE INDEX model_calls_session ON model_calls (session, at)`,
+		`CREATE INDEX model_calls_call ON model_calls (session, call)`,
 		// One row per call and class of line: the record (secondary 0) and what another writer said of it
 		// (secondary 1), each the earliest of its class. k is the call id, or the line's own name when it has none.
 		`CREATE TABLE tool_rows (session TEXT NOT NULL, k TEXT NOT NULL, secondary INTEGER NOT NULL, call TEXT NOT NULL, writer TEXT NOT NULL,

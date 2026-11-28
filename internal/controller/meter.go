@@ -83,14 +83,14 @@ var (
 )
 
 // ParseMeterOptions reads how far back and grouped by what, as an owner writes them: since is a duration such
-// as 90m or 24h, a number of days such as 7d, or "all"; by is session (also when empty), model, day or role.
+// as 90m or 24h, a number of days such as 7d, or "all"; by is session (also when empty), model, day or role, which group model calls, or tool, which is ToolMeter's.
 // Every frontend reads them here, so "7d" means the same in a flag and in a query.
 func ParseMeterOptions(since, by, session string, now time.Time) (MeterOptions, error) {
 	opts := MeterOptions{By: MeterBy(cmp.Or(by, string(MeterBySession))), Session: session}
 	switch opts.By {
-	case MeterBySession, MeterByModel, MeterByDay, MeterByRole:
+	case MeterBySession, MeterByModel, MeterByDay, MeterByRole, MeterByTool:
 	default:
-		return opts, fmt.Errorf("%w %q: choose session, model, day or role", ErrMeterBy, by)
+		return opts, fmt.Errorf("%w %q: choose session, model, day, role or tool", ErrMeterBy, by)
 	}
 	if since == "all" {
 		return opts, nil

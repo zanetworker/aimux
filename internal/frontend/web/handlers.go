@@ -1265,7 +1265,7 @@ func (s *Server) handleFocus(w http.ResponseWriter, r *http.Request) {
 
 // handleMeter serves the ledger's meter: the model calls that passed the model proxy, summed per session, model,
 // day or role. It is the report `aimux cost` prints, from the same function, so the two cannot disagree. Query:
-// since (a duration, a number of days as 7d, or all; default 24h), by (session, model, day or role; default
+// since (a duration, a number of days as 7d, or all; default 24h), by (session, model, day or role, or tool for the ledger's tool calls as `aimux cost --by tool` prints them; default
 // session), session (an id or the start of one).
 func (s *Server) handleMeter(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
@@ -1285,8 +1285,17 @@ func (s *Server) handleMeter(w http.ResponseWriter, r *http.Request) {
 			}
 			dir = filepath.Join(home, ".aimux", "ledger")
 		}
-		var report controller.MeterReport
-		if report, err = controller.Meter(dir, opts); err == nil {
+		if opts.By == controller.MeterByTool {
+			var tools controller.ToolReport
+			if tools, err = controller.ToolMeter(dir, opts); err == nil {
+				if encodeErr := json.NewEncoder(w).Encode(tools); encodeErr != nil {
+					debuglog.Log("encode meter response: %v", encodeErr)
+				}
+				return
+			}
+		} else if report, meterErr := controller.Meter(dir, opts); meterErr != nil {
+			err = meterErr
+		} else {
 			if encodeErr := json.NewEncoder(w).Encode(report); encodeErr != nil {
 				debuglog.Log("encode meter response: %v", encodeErr)
 			}
