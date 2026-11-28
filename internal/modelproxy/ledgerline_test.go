@@ -50,7 +50,20 @@ func (p ledgerProxy) call(t *testing.T, model, session, text string, headers map
 	return res
 }
 
+// lines is what the proxy recorded of calls: its model calls, switches and tool calls. The lines that say who and
+// where a session and its agents are (allLines has them too) are left out, since most tests are about calls.
 func (p ledgerProxy) lines(t *testing.T) []ledger.Line {
+	t.Helper()
+	var calls []ledger.Line
+	for _, l := range p.allLines(t) {
+		if l.Kind != ledger.KindSession && l.Kind != ledger.KindAgent {
+			calls = append(calls, l)
+		}
+	}
+	return calls
+}
+
+func (p ledgerProxy) allLines(t *testing.T) []ledger.Line {
 	t.Helper()
 	lines, report, err := ledger.ReadDir(p.dir)
 	if err != nil || report.Torn != 0 || report.Skipped != 0 {
@@ -78,8 +91,10 @@ func TestLedger_OneLinePerAnsweredRequest(t *testing.T) {
 	}
 	got := lines[0]
 	want := ledger.Line{
-		Schema: ledger.Schema, SemConv: ledger.SemConv, Writer: "model-proxy", Seq: 1, At: got.At, Kind: ledger.KindModelCall,
+		// The session's own line is the file's first; the call's is the second.
+		Schema: ledger.Schema, SemConv: ledger.SemConv, Writer: "model-proxy", Seq: 2, At: got.At, Kind: ledger.KindModelCall,
 		Session: "0b61f1d5-full-session-id", Turn: "1", Call: got.Call, Harness: "claude-code", Role: RoleMain,
+		Agent: ledger.AgentRoot, Learned: ledger.LearnedSeen,
 		RequestModel: "claude-sonnet-5-5", ResponseModel: "codex:" + defaultModel, Engine: "codex", Effort: got.Effort,
 		InputTokens: 17, OutputTokens: 3, TTFBMillis: got.TTFBMillis, DurationMs: got.DurationMs, Outcome: ledger.OutcomeOK,
 	}
@@ -90,7 +105,8 @@ func TestLedger_OneLinePerAnsweredRequest(t *testing.T) {
 	if history := protocolLog(t, historyPath); strings.Count(history, "\n") != 1 || !strings.Contains(history, `"outcome"`) {
 		t.Fatalf("request history: %q, want its one line", history)
 	}
-	if p.writer.Stats() != (ledger.WriterStats{Seq: 1}) {
+	// Two lines were written: the session's own, and the call's.
+	if p.writer.Stats() != (ledger.WriterStats{Seq: 2}) {
 		t.Fatalf("writer stats %+v", p.writer.Stats())
 	}
 }
@@ -127,7 +143,7 @@ func TestLedger_SubagentCallIsASideCallOfItsParentsTurn(t *testing.T) {
 	if sub := lines[1]; !sub.Side || sub.Agent != "agent-7" || sub.Session != "s1" || sub.Turn != "1" {
 		t.Fatalf("subagent line %+v; want a side call of session s1, turn 1, agent agent-7", sub)
 	}
-	if lines[0].Side || lines[0].Agent != "" {
+	if lines[0].Side || lines[0].Agent != ledger.AgentRoot {
 		t.Fatalf("parent line %+v is marked as a side call", lines[0])
 	}
 }
@@ -223,9 +239,16 @@ func TestLedger_TwoProxiesWriteTwoFiles(t *testing.T) {
 		p.call(t, "codex:"+defaultModel, "s1", "hello", nil)
 		_ = writer.Close()
 	}
-	lines, report, err := ledger.ReadDir(dir)
-	if err != nil || report.Files != 2 || len(lines) != 2 || lines[0].Seq != 1 || lines[1].Seq != 1 || lines[0].Writer == lines[1].Writer {
-		t.Fatalf("lines %+v, report %+v, err %v; want one line numbered 1 in each of two files", lines, report, err)
+	all, report, err := ledger.ReadDir(dir)
+	var lines []ledger.Line
+	for _, l := range all {
+		if l.Kind == ledger.KindModelCall {
+			lines = append(lines, l)
+		}
+	}
+	// Each file holds its session's line, numbered 1, and its call, numbered 2.
+	if err != nil || report.Files != 2 || len(all) != 4 || len(lines) != 2 || lines[0].Seq != 2 || lines[1].Seq != 2 || lines[0].Writer == lines[1].Writer {
+		t.Fatalf("lines %+v, report %+v, err %v; want one call numbered 2 in each of two files", lines, report, err)
 	}
 }
 
@@ -236,8 +259,9 @@ func TestLiveness_ReportsTheLedger(t *testing.T) {
 	res := httptest.NewRecorder()
 	p.handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	raw, _ := io.ReadAll(res.Body)
-	if !strings.Contains(string(raw), `"ledger_seq":2`) || strings.Contains(string(raw), "ledger_failed") || strings.Contains(string(raw), "ledger_off") {
-		t.Fatalf("healthz %s; want ledger_seq 2 and nothing else about the ledger", raw)
+	// Two sessions, each with its own line and one call.
+	if !strings.Contains(string(raw), `"ledger_seq":4`) || strings.Contains(string(raw), "ledger_failed") || strings.Contains(string(raw), "ledger_off") {
+		t.Fatalf("healthz %s; want ledger_seq 4 and nothing else about the ledger", raw)
 	}
 
 	backend, _ := newFakeBackend(t)

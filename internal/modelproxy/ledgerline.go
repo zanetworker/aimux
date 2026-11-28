@@ -22,6 +22,7 @@ func WithLedger(w *ledger.Writer, earlier ...ledger.Line) HandlerOption {
 	return func(c *handlerConfig) {
 		c.ledger = w
 		c.turns.seed(earlier)
+		c.identity.seed(earlier)
 	}
 }
 
@@ -52,12 +53,12 @@ func startModelCall(table *turns, facts CallFacts, engine, responseModel string)
 	if from != "" {
 		change = &ledger.Line{
 			At: time.Now(), Kind: ledger.KindSwitch, Session: facts.Session, Turn: turn, Harness: facts.Harness,
-			FromEngine: from, ToEngine: engine,
+			FromEngine: from, ToEngine: engine, Learned: ledger.LearnedSeen,
 		}
 	}
 	return &ledger.Line{
-		Kind: ledger.KindModelCall, Session: facts.Session, Role: role, Side: side, Agent: facts.Agent,
-		Turn: turn, Call: "mc_" + rand.Text(), Harness: facts.Harness,
+		Kind: ledger.KindModelCall, Session: facts.Session, Role: role, Side: side, Agent: agentOf(facts),
+		Turn: turn, Call: "mc_" + rand.Text(), Harness: facts.Harness, Learned: ledger.LearnedSeen,
 		RequestModel: facts.Model, ResponseModel: responseModel, Engine: engine, Effort: facts.Effort,
 	}, change
 }
@@ -103,4 +104,23 @@ func finishModelCall(call *ledger.Line, started time.Time, firstByte time.Durati
 	call.TTFBMillis = firstByte.Milliseconds()
 	call.DurationMs = time.Since(started).Milliseconds()
 	call.Outcome = cmp.Or(failure, ledger.OutcomeOK)
+}
+
+// factLines is what a call adds to the ledger beside its own line: the session's and the subagent's facts, and
+// the tool calls its request brought back, each stamped with when the request arrived. They are worked out when
+// the call arrives, so that calls are told apart in the order they came, and written with the call's own line
+// once the answer has gone: nothing is written to disk between a request and its answer.
+func factLines(config *handlerConfig, facts CallFacts, call *ledger.Line, arrived time.Time) []ledger.Line {
+	if config.ledger == nil || call == nil {
+		return nil
+	}
+	return config.identity.lines(facts, call.Turn, arrived)
+}
+
+// writeCall writes a finished call: what it added of facts and tool calls, then its own line.
+func writeCall(config *handlerConfig, added []ledger.Line, call *ledger.Line) {
+	for _, line := range added {
+		config.ledger.Write(line)
+	}
+	config.ledger.Write(*call)
 }

@@ -332,12 +332,14 @@ func serveForwardedMessage(w http.ResponseWriter, r, out *http.Request, path str
 	timing := &messageTiming{ResponseWriter: w, started: time.Now(), firstByte: -time.Millisecond}
 	facts := callFactsOfMessages(r, request, request.OutputConfig.Effort)
 	var call *ledger.Line
+	var added []ledger.Line
 	if config.ledger != nil {
 		var change *ledger.Line
 		call, change = startModelCall(config.turns, facts, name, "")
 		if change != nil {
 			config.ledger.Write(*change)
 		}
+		added = factLines(config, facts, call, timing.started)
 	}
 	result := engine.forward(timing, out, path, body)
 	failure := ""
@@ -363,7 +365,7 @@ func serveForwardedMessage(w http.ResponseWriter, r, out *http.Request, path str
 		if config.onLimit == OnLimitReport && result.Limit == limitPlan {
 			call.OnLimit = onLimitReport(facts, withProxyKey)
 		}
-		config.ledger.Write(*call)
+		writeCall(config, added, call)
 	}
 	return result
 }

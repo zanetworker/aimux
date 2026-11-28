@@ -38,6 +38,9 @@ Every line says how it was learned (`aimux.learned`): `seen` when aimux carried 
 | Kind | Written by | Ids it carries |
 |---|---|---|
 | `model_call` | model proxy | session, turn, and a call id the proxy mints. A subagent's call carries its parent's session and its agent id and is marked as a side call. A background call has no session in its request body; its session comes from the `X-Claude-Code-Session-Id` header |
+| `session` | model proxy | the session; written once, and again when a fact of it changes |
+| `agent` | model proxy (the parent), later the collector (the kind) | session and agent |
+| `tool_call` (primary) | model proxy, from the request that brings the result back | session, turn, the agent that made it (`root` for the main conversation), the harness's call id, and the event id (the call id and `:returned`). `aimux.asked_by` is not written yet |
 | `tool_call` (primary) | collector, from a hook | session, turn, the harness's call id, and the event id |
 | `tool_call` (primary) | tool gateway, in a sandbox | run, session and call id. A call from an admin-token caller has no session |
 | `tool_call` (secondary) | MCP proxy | the call id when the MCP request carries it; the proxy does not know the session today |

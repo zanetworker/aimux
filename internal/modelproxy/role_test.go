@@ -3,6 +3,7 @@ package modelproxy
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -52,8 +53,8 @@ func messagesFacts(t *testing.T, session, agent, model, prompt string) CallFacts
 func TestCallFactsOfMessages(t *testing.T) {
 	f := messagesFacts(t, "0b61f1d5-session", "a3000b5e", "codex:gpt-6.2-sol", "hello")
 	want := CallFacts{Session: "0b61f1d5-session", SessionFromBody: true, Agent: "a3000b5e", Model: "codex:gpt-6.2-sol", Effort: "high",
-		Harness: "claude-code", StartsTurn: true, Prompts: 1, LastFingerprint: f.LastFingerprint}
-	if f != want || f.LastFingerprint == 0 {
+		Harness: "claude-code", HarnessVersion: "2.1.332", StartsTurn: true, Prompts: 1, LastFingerprint: f.LastFingerprint}
+	if !reflect.DeepEqual(f, want) || f.LastFingerprint == 0 {
 		t.Fatalf("facts = %+v", f)
 	}
 	// An id that is not one never reaches the ledger.

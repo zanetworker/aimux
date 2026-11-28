@@ -76,3 +76,12 @@ The dashboard's server gives the same report at `GET /api/meter`, from the same 
 `--json` prints the same report with whole session ids. Each row has `asked`, the names the client used, and `models`, the models that answered; with `--by model` the row's key is the served model and `models` is left out. `files` is how many ledger files were read.
 
 A shortened id given to `--session` must fit one session; when it fits more, the command says so and stops. Every failure exits 1, a bad flag value included.
+
+
+### What the ledger holds
+
+Beside each model call, the model proxy records the session it belongs to, each subagent the session started (and which agent started it), and each tool call whose result came back to the model: the tool's name, the MCP server it belongs to, whether the harness marked it as failed, and which agent made it. It reads these from the requests it already carries, so nothing is installed in Claude Code for it.
+
+A line holds names, ids, counts, timings and outcomes. It never holds a prompt, an answer, a command, a file path, or what a tool was given or gave back. Each line also says how it was learned: `seen` when the proxy carried the call itself.
+
+No command shows the tool calls yet; `aimux cost` counts model calls as before. The rules are in `docs/ledger-identity.md` in the repository.
