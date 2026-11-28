@@ -230,6 +230,18 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
+	// A session's main conversation is never answered by another model than it named. Codex answers here; a
+	// request that names anything else (a Claude model chosen in /model, in a shell that carries no Claude login)
+	// used to be answered by the default Codex model under the name it asked for, and nothing the owner looks at
+	// said so. The main conversation is told by what it alone does: it belongs to the session, is no subagent's,
+	// and offers tools. The harness's own side work (a title, a summary: no tools) and its subagents may still
+	// name a model this shell cannot reach; Codex answers those, and the answer says Codex.
+	if named := request.Model; named != "" && !strings.HasPrefix(named, "codex:") && len(request.Tools) > 0 &&
+		RoleOf(callFactsOfMessages(r, request, turn.Effort)) == RoleMain {
+		failure = failureModelNotServed
+		writeError(w, http.StatusBadRequest, "invalid_request_error", modelNotServed(named))
+		return
+	}
 	outcome, session = "stateless", turn.session
 	if config.ledger != nil {
 		var change *ledger.Line
@@ -244,8 +256,9 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 	if model == "" {
 		model = "codex:" + turn.Model
 	}
+	// The answer names the model that answers, never the name the request used.
 	message := messageResponse{
-		ID: "msg_" + rand.Text(), Type: "message", Role: "assistant", Model: model, Content: []responseBlock{},
+		ID: "msg_" + rand.Text(), Type: "message", Role: "assistant", Model: "codex:" + turn.Model, Content: []responseBlock{},
 	}
 	stream := messageStream{w: w, message: message}
 	reason := "end_turn"

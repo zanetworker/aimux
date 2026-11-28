@@ -59,7 +59,7 @@ func TestSessionIdleTurnAndStatelessIsolation(t *testing.T) {
 	model, id := "codex:"+defaultModel, `{"session_id":"session-a"}`
 	first := conversation("user", `"first"`)
 	sessionPost(t, h, model, id, first)
-	sessionPost(t, h, "claude-haiku", id, conversation("user", `"title"`))
+	sessionPostWithTools(t, h, "claude-haiku", id, `[]`, conversation("user", `"title"`)) // a side call offers no tools
 	sessionPost(t, h, model, "invalid metadata", conversation("user", `"one off"`))
 	next := sessionPost(t, h, model, id,
 		conversation("user", `[{"type":"text","text":"first","cache_control":{"type":"ephemeral"}}]`),
@@ -356,7 +356,7 @@ func TestSessionLogsOnceWithoutPromptOrSessionID(t *testing.T) {
 	h := NewHandler(backend, testKey)
 	id := `{"session_id":"private-id"}`
 	sessionPost(t, h, "codex:"+defaultModel, id, conversation("user", `"private prompt"`))
-	sessionPost(t, h, "claude-haiku", id, conversation("user", `"private background prompt"`))
+	sessionPostWithTools(t, h, "claude-haiku", id, `[]`, conversation("user", `"private background prompt"`))
 	lines := strings.Split(strings.TrimSpace(protocolLog(t, stderr.Name())), "\n")
 	want := regexp.MustCompile(`^model proxy: session=(new_session|stateless) input_tokens=17 cached_input_tokens=0 ttfb_ms=[0-9]+$`)
 	started := regexp.MustCompile(`^model proxy: Codex started in [0-9]+ms$`)

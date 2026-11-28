@@ -52,7 +52,7 @@ A line says how a call went and never what it said. It holds the session id, a t
 | `session` | The harness's session id, in full. Taken from the request's metadata, or from the `X-Claude-Code-Session-Id` header |
 | `turn` | The user request this call was made for, counted from 1 per session. Every model call made for one request, a subagent's included, carries the same number |
 | `aimux.side`, `aimux.agent` | The call came from a subagent (with its id) or carried no session in its metadata |
-| `gen_ai.request.model`, `gen_ai.response.model` | The model named by the client, and the one that answered. On Codex, a Claude model name is answered by the default Codex model, and both are kept |
+| `gen_ai.request.model`, `gen_ai.response.model` | The model named by the client, and the one that answered. They differ only for a side call or a subagent that names a model its shell cannot reach, which the default Codex model answers; a main conversation is never answered by another model than it named |
 | `gen_ai.usage.input_tokens` | The whole prompt. The part read from a cache is included, and also given as `aimux.usage.cache_read_input_tokens` |
 | `aimux.usage.cache_write_input_tokens` | The part of the prompt written to a cache, also included in the input tokens. Anthropic reports it; Codex does not |
 | `aimux.usage.unknown` | The answer carried no token figures, so the counts on this line are absent, not zero |
@@ -64,7 +64,7 @@ A request the proxy rejects before an engine sees it is not a model call and wri
 
 Writing the line never changes the answer: it happens after the response, and a write that fails is counted, not reported to the client. `aimux model proxy status` shows a `Ledger` row (`latest line 1840`, or `latest line 1840, 3 not written`, or `off` when the file could not be opened at start), and `aimux status` lists a lost line or a ledger that is off under what needs attention. The keyed `GET /health` carries them as a `ledger` object (`seq`, `failed`, `off`), and the keyless `GET /healthz` as `ledger_seq`, `ledger_failed` and `ledger_off`.
 
-The request history and `aimux model proxy stats` are unchanged.
+The request history and `aimux model proxy stats` record every request as before, including one refused because its model could not be served: an HTTP 400 with the error `model_not_served`, counted among the invalid requests.
 
 ## Codex alone, in one line
 
@@ -91,7 +91,7 @@ With it on, the proxy decides who answers from two things a request carries, nev
 | a `codex:` model | no proxy key | nobody: 401, with the command that starts a session with the key |
 | a `<name>:` model of a named upstream (below) | the proxy key | that upstream; this row is checked first |
 | a plain model name, with no prefix | the caller's own Claude login | Anthropic |
-| a plain model name, with no prefix | the proxy key and no login | Codex, as before: the default Codex model answers |
+| a plain model name, with no prefix | the proxy key and no login | For a session's main conversation: refused. The shell cannot reach the model named, and no other model answers in its place; the error says how to stay on Codex or how to get Claude. For the harness's own side calls (a title, a summary) and subagents: the default Codex model answers, and the answer names it |
 | any other `<prefix>:` | anything | nobody: 400, saying no engine of that name is on and listing what there is |
 
 A request to Anthropic is sent to `https://api.anthropic.com` and nowhere else, with its body unchanged, and the answer comes back unchanged. The caller's login travels in `Authorization` as Claude Code sent it; the proxy does not keep it, log it or write it to the ledger. The proxy key is removed before the request leaves, so Anthropic never sees it. Redirects are not followed.
@@ -218,3 +218,9 @@ Only then does it back up the program the stable job runs to `aimux.prev` beside
 With a local `claude-hud` clone under `~/go/src/github.com/zanetworker/claude-hud`, `scripts/model-proxy-promote pin-hud [commit]` prepares a detached checkout at a committed revision (defaults to `HEAD`). Point your statusline wrapper at `~/.claude/claude-hud-pins/current/src/index.ts`. Promotion switches that pin after the proxy health check. To use a previous HUD revision, run `pin-hud` with its commit; proxy rollback only restores the executable.
 
 Pin Codex with `brew pin --cask codex` for the Homebrew cask. To upgrade, unpin it deliberately, upgrade, pin it again, and rerun the live check before relying on the new version.
+
+## A model is answered by the model named, or not at all
+
+The proxy never answers a session's main conversation with another model than the one it named. If you pick a Claude model in `/model` in a shell that gives Claude Code only the proxy key (one set with `aimux model proxy env --codex`, or your own that puts the key in `ANTHROPIC_API_KEY`), the next message stops with an error that says so, and how to continue: pick the Codex entry again, or start the session from a shell set with `eval "$(aimux model proxy env)"`, which keeps your Claude login so that Claude names go to Anthropic. The refusal is recorded in the request history as `model_not_served` and writes no ledger line, since no engine was reached.
+
+Every Codex answer names the model that wrote it (`codex:gpt-6.2-sol`), whatever name the request used, so a transcript cannot say Claude for what Codex wrote. (A named upstream forwards its own answer, which names whatever model that gateway reports.) Choosing a model for you is a separate thing that does not exist yet: it will be the model name `auto`, and only that name.

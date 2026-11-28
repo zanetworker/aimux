@@ -36,7 +36,7 @@ func TestMessagesToolLoop(t *testing.T) {
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("events = %v, want %v", names, want)
 	}
-	checkJSON(t, events[0].Message, "type", "message", "role", "assistant", "model", "claude-haiku", "content", []any{}, "stop_reason", nil)
+	checkJSON(t, events[0].Message, "type", "message", "role", "assistant", "model", "codex:"+defaultModel, "content", []any{}, "stop_reason", nil) // the model that answers
 	checkJSON(t, events[1].ContentBlock, "type", "text", "text", "")
 	checkJSON(t, events[2].Delta, "type", "text_delta", "text", "before ")
 	checkJSON(t, events[3].Delta, "type", "text_delta", "text", "tool")
