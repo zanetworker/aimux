@@ -1317,7 +1317,7 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 
 // handleMeter serves the ledger's meter: the model calls that passed the model proxy, summed per session, model,
 // day or role. It is the report `aimux cost` prints, from the same function, so the two cannot disagree. Query:
-// since (a duration, a number of days as 7d, or all; default 24h), by (session, model, day or role, or tool for the ledger's tool calls as `aimux cost --by tool` prints them; default
+// since (a duration, a number of days as 7d, or all; default 24h), by (session, model, day or role, or tool for the ledger's tool calls and subagent for its subagent runs, as `aimux cost --by tool` and `--by subagent` print them; default
 // session), session (an id or the start of one).
 func (s *Server) handleMeter(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
@@ -1337,7 +1337,15 @@ func (s *Server) handleMeter(w http.ResponseWriter, r *http.Request) {
 			}
 			dir = filepath.Join(home, ".aimux", "ledger")
 		}
-		if opts.By == controller.MeterByTool {
+		if opts.By == controller.MeterBySubagent {
+			var work controller.SubagentReport
+			if work, err = controller.SubagentWork(dir, opts); err == nil {
+				if encodeErr := json.NewEncoder(w).Encode(work); encodeErr != nil {
+					debuglog.Log("encode meter response: %v", encodeErr)
+				}
+				return
+			}
+		} else if opts.By == controller.MeterByTool {
 			var tools controller.ToolReport
 			if tools, err = controller.ToolMeter(dir, opts); err == nil {
 				if encodeErr := json.NewEncoder(w).Encode(tools); encodeErr != nil {
@@ -1355,7 +1363,7 @@ func (s *Server) handleMeter(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	status := http.StatusInternalServerError
-	if errors.Is(err, controller.ErrMeterBy) || errors.Is(err, controller.ErrMeterSince) || errors.Is(err, controller.ErrAmbiguousSession) {
+	if errors.Is(err, controller.ErrMeterBy) || errors.Is(err, controller.ErrMeterSince) || errors.Is(err, controller.ErrAmbiguousSession) || errors.Is(err, controller.ErrNoSession) {
 		status = http.StatusBadRequest
 	}
 	w.WriteHeader(status)

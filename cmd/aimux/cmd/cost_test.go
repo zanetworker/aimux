@@ -128,7 +128,7 @@ func TestCostOptions(t *testing.T) {
 			t.Errorf("--since %s: %v, %v; want %v", since, opts.Since, err, want)
 		}
 	}
-	if _, err := costOptions("24h", "week", "", now); err == nil || !strings.Contains(err.Error(), "session, model, day, role or tool") {
+	if _, err := costOptions("24h", "week", "", now); err == nil || !strings.Contains(err.Error(), "session, model, day, role, tool or subagent") {
 		t.Fatalf("--by week: %v", err)
 	}
 	for _, bad := range []string{"soon", "-3h", "0", "99999999d"} {
@@ -212,5 +212,44 @@ func TestCost_ByTool(t *testing.T) {
 	}
 	if opts, err := costOptions("7d", "tool", "", time.Now()); err != nil || opts.By != controller.MeterByTool {
 		t.Errorf("--by tool: %+v %v", opts, err)
+	}
+}
+
+func TestCost_BySubagent(t *testing.T) {
+	report := controller.SubagentReport{
+		Rows: []controller.SubagentWorkRow{
+			{Type: "general-purpose", Did: controller.DidGathers, Runs: 12, ModelCalls: 96, ToolCalls: 140, Tokens: 4_200_000},
+			{Type: "unknown", Did: controller.DidNotRecorded, Runs: 1, ModelCalls: 2, Tokens: 900},
+		},
+		Total: controller.SubagentWorkRow{Runs: 13, ModelCalls: 98, ToolCalls: 140, Tokens: 4_200_900},
+		Runs:  []controller.SubagentRun{}, Files: 1,
+	}
+	var out bytes.Buffer
+	if err := writeSubagentCost(&out, report, "7d", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Subagent runs in the last 7d",
+		"KIND             DID                RUNS  MODEL CALLS  TOOL CALLS  TOKENS",
+		"general-purpose  gathers            12    96           140         4.2M",
+		"unknown          no tools recorded  1     2            0           900",
+		"total                               13    98           140         4.2M",
+		"what it used, not what it achieved",
+		"unknown: nothing recorded the run's kind",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	_ = writeSubagentCost(&out, controller.SubagentReport{Rows: []controller.SubagentWorkRow{}, Runs: []controller.SubagentRun{}}, "24h", false)
+	if !strings.Contains(out.String(), "No subagent runs recorded in the last 24h.") {
+		t.Errorf("empty: %s", out.String())
+	}
+	out.Reset()
+	_ = writeSubagentCost(&out, report, "7d", true)
+	var decoded controller.SubagentReport
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil || decoded.Total.Runs != 13 {
+		t.Errorf("JSON: %v", err)
 	}
 }
