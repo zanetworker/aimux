@@ -114,7 +114,7 @@ func TestLedgerTools_ErrorsAnAgentCanActOn(t *testing.T) {
 		"no such session":     {false, map[string]any{"session_id": "nope"}, []string{"no such session in the ledger", "nope"}},
 		"an ambiguous start":  {false, map[string]any{"session_id": "0b61f1d5"}, []string{"0b61f1d5-one", "0b61f1d5-two", "give more of the id"}},
 		"no session id":       {false, nil, []string{"session_id is required", "list_sessions"}},
-		"an unknown view":     {false, map[string]any{"session_id": "0b61f1d5-one", "by": "week"}, []string{"choose call or agent"}},
+		"an unknown view":     {false, map[string]any{"session_id": "0b61f1d5-one", "by": "week"}, []string{"choose call, agent or span"}},
 		"an unknown grouping": {true, map[string]any{"by": "week"}, []string{"session, model, day, role, tool or subagent"}},
 		"an unknown span":     {true, map[string]any{"since": "soon"}, []string{"90m, 24h or 7d, or all"}},
 	} {

@@ -49,8 +49,8 @@ func timelineTool() mcp.Tool {
 			"answer asked for (by call), or the session summed per agent as a tree with models, reasoning, tokens, tools and MCP servers "+
 			"(by agent). Each agent and call carries its full id. "+ledgerScope),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("The session's id, or the start of it.")),
-		mcp.WithString("by", mcp.Description("call (default): every call in order. agent: summed per agent.")),
-		mcp.WithNumber("limit", mcp.Description("By call: at most this many entries, the latest; default 200, at most 1000. Earlier ones are counted in entries_omitted; by agent sums the whole session whatever its length.")),
+		mcp.WithString("by", mcp.Description("call (default): every call in order. agent: summed per agent. span: every call with its start and end, for drawing or for measuring what ran at the same time.")),
+		mcp.WithNumber("limit", mcp.Description("By call or span: at most this many entries or spans, the latest; default 200, at most 1000. Earlier ones are counted in entries_omitted or spans_omitted; by agent sums the whole session whatever its length.")),
 		mcp.WithReadOnlyHintAnnotation(true),
 	)
 }
@@ -64,7 +64,7 @@ const (
 
 // listsToBound are the report fields that grow with the ledger, and whether the end of the list is the part to
 // keep (a session's latest calls) or the start (a meter's largest rows).
-var listsToBound = map[string]bool{"entries": true, "rows": false, "runs": false}
+var listsToBound = map[string]bool{"entries": true, "spans": true, "rows": false, "runs": false}
 
 // ledgerResult is a report as indented JSON, or the reader's error as the tool's. A list longer than limit is cut
 // to it, and the report then says how many items were left out, under "<list>_omitted".

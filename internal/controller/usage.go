@@ -27,13 +27,15 @@ func Usage(dir, since, by, session string, now time.Time) (any, error) {
 }
 
 // SessionView is one session from the ledger as a front passes it on: every call in order (by "call", or
-// empty), or summed per agent (by "agent").
+// empty), summed per agent (by "agent"), or as spans on a clock for a view that draws them (by "span").
 func SessionView(dir, session, by string) (any, error) {
 	switch by {
 	case "", "call":
 		return Timeline(dir, session)
 	case "agent":
 		return SessionProfile(dir, session)
+	case "span":
+		return SessionWaterfall(dir, session)
 	}
-	return nil, fmt.Errorf("%w %q: choose call or agent", ErrSessionBy, by)
+	return nil, fmt.Errorf("%w %q: choose call, agent or span", ErrSessionBy, by)
 }

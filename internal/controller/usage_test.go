@@ -39,6 +39,11 @@ func TestUsageAndSessionView(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(agents, wantAgents) {
 		t.Errorf("agents: %v", err)
 	}
+	spans, err := SessionView(dir, "0b61f1d5", "span")
+	wantSpans, _ := SessionWaterfall(dir, "0b61f1d5")
+	if err != nil || !reflect.DeepEqual(spans, wantSpans) || len(wantSpans.Spans) == 0 {
+		t.Errorf("spans: %v", err)
+	}
 	if _, err := SessionView(dir, "0b61f1d5", "week"); !errors.Is(err, ErrSessionBy) {
 		t.Errorf("unknown view: %v", err)
 	}

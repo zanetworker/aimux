@@ -9,6 +9,7 @@ description: What happened in a session, call by call or summed per agent, read 
 aimux timeline ab0d9df9              # every call, in order
 aimux timeline ab0d9df9 --by agent   # the session summed per agent, as a tree
 aimux timeline ab0d9df9 --json       # either view as JSON
+aimux timeline ab0d9df9 --by span --json   # every call with its start and end, as the waterfall draws it
 ```
 
 It reads what the model proxy recorded, so it covers sessions that go through the proxy. It shows names, counts, timings and outcomes. It never shows a prompt, an answer, a command or a file path: the ledger holds none.
@@ -52,6 +53,23 @@ root
 
 The session is the parent. Each subagent is under the agent that started it, and a row's figures include the agents under it. `REASONED` counts the answers that reasoned out of those that show it; answers from an engine that does not show it are named apart as `not known`. A subagent marked `*` had no stated parent and is placed under `root`.
 
+## On a clock, in the TUI
+
+Press `w` on a session in `aimux` to open its timeline as a waterfall: the agents with their totals, then one row per call with a bar where it ran.
+
+```text
+  Turn 130 of 130 · 19:28:17 · 2.0m · following         ├──────────────────────────────────────────────┤
+ root     codex:gpt-6.2-sol                      15.5s   ██████
+ root       Skill                                 29ms         █
+ root     codex:gpt-6.2-sol                      20.4s         ████████
+ root       Bash                                 25.5s                 ██████████
+ root     codex:gpt-6.2-sol                      35.6s                           ██████████████
+```
+
+A bar is how long a call took; calls that ran at the same time sit over the same stretch. A tool call is indented under the model call that asked for it, and a subagent's calls under its agent. A call nobody timed is a single `·` where its result came back. Failures are red and carry their class.
+
+It opens on the latest turn and follows it while the session runs, refreshing every 2 seconds. `[` and `]` step through turns (stepping away stops the following, stepping back onto the latest resumes it), `0` shows the whole session on one axis, `j`/`k` move the cursor, and the line at the bottom gives the selected call's id, what asked for it and its tokens. One turn at a time is the default because an hour between two turns would flatten every bar.
+
 ## From the dashboard and from other tools
 
-Agents get the same reports from the `get_session_timeline` tool of `aimux mcp serve`. The dashboard's server gives them at `GET /api/timeline?session=<id>` and `GET /api/timeline?session=<id>&by=agent`, from the same functions. The JSON carries a `version` (`aimux.timeline/1` for the calls, `aimux.profile/1` per agent) and full ids: the session and each agent in both, and each call in the call-by-call report (the per-agent one holds counts). A note or a judgment can be attached to one and found again. `incomplete` is true when the ledger had lines that could not be read, so the report may be short.
+Agents get the same reports from the `get_session_timeline` tool of `aimux mcp serve`. With `by` set to `span` the tool, the command (`--by span --json`) and the endpoint (`&by=span`) give every call with its start, end and depth (`aimux.waterfall/1`), the same data the TUI's waterfall draws. The dashboard's server gives them at `GET /api/timeline?session=<id>` and `GET /api/timeline?session=<id>&by=agent`, from the same functions. The JSON carries a `version` (`aimux.timeline/1` for the calls, `aimux.profile/1` per agent) and full ids: the session and each agent in both, and each call in the call-by-call report (the per-agent one holds counts). A note or a judgment can be attached to one and found again. `incomplete` is true when the ledger had lines that could not be read, so the report may be short.
