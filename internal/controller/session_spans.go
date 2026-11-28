@@ -63,18 +63,18 @@ type WaterfallTurn struct {
 // model call followed by the tool calls it asked for. The TUI and the dashboard draw the same Waterfall, so they
 // cannot disagree about what ran, when, or under what.
 type Waterfall struct {
-	Version     string          `json:"version"`
-	Session     TimelineSession `json:"session"`
+	Version     string           `json:"version"`
+	Session     TimelineSession  `json:"session"`
 	Agents      []WaterfallAgent `json:"agents"`
-	Total       ProfileSums     `json:"total"`
+	Total       ProfileSums      `json:"total"`
 	Spans       []WaterfallSpan  `json:"spans"`
 	Turns       []WaterfallTurn  `json:"turns"` // in the order they happened
-	Start       time.Time       `json:"start"` // the first span's start; zero with no spans
-	End         time.Time       `json:"end"`
-	NotSeen     []string        `json:"not_seen"`
-	NotReturned []string        `json:"not_returned"`
-	Reported    int             `json:"reported"`
-	Incomplete  bool            `json:"incomplete"`
+	Start       time.Time        `json:"start"` // the first span's start; zero with no spans
+	End         time.Time        `json:"end"`
+	NotSeen     []string         `json:"not_seen"`
+	NotReturned []string         `json:"not_returned"`
+	Reported    int              `json:"reported"`
+	Incomplete  bool             `json:"incomplete"`
 }
 
 // SessionWaterfall reads one session through the ledger's index, once, and shapes it for drawing.
@@ -211,4 +211,75 @@ func SpanBars(spans []WaterfallSpan, start, end time.Time, cols int) []Bar {
 		bars[i] = Bar{From: from, Len: max(to-from, 1), Point: !s.Timed}
 	}
 	return bars
+}
+
+// PlacedSpan is a span with where it sits in a window, as fractions of the window's length: Left from its start,
+// Width its own length. A call that was not timed has no width. A screen that draws in pixels multiplies; one
+// that draws in columns uses SpanBars, which rounds the same fractions outward.
+type PlacedSpan struct {
+	WaterfallSpan
+	Left  float64 `json:"left"`
+	Width float64 `json:"width"`
+}
+
+// WaterfallWindow is the part of a session on the screen: one turn, or all of it.
+type WaterfallWindow struct {
+	Turn   string       `json:"turn"`   // empty: the whole session
+	Index  int          `json:"index"`  // the turn's place among the turns, from 1; 0 for the whole session
+	Of     int          `json:"of"`     // how many turns there are
+	Latest bool         `json:"latest"` // this is the last turn, where a running session is
+	Start  time.Time    `json:"start"`
+	End    time.Time    `json:"end"`
+	Spans  []PlacedSpan `json:"spans"`
+}
+
+// Place is one window with every span placed in it: the turn named, the last one for "latest", the whole session
+// for an empty name.
+func (a Waterfall) Place(turn string) WaterfallWindow {
+	win := WaterfallWindow{Of: len(a.Turns), Spans: []PlacedSpan{}}
+	if turn == "latest" {
+		if len(a.Turns) == 0 {
+			return win
+		}
+		turn = a.Turns[len(a.Turns)-1].Turn
+	}
+	win.Turn = turn
+	for i, t := range a.Turns {
+		if turn != "" && t.Turn == turn {
+			win.Index, win.Latest = i+1, i == len(a.Turns)-1
+		}
+	}
+	var spans []WaterfallSpan
+	win.Start, win.End, spans = a.Window(turn)
+	total := win.End.Sub(win.Start).Seconds()
+	at := func(t time.Time) float64 {
+		if total <= 0 {
+			return 0
+		}
+		return math.Min(math.Max(t.Sub(win.Start).Seconds()/total, 0), 1)
+	}
+	for _, s := range spans {
+		p := PlacedSpan{WaterfallSpan: s, Left: at(s.End)}
+		if s.Timed {
+			p.Left = at(s.Start)
+			p.Width = at(s.End) - p.Left
+		}
+		win.Spans = append(win.Spans, p)
+	}
+	return win
+}
+
+// WaterfallPage is a session's waterfall with one window placed, what a screen asks for in one request.
+type WaterfallPage struct {
+	Waterfall
+	Window WaterfallWindow `json:"window"`
+}
+
+// SessionWaterfallPage reads a session and places one window of it: a turn, "latest", or all of it when empty.
+func SessionWaterfallPage(dir, session, turn string) (WaterfallPage, error) {
+	act, err := SessionWaterfall(dir, session)
+	if err != nil {
+		return WaterfallPage{Waterfall: act, Window: WaterfallWindow{Spans: []PlacedSpan{}}}, err
+	}
+	return WaterfallPage{Waterfall: act, Window: act.Place(turn)}, nil
 }

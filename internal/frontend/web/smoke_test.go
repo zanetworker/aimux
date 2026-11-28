@@ -112,6 +112,7 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		"/api/meter?by=subagent&since=7d",
 		"/api/timeline?session=nonexistent",
 		"/api/timeline?session=nonexistent&by=agent",
+		"/api/timeline?session=nonexistent&by=span&turn=latest",
 		"/api/services",
 		"/api/proxy/doctor",
 		"/api/engines",

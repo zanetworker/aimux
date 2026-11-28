@@ -3,6 +3,7 @@ import type { Agent } from '../types';
 import { stateLabel } from './stateLabel';
 import { useTraceStream } from '../hooks/useTraceStream';
 import { TraceView } from './TraceView';
+import { TimelineView } from './TimelineView';
 import { SessionView } from './SessionView';
 import { DiffReview } from './DiffReview';
 
@@ -15,7 +16,7 @@ interface RightPanelProps {
   onDefaultTabConsumed?: () => void;
 }
 
-type Tab = 'trace' | 'diffs' | 'session';
+type Tab = 'trace' | 'timeline' | 'diffs' | 'session';
 
 export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, defaultTab, onDefaultTabConsumed }: RightPanelProps) {
   // Capture autoStart at mount time in a ref — immune to re-renders caused by
@@ -299,7 +300,7 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
           display: 'flex',
           gap: '2px',
         }}>
-          {(['trace', 'diffs', 'session'] as Tab[]).map(tab => (
+          {(['trace', 'timeline', 'diffs', 'session'] as Tab[]).map(tab => (
             <button
               key={tab}
               onClick={() => { setActiveTab(tab); if (tab === 'session') setSessionMounted(true); }}
@@ -360,6 +361,9 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <div style={{ flex: 1, display: activeTab === 'trace' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
           <TraceView turns={turns} sessionId={agent.SessionID} sessionFile={agent.SessionFile} provider={agent.ProviderName} />
+        </div>
+        <div style={{ flex: 1, display: activeTab === 'timeline' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
+          <TimelineView sessionId={agent.SessionID} active={activeTab === 'timeline'} />
         </div>
         <div style={{ flex: 1, display: activeTab === 'diffs' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
           <DiffReview sessionFile={agent.SessionFile} />
