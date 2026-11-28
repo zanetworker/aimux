@@ -357,6 +357,7 @@ func createWebServer(port int) *web.Server {
 		Services:    cmd.ServicesReader(home, version),
 		ProxyDoctor: cmd.ProxyDoctorReader(home, version),
 		Engines:     cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
+		Findings:    cmd.FindingsReader(home, version),
 	})
 	s.SetActivity(localActivity(registry, home))
 	s.SetSearchFunc(func(q string, automated bool) ([]search.Result, error) {

@@ -127,3 +127,32 @@ A run is one subagent of one session. `KIND` is the kind the harness gave it (`u
 | `no tools recorded` | the ledger holds none of its tool calls |
 
 The label says what a run used, not what it achieved. `--json` adds every run with its session and agent ids.
+
+## What is worth a look: `aimux findings`
+
+The tables above answer a question you already have. `aimux findings` raises the ones you did not ask: it reads the ledger and this machine's state and lists what is worth a look, each with what to do about it.
+
+```text
+Worth a look, from the last 7d
+
+! 1 tool fails often
+    Bash  8 of 20 failed (40%)
+    do: aimux timeline 0b61f1d5-full   (the session with most of the failures)
+
+  where tool time goes
+    Bash      54.1m over 228 calls, 14.2s each
+    WebFetch  3.2m over 29 calls, 6.6s each
+    do: aimux cost --by tool
+```
+
+| Finding | When it appears | What to do |
+|---|---|---|
+| Services need attention | `aimux status` lists something under NEEDS ATTENTION | the command it names |
+| Sandboxes are in Error | the OpenShell gateway lists one in Error (not one being deleted) | look at why with `openshell sandbox get`, or delete it |
+| Tools fail often | a tool with 5 calls or more failed in a fifth of them or more | open the session with most of the failures |
+| Calls never came back | a model asked for a tool and went on without its result | open the session; often an interrupt or a crash |
+| MCP servers had no calls | a server in Claude Code's config was never called in the sessions the ledger saw, once it covers a week | a note, not a warning: a session outside the proxy may use it. If none does, removing it saves context in every session |
+| Where tool time goes | always, when durations are known | see the tools table |
+| What subagents spent | always, when subagents ran | runs that only read or gather are candidates for a cheaper model |
+
+A line marked `!` can break or cost now; the rest is good to know. It says only what the record shows: a server is called unused against the days the ledger covers, and not at all before it covers a week. `--since` sets how far back to look (`7d` when left out), `--json` prints the report, and the dashboard's server gives it at `GET /api/findings`. It exits 0 whether or not there are findings.

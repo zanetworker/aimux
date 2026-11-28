@@ -1,0 +1,72 @@
+package cmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/zanetworker/aimux/internal/controller"
+)
+
+func TestFindings_Text(t *testing.T) {
+	report := controller.FindingsReport{Files: 2, Findings: []controller.UsageFinding{
+		{ID: "sandboxes", Level: controller.FindingWarn, Title: "2 sandboxes are in Error",
+			Rows: []controller.FindingRow{{Name: "eng-coding", Value: "in Error"}, {Name: "wingman-work", Value: "in Error"}},
+			Fix:  "restart the gateway, which relaunches them"},
+		{ID: "slow-tools", Level: controller.FindingNote, Title: "where tool time goes",
+			Rows: []controller.FindingRow{{Name: "Bash", Value: "40.2m over 153 calls, 15.8s each"}}, Fix: "aimux cost --by tool"},
+	}}
+	var out bytes.Buffer
+	if err := writeFindings(&out, report, "7d", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Worth a look, from the last 7d",
+		"! 2 sandboxes are in Error",
+		"    eng-coding    in Error",
+		"    wingman-work  in Error",
+		"    do: restart the gateway, which relaunches them",
+		"  where tool time goes",
+		"    Bash  40.2m over 153 calls, 15.8s each",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	// Nothing found is said, and so is the reason there is little to find from.
+	out.Reset()
+	_ = writeFindings(&out, controller.FindingsReport{Findings: []controller.UsageFinding{}}, "24h", false)
+	if !strings.Contains(out.String(), "Nothing worth a look in the last 24h.") || !strings.Contains(out.String(), "No ledger has been written") {
+		t.Errorf("empty: %s", out.String())
+	}
+	out.Reset()
+	_ = writeFindings(&out, report, "7d", true)
+	var decoded controller.FindingsReport
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil || len(decoded.Findings) != 2 || decoded.Findings[0].Rows[1].Name != "wingman-work" {
+		t.Errorf("JSON: %v %s", err, out.String())
+	}
+}
+
+// Only the names of the configured servers are read: nothing of an entry, which may hold a key.
+func TestClaudeMCPServers_NamesOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	if err := os.WriteFile(path, []byte(`{"numStartups": 3, "mcpServers": {"slack": {"command": "x", "env": {"TOKEN": "SECRET"}}, "claude.ai Gmail": {"type": "http", "url": "https://example.test"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := claudeMCPServers(path); !slices.Equal(got, []string{"claude.ai Gmail", "slack"}) {
+		t.Errorf("servers %v", got)
+	}
+	for name, content := range map[string]string{"missing": "", "not json": "{", "no servers": `{"numStartups": 1}`} {
+		p := filepath.Join(t.TempDir(), name)
+		if content != "" {
+			_ = os.WriteFile(p, []byte(content), 0o600)
+		}
+		if got := claudeMCPServers(p); len(got) != 0 {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

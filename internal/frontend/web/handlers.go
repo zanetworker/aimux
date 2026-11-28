@@ -1381,6 +1381,27 @@ func writeMachine[T any](w http.ResponseWriter, r *http.Request, what string, re
 	}
 }
 
+// handleFindings serves what is worth a look on this machine and what to do about each: what `aimux findings
+// --json` prints. Query: since (a duration, a number of days as 7d, or all; 7d when left out).
+func (s *Server) handleFindings(w http.ResponseWriter, r *http.Request) {
+	since := r.URL.Query().Get("since")
+	if since == "" {
+		since = "7d"
+	}
+	opts, err := controller.ParseMeterOptions(since, "", "", time.Now())
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	var read func(context.Context) (controller.FindingsReport, error)
+	if s.machine.Findings != nil {
+		read = func(ctx context.Context) (controller.FindingsReport, error) { return s.machine.Findings(ctx, opts.Since) }
+	}
+	writeMachine(w, r, "the findings", read)
+}
+
 // handleServices serves the background services and their health: what `aimux status --json` prints.
 func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the services", s.machine.Services)
