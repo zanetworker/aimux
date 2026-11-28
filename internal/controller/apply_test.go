@@ -563,3 +563,51 @@ func TestPlanParts_OffWithAJobKeptOffAndAListenerIsNotOff(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 }
+
+// The collector is a part like the two proxies: turning it on takes its job under management with every argument
+// it has, without a restart; turning it off stops it and keeps it off; on again starts it.
+func TestPlanParts_TheCollectorIsAPart(t *testing.T) {
+	jobText := strings.NewReplacer("com.aimux.model-proxy", "com.azaalouk.aimux-collect",
+		"<string>model</string>\n\t\t<string>proxy</string>\n\t\t<string>serve</string>",
+		"<string>collect</string>\n\t\t<string>--flush-interval</string>\n\t\t<string>30s</string>").Replace(testJobFile)
+	dir := t.TempDir()
+	job := &fileJob{path: filepath.Join(dir, "job.plist")}
+	if err := os.WriteFile(job.path, []byte(jobText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().Add(-time.Hour)
+	job.started = &started
+	collector := PartService{Service: parts.MustService("collector"), Dir: filepath.Join(dir, "services", "collector"), Job: job, Probe: job.probe()}
+	proxy, _ := testProxyService(t, testJobFile)
+	both := []PartService{proxy, collector}
+
+	on := settings(t, "parts:\n  collector:\n    enabled: true\n")
+	plan := PlanParts(both, on)
+	if len(plan) != 1 || plan[0].Part != "collector" || plan[0].Service != "collector" || plan[0].Action != ActionAdopt || plan[0].Restarts {
+		t.Fatalf("plan = %+v, want the collector alone, adopted with no restart", plan)
+	}
+	if want := []string{"collect", "--flush-interval", "30s"}; !slices.Equal(plan[0].Was, want) || !slices.Equal(plan[0].Now, want) {
+		t.Errorf("arguments %v -> %v, want %v kept", plan[0].Was, plan[0].Now, want)
+	}
+
+	off := settings(t, "parts:\n  collector:\n    enabled: false\n")
+	plan = PlanParts(both, off)
+	if len(plan) != 1 || plan[0].Action != ActionStop || !plan[0].Restarts {
+		t.Fatalf("off: plan = %+v", plan)
+	}
+	results, err := ApplyParts(context.Background(), both, off, plan, ApplyOptions{Wait: 2 * time.Second})
+	if err != nil || results[0].Outcome != ApplyStopped || job.stops != 1 {
+		t.Fatalf("%+v, %v, %d stops", results, err, job.stops)
+	}
+	if got, _ := job.Read(); string(got) != jobText {
+		t.Error("stopping the collector changed its job file")
+	}
+	if plan = PlanParts(both, on); len(plan) != 1 || plan[0].Action != ActionStart {
+		t.Fatalf("on again: plan = %+v, want a start", plan)
+	}
+	// A setting the collector does not have is said, with its line, and nothing is planned from a file with a problem.
+	bad, err := parts.Parse([]byte("parts:\n  collector:\n    enabled: true\n    port: 4999\n"))
+	if err != nil || len(bad.Validate()) != 1 || !strings.Contains(bad.Validate()[0].String(), "port is not a setting of this part") {
+		t.Errorf("problems %v, err %v", bad.Validate(), err)
+	}
+}
