@@ -118,6 +118,10 @@ type Line struct {
 	// Reasoned says whether the answer held reasoning. Nil when the engine's answer does not show it: never
 	// false on a guess.
 	Reasoned *bool `json:"aimux.reasoned,omitempty"`
+	// Asks is the tool calls the answer asked for, by the ids the harness will give back with their results. A
+	// tool call is tied to the model call that asked for it by finding its id here, and an id here with no tool
+	// call of its own is one that was asked for and never returned.
+	Asks []string `json:"aimux.asks,omitempty"`
 	// InputTokens is the whole prompt, as OpenTelemetry defines the name: what was read from a cache is part of
 	// it, and is also given on its own in CacheRead.
 	InputTokens  int64 `json:"gen_ai.usage.input_tokens,omitempty"`

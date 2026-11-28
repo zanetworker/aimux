@@ -231,3 +231,50 @@ func TestLedger_RestartDoesNotWriteTheSameAgain(t *testing.T) {
 		t.Fatalf("after a restart: %d session lines and %d tool-call lines, want 1 and 3", s, tl)
 	}
 }
+
+// A model call's line names the tool calls its answer asked for, whether it reasoned, and the upstream's own id
+// for the request: what ties a tool call to the model call behind it, and shows one that never came back.
+func TestLedger_ModelCallNamesItsAsks(t *testing.T) {
+	// Anthropic: read from the answer as it is forwarded.
+	upstream, _ := anthropicStandIn(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", sseType)
+		w.Header().Set("request-id", "req_011ABC")
+		_, _ = w.Write([]byte(askingStream))
+	})
+	engine, err := WithAnthropic(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, log := newFakeBackend(t)
+	dir := filepath.Join(t.TempDir(), "ledger")
+	writer, err := ledger.OpenWriter(dir, LedgerName(StablePort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	p := twoEngines{ledgerProxy{NewHandler(backend, testKey, WithLedger(writer), engine), dir, writer}, nil, log}
+	postMessages(t, p, "0b61f1d5-asks", nil, conversation("user", `"hi"`))
+	calls := linesOfKind(p.allLines(t), ledger.KindModelCall)
+	if len(calls) != 1 || !slices.Equal(calls[0].Asks, []string{"toolu_01A", "toolu_01B"}) || calls[0].Reasoned == nil || !*calls[0].Reasoned || calls[0].Request != "req_011ABC" {
+		t.Fatalf("the Anthropic call: %+v", calls)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, LedgerName(StablePort)+".jsonl")) //nolint:gosec // a file this test wrote, in its own temp folder
+	if strings.Contains(string(raw), "SECRET") || strings.Contains(string(raw), "not an id") {
+		t.Fatalf("content reached the ledger:\n%s", raw)
+	}
+
+	// Codex: the proxy forms the answer itself, and names the same ids it hands the harness. Whether it reasoned
+	// is not shown there, so the line says nothing of it.
+	codex := newLedgerProxy(t)
+	paused := sessionPost(t, codex.handler, "codex:"+defaultModel, `{"session_id":"session-parallel"}`, conversation("user", `"session-parallel"`))
+	var want []string
+	for _, block := range paused.Content {
+		if block.Type == "tool_use" {
+			want = append(want, block.ID)
+		}
+	}
+	calls = linesOfKind(codex.allLines(t), ledger.KindModelCall)
+	if len(want) != 2 || len(calls) != 1 || !slices.Equal(calls[0].Asks, want) || calls[0].Reasoned != nil || calls[0].Request != "" {
+		t.Fatalf("the Codex call: asks %v, want %v; reasoned %v", calls[0].Asks, want, calls[0].Reasoned)
+	}
+}

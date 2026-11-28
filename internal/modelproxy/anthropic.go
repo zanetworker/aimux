@@ -54,6 +54,11 @@ type forwardResult struct {
 	Allowance      Allowance
 	AllowanceKnown bool
 	Limit          string
+	// Asks is the tool calls the answer asked for, by the ids it gave them; Reasoned, whether it reasoned, nil
+	// when the answer does not show it; RequestID, the upstream's own id for the request.
+	Asks      []string
+	Reasoned  *bool
+	RequestID string
 }
 
 // newAnthropicEngine checks upstream is a bare origin (scheme and host, nothing else), so a path, a query or a
@@ -193,6 +198,8 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 		break
 	}
 	result.Model, result.Usage, result.UsageKnown = usage.result()
+	result.Asks, result.Reasoned = usage.asked()
+	result.RequestID = ledgerID(resp.Header.Get("request-id"))
 	if result.Outcome == forwardOK && !usage.complete() {
 		result.Outcome = forwardCutShort
 	}

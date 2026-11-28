@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -142,8 +143,8 @@ func TestAnthropicEngine_ForwardsUnchanged(t *testing.T) {
 		}
 	}
 	result := waitResult(t, results)
-	want := forwardResult{Status: 200, Model: "claude-sonnet-5-5", Usage: wantAnthropicUsage, UsageKnown: true, Outcome: "ok"}
-	if result != want {
+	want := forwardResult{Status: 200, Model: "claude-sonnet-5-5", Usage: wantAnthropicUsage, UsageKnown: true, Outcome: "ok", Reasoned: new(bool), RequestID: "req_placeholder"}
+	if !reflect.DeepEqual(result, want) {
 		t.Errorf("result = %+v, want %+v", result, want)
 	}
 }
@@ -239,7 +240,7 @@ func TestAnthropicEngine_HeadIsNotABrokenBody(t *testing.T) {
 			t.Errorf("client got %d, Content-Length %q", resp.StatusCode, resp.Header.Get("Content-Length"))
 		}
 		want := forwardResult{Status: 200, Outcome: "ok"}
-		if result := waitResult(t, results); result != want {
+		if result := waitResult(t, results); !reflect.DeepEqual(result, want) {
 			t.Errorf("result = %+v, want %+v", result, want)
 		}
 	}
@@ -328,7 +329,7 @@ func TestAnthropicEngine_UpstreamError(t *testing.T) {
 		t.Errorf("client got %d, Retry-After %q, body %q", resp.StatusCode, resp.Header.Get("Retry-After"), got)
 	}
 	want := forwardResult{Status: 429, Outcome: "upstream_error", Limit: limitShort}
-	if result := waitResult(t, results); result != want {
+	if result := waitResult(t, results); !reflect.DeepEqual(result, want) {
 		t.Errorf("result = %+v, want %+v", result, want)
 	}
 }
@@ -375,7 +376,7 @@ func TestAnthropicEngine_UpstreamUnreachable(t *testing.T) {
 		}
 	}
 	want := forwardResult{Status: http.StatusBadGateway, Outcome: "upstream_unreachable"}
-	if result := waitResult(t, results); result != want {
+	if result := waitResult(t, results); !reflect.DeepEqual(result, want) {
 		t.Errorf("result = %+v, want %+v", result, want)
 	}
 }

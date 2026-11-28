@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -243,5 +244,82 @@ func TestUsageReader_Complete(t *testing.T) {
 				t.Errorf("complete() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+const askingStream = "event: message_start\n" +
+	`data: {"type":"message_start","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":10,"output_tokens":1}}}` + "\n\n" +
+	"event: content_block_start\n" + `data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}` + "\n\n" +
+	"event: content_block_delta\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"SECRET-REASONING"}}` + "\n\n" +
+	"event: content_block_start\n" + `data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}` + "\n\n" +
+	"event: content_block_delta\n" + `data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"SECRET-ANSWER toolu_fake"}}` + "\n\n" +
+	"event: content_block_start\n" + `data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_01A","name":"Bash","input":{}}}` + "\n\n" +
+	"event: content_block_delta\n" + `data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"SECRET-COMMAND\"}"}}` + "\n\n" +
+	"event: content_block_start\n" + `data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu_01B","name":"mcp__slack__search","input":{}}}` + "\n\n" +
+	"event: content_block_start\n" + `data: {"type":"content_block_start","index":4,"content_block":{"type":"tool_use","id":"not an id at all","name":"Bash","input":{}}}` + "\n\n" +
+	"event: message_delta\n" + `data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":30}}` + "\n\n" +
+	"event: message_stop\n" + `data: {"type":"message_stop"}` + "\n\n"
+
+// As an answer passes, the reader notes the tools it asks for, by id, and whether it reasoned. It keeps the ids
+// and nothing of what was reasoned, said or asked.
+func TestUsageReader_AsksAndReasoning(t *testing.T) {
+	// Whole, and split at every byte: the result is the same.
+	for _, step := range []int{len(askingStream), 1, 7} {
+		u := newUsageReader(sseType, "")
+		for i := 0; i < len(askingStream); i += step {
+			_, _ = u.Write([]byte(askingStream[i:min(i+step, len(askingStream))]))
+		}
+		if _, usage, known := u.result(); !known || usage.OutputTokens != 30 {
+			t.Fatalf("step %d: usage %+v known %v", step, usage, known)
+		}
+		asks, reasoned := u.asked()
+		if !slices.Equal(asks, []string{"toolu_01A", "toolu_01B"}) || reasoned == nil || !*reasoned {
+			t.Fatalf("step %d: asks %v, reasoned %v", step, asks, reasoned)
+		}
+		if held := string(u.sse.line) + string(u.body); strings.Contains(held, "SECRET") {
+			t.Fatalf("step %d: the reader holds content: %q", step, held)
+		}
+	}
+	// An answer that did not reason says so; one that asked for nothing asks for nothing.
+	u := newUsageReader(sseType, "")
+	_, _ = u.Write(anthropicFixture(t, "stream.sse"))
+	u.result()
+	if asks, reasoned := u.asked(); len(asks) != 0 || reasoned == nil || *reasoned {
+		t.Errorf("the plain fixture: asks %v, reasoned %v", asks, reasoned)
+	}
+	// A whole JSON answer is read the same way.
+	u = newUsageReader(jsonType, "")
+	_, _ = u.Write([]byte(`{"model":"m","content":[{"type":"thinking","thinking":"SECRET"},{"type":"tool_use","id":"toolu_J","name":"Read","input":{"file_path":"/SECRET"}}],"usage":{"input_tokens":1,"output_tokens":2}}`))
+	u.result()
+	if asks, reasoned := u.asked(); !slices.Equal(asks, []string{"toolu_J"}) || reasoned == nil || !*reasoned {
+		t.Errorf("a JSON answer: asks %v, reasoned %v", asks, reasoned)
+	}
+	// An answer that could not be read says nothing about reasoning: not known is not "did not".
+	u = newUsageReader("text/plain", "")
+	_, _ = u.Write([]byte("hello"))
+	u.result()
+	if asks, reasoned := u.asked(); len(asks) != 0 || reasoned != nil {
+		t.Errorf("an unreadable answer: asks %v, reasoned %v", asks, reasoned)
+	}
+	// A stream cut off before its end keeps the asks it saw, and does not claim to know the rest.
+	u = newUsageReader(sseType, "")
+	_, _ = u.Write([]byte(askingStream[:strings.Index(askingStream, "toolu_01B")+40]))
+	u.result()
+	if asks, reasoned := u.asked(); len(asks) == 0 || asks[0] != "toolu_01A" || reasoned == nil || !*reasoned {
+		t.Errorf("a cut stream that had reasoned: asks %v, reasoned %v", asks, reasoned)
+	}
+	// Cut before any reasoning was seen: it may have come later, so nothing is said.
+	u = newUsageReader(sseType, "")
+	_, _ = u.Write([]byte(askingStream[:strings.Index(askingStream, "content_block_start")]))
+	u.result()
+	if _, reasoned := u.asked(); reasoned != nil {
+		t.Errorf("a stream cut before its content: reasoned %v, want unknown", *reasoned)
+	}
+	// A block of an unexpected shape costs that block and never the token figures.
+	u = newUsageReader(jsonType, "")
+	_, _ = u.Write([]byte(`{"model":"m","content":[{"type":"tool_use","id":7},{"type":"tool_use","id":"toolu_K"}],"usage":{"input_tokens":1,"output_tokens":2}}`))
+	_, usage, known := u.result()
+	if asks, _ := u.asked(); !known || usage.OutputTokens != 2 || !slices.Equal(asks, []string{"toolu_K"}) {
+		t.Errorf("an odd block: usage %+v known %v asks %v", usage, known, asks)
 	}
 }

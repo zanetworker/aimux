@@ -3,6 +3,7 @@ package ledger
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -74,7 +75,7 @@ func TestReadDir_ModelCallRoundTrips(t *testing.T) {
 	}
 	got := lines[0]
 	want.Writer, want.Seq, want.Schema, want.SemConv, want.At = "model-proxy", 1, Schema, SemConv, got.At
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("read back\n%+v\nwant\n%+v", got, want)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "model-proxy.jsonl")) // #nosec G304 -- test temp file

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -98,7 +99,7 @@ func TestLedger_OneLinePerAnsweredRequest(t *testing.T) {
 		RequestModel: "claude-sonnet-5-5", ResponseModel: "codex:" + defaultModel, Engine: "codex", Effort: got.Effort,
 		InputTokens: 17, OutputTokens: 3, TTFBMillis: got.TTFBMillis, DurationMs: got.DurationMs, Outcome: ledger.OutcomeOK,
 	}
-	if got != want || !strings.HasPrefix(got.Call, "mc_") || len(got.Call) < 10 || got.TTFBMillis < 0 || got.At.IsZero() {
+	if !reflect.DeepEqual(got, want) || !strings.HasPrefix(got.Call, "mc_") || len(got.Call) < 10 || got.TTFBMillis < 0 || got.At.IsZero() {
 		t.Fatalf("line\n%+v\nwant\n%+v", got, want)
 	}
 	// The request history is still written, as before.
