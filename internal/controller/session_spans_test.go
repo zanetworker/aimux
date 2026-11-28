@@ -178,3 +178,58 @@ func TestSessionWaterfall_ParallelToolsEndWhereEachFinished(t *testing.T) {
 		}
 	}
 }
+
+// A screen that draws in fractions (the dashboard) and one that draws in columns (the TUI) place a span the same:
+// the columns are the fractions, rounded outward.
+func TestWaterfall_PlaceAgreesWithTheColumns(t *testing.T) {
+	now := time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
+	call := func(turn, id string, at, took time.Duration) ledger.Line {
+		return ledger.Line{Kind: ledger.KindModelCall, Session: "s-1", Agent: ledger.AgentRoot, Turn: turn, Call: id, At: now.Add(at), DurationMs: took.Milliseconds(), Outcome: ledger.OutcomeOK}
+	}
+	dir := meterLedger(t,
+		call("1", "m1", 0, 4*time.Second),
+		ledger.Line{Kind: ledger.KindToolCall, Session: "s-1", Agent: ledger.AgentRoot, Turn: "1", Call: "t1", At: now.Add(7 * time.Second), ToolName: "Bash", Outcome: ledger.OutcomeOK},
+		call("1", "m2", 8*time.Second, 2*time.Second),
+		call("2", "m3", time.Hour, time.Second),
+	)
+	act, err := SessionWaterfall(dir, "s-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	win := act.Place("1")
+	if win.Turn != "1" || win.Index != 1 || win.Of != 2 || len(win.Spans) != 3 || !win.Start.Equal(now) || !win.End.Equal(now.Add(10*time.Second)) {
+		t.Fatalf("window %+v", win)
+	}
+	if m := win.Spans[0]; m.ID != "m1" || m.Left != 0 || m.Width != 0.4 {
+		t.Errorf("m1 at %v for %v", m.Left, m.Width)
+	}
+	if p := win.Spans[1]; p.ID != "t1" || p.Left != 0.7 || p.Width != 0 || p.Timed {
+		t.Errorf("an untimed call is a point: %+v", p)
+	}
+	if m := win.Spans[2]; m.Left != 0.8 || m.Width < 0.199 || m.Width > 0.201 {
+		t.Errorf("m2 at %v for %v", m.Left, m.Width)
+	}
+	_, _, spans := act.Window("1")
+	for _, cols := range []int{40, 77, 120} {
+		for i, bar := range SpanBars(spans, win.Start, win.End, cols) {
+			p := win.Spans[i]
+			if from := min(int(p.Left*float64(cols)), max(cols-1, 0)); cols > 0 && bar.From != from {
+				t.Errorf("%d columns, %s: column %d, fraction %v gives %d", cols, p.ID, bar.From, p.Left, from)
+			}
+		}
+	}
+	// "latest" is the last turn, where a running session is; empty is the whole session; an unknown turn is empty.
+	if win := act.Place("latest"); win.Turn != "2" || win.Index != 2 || len(win.Spans) != 1 || !win.Latest {
+		t.Errorf("latest: %+v", win)
+	}
+	if win := act.Place(""); win.Turn != "" || len(win.Spans) != 4 || win.Index != 0 || win.Of != 2 {
+		t.Errorf("all: %+v", win)
+	}
+	if win := act.Place("99"); len(win.Spans) != 0 || win.Spans == nil {
+		t.Errorf("unknown turn: %+v", win)
+	}
+	page, err := SessionWaterfallPage(dir, "s-1", "latest")
+	if err != nil || page.Window.Turn != "2" || len(page.Spans) != 4 || page.Version != WaterfallVersion {
+		t.Errorf("page: %+v %v", page.Window, err)
+	}
+}

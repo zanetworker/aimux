@@ -1310,7 +1310,20 @@ func sessionReport[T any](s *Server, w http.ResponseWriter, r *http.Request, rea
 // prints, from the same functions.
 func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 	sessionReport(s, w, r, func(dir, session string) (any, error) {
-		return controller.SessionView(dir, session, r.URL.Query().Get("by"))
+		query := r.URL.Query()
+		if query.Get("by") == "span" {
+			// For a page that draws: the session's spans, and one window of it placed (turn: a turn, "latest"
+			// when left out, "all" for the whole session). The page multiplies; it lays nothing out itself.
+			turn := query.Get("turn")
+			switch turn {
+			case "":
+				turn = "latest"
+			case "all":
+				turn = ""
+			}
+			return controller.SessionWaterfallPage(dir, session, turn)
+		}
+		return controller.SessionView(dir, session, query.Get("by"))
 	})
 }
 

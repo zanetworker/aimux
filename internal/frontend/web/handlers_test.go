@@ -1324,7 +1324,19 @@ func TestHandleMeter(t *testing.T) {
 	if code != http.StatusOK || profile.Version != controller.ProfileVersion || profile.Total.ModelCalls != 2 || profile.Total.ToolCalls != 2 || profile.Agents[0].ID != "root" {
 		t.Fatalf("timeline by agent: %d %s", code, body)
 	}
-	for query, want := range map[string]int{"?session=nope": http.StatusNotFound, "": http.StatusNotFound, "?session=0b61f1d5&by=week": http.StatusBadRequest} {
+	// by=span is what the Timeline page draws: every span, and one window with each span placed in it.
+	code, body = timeline("?session=0b61f1d5&by=span")
+	var page controller.WaterfallPage
+	_ = json.Unmarshal([]byte(body), &page)
+	if code != http.StatusOK || page.Version != controller.WaterfallVersion || len(page.Spans) != 4 || len(page.Window.Spans) != 4 || !strings.Contains(body, `"left":`) {
+		t.Fatalf("timeline by span: %d %s", code, body)
+	}
+	code, body = timeline("?session=0b61f1d5&by=span&turn=all")
+	_ = json.Unmarshal([]byte(body), &page)
+	if code != http.StatusOK || page.Window.Turn != "" || len(page.Window.Spans) != 4 {
+		t.Fatalf("timeline by span, whole session: %d %s", code, body)
+	}
+	for query, want := range map[string]int{"?session=nope": http.StatusNotFound, "?session=nope&by=span": http.StatusNotFound, "": http.StatusNotFound, "?session=0b61f1d5&by=week": http.StatusBadRequest} {
 		if code, body := timeline(query); code != want || !strings.Contains(body, "error") {
 			t.Errorf("timeline%s: %d %s, want %d", query, code, body, want)
 		}
