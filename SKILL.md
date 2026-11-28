@@ -69,19 +69,14 @@ Valid schemes: `stdout`, `file:<path>`, `webhook:<url>`.
 
 ## Using profiles
 
-Save a configuration bundle:
+Start a session from a profile that runs on the host (`aimux profile list` shows `runs`):
 
 ```bash
-aimux profile save mysetup --provider claude --model opus --dir ~/project
+aimux spawn --profile coding                      # your settings, on this machine
+aimux spawn --profile base --dry-run --json       # a clean start; lists what the host does not enforce
 ```
 
-Reuse on every invocation:
-
-```bash
-aimux spawn --profile mysetup
-```
-
-Explicit flags override profile values. Manage saved profiles (`aimux profile list` lists the v2 profiles, showing a profile that does not resolve with digest `-` and the reason on stderr, and still exits 0; `aimux profile check <name>` exits 1 when the profile does not resolve, its sandbox name is invalid, or a role it names does not check (a missing or invalid target, a `planner` that is not a `runs: sandbox` profile without `web`, or a `writer` that is not a `runs: acp` profile without tools or `web`); `aimux profile migrate` converts the saved ones):
+The profile names the agent, so no provider is typed. A provider or `--model` that contradicts the profile is rejected, not applied over it, and a profile that runs in a sandbox is refused (it starts through `aimux remote serve`). A v1 bundle (`aimux profile save mysetup --provider claude --model opus --dir ~/project`) must be converted first with `aimux profile migrate`. Manage saved profiles (`aimux profile list` lists the v2 profiles, showing a profile that does not resolve with digest `-` and the reason on stderr, and still exits 0; `aimux profile check <name>` exits 1 when the profile does not resolve, its sandbox name is invalid, or a role it names does not check (a missing or invalid target, a `planner` that is not a `runs: sandbox` profile without `web`, or a `writer` that is not a `runs: acp` profile without tools or `web`); `aimux profile migrate` converts the saved ones):
 
 ```bash
 aimux profile get mysetup --json

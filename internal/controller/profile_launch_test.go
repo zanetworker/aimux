@@ -1,0 +1,108 @@
+package controller
+
+import (
+	"errors"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/zanetworker/aimux/internal/profile"
+)
+
+func hostProfile(over func(*profile.Manifest)) profile.Manifest {
+	m := profile.Manifest{Name: "coding", Harness: "claude-code", Runs: "host",
+		Network: profile.NetworkSpec{Default: "allow"}, Settings: profile.SettingsSpec{InheritUser: true}}
+	if over != nil {
+		over(&m)
+	}
+	return m
+}
+
+// A profile that runs on the host becomes a provider, a model and the harness's own flags. Nothing else holds
+// a session on the owner's machine, so what the profile asks for beyond that is said, never silently dropped.
+func TestHostProfileLaunch(t *testing.T) {
+	got, err := HostProfileLaunch(hostProfile(nil), "", "")
+	if err != nil || got.Provider != "claude" || got.Profile != "coding" || got.Digest == "" || len(got.Args) != 0 || len(got.NotEnforced) != 0 || got.Model != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+
+	// A clean slate is a flag the harness honours; a pinned model is passed on.
+	clean, err := HostProfileLaunch(hostProfile(func(m *profile.Manifest) {
+		m.Name, m.Settings.InheritUser, m.Model.Name = "base", false, "claude-opus-5-5"
+	}), "claude", "")
+	if err != nil || !slices.Equal(clean.Args, []string{"--setting-sources", "", "--strict-mcp-config"}) || clean.Model != "claude-opus-5-5" {
+		t.Fatalf("%+v %v", clean, err)
+	}
+
+	// Limits only a sandbox can hold are named, each once, in words an owner can act on.
+	limited, err := HostProfileLaunch(hostProfile(func(m *profile.Manifest) {
+		m.Network = profile.NetworkSpec{Default: "deny", Allow: []string{"model"}}
+		m.Files = profile.FilesSpec{Read: []string{"/data"}, Write: []string{"/out"}}
+	}), "", "")
+	if err != nil || len(limited.NotEnforced) != 2 || !strings.Contains(limited.NotEnforced[0], "network") || !strings.Contains(limited.NotEnforced[1], "files") {
+		t.Fatalf("%+v %v", limited, err)
+	}
+	for _, note := range limited.NotEnforced {
+		if !strings.Contains(note, "sandbox") {
+			t.Errorf("the note does not say what would hold it: %q", note)
+		}
+	}
+
+	// A profile's directory is carried, for a frontend to use when none was named.
+	if withDir, _ := HostProfileLaunch(hostProfile(func(m *profile.Manifest) { m.Dir = "/work/project" }), "", ""); withDir.Dir != "/work/project" {
+		t.Errorf("dir %q", withDir.Dir)
+	}
+
+	// A model the owner names is the one used when the profile pins none.
+	if named, _ := HostProfileLaunch(hostProfile(nil), "", "claude-haiku-5-5"); named.Model != "claude-haiku-5-5" {
+		t.Errorf("model %q", named.Model)
+	}
+	if same, err := HostProfileLaunch(hostProfile(func(m *profile.Manifest) { m.Model.Name = "claude-opus-5-5" }), "claude", "claude-opus-5-5"); err != nil || same.Model != "claude-opus-5-5" {
+		t.Errorf("the same model named twice: %+v %v", same, err)
+	}
+	if codex, err := HostProfileLaunch(hostProfile(func(m *profile.Manifest) { m.Harness = "codex" }), "", ""); err != nil || codex.Provider != "codex" {
+		t.Errorf("codex: %+v %v", codex, err)
+	}
+}
+
+func TestHostProfileLaunch_RefusesWhatItCannotDo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		m               profile.Manifest
+		provider, model string
+		want            error
+		says            string
+	}{
+		"a sandboxed profile":                                 {hostProfile(func(m *profile.Manifest) { m.Name, m.Runs = "research", "sandbox" }), "", "", ErrProfileNotHost, "research"},
+		"another provider than its":                           {hostProfile(nil), "codex", "", ErrProfileConflict, "claude"},
+		"another model than its":                              {hostProfile(func(m *profile.Manifest) { m.Model.Name = "claude-opus-5-5" }), "", "claude-haiku-5-5", ErrProfileConflict, "claude-opus-5-5"},
+		"a migrated profile of another provider":              {hostProfile(func(m *profile.Manifest) { m.Model.Provider = "codex" }), "", "", ErrProfileUnsupported, "codex"},
+		"a harness nothing launches":                          {hostProfile(func(m *profile.Manifest) { m.Harness = "gemini-next" }), "", "", ErrProfileUnsupported, "gemini-next"},
+		"tool sets, on the host":                              {hostProfile(func(m *profile.Manifest) { m.Tools = []string{"jira:readonly"} }), "", "", ErrProfileUnsupported, "tool"},
+		"a clean slate for a harness that has no flag for it": {hostProfile(func(m *profile.Manifest) { m.Harness, m.Settings.InheritUser = "codex", false }), "", "", ErrProfileUnsupported, "settings"},
+	} {
+		got, err := HostProfileLaunch(tc.m, tc.provider, tc.model)
+		if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.says) || got.Provider != "" {
+			t.Errorf("%s: %+v, err %v; want %v mentioning %q", name, got, err, tc.want, tc.says)
+		}
+	}
+}
+
+// The flags of a profile reach the command, before the prompt.
+func TestBuildLaunchSpec_ExtraArgsComeBeforeThePrompt(t *testing.T) {
+	spec := BuildLaunchSpec(profileTestHarness{}, LaunchRequest{Dir: "/tmp", Prompt: "hello", ExtraArgs: []string{"--setting-sources", ""}})
+	args := spec.Cmd.Args
+	i, j := slices.Index(args, "--setting-sources"), slices.Index(args, "hello")
+	if i < 0 || j < 0 || i > j || args[i+1] != "" {
+		t.Fatalf("args %q", args)
+	}
+}
+
+// profileTestHarness is a harness whose command is a real one: `claude` with a model flag, as the provider builds it.
+type profileTestHarness struct{}
+
+func (profileTestHarness) Name() string { return "claude" }
+func (profileTestHarness) SpawnCommand(_, _, _ string) *exec.Cmd {
+	return exec.Command("claude", "--model", "opus")
+}
+func (profileTestHarness) OTELEnv(string) string { return "" }

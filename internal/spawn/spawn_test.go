@@ -161,3 +161,16 @@ func TestListAimuxTmuxSessions_NoTmux(t *testing.T) {
 	// We can't guarantee tmux state, but the function must not panic
 	_ = sessions
 }
+
+// The line an iTerm2 pane runs keeps every argument whole when a real shell reads it: an empty one, one with a space.
+func TestITermCommand_KeepsArgumentBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command("/usr/bin/printf", "[%s]", "--setting-sources", "", "two words", "it's")
+	out, err := exec.Command("/bin/sh", "-c", iTermCommand(cmd, dir)).Output() // #nosec G204 -- the line under test
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(out); got != "[--setting-sources][][two words][it's]" {
+		t.Errorf("the shell saw %s", got)
+	}
+}

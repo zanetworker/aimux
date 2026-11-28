@@ -32,6 +32,8 @@ type LaunchRequest struct {
 	OTELEndpoint   string
 	Runtime        string
 	ContainerOpts  spawn.ContainerOpts
+	// ExtraArgs are flags added to the harness's command, before any prompt: what a profile adds (HostLaunch.Args).
+	ExtraArgs []string
 }
 
 // LaunchSpec is the fully-resolved command ready for execution.
@@ -65,6 +67,9 @@ func BuildLaunchSpec(h Harness, req LaunchRequest) LaunchSpec {
 	}
 
 	cmd := h.SpawnCommand(req.Dir, req.Model, req.Mode)
+	if cmd != nil {
+		cmd.Args = append(cmd.Args, req.ExtraArgs...)
+	}
 
 	if req.Prompt != "" && cmd != nil {
 		switch h.Name() {

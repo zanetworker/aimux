@@ -28,6 +28,9 @@ type LaunchOpts struct {
 	OTELEnabled    bool          // whether to inject OTEL env vars
 	OTELEndpoint   string        // for building env prefix
 	ContainerOpts  ContainerOpts // container engine/image if Runtime == "container"
+	// Profile is the profile the session starts from, empty for none; ExtraArgs are the harness flags it adds.
+	Profile   string
+	ExtraArgs []string
 }
 
 // Launch runs a pre-built exec.Cmd in the specified session manager
@@ -207,17 +210,23 @@ func launchDirect(cmd *exec.Cmd, dir, shell, envPrefix string) error {
 	return nil
 }
 
+// iTermCommand is the shell line an iTerm2 pane runs for cmd in dir. Every argument is quoted, so one with a
+// space stays one argument and an empty one (the one after --setting-sources) is not lost.
+func iTermCommand(cmd *exec.Cmd, dir string) string {
+	parts := []string{cmd.Path}
+	for _, arg := range cmd.Args[1:] {
+		parts = append(parts, shellQuote(arg))
+	}
+	return fmt.Sprintf("cd %s && %s", shellQuote(dir), strings.Join(parts, " "))
+}
+
 // launchITerm opens an iTerm2 split pane running the command.
 func launchITerm(cmd *exec.Cmd, dir string) error {
 	if !jump.IsITerm2() {
 		return fmt.Errorf("spawn: iTerm2 runtime requested but terminal is not iTerm2")
 	}
 
-	parts := []string{cmd.Path}
-	parts = append(parts, cmd.Args[1:]...)
-
-	cmdStr := fmt.Sprintf("cd %s && %s", shellQuote(dir), strings.Join(parts, " "))
-	if err := jump.ITerm2SplitPane(cmdStr); err != nil {
+	if err := jump.ITerm2SplitPane(iTermCommand(cmd, dir)); err != nil {
 		return fmt.Errorf("spawn: failed to create iTerm2 split pane: %w", err)
 	}
 	return nil

@@ -12,6 +12,7 @@ import (
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/deliver"
+	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/spawn"
 )
 
@@ -24,6 +25,7 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 	var otel bool
 	var dryRun bool
 	var wait bool
+	var profileName string
 	var deliverTarget string
 
 	var configs []config.AgentConfig
@@ -32,17 +34,50 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 	}
 
 	cmd := &cobra.Command{
-		Use:   "spawn <provider|config-name>",
+		Use:   "spawn [provider|config-name]",
 		Short: "Start a new AI agent session",
-		Long:  fmt.Sprintf("Launch a new AI agent session. Argument is a provider (%s) or a named config from agents.yaml.", strings.Join(validProviders, ", ")),
-		Args:  cobra.ExactArgs(1),
+		Long: fmt.Sprintf("Launch a new AI agent session. Argument is a provider (%s) or a named config from agents.yaml.\n\n"+
+			"With --profile the session starts from a profile that runs on the host (aimux profile list): the profile\n"+
+			"names the agent, so no provider is needed, and one that is given must be the profile's. The profile's\n"+
+			"settings become the agent's own flags. Limits only a sandbox can hold (network, files) are not enforced on\n"+
+			"the host, and the command says so. A profile that runs in a sandbox starts through aimux remote serve.",
+			strings.Join(validProviders, ", ")),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			provider := args[0]
+			provider := ""
+			if len(args) == 1 {
+				provider = args[0]
+			}
+			var fromProfile controller.HostLaunch
+			if profileName != "" {
+				user, err := loadUserProfiles(cmd)
+				if err != nil {
+					return err
+				}
+				m, err := profile.Resolve(profileName, user)
+				if err != nil {
+					return err
+				}
+				if fromProfile, err = controller.HostProfileLaunch(m, provider, model); err != nil {
+					return err
+				}
+				provider, model = fromProfile.Provider, fromProfile.Model
+				if dir == "" {
+					dir = fromProfile.Dir
+				}
+				for _, note := range fromProfile.NotEnforced {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s, not enforced on the host: %s\n", fromProfile.Profile, note)
+				}
+			}
+			if provider == "" {
+				return fmt.Errorf("name a provider (%s), a config from agents.yaml, or a profile with --profile", strings.Join(validProviders, ", "))
+			}
 
 			// Check if it's a named agent config
 			var matchedConfig *config.AgentConfig
 			for i := range configs {
-				if configs[i].Name == provider {
+				// A profile has already named the agent: a config of the same name must not replace it.
+				if fromProfile.Profile == "" && configs[i].Name == provider {
 					matchedConfig = &configs[i]
 					break
 				}
@@ -83,6 +118,9 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				}
 				runtime = controller.ResolveLaunchRuntime(envCfg)
 			}
+			if fromProfile.Profile != "" && runtime != "" && runtime != "local" {
+				return fmt.Errorf("profile %s runs on the host, and the runtime asked for is %s", fromProfile.Profile, runtime)
+			}
 
 			if dryRun {
 				if jsonOutput {
@@ -99,6 +137,10 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 						"otel":            otel,
 						"dry_run":         true,
 						"wait":            wait,
+					}
+					if fromProfile.Profile != "" {
+						result["profile"], result["profile_digest"] = fromProfile.Profile, fromProfile.Digest
+						result["extra_args"], result["not_enforced"] = append([]string{}, fromProfile.Args...), append([]string{}, fromProfile.NotEnforced...)
 					}
 					b, _ := json.MarshalIndent(result, "", "  ")
 					if deliverTarget != "" && deliverTarget != "stdout" {
@@ -133,6 +175,8 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				Shell:          shell,
 				SessionManager: sessionMgr,
 				OTELEnabled:    otel,
+				Profile:        fromProfile.Profile,
+				ExtraArgs:      fromProfile.Args,
 			}
 			pid, tmuxSession, err := spawnAgent(opts)
 			if err != nil {
@@ -190,6 +234,7 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 
 	cmd.Flags().StringVar(&dir, "dir", "", "Working directory (default: current)")
 	cmd.Flags().StringVar(&model, "model", "", "Model override")
+	cmd.Flags().StringVar(&profileName, "profile", "", "Start from a profile that runs on the host (aimux profile list)")
 	cmd.Flags().StringVar(&mode, "mode", "", "Mode (e.g., plan, auto)")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Initial prompt")
 	cmd.Flags().StringVar(&runtime, "runtime", "", "Runtime: local (default) or container")

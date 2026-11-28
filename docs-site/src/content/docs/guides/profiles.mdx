@@ -144,6 +144,29 @@ These commands edit `tool-sources.yaml`. Once `servers.yaml` exists they refuse:
 
 See [Pinned tools](/guides/wingman/#pinned-tools) for the setup output and what happens when a backend is down.
 
+## Starting a session from a profile
+
+```bash
+aimux spawn --profile coding                 # the profile names the agent: no provider needed
+aimux spawn --profile base --dir ~/project   # a clean session: none of your settings, skills, hooks or MCP servers
+aimux spawn --profile base --dry-run --json  # what would start, and what the host does not enforce
+```
+
+`aimux spawn --profile` starts profiles with `runs: host`. The profile becomes the agent's own launch options, and nothing else:
+
+| In the profile | On the host |
+|---|---|
+| `harness` | The agent that starts: `claude-code` is Claude Code, `codex` is Codex |
+| `model.name` | Passed to the agent. `--model` with a different one is refused |
+| `settings.inherit_user: false` | Claude Code starts with `--setting-sources "" --strict-mcp-config`: no user, project or local settings, and no MCP servers from any configuration, a project's `.mcp.json` included. Refused for a harness with no such start |
+| `dir` | The working directory when `--dir` is not given |
+| `network`, `files` | **Not enforced.** Nothing limits what a session on your Mac reaches. The command prints one line per limit it cannot hold, on stderr, and `--dry-run --json` lists them under `not_enforced` |
+| `tools` | Refused: tool sets reach a session through the tool gateway of a sandbox |
+
+A provider typed beside `--profile` must be the profile's own, a named config from `agents.yaml` is not looked up, and `--runtime` or `--environment` other than local is refused. A migrated v1 profile whose old provider is not Claude (`model.provider: codex`) is refused: its harness is still Claude Code. A profile with `runs: sandbox`, `acp` or `run` is refused with where it starts (`aimux remote serve`). For limits that hold, use a `runs: sandbox` profile: see [Enforced and cooperative](#enforced-and-cooperative).
+
+The TUI and dashboard launchers do not take a profile yet.
+
 ## Commands
 
 ```bash
@@ -190,7 +213,7 @@ Profiles that do not run in a sandbox (`page` runs over `acp`) and profiles that
 
 The v1 commands `save`, `get` and `delete` still work on the old store, `~/.aimux/profiles.json`, and each prints `note: v1 profiles are replaced by ~/.config/aimux/profiles; run aimux profile migrate` on stderr. `list` shows the v2 profiles only.
 
-`aimux profile migrate` writes one file per v1 profile into the profile folder, extending `builtin:base` with `runs: host` and the old provider, directory and model. The v1 mode has no v2 equivalent (profiles v2 have no mode field yet) and is not carried; for each profile that had one, migrate prints `warning: <name>: v1 mode "<mode>" is not carried; profiles v2 have no mode field yet` on stderr. A file that already exists is skipped (`skip <name>: <path> already exists`), never overwritten, so the command is safe to repeat. A v1 profile named like a builtin is renamed `<name>-v1` (then `<name>-v1-2`, and so on) and the rename is printed. With nothing to migrate it prints `No v1 profiles to migrate.`
+`aimux profile migrate` writes one file per v1 profile into the profile folder, extending `builtin:base` with `runs: host` and the old provider, directory and model. The v1 mode has no v2 equivalent (profiles v2 have no mode field yet) and is not carried; for each profile that had one, migrate prints `warning: <name>: v1 mode "<mode>" is not carried; profiles v2 have no mode field yet` on stderr. A file that already exists is skipped (`skip <name>: <path> already exists`), never overwritten, so the command is safe to repeat. A v1 profile named like a builtin is renamed `<name>-v1` (then `<name>-v1-2`, and so on) and the rename is printed. With nothing to migrate it prints `No v1 profiles to migrate.` A migrated profile starts with `aimux spawn --profile <name>`; since it extends `base`, it starts clean, without your settings.
 
 ## Enforced and cooperative
 
