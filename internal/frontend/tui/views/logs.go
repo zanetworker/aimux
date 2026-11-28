@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/trace"
 )
 
@@ -249,6 +250,17 @@ func (v *LogsView) SnapToBottom() {
 // IsAtTop returns true if the cursor is at the first turn with no scroll offset.
 func (v *LogsView) IsAtTop() bool {
 	return v.cursor == 0 && v.scrollOffset == 0
+}
+
+// SelectTurnAt puts the cursor on the turn a moment falls in (controller.TurnAt), so a call found elsewhere by
+// its time is on the screen. It reports whether there was a turn to select.
+func (v *LogsView) SelectTurnAt(at time.Time) bool {
+	i := controller.TurnAt(v.turns, at)
+	if i < 0 {
+		return false
+	}
+	v.cursor, v.scrollOffset = i, 0
+	return true
 }
 
 // ScrollCursorDown moves the cursor down one turn (for external callers).

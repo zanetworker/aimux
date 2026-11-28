@@ -198,6 +198,37 @@ func (a App) openWaterfall(ag *agent.Agent) (tea.Model, tea.Cmd) {
 	return model, a.readWaterfall(ag.SessionID)
 }
 
+// openTraceAtSelectedCall goes from the call under the Timeline's cursor to the same moment in the session's
+// trace: the turn that call falls in. The two share a clock and nothing else, so the turn is found by time.
+func (a App) openTraceAtSelectedCall() (tea.Model, tea.Cmd) {
+	sel := a.waterfallView.Selected()
+	if sel == nil {
+		return a, nil
+	}
+	var ag *agent.Agent
+	for i := range a.instances {
+		if a.instances[i].SessionID == a.waterfallOf {
+			ag = &a.instances[i]
+		}
+	}
+	if ag == nil {
+		a.statusHint = "This session is no longer in the list, so its trace cannot be opened from here"
+		return a, nil
+	}
+	sessionFile := ag.SessionFile
+	if sessionFile == "" {
+		if p := a.providerFor(ag.ProviderName); p != nil {
+			sessionFile = p.FindSessionFile(*ag)
+		}
+	}
+	model, cmd := a.openLogsForAgent(ag, sessionFile)
+	if opened, ok := model.(App); ok && opened.logsView != nil && !opened.logsView.SelectTurnAt(sel.Start) {
+		opened.statusHint = "The trace has no turns yet"
+		return opened, cmd
+	}
+	return model, cmd
+}
+
 func (a App) openHealth() (tea.Model, tea.Cmd) {
 	// Count active agents per provider from current instances.
 	counts := make(map[string]int)

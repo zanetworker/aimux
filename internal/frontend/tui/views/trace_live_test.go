@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/trace"
@@ -57,5 +58,27 @@ func TestPreview_LiveTurnsReloadDespiteUnchangedFile(t *testing.T) {
 	p.ApplyLoaded(runLoad(t, cmd))
 	if got := len(p.logsView.Turns()); got != 2 {
 		t.Errorf("turns = %d, want the latest 2", got)
+	}
+}
+
+// The trace view can be put on the turn a moment falls in, as when the owner comes from a call in the Timeline.
+func TestLogsView_SelectTurnAt(t *testing.T) {
+	base := time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
+	v := NewLogsView(0, "", nil)
+	v.SetSize(120, 30)
+	v.SetTurns([]trace.Turn{
+		{Number: 1, Timestamp: base, UserLines: []string{"first question"}},
+		{Number: 2, Timestamp: base.Add(10 * time.Minute), UserLines: []string{"second question"}},
+		{Number: 3, Timestamp: base.Add(30 * time.Minute), UserLines: []string{"third question"}},
+	})
+	if !v.SelectTurnAt(base.Add(12*time.Minute)) || v.cursor != 1 {
+		t.Fatalf("cursor %d, want the second turn", v.cursor)
+	}
+	if !v.SelectTurnAt(base.Add(2*time.Hour)) || v.cursor != 2 {
+		t.Errorf("cursor %d, want the last turn", v.cursor)
+	}
+	empty := NewLogsView(0, "", nil)
+	if empty.SelectTurnAt(base) {
+		t.Error("a trace with no turns reported a turn selected")
 	}
 }
