@@ -99,3 +99,21 @@ A failed model call that met a limit carries `aimux.limit`: `short` for a rate l
 A call that met a plan limit on a proxy told to report (`--on-limit report`) also carries `aimux.on_limit`: `would:<engine>` when a fallback would have gone there, `would_not:<reason>` otherwise. It is a report: nothing was sent anywhere else.
 
 A model call that failed carries `http.response.status_code`, the status the session was given: 429 for a rate limit, 401 for a refused login, 502 when the proxy itself had to answer for an engine that gave none. It is absent on a call that succeeded and on one that ended before any answer; `aimux.outcome` still holds the writer's own word for what went wrong. The field is an addition to schema 1: a reader that does not know it ignores it.
+
+## The index
+
+The files are the truth and stay append-only text. Beside them, `index.db` (SQLite, `internal/ledger/index`) holds the same facts in tables, so a reader asks one place and a chart is one grouped query. It is built from the files, follows them as they grow, and can be deleted at any time: `index.Rebuild` or the next `Refresh` builds it again. It holds nothing the files do not, and less: `switch` and `verdict` lines and a few fields (the HTTP status, the limit a call met) are in the files only. Nothing reads it yet; the meter still reads the files and moves to it with `aimux cost --by tool`.
+
+| Table or view | What a row is |
+|---|---|
+| `sessions` | a session: harness, version, place, sandbox, who started it, its first and last line |
+| `agents` | a subagent of a session: its parent and its kind |
+| `model_calls` | a model call: session, agent, turn, engine, models, tokens, timings, outcome, whether it reasoned |
+| `tool_calls` | a tool call that counts by the rule above: tool, server, outcome, duration, the agent that made it, and `asked_by`, the model call whose answer asked for it |
+| `facts` | every session and agent line as it was said, for asking what was true when a call was made |
+| `asks` | a tool call some answer asked for; one with no row in `tool_calls` never came back |
+| `tool_reports` | what a harness reported about a call nothing recorded |
+
+`Refresh` reads each file from where it stopped to its last whole line, so a line still being written is left for the next call. A file that is shorter than what was read, starts differently, or is gone was replaced, and the whole index is then built again. A fact said twice keeps the later line's word, whatever order the lines arrive in. Processes may refresh at once.
+
+Measured on a simulated year (two million lines, one writer): a first build takes 23 s, a refresh after one new line 1.3 ms, and a count of the last day's tool calls with a sum of its tokens 5 ms.
