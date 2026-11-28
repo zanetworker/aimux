@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	mcplib "github.com/mark3labs/mcp-go/server"
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ import (
 	"github.com/zanetworker/aimux/internal/catalog"
 	aimuxcompose "github.com/zanetworker/aimux/internal/compose"
 	"github.com/zanetworker/aimux/internal/config"
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/coordination"
 	"github.com/zanetworker/aimux/internal/mcpserver"
 	"github.com/zanetworker/aimux/internal/remoteapp"
@@ -74,10 +76,12 @@ func newMCPServeCmd() *cobra.Command {
 			svc.EmbedInBackground = true // long-lived: tool calls never wait on the embedding API
 			// No home: the session tools read the index only.
 			var cat *catalog.Catalog
+			var ledger sessionmcp.LedgerReaders
 			if home, err := os.UserHomeDir(); err == nil {
 				cat = mcpCatalog(home)
+				ledger = mcpLedger(filepath.Join(home, ".aimux", "ledger"))
 			}
-			return mcplib.ServeStdio(newServeMCP(agents, f, &cfg, svc, cat, notes))
+			return mcplib.ServeStdio(newServeMCP(agents, f, &cfg, svc, cat, ledger, notes))
 		},
 	}
 
@@ -105,12 +109,23 @@ func mcpCatalog(home string) *catalog.Catalog {
 		Created: &catalog.CreatedStore{Path: filepath.Join(home, ".aimux", "remote-created.json")}}
 }
 
+// mcpLedger is how get_usage and get_session_timeline read the ledger in dir: the functions `aimux cost` and
+// `aimux timeline` call, so a tool answers with what its command prints as JSON.
+func mcpLedger(dir string) sessionmcp.LedgerReaders {
+	return sessionmcp.LedgerReaders{
+		Usage: func(since, by, session string) (any, error) {
+			return controller.Usage(dir, since, by, session, time.Now())
+		},
+		Session: func(session, by string) (any, error) { return controller.SessionView(dir, session, by) },
+	}
+}
+
 // newServeMCP builds the server: session tools always (over cat when not
 // nil), agent tools when asked and they start; an agents failure is
 // reported to notes, not fatal.
-func newServeMCP(agents bool, f agentsFlags, cfg *config.Config, svc *search.Service, cat *catalog.Catalog, notes io.Writer) *mcplib.MCPServer {
+func newServeMCP(agents bool, f agentsFlags, cfg *config.Config, svc *search.Service, cat *catalog.Catalog, ledger sessionmcp.LedgerReaders, notes io.Writer) *mcplib.MCPServer {
 	srv := mcplib.NewMCPServer("aimux", rootCmd.Version)
-	sessionmcp.New(svc).WithCatalog(cat).Register(srv)
+	sessionmcp.New(svc).WithCatalog(cat).WithLedger(ledger).Register(srv)
 	if agents {
 		s, err := buildAgentsServer(f, cfg)
 		if err != nil {
