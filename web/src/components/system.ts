@@ -143,3 +143,52 @@ export function meterNotes(doc: MeterDoc): string[] {
   if (rows.some(r => r.estimated)) notes.push('~ marks tokens that are partly estimated.');
   return notes;
 }
+
+// GET /api/findings: what is worth a look and what to do about it, the report `aimux findings --json` prints.
+export interface FindingRow { name: string; value: string; }
+export interface UsageFinding { id: string; level: 'warn' | 'note' | string; title: string; rows: FindingRow[]; fix?: string; }
+export interface FindingsDoc { findings: UsageFinding[]; incomplete?: boolean; files?: number; }
+
+// GET /api/meter?by=tool: the ledger's tool calls per tool, what `aimux cost --by tool --json` prints.
+export interface ToolRow { server?: string; tool: string; calls: number; failed: number; timed: number; duration_ms: number; }
+export interface ToolDoc { rows: ToolRow[] | null; total?: ToolRow; not_returned?: number; reported?: number; incomplete?: boolean; files?: number; }
+
+// GET /api/meter?by=subagent: subagent runs by kind and what their tools show they did.
+export interface SubagentWorkRow { type: string; did: string; runs: number; model_calls: number; tool_calls: number; tokens: number; }
+export interface SubagentDoc { rows: SubagentWorkRow[] | null; total?: SubagentWorkRow; incomplete?: boolean; files?: number; }
+
+// A duration for a table cell: 29ms, 4.2s, 2.0m, 1.5h.
+export function shortDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '-';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)}m`;
+  return `${(ms / 3_600_000).toFixed(1)}h`;
+}
+
+// The time a tool's calls took: the sum over those timed, with how many those are when not all; a dash when none
+// was timed, since the harness reports a duration and not for every call.
+export function toolTime(r: Pick<ToolRow, 'calls' | 'timed' | 'duration_ms'>): string {
+  if (!r.timed) return '-';
+  const sum = shortDuration(r.duration_ms);
+  return r.timed < r.calls ? `${sum} (${r.timed} of ${r.calls})` : sum;
+}
+
+// What the findings section says when there is nothing to list.
+export function noFindings(doc: FindingsDoc, since: string): string {
+  const window = since === 'all' ? 'everything recorded' : `the last ${since}`;
+  return doc.files === 0
+    ? `Nothing worth a look in ${window}. No ledger has been written on this machine yet, so this covers the services and sandboxes only.`
+    : `Nothing worth a look in ${window}.`;
+}
+
+// What the tool table leaves out, a sentence each.
+export function toolNotes(doc: ToolDoc): string[] {
+  const notes: string[] = [];
+  if (doc.files === 0) return ['No ledger has been written on this machine yet.'];
+  if ((doc.rows ?? []).length === 0) notes.push('No tool calls were recorded in this time.');
+  if (doc.not_returned) notes.push(`${doc.not_returned} ${doc.not_returned === 1 ? 'call' : 'calls'} a model asked for never came back.`);
+  if (doc.reported) notes.push(`${doc.reported} reported by a harness with no record of the call.`);
+  if (doc.incomplete) notes.push('The ledger has lines that could not be counted, so these figures are low.');
+  return notes;
+}

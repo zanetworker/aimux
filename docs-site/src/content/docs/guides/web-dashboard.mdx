@@ -123,7 +123,7 @@ Content search uses the same ranked index as `aimux sessions` (`~/.aimux/search.
 
 ## System
 
-The System tab shows, on one page, what four commands print (the TUI has the same view on `M`, where it also opens with what is worth a look and lists the harnesses and sandboxes; the dashboard does not show those two yet). It reads only: nothing is started, restarted or changed from it. Where something is wrong, the line says the command that fixes it.
+The System tab opens with **Worth a look**: what `aimux findings` prints, each finding with what to do about it, warnings marked. Below it, on one page, is what four commands print, and at the end the ledger's tool calls per tool and its subagent runs by what they did (`aimux cost --by tool` and `--by subagent`). Both of those sections refresh every 30 seconds. The TUI has the same view on `M`: it also lists the harnesses and sandboxes, which the dashboard does not show yet, and it does not have the tool and subagent tables, which are in `aimux cost --by tool` and `--by subagent` there. It reads only: nothing is started, restarted or changed from it. Where something is wrong, the line says the command that fixes it.
 
 | Section | What it shows | The command behind it |
 |---|---|---|

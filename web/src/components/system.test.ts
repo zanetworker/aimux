@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { meterNotes, activityText, ago, buildNumber, engineWords, isCommand, shortTokens, verdictLine } from './system.ts';
+import { meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, shortDuration, shortTokens, toolNotes, toolTime, verdictLine } from './system.ts';
 
 test('token counts are shortened to what a table can hold', () => {
   assert.equal(shortTokens(0), '0');
@@ -77,4 +77,28 @@ test('the meter says what its figures leave out', () => {
     '4 of the calls counted carried no token figures.',
   ]);
   assert.deepEqual(meterNotes({ rows: [{ key: 'main', requests: 2, estimated: true }], files: 1 }), ['~ marks tokens that are partly estimated.']);
+});
+
+test('a tool says how long its timed calls took, and how many those are', () => {
+  assert.equal(shortDuration(29), '29ms');
+  assert.equal(shortDuration(3_246_000), '54.1m');
+  assert.equal(shortDuration(NaN), '-');
+  assert.equal(toolTime({ calls: 228, timed: 228, duration_ms: 3_246_000 }), '54.1m');
+  assert.equal(toolTime({ calls: 155, timed: 153, duration_ms: 2_412_000 }), '40.2m (153 of 155)');
+  assert.equal(toolTime({ calls: 7, timed: 0, duration_ms: 0 }), '-');
+});
+
+test('no findings is said, with why there may be little to find', () => {
+  assert.equal(noFindings({ findings: [], files: 3 }, '7d'), 'Nothing worth a look in the last 7d.');
+  assert.match(noFindings({ findings: [], files: 0 }, '7d'), /No ledger has been written/);
+  assert.equal(noFindings({ findings: [], files: 1 }, 'all'), 'Nothing worth a look in everything recorded.');
+});
+
+test('the tool table says what it leaves out', () => {
+  assert.deepEqual(toolNotes({ rows: [{ tool: 'Bash', calls: 1, failed: 0, timed: 0, duration_ms: 0 }], files: 2 }), []);
+  assert.deepEqual(toolNotes({ rows: [], files: 0 }), ['No ledger has been written on this machine yet.']);
+  assert.deepEqual(toolNotes({ rows: null, files: 2, not_returned: 1, reported: 2, incomplete: true }), [
+    'No tool calls were recorded in this time.', '1 call a model asked for never came back.',
+    '2 reported by a harness with no record of the call.', 'The ledger has lines that could not be counted, so these figures are low.',
+  ]);
 });
