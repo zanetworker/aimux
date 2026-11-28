@@ -43,6 +43,8 @@ The same report is `GET /health` on the proxy, as JSON: 200 when healthy, 503 wh
 
 Besides its request history, the proxy writes one line per model call to `~/.aimux/ledger/model-proxy.jsonl` (a proxy on another port writes `model-proxy-<port>.jsonl`, so the dev listener has its own file). The folder and the files are readable by you only.
 
+Beside a model call's line, the proxy writes three other kinds, all in the same file and all after the response. A `session` line, once per session, says which harness drives it, its version, and `aimux.place` (`host` when the request came from this machine). An `agent` line, once per subagent, names the agent that started it. A `tool_call` line is written for each tool call whose result a request brought back: the harness's id for the call, the tool, the MCP server it belongs to, `ok` or `error`, and the agent that made it. A call line names its agent in `aimux.agent`: `root` for the main conversation, the subagent's id for a subagent, and nothing for the harness's own side work. Every line carries `aimux.learned`, which is `seen` for what the proxy carried itself. Not written yet: which model call asked for a tool (`aimux.asked_by`), a subagent's kind (`aimux.agent_type`), the upstream's request id and whether a call reasoned.
+
 A line says how a call went and never what it said. It holds the session id, a turn number, an id for the call, the model the client asked for and the model that answered, the engine, token counts, time to first byte, duration and the outcome. It holds no prompt, answer, tool argument or path.
 
 | Field | Meaning |

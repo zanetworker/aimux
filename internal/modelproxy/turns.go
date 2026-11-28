@@ -3,7 +3,6 @@ package modelproxy
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"strconv"
 	"sync"
 
@@ -27,33 +26,59 @@ func sideRequest(metadataSession, agentHeader bool) bool {
 // holds no tool_result; a tool result can arrive with a text block beside it), how many such prompts the list
 // holds, and a one-way fingerprint of the last user message, by which the same request sent again is recognised.
 func requestShape(messages []conversationMessage) (startsTurn bool, prompts int, last uint64) {
-	for _, message := range messages {
+	startsTurn, prompts, last, _ = requestFacts(messages)
+	return startsTurn, prompts, last
+}
+
+// requestFacts reads a conversation once for both things the proxy records of it: where it stands (requestShape's
+// answers) and the tool calls whose results it just brought back (toolReturnsOf's). Each user message is decoded
+// one time, for the kinds of its blocks and, after the last answer, their ids and failed flags; the last answer
+// is decoded for the names it gave its asks. A block's input and result are never decoded into anything.
+func requestFacts(messages []conversationMessage) (startsTurn bool, prompts int, last uint64, returns []ToolReturn) {
+	lastAnswer := -1
+	for i, message := range messages {
+		if message.Role == "assistant" {
+			lastAnswer = i
+		}
+	}
+	var asked map[string]string
+	if lastAnswer >= 0 {
+		asked = map[string]string{}
+		for _, block := range toolBlocks(messages[lastAnswer].Content) {
+			if block.Type == "tool_use" && block.ID != "" {
+				asked[block.ID] = block.Name
+			}
+		}
+	}
+	var seen map[string]bool
+	for i, message := range messages {
 		if message.Role != "user" {
 			continue
 		}
-		startsTurn = !holdsToolResult(message.Content)
+		holds := false
+		for _, block := range toolBlocks(message.Content) {
+			if block.Type != "tool_result" {
+				continue
+			}
+			holds = true
+			// Results before the last answer are history: a resumed session's request holds them all.
+			if lastAnswer < 0 || i < lastAnswer || block.ToolUseID == "" || seen[block.ToolUseID] {
+				continue
+			}
+			if seen == nil {
+				seen = map[string]bool{}
+			}
+			seen[block.ToolUseID] = true
+			returns = append(returns, ToolReturn{CallID: block.ToolUseID, Name: asked[block.ToolUseID], Failed: block.IsError})
+		}
+		startsTurn = !holds
 		if startsTurn {
 			prompts++
 		}
 		sum := sha256.Sum256(message.Content)
 		last = binary.BigEndian.Uint64(sum[:8])
 	}
-	return startsTurn, prompts, last
-}
-
-func holdsToolResult(content json.RawMessage) bool {
-	var blocks []struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(content, &blocks) != nil {
-		return false // a plain string is text
-	}
-	for _, block := range blocks {
-		if block.Type == "tool_result" {
-			return true
-		}
-	}
-	return false
+	return startsTurn, prompts, last, returns
 }
 
 // turns numbers each session's turns.

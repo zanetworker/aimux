@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"net/http"
 	"strings"
+
+	"github.com/zanetworker/aimux/internal/ledger"
 )
 
 // CallFacts is what the proxy needs to know about one model call to record it and to decide anything about it:
@@ -18,13 +20,20 @@ type CallFacts struct {
 	// SessionFromBody: the session id came in the request's own metadata, which the main conversation and a
 	// subagent carry. A call that names its session only in a header is one the harness makes on the side.
 	SessionFromBody bool
-	// Agent is the subagent's id, as the harness names it; empty for any other call.
-	Agent string
+	// Agent is the subagent's id, as the harness names it; empty for any other call. AgentParent is the subagent
+	// that started it, when one did.
+	Agent       string
+	AgentParent string
 	// Model is the model the client named, and Effort the effort it asked for.
 	Model  string
 	Effort string
-	// Harness is the client: "claude-code", or empty when it is not known.
-	Harness string
+	// Harness is the client: "claude-code", or empty when it is not known. HarnessVersion is its version, and
+	// Place where the session runs, written only on evidence: ledger.PlaceHost for a request from this machine.
+	Harness        string
+	HarnessVersion string
+	Place          string
+	// ToolsReturned is the tool calls whose results this request brought back.
+	ToolsReturned []ToolReturn
 	// StartsTurn: the call opens a new turn (its last user message is a prompt, not a tool's result). Prompts is
 	// how many prompts the conversation holds, and LastFingerprint a one-way mark of the last user message, by
 	// which the same request sent again is recognised.
@@ -63,12 +72,17 @@ func callFactsOfMessages(r *http.Request, request messageRequest, effort string)
 		Session:         cmp.Or(fromBody, ledgerID(r.Header.Get(sessionHeader))),
 		SessionFromBody: fromBody != "",
 		Agent:           ledgerID(r.Header.Get(agentHeader)),
+		AgentParent:     ledgerID(r.Header.Get(parentAgentHeader)),
 		Model:           ledgerModel(request.Model),
 		Effort:          ledgerID(effort),
 	}
-	if strings.HasPrefix(r.Header.Get("User-Agent"), "claude-cli") {
-		facts.Harness = "claude-code"
+	if agent := r.Header.Get("User-Agent"); strings.HasPrefix(agent, "claude-cli") {
+		facts.Harness, facts.HarnessVersion = "claude-code", harnessVersionOf(agent)
 	}
-	facts.StartsTurn, facts.Prompts, facts.LastFingerprint = requestShape(request.Messages)
+	if fromLoopback(r) {
+		facts.Place = ledger.PlaceHost
+	}
+
+	facts.StartsTurn, facts.Prompts, facts.LastFingerprint, facts.ToolsReturned = requestFacts(request.Messages)
 	return facts
 }

@@ -25,6 +25,8 @@ type handlerConfig struct {
 	ledger    *ledger.Writer
 	ledgerOff bool
 	turns     *turns
+	// identity is what has been written of each session's facts, agents and returned tool calls.
+	identity  *identity
 	anthropic *anthropicEngine // nil: every request is answered by Codex, as before there was a second engine
 	upstreams map[string]*namedUpstream
 	// allowances is the plan allowance last seen in each engine's answers.
@@ -49,7 +51,7 @@ func WithRequestLog(log *RequestLog) HandlerOption {
 }
 
 func NewHandler(backend Backend, key string, options ...HandlerOption) http.Handler {
-	config := handlerConfig{turns: &turns{}, allowances: &allowances{}}
+	config := handlerConfig{turns: &turns{}, identity: &identity{}, allowances: &allowances{}}
 	for _, option := range options {
 		option(&config)
 	}
@@ -182,6 +184,7 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 	requests := config.requests
 	// call is the ledger line for this request, set once the request is known to be a model call.
 	var call *ledger.Line
+	var added []ledger.Line
 	var usage Usage
 	var session *sessionInput
 	var failure, model, effort string
@@ -207,7 +210,7 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 			})
 			if call != nil {
 				finishModelCall(call, timing.started, timing.firstByte, usage, failure, timing.status)
-				config.ledger.Write(*call)
+				writeCall(config, added, call)
 			}
 		}()
 	}
@@ -224,10 +227,12 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 	outcome, session = "stateless", turn.session
 	if config.ledger != nil {
 		var change *ledger.Line
-		call, change = startModelCall(config.turns, callFactsOfMessages(r, request, turn.Effort), engineCodex, "codex:"+turn.Model)
+		facts := callFactsOfMessages(r, request, turn.Effort)
+		call, change = startModelCall(config.turns, facts, engineCodex, "codex:"+turn.Model)
 		if change != nil {
 			config.ledger.Write(*change)
 		}
+		added = factLines(config, facts, call, time.Now())
 	}
 	model, effort = request.Model, turn.Effort
 	if model == "" {
