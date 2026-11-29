@@ -39,8 +39,9 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 		Use:   "spawn [provider|config-name]",
 		Short: "Start a new AI agent session",
 		Long: fmt.Sprintf("Launch a new AI agent session. Argument is a provider (%s) or a named config from agents.yaml.\n\n"+
-			"With --profile the session starts from a profile that runs on the host (aimux profile list): the profile\n"+
-			"names the agent, so no provider is needed, and one that is given must be the profile's. The profile's\n"+
+			"With --profile the session starts from a profile that runs on the host (aimux profile list). A profile\n"+
+			"that pins no agent (coding, base) runs under the provider you name, or Claude Code when you name none;\n"+
+			"one that pins an agent refuses another. An agent that cannot do what the profile asks is refused. The profile's\n"+
 			"settings become the agent's own flags. Limits only a sandbox can hold (network, files) are not enforced on\n"+
 			"the host, and the command says so. A profile that runs in a sandbox starts through aimux remote serve.",
 			strings.Join(validProviders, ", ")),
@@ -143,7 +144,7 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 						"wait":            wait,
 					}
 					if fromProfile.Profile != "" {
-						result["profile"], result["profile_digest"] = fromProfile.Profile, fromProfile.Digest
+						result["profile"], result["profile_digest"], result["harness"] = fromProfile.Profile, fromProfile.Digest, fromProfile.Harness
 						if fromProfile.Session != "" {
 							result["session_id"] = fromProfile.Session
 						}
@@ -188,6 +189,9 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 			pid, tmuxSession, err := spawnAgent(opts)
 			if err != nil {
 				return fmt.Errorf("spawn failed: %w", err)
+			}
+			if fromProfile.Profile != "" && fromProfile.Session == "" {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %s takes no session id at start\n", fromProfile.Profile, fromProfile.Harness)
 			}
 			if fromProfile.Session != "" {
 				// The session has started: a ledger that cannot be written is said, never a reason to fail.

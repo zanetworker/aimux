@@ -146,3 +146,60 @@ func TestHostProfileLaunch_AHarnessWithFewerCapabilities(t *testing.T) {
 		t.Errorf("a session id was given to a harness that takes none: %+v", withID)
 	}
 }
+
+// A profile that pins no harness runs under whichever one the launch asks for; the contract is the same.
+func TestHostProfileLaunch_HarnessIsChosenAtLaunch(t *testing.T) {
+	neutral := hostProfile(func(m *profile.Manifest) { m.Harness = "" })
+	for provider, harness := range map[string]string{"": harnessconfig.Hosts()[0].Name(), "claude": "claude-code", "codex": "codex"} {
+		got, err := HostProfileLaunch(neutral, provider, "")
+		if err != nil || got.Harness != harness || (provider != "" && got.Provider != provider) || got.Digest != neutral.Digest() {
+			t.Errorf("asked for %q: %+v %v", provider, got, err)
+		}
+	}
+	// What a harness cannot do is refused for that harness, not for the profile.
+	clean := hostProfile(func(m *profile.Manifest) { m.Harness, m.Settings.InheritUser = "", false })
+	if got, err := HostProfileLaunch(clean, "claude", ""); err != nil || len(got.Args) == 0 {
+		t.Errorf("a clean start under Claude Code: %+v %v", got, err)
+	}
+	if _, err := HostProfileLaunch(clean, "codex", ""); !errors.Is(err, ErrProfileUnsupported) || !strings.Contains(err.Error(), "codex") {
+		t.Errorf("a clean start under Codex: %v", err)
+	}
+	// A migrated v1 profile carries its provider: that is the choice when nothing else is asked for.
+	migrated := hostProfile(func(m *profile.Manifest) { m.Harness, m.Model.Provider = "", "codex" })
+	if got, err := HostProfileLaunch(migrated, "", ""); err != nil || got.Harness != "codex" {
+		t.Errorf("a migrated Codex profile: %+v %v", got, err)
+	}
+	if _, err := HostProfileLaunch(migrated, "claude", ""); !errors.Is(err, ErrProfileConflict) {
+		t.Errorf("a migrated Codex profile asked to run Claude: %v", err)
+	}
+	if _, err := HostProfileLaunch(neutral, "gemini", ""); !errors.Is(err, ErrProfileUnsupported) || !strings.Contains(err.Error(), "gemini") {
+		t.Errorf("a provider nothing starts from a profile: %v", err)
+	}
+}
+
+// What `aimux profile migrate` really writes for a v1 profile: a child of base, which starts clean. Under
+// Claude Code that launches; under Codex it is refused for the clean start, since Codex has none registered.
+func TestHostProfileLaunch_AMigratedV1Profile(t *testing.T) {
+	migrated, _ := profile.MigrateV1([]profile.Profile{
+		{Name: "mine", Provider: "claude", Model: "opus", Dir: "/work"},
+		{Name: "theirs", Provider: "codex"},
+	})
+	user := map[string]profile.Manifest{}
+	for _, m := range migrated {
+		user[m.Name] = m
+	}
+	mine, err := profile.Resolve("mine", user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := HostProfileLaunch(mine, "", ""); err != nil || got.Provider != "claude" || got.Model != "opus" || got.Dir != "/work" || len(got.Args) == 0 {
+		t.Errorf("a migrated Claude profile: %+v %v", got, err)
+	}
+	theirs, err := profile.Resolve("theirs", user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := HostProfileLaunch(theirs, "", ""); !errors.Is(err, ErrProfileUnsupported) || !strings.Contains(err.Error(), "codex") {
+		t.Errorf("a migrated Codex profile: %v", err)
+	}
+}

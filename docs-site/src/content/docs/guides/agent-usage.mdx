@@ -88,7 +88,7 @@ aimux profile get work --json
 aimux profile delete work
 ```
 
-`aimux spawn --profile <name>` starts a session from a v2 [profile](/guides/profiles/#starting-a-session-from-a-profile) that runs on the host. The profile names the agent, so no provider is typed. A flag that contradicts the profile (another provider, another model than the one it pins) is refused, not applied over it. `--dry-run --json` adds `profile`, `profile_digest`, `session_id`, `extra_args` and `not_enforced` to the plan, and a real launch with `--json` answers with `profile` and `session_id`, the id the session is recorded under in the ledger.
+`aimux spawn --profile <name>` starts a session from a v2 [profile](/guides/profiles/#starting-a-session-from-a-profile) that runs on the host. A profile that pins no agent (`coding`, `base`) runs under the provider you type, or Claude Code when you type none: `aimux spawn codex --profile coding`. A flag that contradicts the profile (another provider, another model than the one it pins) is refused, not applied over it. `--dry-run --json` adds `profile`, `profile_digest`, `harness`, `session_id`, `extra_args` and `not_enforced` to the plan, and a real launch with `--json` answers with `profile` and `session_id`, the id the session is recorded under in the ledger. `session_id` is there only for an agent that takes a session id at start (Claude Code); a Codex launch has none and is not recorded at launch. Codex runs `coding` and is refused `base`, which needs a clean start.
 
 ## Delivery Targets
 
@@ -147,7 +147,7 @@ Two more tools read the ledger, the record the model proxy keeps of sessions tha
 
 Both take `limit` (default 200, at most 1000): a longer list is cut, `get_session_timeline` keeping the latest calls and `get_usage` the largest rows, and the answer counts what was left out (`entries_omitted`, `rows_omitted`, `runs_omitted`). Totals always cover everything.
 
-A session started with `aimux spawn --profile` is in the ledger from its start, so `get_session_timeline` answers it (with `session.profile`) before it has made a call. `get_session_timeline` answers a session that is not in the ledger with an error, and so does `get_usage` grouped by `subagent`; `get_usage` in the other groupings answers it with an empty report. A start of an id that names several sessions, a grouping that does not exist and a time span that cannot be read each come back as an error that says what to send instead.
+A Claude Code session started with `aimux spawn --profile` is in the ledger from its start, so `get_session_timeline` answers it (with `session.profile`) before it has made a call. `get_session_timeline` answers a session that is not in the ledger with an error, and so does `get_usage` grouped by `subagent`; `get_usage` in the other groupings answers it with an empty report. A start of an id that names several sessions, a grouping that does not exist and a time span that cannot be read each come back as an error that says what to send instead.
 
 `list_sessions` and `get_session` use the session catalog, the same one the phone clients see:
 

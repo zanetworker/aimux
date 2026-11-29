@@ -177,7 +177,12 @@ func TestSpawnCmd_MissingProvider(t *testing.T) {
 // caller sets HOME: a launch from a profile writes to the ledger under it.
 func runSpawn(t *testing.T, asJSON bool, args ...string) (launched *spawn.LaunchOpts, stdout, stderr string, err error) {
 	t.Helper()
-	t.Setenv("AIMUX_PROFILE_DIR", t.TempDir())
+	profiles := t.TempDir()
+	t.Setenv("AIMUX_PROFILE_DIR", profiles)
+	// The owner's own profile: coding, pinned to Claude Code.
+	if err := os.WriteFile(filepath.Join(profiles, "claude-only.yaml"), []byte("name: claude-only\nextends: builtin:coding\nharness: claude-code\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var out, errOut bytes.Buffer
 	c := newSpawnCmd([]string{"claude", "codex"}, func(opts spawn.LaunchOpts) (int, string, error) {
 		launched = &opts
@@ -218,6 +223,16 @@ func TestSpawnCmd_Profile(t *testing.T) {
 	if plan["provider"] != "claude" || plan["profile"] != "base" || plan["profile_digest"] == "" || len(plan["extra_args"].([]any)) != 5 || plan["session_id"] == "" || len(plan["not_enforced"].([]any)) != 1 {
 		t.Errorf("dry run: %v", plan)
 	}
+	// coding pins no agent: the one asked for runs it, under the same contract.
+	launched, stdout, _, err = runSpawn(t, true, "codex", "--profile", "coding", "--dry-run", "--dir", "/tmp")
+	if err != nil || launched != nil || json.Unmarshal([]byte(stdout), &plan) != nil || plan["provider"] != "codex" || plan["harness"] != "codex" || plan["profile"] != "coding" {
+		t.Errorf("codex under coding: err %v, plan %v", err, plan)
+	}
+	// Codex takes no session id at start, so its launch says the profile is not recorded.
+	launched, _, stderr, err = runSpawn(t, false, "codex", "--profile", "coding", "--dir", "/tmp")
+	if err != nil || launched == nil || launched.Provider != "codex" || len(launched.ExtraArgs) != 0 || !strings.Contains(stderr, "not recorded in the ledger") {
+		t.Errorf("codex under coding: %+v, stderr %q, err %v", launched, stderr, err)
+	}
 	// Without a profile nothing about one is in the answer, as before.
 	_, stdout, _, _ = runSpawn(t, true, "claude", "--dry-run", "--dir", "/tmp")
 	if strings.Contains(stdout, "profile") {
@@ -231,11 +246,12 @@ func TestSpawnCmd_ProfileRefusals(t *testing.T) {
 		args []string
 		says string
 	}{
-		"a sandboxed profile":         {[]string{"--profile", "research"}, "aimux remote serve"},
-		"a provider it does not run":  {[]string{"codex", "--profile", "coding"}, "runs claude"},
-		"a profile that is not there": {[]string{"--profile", "nope"}, "nope"},
-		"a container runtime":         {[]string{"--profile", "coding", "--runtime", "container"}, "runs on the host"},
-		"neither a provider nor one":  {nil, "provider"},
+		"a sandboxed profile":                        {[]string{"--profile", "research"}, "aimux remote serve"},
+		"a provider its pin does not run":            {[]string{"codex", "--profile", "claude-only"}, "runs claude"},
+		"a clean start under an agent that has none": {[]string{"codex", "--profile", "base"}, "codex"},
+		"a profile that is not there":                {[]string{"--profile", "nope"}, "nope"},
+		"a container runtime":                        {[]string{"--profile", "coding", "--runtime", "container"}, "runs on the host"},
+		"neither a provider nor one":                 {nil, "provider"},
 	} {
 		launched, _, _, err := runSpawn(t, false, tc.args...)
 		if err == nil || launched != nil || !strings.Contains(err.Error(), tc.says) {
