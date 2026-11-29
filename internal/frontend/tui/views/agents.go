@@ -439,13 +439,28 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 	if name == "" {
 		name = a.ShortProject()
 	}
+	// The profile the session was started from, when aimux started it from one: kept whole after the name,
+	// which gives up the room for it.
+	profileTag := ""
+	if a.Profile != "" {
+		profileTag = " ‹" + truncate(a.Profile, 10) + "›" // with the marks before the name and four letters of it, fits the column
+	}
+	room := colName - lipgloss.Width(profileTag)
 	if a.GroupCount > 1 {
 		badge := agentMutedIcon.Render(fmt.Sprintf("x%d", a.GroupCount))
-		name = truncate(name, colName-7) + " " + badge
+		name = truncate(name, max(room-7, 4)) + " " + badge
 	} else {
-		name = truncate(name, colName-3)
+		name = truncate(name, max(room-3, 4))
 	}
 	nameCol := starPrefix + "▸" + icon + " " + name
+	if profileTag != "" {
+		// Whatever the marks before the name take, the name gives up, so the tag is never the part cut off.
+		if over := lipgloss.Width(nameCol) + lipgloss.Width(profileTag) - colName; over > 0 && a.GroupCount <= 1 {
+			name = truncate(name, max(lipgloss.Width(name)-over, 4))
+			nameCol = starPrefix + "▸" + icon + " " + name
+		}
+		nameCol += lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Render(profileTag)
+	}
 
 	// Render project badges after the name column.
 	var badgeStr string

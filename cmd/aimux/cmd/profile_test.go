@@ -539,3 +539,31 @@ func TestProfileCheck_FailsOnBrokenRole(t *testing.T) {
 		t.Fatalf("check = %v, want the broken role named", err)
 	}
 }
+
+// `aimux profile show` ends with what the profile means in plain words, as comments so the output is still the
+// profile's YAML, and --json carries the same lines.
+func TestProfileShow_SaysWhatItMeans(t *testing.T) {
+	profileDirEnv(t)
+	run := func(asJSON bool) string {
+		args := []string{"profile", "show", "base"}
+		if asJSON {
+			args = append(args, "--json") // the helper's root binds the flag, which resets the variable
+		}
+		defer func() { jsonOutput = false }()
+		out, _, err := runProfileCmdErr(t, testStore(t), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	text := run(false)
+	if !strings.Contains(text, "# in plain words:") || !strings.Contains(text, "#   starts clean") || !strings.Contains(text, "#   network: the model only (not enforced on this machine)") {
+		t.Errorf("text:\n%s", text)
+	}
+	var doc struct {
+		Means []string `json:"means"`
+	}
+	if err := json.Unmarshal([]byte(run(true)), &doc); err != nil || len(doc.Means) != 4 || doc.Means[0] != "runs on this machine" {
+		t.Errorf("json means %v, %v", doc.Means, err)
+	}
+}

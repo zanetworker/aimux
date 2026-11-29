@@ -186,3 +186,28 @@ func TestAgentsView_BranchTruncatesLongName(t *testing.T) {
 		t.Errorf("expected truncation indicator '...' in branch column")
 	}
 }
+
+// A session started from a profile shows the profile in its row and what it means in the preview; one with no
+// profile shows neither.
+func TestProfileOnAgentRowAndPreview(t *testing.T) {
+	a := agent.Agent{PID: 12345, Name: "with-profile-and-a-long-name-that-is-cut", ProviderName: "claude", Status: agent.StatusIdle,
+		Profile: "base", ProfileNote: "host · clean · network: the model only (not enforced)"}
+	plain := agent.Agent{PID: 12346, Name: "no-profile", ProviderName: "claude", Status: agent.StatusIdle}
+	v := NewAgentsView()
+	v.SetSize(180, 30)
+	v.SetAgents([]agent.Agent{a, plain})
+	row := v.View()
+	if !strings.Contains(row, "‹base›") || strings.Count(row, "‹") != 1 {
+		t.Errorf("rows:\n%s", row)
+	}
+	p := NewPreviewPane()
+	p.SetSize(120, 40)
+	p.SetAgent(&a)
+	if out := p.View(); !strings.Contains(out, "Profile: ") || !strings.Contains(out, "base") || !strings.Contains(out, "network: the model only (not enforced)") {
+		t.Errorf("preview:\n%s", out)
+	}
+	p.SetAgent(&plain)
+	if out := p.View(); strings.Contains(out, "Profile: ") {
+		t.Errorf("a session with no profile shows one:\n%s", out)
+	}
+}
