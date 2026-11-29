@@ -152,6 +152,10 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 			if err := controller.CheckSessionManager(sessionMgr, runtime, wait); err != nil {
 				return err
 			}
+			// A launch from no profile is recorded too, so a session aimux started is told from one typed by hand.
+			if fromProfile.Profile == "" && (runtime == "" || runtime == "local") {
+				fromProfile = controller.PlainHostLaunch(provider).WithSession(uuid.NewString())
+			}
 			if fromProfile.Profile != "" && runtime != "" && runtime != "local" {
 				return fmt.Errorf("profile %s runs on the host, and the runtime asked for is %s", fromProfile.Profile, runtime)
 			}
@@ -172,11 +176,11 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 						"dry_run":         true,
 						"wait":            wait,
 					}
+					if fromProfile.Session != "" {
+						result["session_id"] = fromProfile.Session
+					}
 					if fromProfile.Profile != "" {
 						result["profile"], result["profile_digest"], result["harness"] = fromProfile.Profile, fromProfile.Digest, fromProfile.Harness
-						if fromProfile.Session != "" {
-							result["session_id"] = fromProfile.Session
-						}
 						result["extra_args"], result["not_enforced"] = append([]string{}, fromProfile.Args...), append([]string{}, fromProfile.NotEnforced...)
 					}
 					b, _ := json.MarshalIndent(result, "", "  ")
@@ -224,9 +228,9 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				}
 				// A ledger that cannot be written is said, never a reason to fail the launch.
 				if home, herr := os.UserHomeDir(); herr != nil {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %v\n", fromProfile.Profile, herr)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "not recorded in the ledger: %v\n", herr)
 				} else if rerr := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), fromProfile, time.Now()); rerr != nil {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %v\n", fromProfile.Profile, rerr)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "not recorded in the ledger: %v\n", rerr)
 				}
 			}
 			// A launch in this terminal replaces aimux with the agent, so what it records is written first.
@@ -248,11 +252,11 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 					"tmux_session": tmuxSession,
 					"dir":          dir,
 				}
+				if fromProfile.Session != "" {
+					result["session_id"] = fromProfile.Session
+				}
 				if fromProfile.Profile != "" {
 					result["profile"] = fromProfile.Profile
-					if fromProfile.Session != "" {
-						result["session_id"] = fromProfile.Session
-					}
 				}
 				b, _ := json.MarshalIndent(result, "", "  ")
 				if deliverTarget != "" && deliverTarget != "stdout" {

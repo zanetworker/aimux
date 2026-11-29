@@ -43,6 +43,7 @@ type TimelineSession struct {
 	StartedBy      string    `json:"started_by,omitempty"`
 	Profile        string    `json:"profile,omitempty"` // the profile aimux started it from, when it did
 	ProfileDigest  string    `json:"profile_digest,omitempty"`
+	Launcher       string    `json:"launcher,omitempty"` // what of aimux started it, when aimux did: "spawn"
 	FirstAt        time.Time `json:"first_at"`
 	LastAt         time.Time `json:"last_at"`
 }
@@ -195,8 +196,8 @@ func readSession(dir, given string) (sessionData, error) {
 	}
 	d.session.ID = id
 	var first, last int64
-	if err := db.QueryRow(`SELECT harness, harness_version, place, sandbox, started_by, profile, profile_digest, first_at, last_at FROM sessions WHERE id = ?`, id).
-		Scan(&d.session.Harness, &d.session.HarnessVersion, &d.session.Place, &d.session.Sandbox, &d.session.StartedBy, &d.session.Profile, &d.session.ProfileDigest, &first, &last); err != nil {
+	if err := db.QueryRow(`SELECT harness, harness_version, place, sandbox, started_by, profile, profile_digest, launcher, first_at, last_at FROM sessions WHERE id = ?`, id).
+		Scan(&d.session.Harness, &d.session.HarnessVersion, &d.session.Place, &d.session.Sandbox, &d.session.StartedBy, &d.session.Profile, &d.session.ProfileDigest, &d.session.Launcher, &first, &last); err != nil {
 		return d, err
 	}
 	d.session.FirstAt, d.session.LastAt = time.UnixMilli(first).UTC(), time.UnixMilli(last).UTC()

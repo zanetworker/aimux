@@ -23,7 +23,7 @@ A session is the parent of everything. Inside it, agents form a tree: the main c
 
 | Line | Says | Carries |
 |---|---|---|
-| `session` | who and where a session is | its harness and version, where it runs (`aimux.place`: `host` or `sandbox`, written only on evidence, with `aimux.sandbox`), the session that started it when something says so (`aimux.started_by`), and the profile it was started from with that profile's digest then (`aimux.profile`, `aimux.profile_digest`), written by the `launcher` writer when `aimux spawn --profile` starts it under a harness that takes a session id at start (Claude Code today) |
+| `session` | who and where a session is | its harness and version, where it runs (`aimux.place`: `host` or `sandbox`, written only on evidence, with `aimux.sandbox`), the session that started it when something says so (`aimux.started_by`), and the profile it was started from with that profile's digest then (`aimux.profile`, `aimux.profile_digest`), and what of aimux started it (`aimux.launcher`: `spawn`), written by the `launcher` writer when `aimux spawn` starts it, with or without a profile, under a harness that takes a session id at start (Claude Code today) |
 | `agent` | who an agent is | its parent (`aimux.agent_parent`) and its kind (`aimux.agent_type`) |
 | `model_call`, `tool_call` | what happened | the session, the agent, and ids. Nothing about who or where |
 
@@ -38,7 +38,7 @@ Every line says how it was learned (`aimux.learned`): `seen` when aimux carried 
 | Kind | Written by | Ids it carries |
 |---|---|---|
 | `model_call` | model proxy | session, turn, and a call id the proxy mints. A subagent's call carries its parent's session and its agent id and is marked as a side call. A background call has no session in its request body; its session comes from the `X-Claude-Code-Session-Id` header |
-| `session` | model proxy; launcher (`aimux spawn --profile`, with the profile and its digest, as the session starts) | the session; written once, and again when a fact of it changes |
+| `session` | model proxy; launcher (`aimux spawn`, as the session starts: that aimux started it, and the profile and its digest when there is one) | the session; written once, and again when a fact of it changes |
 | `agent` | model proxy (the parent); collector (the kind, from an `api_request` or `subagent_completed` event) | session and agent |
 | `tool_call` (secondary, `reported`) | collector, from a `tool_result` event | session, the harness's call id, the subagent, the harness's turn id as `aimux.prompt_id`; it lends the record its duration and class of failure |
 | `tool_call` (primary) | model proxy, from the request that brings the result back | session, turn, the agent that made it (`root` for the main conversation), the harness's call id, and the event id (the call id and `:returned`). Which model call asked for it is read from that call's `aimux.asks` |

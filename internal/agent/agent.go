@@ -136,6 +136,8 @@ type Agent struct {
 	// what it means in one line; both set by controller.SessionProfiles.
 	Profile     string
 	ProfileNote string
+	// Launcher is what of aimux started the session ("spawn"), empty when it was started by hand.
+	Launcher    string
 	Location    string // "local", "container", or "remote"
 	SandboxName string // OpenShell sandbox name (remote only)
 }

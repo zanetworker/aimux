@@ -332,8 +332,9 @@ func TestSpawnCmd_StartsHereAtATerminal(t *testing.T) {
 		t.Fatalf("a profile at a terminal: %+v %v", launched, err)
 	}
 	home, _ := os.UserHomeDir()
-	if lines, _, _ := ledger.ReadDir(filepath.Join(home, ".aimux", "ledger")); len(lines) != 1 || lines[0].Profile != "coding" {
-		t.Errorf("ledger %+v", lines)
+	lines, _, _ := ledger.ReadDir(filepath.Join(home, ".aimux", "ledger"))
+	if last := lines[len(lines)-1]; len(lines) != 4 || last.Profile != "coding" || last.Launcher != "spawn" {
+		t.Errorf("%d ledger lines, the last %+v", len(lines), last)
 	}
 	for name, args := range map[string][]string{
 		"here with an answer to print": {"claude", "--session", "here"},
@@ -412,5 +413,32 @@ func TestSpawnCmd_RefusesAModeTheAgentLacks(t *testing.T) {
 	// Codex's older word is still a mode for Codex.
 	if _, stdout, _, err := runSpawn(t, true, "codex", "--mode", "full-auto", "--dry-run", "--dir", "/tmp"); err != nil || !strings.Contains(stdout, "full-auto") {
 		t.Errorf("codex full-auto: %v %s", err, stdout)
+	}
+}
+
+// Every session aimux spawn starts is recorded, with or without a profile: the ledger says aimux started it.
+func TestSpawnCmd_PlainSpawnIsRecorded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	launched, _, stderr, err := runSpawn(t, false, "claude", "--dir", "/tmp")
+	if err != nil || launched == nil || len(launched.ExtraArgs) != 2 || launched.ExtraArgs[0] != "--session-id" || stderr != "" {
+		t.Fatalf("%+v, stderr %q, err %v", launched, stderr, err)
+	}
+	report, err := controller.Timeline(filepath.Join(home, ".aimux", "ledger"), launched.ExtraArgs[1])
+	if err != nil || report.Session.Launcher != "spawn" || report.Session.Profile != "" {
+		t.Fatalf("timeline: %+v %v", report.Session, err)
+	}
+	if heading := sessionHeading(report.Session); !strings.Contains(heading, "started by aimux spawn") || strings.Contains(heading, "profile") {
+		t.Errorf("heading %q", heading)
+	}
+	// Codex takes no session id at start: launched as before, nothing recorded, nothing said.
+	launched, _, stderr, err = runSpawn(t, false, "codex", "--dir", "/tmp")
+	if err != nil || launched == nil || len(launched.ExtraArgs) != 0 || stderr != "" {
+		t.Errorf("codex: %+v, stderr %q, err %v", launched, stderr, err)
+	}
+	// A container launch is not one aimux records here.
+	launched, _, _, err = runSpawn(t, false, "claude", "--runtime", "container", "--dir", "/tmp")
+	if err != nil || launched == nil || len(launched.ExtraArgs) != 0 {
+		t.Errorf("container: %+v %v", launched, err)
 	}
 }

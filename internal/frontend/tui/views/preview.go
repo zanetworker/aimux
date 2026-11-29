@@ -472,6 +472,14 @@ func (p *PreviewPane) renderHeader() string {
 		branchLine += profileLine
 	}
 
+	// Started by aimux from no profile: said, so it is told from a session typed by hand.
+	if a.Profile == "" && a.Launcher != "" {
+		if branchLine != "" {
+			branchLine += "\n"
+		}
+		branchLine += previewLabelStyle.Render("Started by: ") + previewValueStyle.Render("aimux "+a.Launcher)
+	}
+
 	// Memory line
 	var memLine string
 	if a.MemoryMB > 0 {

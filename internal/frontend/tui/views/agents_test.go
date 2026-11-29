@@ -200,6 +200,18 @@ func TestProfileOnAgentRowAndPreview(t *testing.T) {
 	if !strings.Contains(row, "‹base›") || strings.Count(row, "‹") != 1 {
 		t.Errorf("rows:\n%s", row)
 	}
+	// Started by aimux from no profile: marked as such, in the row and the preview.
+	spawned := agent.Agent{PID: 12347, Name: "plain", ProviderName: "claude", Status: agent.StatusIdle, Launcher: "spawn"}
+	v.SetAgents([]agent.Agent{spawned})
+	if out := v.View(); !strings.Contains(out, "‹spawn›") {
+		t.Errorf("a plain spawn's row:\n%s", out)
+	}
+	sp := NewPreviewPane()
+	sp.SetSize(120, 40)
+	sp.SetAgent(&spawned)
+	if out := sp.View(); !strings.Contains(out, "Started by: ") || !strings.Contains(out, "aimux spawn") {
+		t.Errorf("a plain spawn's preview:\n%s", out)
+	}
 	p := NewPreviewPane()
 	p.SetSize(120, 40)
 	p.SetAgent(&a)

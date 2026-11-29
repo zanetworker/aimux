@@ -439,11 +439,14 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 	if name == "" {
 		name = a.ShortProject()
 	}
-	// The profile the session was started from, when aimux started it from one: kept whole after the name,
-	// which gives up the room for it.
+	// The profile the session was started from, or that aimux started it at all (from no profile): kept whole
+	// after the name, which gives up the room for it. A session started by hand has no tag.
 	profileTag := ""
-	if a.Profile != "" {
+	switch {
+	case a.Profile != "":
 		profileTag = " ‹" + truncate(a.Profile, 10) + "›" // with the marks before the name and four letters of it, fits the column
+	case a.Launcher != "":
+		profileTag = " ‹" + truncate(a.Launcher, 10) + "›"
 	}
 	room := colName - lipgloss.Width(profileTag)
 	if a.GroupCount > 1 {

@@ -93,6 +93,8 @@ type Line struct {
 	// The profile a session was started from and that profile's digest then, when aimux started it from one.
 	Profile       string `json:"aimux.profile,omitempty"`
 	ProfileDigest string `json:"aimux.profile_digest,omitempty"`
+	// Launcher is what of aimux started the session, when aimux did: "spawn" (aimux spawn).
+	Launcher string `json:"aimux.launcher,omitempty"`
 	// Role is the kind of work a model call was: "main" (the session's main conversation), "subagent" or
 	// "background". A line written before roles were recorded has none.
 	Role  string `json:"aimux.role,omitempty"`
