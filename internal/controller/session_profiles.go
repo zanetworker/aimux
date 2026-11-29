@@ -118,7 +118,11 @@ type SessionProfiles struct {
 }
 
 // shownProfile is a session's profile as a list shows it.
-type shownProfile struct{ name, note string }
+type shownProfile struct {
+	name, note string
+	// ownerDefaults: the profile, still the one the session started from, loads the owner's own setup.
+	ownerDefaults bool
+}
 
 // ProfileChangedNote is what stands for a profile's meaning when the profile is no longer the one the session
 // was started from: describing today's would misdescribe a session that is still running under the old one.
@@ -163,22 +167,37 @@ func (p *SessionProfiles) Apply(agents []agent.Agent) {
 // Refresh reads the ledger now. Apply calls it on the side; a caller that must not show a list without profiles
 // calls it first.
 func (p *SessionProfiles) Refresh() {
-	shown := p.load()
-	p.mu.Lock()
-	p.shown, p.readAt, p.reading = shown, time.Now(), false
-	p.mu.Unlock()
+	_ = p.refresh()
 }
 
-func (p *SessionProfiles) load() map[string]shownProfile {
+// refresh reads the ledger and keeps the reading. One that failed keeps the last and is the error returned.
+func (p *SessionProfiles) refresh() error {
+	shown, err := p.load()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.readAt, p.reading = time.Now(), false
+	if err != nil {
+		if p.shown == nil {
+			p.shown = map[string]shownProfile{}
+		}
+		return err
+	}
+	p.shown = shown
+	return nil
+}
+
+// load is every session's profile from the ledger. No ledger folder is no profiles; an index that cannot be
+// opened or read is an error, which is not the same as knowing there are none.
+func (p *SessionProfiles) load() (map[string]shownProfile, error) {
 	shown := map[string]shownProfile{}
 	ix, ok, err := openLedgerIndex(p.LedgerDir)
 	if err != nil || !ok {
-		return shown
+		return shown, err
 	}
 	defer func() { _ = ix.Close() }()
 	rows, err := ix.DB().Query(`SELECT id, profile, profile_digest FROM sessions WHERE profile != ''`)
 	if err != nil {
-		return shown
+		return shown, err
 	}
 	defer func() { _ = rows.Close() }()
 	now := map[string]*profile.Manifest{} // each profile resolved once per reading; nil: it no longer resolves
@@ -201,8 +220,31 @@ func (p *SessionProfiles) load() map[string]shownProfile {
 			s.note = ProfileChangedNote
 		default:
 			s.note = ProfileNote(*m)
+			s.ownerDefaults = m.Settings.InheritUser
 		}
 		shown[id] = s
 	}
-	return shown
+	return shown, rows.Err()
+}
+
+// DefaultMode is the permission mode a session takes when none is asked for, on a start or a resume alike:
+// the owner's configured default, unless the session was started from a profile that does not load the owner's
+// own setup, which takes none (the harness's own mode). A profile that has changed since, or no longer
+// resolves, is treated as one that does not: a global "bypass" must not reach a session that was started
+// restricted. The ledger is read now, every time: a reading from before the session was recorded would say it
+// has no profile. A ledger that cannot be read gives no default either, since that is not knowing.
+func (p *SessionProfiles) DefaultMode(sessionID, configured string) string {
+	if p == nil || configured == "" || sessionID == "" {
+		return configured
+	}
+	if err := p.refresh(); err != nil {
+		return ""
+	}
+	p.mu.Lock()
+	s, started := p.shown[sessionID]
+	p.mu.Unlock()
+	if started && !s.ownerDefaults {
+		return ""
+	}
+	return configured
 }

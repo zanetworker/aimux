@@ -254,13 +254,16 @@ func buildSpawnFn(disco *discovery.Orchestrator, cfg config.Config) func(opts sp
 			return 0, "", fmt.Errorf("provider %s does not support spawning", opts.Provider)
 		}
 
-		spec := controller.BuildLaunchSpec(h, controller.LaunchRequest{
+		spec, err := controller.CheckedLaunchSpec(h, controller.LaunchRequest{
 			Dir: opts.Dir, Model: opts.Model, Mode: opts.Mode, Prompt: opts.Prompt,
 			Shell: opts.Shell, SessionManager: opts.SessionManager,
 			OTELEnabled: opts.OTELEnabled, OTELEndpoint: opts.OTELEndpoint,
 			Runtime: opts.Runtime, ContainerOpts: opts.ContainerOpts,
 			ExtraArgs: opts.ExtraArgs,
 		})
+		if err != nil {
+			return 0, "", err
+		}
 		if spec.Shell == "/bin/sh" {
 			spec.Shell = cfg.ResolveShell()
 		}
@@ -392,12 +395,15 @@ func createWebServer(port int) *web.Server {
 		if !ok {
 			return spawn.LaunchResult{}, fmt.Errorf("provider %s does not support spawning", opts.Provider)
 		}
-		spec := controller.BuildLaunchSpec(h, controller.LaunchRequest{
+		spec, err := controller.CheckedLaunchSpec(h, controller.LaunchRequest{
 			Dir: opts.Dir, Model: opts.Model, Mode: opts.Mode, Prompt: opts.Prompt,
 			Shell: opts.Shell, SessionManager: opts.SessionManager,
 			OTELEnabled: opts.OTELEnabled, OTELEndpoint: opts.OTELEndpoint,
 			Runtime: opts.Runtime, ContainerOpts: opts.ContainerOpts,
 		})
+		if err != nil {
+			return spawn.LaunchResult{}, err
+		}
 		if spec.Shell == "/bin/sh" {
 			spec.Shell = cfg.ResolveShell()
 		}

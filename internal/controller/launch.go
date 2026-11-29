@@ -106,6 +106,22 @@ func BuildLaunchSpec(h Harness, req LaunchRequest) LaunchSpec {
 	}
 }
 
+// ModeMapper is a harness that says what a permission mode is for it; one that cannot start in a mode says so.
+type ModeMapper interface {
+	ModeArgs(mode string) ([]string, error)
+}
+
+// CheckedLaunchSpec is BuildLaunchSpec after asking the harness whether it can start in the mode asked for. A
+// launch goes through this: a mode the harness does not have is refused, never started with no flag for it.
+func CheckedLaunchSpec(h Harness, req LaunchRequest) (LaunchSpec, error) {
+	if m, ok := h.(ModeMapper); ok {
+		if _, err := m.ModeArgs(req.Mode); err != nil {
+			return LaunchSpec{}, err
+		}
+	}
+	return BuildLaunchSpec(h, req), nil
+}
+
 // ExecuteLocalLaunch runs a resolved LaunchSpec in the local environment.
 // This replaces the three duplicated launch paths in app.go, main.go (Web),
 // and main.go (CLI).

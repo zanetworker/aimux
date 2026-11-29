@@ -15,6 +15,7 @@ import (
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/deliver"
 	"github.com/zanetworker/aimux/internal/profile"
+	agents "github.com/zanetworker/aimux/internal/provider"
 	"github.com/zanetworker/aimux/internal/spawn"
 	"golang.org/x/term"
 )
@@ -114,7 +115,17 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 			if dir == "" {
 				dir, _ = os.Getwd()
 			}
-			mode = controller.ResolveMode(mode, defaultMode)
+			// The owner's default mode (default_mode) is for sessions that start with the owner's own setup. A
+			// profile that starts clean does not take it: a global "bypass" must not reach a restricted profile.
+			modeDefault := defaultMode
+			if fromProfile.Profile != "" && !fromProfile.OwnerDefaults {
+				modeDefault = ""
+			}
+			mode = controller.ResolveMode(mode, modeDefault)
+			// Before anything is planned, printed or recorded: a mode the agent does not have is refused.
+			if err := agents.CheckMode(provider, mode); err != nil {
+				return err
+			}
 
 			if envFlag != "" {
 				envCfg, ok := environments[envFlag]
@@ -292,7 +303,7 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 	cmd.Flags().StringVar(&dir, "dir", "", "Working directory (default: current)")
 	cmd.Flags().StringVar(&model, "model", "", "Model override")
 	cmd.Flags().StringVar(&profileName, "profile", "", "Start from a profile that runs on the host (aimux profile list)")
-	cmd.Flags().StringVar(&mode, "mode", "", "Mode (e.g., plan, auto)")
+	cmd.Flags().StringVar(&mode, "mode", "", "Permission mode, the same words for every agent: plan, acceptEdits, dontAsk, bypass (default: default_mode in the config, else the agent's own)")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Initial prompt")
 	cmd.Flags().StringVar(&runtime, "runtime", "", "Runtime: local (default) or container")
 	cmd.Flags().StringVar(&envFlag, "environment", "", "Named environment (from config.yaml environments section)")

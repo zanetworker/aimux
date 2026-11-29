@@ -85,6 +85,8 @@ type SessionResumeMsg struct {
 	WorkingDir string
 	FilePath   string // path to the session JSONL (for trace pane)
 	Mode       string // permission mode override ("bypass", "default", etc.)
+	// ModeChosen: the owner set the mode in this view (the B key); false: it is the view's starting mode.
+	ModeChosen bool
 }
 
 // SessionAnnotateMsg is emitted when the user changes a session annotation.
@@ -237,6 +239,7 @@ type SessionsView struct {
 
 	// Resume mode: permission mode applied when resuming a session
 	resumeMode string // "bypass", "default", "plan", etc.
+	modeChosen bool   // the owner toggled the mode here, so it is a choice and not the starting default
 
 	// Trace preview (reused LogsView)
 	previewLogs *LogsView
@@ -434,13 +437,14 @@ func (v *SessionsView) Update(msg tea.Msg) tea.Cmd {
 		case "enter":
 			s := v.SelectedSession()
 			if s != nil && s.Resumable {
-				mode := v.resumeMode
+				mode, chosen := v.resumeMode, v.modeChosen
 				return func() tea.Msg {
 					return SessionResumeMsg{
 						SessionID:  s.ID,
 						WorkingDir: s.Project,
 						FilePath:   s.FilePath,
 						Mode:       mode,
+						ModeChosen: chosen,
 					}
 				}
 			}
@@ -450,6 +454,7 @@ func (v *SessionsView) Update(msg tea.Msg) tea.Cmd {
 			} else {
 				v.resumeMode = "bypass"
 			}
+			v.modeChosen = true
 		case "t":
 			if v.generatingTitles {
 				return nil

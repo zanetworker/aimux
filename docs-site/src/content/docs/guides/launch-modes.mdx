@@ -75,6 +75,22 @@ hybrid:       laptop           remote (K8s pod / SSH host)
 
 **Hybrid** means the agent runs on your laptop but its Edit/Bash/Write calls are forwarded to a remote machine. The session is local; the work is remote.
 
+## Permission modes
+
+One set of words for every agent. aimux turns each into the agent's own flags, and refuses a word that is not a mode: starting with no flag at all could mean fewer limits than you asked for.
+
+| Mode | Means | Claude Code | Codex |
+|---|---|---|---|
+| `default` | the agent's own default | no flag | `--sandbox workspace-write` |
+| `plan` | look, change nothing | `--permission-mode plan` | `--sandbox read-only` |
+| `acceptEdits` | edit in the workspace, ask for the rest | `--permission-mode acceptEdits` | `--sandbox workspace-write --ask-for-approval on-request` |
+| `dontAsk` | never ask, stay inside what is allowed | `--permission-mode dontAsk` | `--sandbox workspace-write --ask-for-approval never` |
+| `bypass` | never ask, no limits | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` |
+
+Set it for one launch with `aimux spawn --mode <mode>` or in the launcher. `default_mode` in the [config](/configuration/) sets it when none is asked for, for `aimux spawn`, for local and container launches from the TUI launcher, and for resuming from the TUI; a session started from a profile that starts clean never takes it. The dashboard's launch dialog sends the mode you pick and does not read `default_mode`, and a remote sandbox launch does not apply a mode yet.
+
+Codex's older words still work as the modes they meant: `read-only` is `plan`, `full-auto` is `acceptEdits`, `full-access` is `bypass`. The dashboard's launch dialog still labels Codex's choices with those older words.
+
 ## Session Manager
 
 - **here** (command line only; the default when you type `aimux spawn` at a terminal): the session starts in the terminal you typed in, exactly as if you had typed the agent's own command. aimux hands the terminal over and is gone; a profile's ledger line is written first.

@@ -625,16 +625,12 @@ func (c *Codex) SpawnCommand(dir, model, mode string) *exec.Cmd {
 		args = append(args, "--model", model)
 	}
 
-	switch mode {
-	case "full-auto":
-		args = append(args, "--full-auto")
-	case "full-access":
-		args = append(args, "--sandbox", "danger-full-access", "--ask-for-approval", "never")
-	case "read-only":
-		args = append(args, "--sandbox", "read-only")
-	case "", "default":
-		args = append(args, "--sandbox", "workspace-write")
+	// A mode Codex does not have keeps its workspace sandbox, never no sandbox flag. A launch refuses it earlier.
+	modeArgs, err := c.ModeArgs(mode)
+	if err != nil {
+		modeArgs = codexDefaultMode
 	}
+	args = append(args, modeArgs...)
 
 	cmd := exec.Command(bin, args...) // #nosec G204
 	cmd.Dir = dir
@@ -645,7 +641,7 @@ func (c *Codex) SpawnCommand(dir, model, mode string) *exec.Cmd {
 func (c *Codex) SpawnArgs() SpawnArgs {
 	return SpawnArgs{
 		Models: []string{"default", "o3", "o4-mini"},
-		Modes:  []string{"default", "full-auto", "full-access", "read-only"},
+		Modes:  append([]string(nil), Modes...),
 	}
 }
 

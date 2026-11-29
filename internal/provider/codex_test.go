@@ -107,8 +107,11 @@ func TestCodexSpawnCommand_FullAuto(t *testing.T) {
 		t.Fatal("SpawnCommand returned nil")
 	}
 	assertArgPresent(t, cmd.Args, "--no-alt-screen")
-	assertArgPresent(t, cmd.Args, "--full-auto")
-	assertArgAbsent(t, cmd.Args, "--sandbox")
+	// Codex has no --full-auto any more (0.170.0 rejects it): the word means what the flag did, its workspace
+	// sandbox, asking on request.
+	assertArgAbsent(t, cmd.Args, "--full-auto")
+	assertArgsContain(t, cmd.Args, "--sandbox", "workspace-write")
+	assertArgsContain(t, cmd.Args, "--ask-for-approval", "on-request")
 }
 
 func TestCodexSpawnCommand_WithModel(t *testing.T) {
@@ -137,7 +140,7 @@ func TestCodexSpawnArgs(t *testing.T) {
 	c := &Codex{}
 	sa := c.SpawnArgs()
 	expectedModels := []string{"default", "o3", "o4-mini"}
-	expectedModes := []string{"default", "full-auto", "full-access", "read-only"}
+	expectedModes := Modes // aimux's words, the same for every harness
 
 	if len(sa.Models) != len(expectedModels) {
 		t.Fatalf("SpawnArgs.Models length = %d, want %d", len(sa.Models), len(expectedModels))
@@ -438,8 +441,9 @@ func TestCodexToolName(t *testing.T) {
 func TestCodexSpawnCommand_FullAccess(t *testing.T) {
 	c := &Codex{}
 	cmd := c.SpawnCommand("/tmp/p", "", "full-access")
-	assertArgsContain(t, cmd.Args, "--sandbox", "danger-full-access")
-	assertArgsContain(t, cmd.Args, "--ask-for-approval", "never")
+	// The older word for bypass: Codex's own flag for no approvals and no sandbox.
+	assertArgPresent(t, cmd.Args, "--dangerously-bypass-approvals-and-sandbox")
+	assertArgAbsent(t, cmd.Args, "--sandbox")
 }
 
 func TestCodexSpawnCommand_ReadOnly(t *testing.T) {

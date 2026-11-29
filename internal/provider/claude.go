@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/zanetworker/aimux/internal/agent"
-	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/correlator"
 	"github.com/zanetworker/aimux/internal/cost"
 	"github.com/zanetworker/aimux/internal/discovery"
@@ -748,7 +747,9 @@ func (c *Claude) SpawnCommand(dir, model, mode string) *exec.Cmd {
 		args = append(args, "--model", model)
 	}
 
-	args = append(args, config.ModeFlags(mode)...)
+	// A mode Claude Code does not have adds no flag: its own default, which asks. A launch refuses it earlier.
+	modeArgs, _ := c.ModeArgs(mode)
+	args = append(args, modeArgs...)
 
 	cmd := exec.Command(bin, args...) // #nosec G204
 	cmd.Dir = dir
@@ -759,7 +760,7 @@ func (c *Claude) SpawnCommand(dir, model, mode string) *exec.Cmd {
 func (c *Claude) SpawnArgs() SpawnArgs {
 	return SpawnArgs{
 		Models: []string{"default", "opus", "sonnet", "haiku"},
-		Modes:  []string{"default", "plan", "acceptEdits", "bypass", "dontAsk"},
+		Modes:  append([]string(nil), Modes...),
 	}
 }
 
