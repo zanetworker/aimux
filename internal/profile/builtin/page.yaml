@@ -1,5 +1,6 @@
 name: page
 extends: builtin:base
+harness: claude-code
 runs: acp
 tools: []
 network:

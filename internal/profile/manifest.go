@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 )
 
 // Manifest is the v2 profile: a security contract (tools, network, files,
@@ -69,8 +71,7 @@ var (
 )
 
 const (
-	defaultHarness = "claude-code"
-	builtinPrefix  = "builtin:"
+	builtinPrefix = "builtin:"
 )
 
 //go:embed builtin/*.yaml
@@ -322,9 +323,6 @@ func resolve(ref string, bi, user map[string]Manifest, seen map[string]bool) (Ma
 }
 
 func withRootDefaults(m Manifest) Manifest {
-	if m.Harness == "" {
-		m.Harness = defaultHarness
-	}
 	if m.Runs == "" {
 		m.Runs = "host"
 	}
@@ -366,8 +364,13 @@ func narrow(parent, child Manifest) (Manifest, error) {
 	out.Name, out.Extends, out.UnsafePatterns = child.Name, child.Extends, child.UnsafePatterns
 	out.Available = parent.Available && child.Available
 
-	if child.Harness != "" && child.Harness != parent.Harness {
-		return Manifest{}, fmt.Errorf("%w: profile %q changes harness from %q to %q", ErrWidens, child.Name, parent.Harness, child.Harness)
+	// A harness is a pin: a profile without one runs under whichever harness the launch chooses. A child may
+	// add a pin (that narrows) and may not change its parent's.
+	if child.Harness != "" {
+		if parent.Harness != "" && child.Harness != parent.Harness {
+			return Manifest{}, fmt.Errorf("%w: profile %q changes harness from %q to %q", ErrWidens, child.Name, parent.Harness, child.Harness)
+		}
+		out.Harness = child.Harness
 	}
 	if child.Runs != "" {
 		if !runsMayChange(parent.Runs, child.Runs) {
@@ -421,12 +424,41 @@ func narrow(parent, child Manifest) (Manifest, error) {
 	return out, nil
 }
 
+// checkHarness refuses a pin nothing can honour where the profile runs: on the host a harness with a registered
+// host, elsewhere one the engines have an adapter for. No pin is always fine: the launch chooses.
+func checkHarness(m Manifest) error {
+	if m.Harness == "" {
+		return nil
+	}
+	if m.Runs == "host" {
+		if _, ok := harnessconfig.HostFor(m.Harness); !ok {
+			return fmt.Errorf("profile %q: harness %q is not one aimux starts on the host (%s)", m.Name, m.Harness, strings.Join(hostNames(), ", "))
+		}
+		return nil
+	}
+	if _, err := harnessconfig.For(m.Harness); err != nil {
+		return fmt.Errorf("profile %q: harness %q does not run in %q yet", m.Name, m.Harness, m.Runs)
+	}
+	return nil
+}
+
+func hostNames() []string {
+	var names []string
+	for _, h := range harnessconfig.Hosts() {
+		names = append(names, h.Name())
+	}
+	return names
+}
+
 func validate(m Manifest) error {
 	if !validRuns[m.Runs] {
 		return fmt.Errorf("profile %q: runs %q must be host, acp, sandbox or run", m.Name, m.Runs)
 	}
 	if m.Network.Default != "deny" && m.Network.Default != "allow" {
 		return fmt.Errorf("profile %q: network.default %q must be deny or allow", m.Name, m.Network.Default)
+	}
+	if err := checkHarness(m); err != nil {
+		return err
 	}
 	for _, a := range m.Network.Allow {
 		if !validAllow[a] {

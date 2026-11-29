@@ -1,5 +1,4 @@
 name: coding
-harness: claude-code
 runs: host
 tools: []
 network:

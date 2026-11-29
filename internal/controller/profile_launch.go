@@ -38,32 +38,25 @@ type HostLaunch struct {
 
 // HostProfileLaunch resolves a launch from a profile that runs on the host. provider and model are what the
 // owner asked for beside the profile, empty when nothing: each must agree with the profile where the profile
-// says something. It refuses a profile that runs elsewhere, a harness nothing launches, and what a host launch
+// says something, and the provider chooses the harness when the profile pins none (hostOf). It refuses a profile that runs elsewhere, a harness nothing launches, and what a host launch
 // cannot give (tool sets, which reach a session through the tool gateway of a sandbox; a clean slate for a
 // harness with no adapter for it; a provider that is not its harness's). It is the one place every frontend resolves a host profile.
 func HostProfileLaunch(m profile.Manifest, provider, model string) (HostLaunch, error) {
 	if m.Runs != "host" {
 		return HostLaunch{}, fmt.Errorf("%w: %q runs in %q, which starts through aimux remote serve", ErrProfileNotHost, m.Name, m.Runs)
 	}
-	host, ok := harnessconfig.HostFor(m.Harness)
-	if !ok {
-		return HostLaunch{}, fmt.Errorf("%w: profile %q names the harness %q, which nothing here launches", ErrProfileUnsupported, m.Name, m.Harness)
+	host, err := hostOf(m, provider)
+	if err != nil {
+		return HostLaunch{}, err
 	}
 	want := host.Provider()
-	if provider != "" && provider != want {
-		return HostLaunch{}, fmt.Errorf("%w: profile %q runs %s, and %s was asked for", ErrProfileConflict, m.Name, want, provider)
-	}
-	// A migrated v1 profile keeps its old provider here while its harness is the parent's.
-	if m.Model.Provider != "" && m.Model.Provider != want {
-		return HostLaunch{}, fmt.Errorf("%w: profile %q names the provider %s, and its harness %s runs %s", ErrProfileUnsupported, m.Name, m.Model.Provider, m.Harness, want)
-	}
 	if m.Model.Name != "" && model != "" && model != m.Model.Name {
 		return HostLaunch{}, fmt.Errorf("%w: profile %q pins the model %s, and %s was asked for", ErrProfileConflict, m.Name, m.Model.Name, model)
 	}
 	if len(m.Tools) > 0 {
 		return HostLaunch{}, fmt.Errorf("%w: profile %q lists tool sets, which reach a session through the tool gateway of a sandbox", ErrProfileUnsupported, m.Name)
 	}
-	launch := HostLaunch{Profile: m.Name, Digest: m.Digest(), Provider: want, Harness: m.Harness, Model: model, Dir: m.Dir}
+	launch := HostLaunch{Profile: m.Name, Digest: m.Digest(), Provider: want, Harness: host.Name(), Model: model, Dir: m.Dir}
 	if m.Model.Name != "" {
 		launch.Model = m.Model.Name
 	}
@@ -71,7 +64,7 @@ func HostProfileLaunch(m profile.Manifest, provider, model string) (HostLaunch, 
 		// How a harness starts with nothing of the owner's is the harness's own knowledge.
 		clean, ok := host.(harnessconfig.CleanStarter)
 		if !ok {
-			return HostLaunch{}, fmt.Errorf("%w: profile %q starts without the owner's settings, and %s has no way to do that here", ErrProfileUnsupported, m.Name, m.Harness)
+			return HostLaunch{}, fmt.Errorf("%w: profile %q starts without the owner's settings, and %s has no way to do that here", ErrProfileUnsupported, m.Name, host.Name())
 		}
 		launch.Args = append(launch.Args, clean.CleanArgs()...)
 	}
@@ -84,4 +77,39 @@ func HostProfileLaunch(m profile.Manifest, provider, model string) (HostLaunch, 
 			"files: the profile lists what may be read and written, and on the host a session reaches whatever you can; a sandbox profile holds this")
 	}
 	return launch, nil
+}
+
+// hostOf is the harness a launch from m runs under. A profile that pins one gets it, and a provider asked for
+// beside it must be that harness's. A profile that pins none takes what was asked for: the provider named at the
+// launch, else the one a migrated v1 profile carries (model.provider), else the first registered host. Two
+// wishes that disagree are a conflict; one nothing registered can start is unsupported.
+func hostOf(m profile.Manifest, provider string) (harnessconfig.Host, error) {
+	if m.Harness != "" {
+		host, ok := harnessconfig.HostFor(m.Harness)
+		if !ok {
+			return nil, fmt.Errorf("%w: profile %q names the harness %q, which nothing here launches", ErrProfileUnsupported, m.Name, m.Harness)
+		}
+		if provider != "" && provider != host.Provider() {
+			return nil, fmt.Errorf("%w: profile %q runs %s, and %s was asked for", ErrProfileConflict, m.Name, host.Provider(), provider)
+		}
+		if m.Model.Provider != "" && m.Model.Provider != host.Provider() {
+			return nil, fmt.Errorf("%w: profile %q names the provider %s, and its harness %s runs %s", ErrProfileUnsupported, m.Name, m.Model.Provider, m.Harness, host.Provider())
+		}
+		return host, nil
+	}
+	wanted := provider
+	if m.Model.Provider != "" {
+		if wanted != "" && wanted != m.Model.Provider {
+			return nil, fmt.Errorf("%w: profile %q names the provider %s, and %s was asked for", ErrProfileConflict, m.Name, m.Model.Provider, wanted)
+		}
+		wanted = m.Model.Provider
+	}
+	if wanted == "" {
+		return harnessconfig.Hosts()[0], nil
+	}
+	host, ok := harnessconfig.HostForProvider(wanted)
+	if !ok {
+		return nil, fmt.Errorf("%w: profile %q was asked to run %s, which nothing here starts from a profile", ErrProfileUnsupported, m.Name, wanted)
+	}
+	return host, nil
 }

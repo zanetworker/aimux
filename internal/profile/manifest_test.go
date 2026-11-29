@@ -254,8 +254,14 @@ func TestBuiltins_AllResolveAndPageHasNoTools(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if m.Name != name || m.Harness != "claude-code" {
-			t.Errorf("%s: name=%q harness=%q", name, m.Name, m.Harness)
+		// Profiles that run on the host pin no harness: the launch chooses. The others name the only one their
+		// engine runs.
+		want := "claude-code"
+		if m.Runs == "host" {
+			want = ""
+		}
+		if m.Name != name || m.Harness != want {
+			t.Errorf("%s: name=%q harness=%q, want %q", name, m.Name, m.Harness, want)
 		}
 	}
 	page, _ := Resolve("page", nil)
@@ -321,13 +327,50 @@ func TestMigrateV1_CarriesProviderModelDir(t *testing.T) {
 	}
 }
 
-func TestResolve_HarnessDefaultsToClaudeCode(t *testing.T) {
+// A harness is a pin, not a default: a profile that names none resolves with none.
+func TestResolve_HarnessIsNotDefaulted(t *testing.T) {
 	got, err := Resolve("h", map[string]Manifest{"h": {Name: "h"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Harness != "claude-code" {
+	if got.Harness != "" {
 		t.Fatalf("harness = %q", got.Harness)
+	}
+}
+
+// A child may pin a harness its parent left open, and keeps a pin it inherits. A pin nothing can honour where
+// the profile runs is refused when the profile is checked, not when it is launched.
+func TestHarnessPin(t *testing.T) {
+	user := map[string]Manifest{
+		"pinned":   {Name: "pinned", Extends: "builtin:coding", Harness: "codex"},
+		"grandkid": {Name: "grandkid", Extends: "pinned"},
+		"changed":  {Name: "changed", Extends: "pinned", Harness: "claude-code"},
+		"unknown":  {Name: "unknown", Extends: "builtin:coding", Harness: "nope"},
+		"boxed":    {Name: "boxed", Extends: "builtin:base", Runs: "sandbox", Harness: "codex", Network: NetworkSpec{Default: "deny", Allow: []string{"model"}}},
+		"page-kid": {Name: "page-kid", Extends: "builtin:page", Harness: "codex"},
+	}
+	for name, want := range map[string]string{"pinned": "codex", "grandkid": "codex"} {
+		m, err := Resolve(name, user)
+		if err != nil || m.Harness != want {
+			t.Errorf("%s: harness %q, err %v", name, m.Harness, err)
+		}
+	}
+	if _, err := Resolve("changed", user); !errors.Is(err, ErrWidens) {
+		t.Errorf("a child changed its parent's pin: %v", err)
+	}
+	if _, err := Resolve("page-kid", user); !errors.Is(err, ErrWidens) {
+		t.Errorf("a child of page changed its pin: %v", err)
+	}
+	for name, says := range map[string]string{"unknown": "nope", "boxed": "sandbox"} {
+		if _, err := Resolve(name, user); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, want an error mentioning %q", name, err, says)
+		}
+	}
+	// The digest tells a pinned profile from the open one it extends.
+	open, _ := Resolve("coding", nil)
+	pinned, _ := Resolve("pinned", user)
+	if open.Digest() == pinned.Digest() {
+		t.Error("a pin does not change the digest")
 	}
 }
 

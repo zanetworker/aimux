@@ -23,7 +23,7 @@ A session is the parent of everything. Inside it, agents form a tree: the main c
 
 | Line | Says | Carries |
 |---|---|---|
-| `session` | who and where a session is | its harness and version, where it runs (`aimux.place`: `host` or `sandbox`, written only on evidence, with `aimux.sandbox`), the session that started it when something says so (`aimux.started_by`), and the profile it was started from with that profile's digest then (`aimux.profile`, `aimux.profile_digest`), written by the `launcher` writer when `aimux spawn --profile` starts it |
+| `session` | who and where a session is | its harness and version, where it runs (`aimux.place`: `host` or `sandbox`, written only on evidence, with `aimux.sandbox`), the session that started it when something says so (`aimux.started_by`), and the profile it was started from with that profile's digest then (`aimux.profile`, `aimux.profile_digest`), written by the `launcher` writer when `aimux spawn --profile` starts it under a harness that takes a session id at start (Claude Code today) |
 | `agent` | who an agent is | its parent (`aimux.agent_parent`) and its kind (`aimux.agent_type`) |
 | `model_call`, `tool_call` | what happened | the session, the agent, and ids. Nothing about who or where |
 

@@ -32,7 +32,7 @@ settings: { inherit_user: false }
 |---|---|
 | `name` | Must equal the file name without `.yaml`. A profile that runs in a sandbox (`runs: sandbox`) gets the sandbox `aimux-<name>`, which must be lowercase ASCII letters and digits in dash-separated runs (no leading, trailing or doubled dash) and at most 19 characters (OpenShell's limit), so the name is at most 13 characters; `check`, policy compilation and every session refuse another. A `run` profile has no sandbox of its own: its stages run under its roles' profiles |
 | `extends` | The profile this one narrows: `builtin:<name>` or the name of another user profile |
-| `harness` | The agent harness; `claude-code` (the default for a root, and the only one with an adapter). A child cannot change it |
+| `harness` | Optional. A pin on the agent that runs the profile: `claude-code` or `codex`. Left out, the profile is harness-neutral and the launch chooses the agent. A child may add a pin its parent lacks and cannot change one. A pin nothing can honour where the profile runs is refused when the profile is checked: only `claude-code` runs in `acp`, `sandbox` and `run` today |
 | `model` | `provider` and `name`; a child may set either. For `acp` sessions, `name` (`sonnet` or `opus`) is the default when a request names no model |
 | `runs` | Where it runs: `host` (the Mac itself, with your settings), `acp` (a no-tools agent session on the Wingman adapter), `sandbox` (an OpenShell sandbox), `run` (`research-with-work`: a planner and a writer under its roles, a reader always under the built-in `research`, and a query check aimux runs itself). Default `host` for a root |
 | `dir` | A working directory carried over from a v1 profile; not a permission |
@@ -51,7 +51,7 @@ A child inherits every field of its parent and may only narrow it:
 - A list the child leaves out is inherited. A list it writes must be a subset of the parent's (an empty list is always a subset).
 - `network.default` may not go from `deny` to `allow`.
 - `settings.inherit_user` may not go from `false` to `true`.
-- `harness` cannot change.
+- `harness` may be pinned where the parent left it open, and cannot change once pinned.
 - `runs` may only move toward more isolation: `host`, then `acp`, then `sandbox`. `run` stays `run`.
 
 A child that widens is an error naming the profile and the field, for example `child widens parent: profile "widener" adds "jira:readonly" to tools`. Cycles and unknown parents are errors too.
@@ -147,7 +147,8 @@ See [Pinned tools](/guides/wingman/#pinned-tools) for the setup output and what 
 ## Starting a session from a profile
 
 ```bash
-aimux spawn --profile coding                 # the profile names the agent: no provider needed
+aimux spawn --profile coding                 # the default agent (Claude Code), under the coding profile
+aimux spawn codex --profile coding           # the same profile, run by Codex
 aimux spawn --profile base --dir ~/project   # a clean session: none of your settings, skills, hooks or MCP servers
 aimux spawn --profile base --dry-run --json  # what would start, and what the host does not enforce
 ```
@@ -156,16 +157,20 @@ aimux spawn --profile base --dry-run --json  # what would start, and what the ho
 
 | In the profile | On the host |
 |---|---|
-| `harness` | The agent that starts. Every profile resolves to `claude-code` today: the builtins name it and a child may not change it. The launcher itself knows `claude-code` and `codex`, each registered once with what it can do |
+| `harness` | The agent that starts, when the profile pins one. `coding` and `base` pin none, so the agent is the provider you type (`aimux spawn codex --profile coding`), else the provider a migrated v1 profile carries, else Claude Code. Each agent is registered once with what it can do; one that cannot do what the profile asks is refused for that reason |
 | `model.name` | Passed to the agent. `--model` with a different one is refused |
 | `settings.inherit_user: false` | Claude Code starts with `--setting-sources "" --strict-mcp-config`: no user, project or local settings, and no MCP servers from any configuration, a project's `.mcp.json` included. Refused for a harness that has not registered a clean start (today only Claude Code has) |
 | `dir` | The working directory when `--dir` is not given |
 | `network`, `files` | **Not enforced.** Nothing limits what a session on your Mac reaches. The command prints one line per limit it cannot hold, on stderr, and `--dry-run --json` lists them under `not_enforced` |
 | `tools` | Refused: tool sets reach a session through the tool gateway of a sandbox |
 
-A provider typed beside `--profile` must be the profile's own, a named config from `agents.yaml` is not looked up, and `--runtime` or `--environment` other than local is refused. A migrated v1 profile whose old provider is not Claude (`model.provider: codex`) is refused: its harness is still Claude Code. A profile with `runs: sandbox`, `acp` or `run` is refused with where it starts (`aimux remote serve`). For limits that hold, use a `runs: sandbox` profile: see [Enforced and cooperative](#enforced-and-cooperative).
+A provider typed beside a profile that pins a harness must be that harness's, a named config from `agents.yaml` is not looked up, and `--runtime` or `--environment` other than local is refused. A migrated v1 profile starts the provider it was saved with (`model.provider`), and a different one typed beside it is refused. Since a migrated profile extends `base`, it starts clean, which only Claude Code can do today: one saved with `--provider codex` is refused until Codex has a clean start, or until you change its file to extend `builtin:coding`.
 
-The session is recorded as it starts. Claude Code is started under a session id aimux picks (`--session-id`), and the ledger gets a line with the profile's name and digest, so `aimux timeline <session>` names the profile (`... · host · profile base`) before the session has made a call. With `--json` the answer carries `session_id`. If the ledger cannot be written the session still starts, and the command says so on stderr.
+What an agent cannot do is said, not hidden. Codex has no clean start registered, so `aimux spawn codex --profile base` is refused; and it takes no session id at start, so `aimux spawn codex --profile coding` starts and prints that the profile is not recorded in the ledger.
+
+To keep one of your profiles on one agent, pin it: `harness: claude-code` in a profile that extends `builtin:coding`. `coding` and `base` were pinned to Claude Code before they became neutral, so their digests changed; a client allowed `coding` by name in `clients.yaml` is allowed it under any agent. Sessions recorded earlier keep the digest they had. A profile with `runs: sandbox`, `acp` or `run` is refused with where it starts (`aimux remote serve`). For limits that hold, use a `runs: sandbox` profile: see [Enforced and cooperative](#enforced-and-cooperative).
+
+The session is recorded as it starts. Claude Code is started under a session id aimux picks (`--session-id`), and the ledger gets a line with the profile's name and digest, so `aimux timeline <session>` names the profile (`... · host · profile base`) before the session has made a call. With `--json` the answer carries `session_id`. This holds for an agent that takes a session id at start, which today is Claude Code: a Codex launch has no `session_id`, writes no ledger line at launch, and says so on stderr. If the ledger cannot be written the session still starts, and the command says so on stderr.
 
 The TUI and dashboard launchers do not take a profile yet.
 

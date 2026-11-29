@@ -97,7 +97,7 @@ Use the Claude Code or Codex built-in history instead if you run one agent at a 
 |---|---|
 | Search past sessions in all projects | `aimux sessions "auth.go" --all --list --json --limit 5` |
 | Start an agent and wait for it | `aimux spawn claude --dir ./proj --wait --json` |
-| Start an agent from a profile | `aimux spawn --profile coding`; `aimux spawn --profile base --dry-run --json` shows what the host does not enforce |
+| Start an agent from a profile | `aimux spawn --profile coding`, or another agent under the same profile with `aimux spawn codex --profile coding`; `aimux spawn --profile base --dry-run --json` shows what the host does not enforce |
 | Resume a past session | `aimux resume <session-id>` |
 | Jump to a running agent's iTerm2 pane | `aimux jump <session-id or pid>` |
 | Continue a Claude session that is not open in a terminal | `aimux chat <session-id> "next step?"` |
