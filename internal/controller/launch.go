@@ -131,6 +131,16 @@ func ExecuteLocalLaunch(spec LaunchSpec) (LaunchResult, error) {
 	return LaunchResult{TmuxSession: spawn.TmuxSessionName(spec.Provider, spec.Dir)}, nil
 }
 
+// ExecuteHereLaunch hands the calling process's terminal to the agent of spec: the process is replaced, so it
+// returns only when the agent could not start. It is for a command a person typed (`aimux spawn` at a terminal);
+// a frontend that serves requests calls ExecuteLocalLaunch, which has no such session manager.
+func ExecuteHereLaunch(spec LaunchSpec) error {
+	if spec.Cmd == nil {
+		return fmt.Errorf("no command to execute for provider %q", spec.Provider)
+	}
+	return spawn.LaunchHere(spec.Cmd, spec.Dir, spec.Shell, spec.EnvPrefix)
+}
+
 // ResolveLaunchRuntime maps an environment type to the runtime string
 // used by the launch dispatch in app.go. This centralizes the mapping
 // so both TUI and web frontends use the same logic.

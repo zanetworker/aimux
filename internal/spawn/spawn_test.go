@@ -172,3 +172,44 @@ func TestITermCommand_IsOneShellWithOneScript(t *testing.T) {
 		t.Errorf("folder and settings: %q %v, want %q", out, err, "on "+real)
 	}
 }
+
+// The command that runs the agent in this terminal: run for real, it keeps every argument whole and carries
+// what the launch asked for.
+func TestHereArgv(t *testing.T) {
+	argv := HereArgv(exec.Command("/usr/bin/printf", "[%s]", "--setting-sources", "", "two words"), "/bin/sh", "MARK=on ")
+	if len(argv) != 3 || argv[0] != "/bin/sh" || argv[1] != "-lc" {
+		t.Fatalf("argv %q", argv)
+	}
+	out, err := exec.Command(argv[0], argv[1:]...).Output() // #nosec G204 -- the command under test
+	if err != nil || string(out) != "[--setting-sources][][two words]" {
+		t.Errorf("ran as %q, %v", out, err)
+	}
+	probe := HereArgv(exec.Command("/bin/sh", "-c", `printf %s "$MARK"`), "/bin/sh", "MARK=on ")
+	if out, err := exec.Command(probe[0], probe[1:]...).Output(); err != nil || string(out) != "on" { // #nosec G204
+		t.Errorf("settings: %q %v", out, err)
+	}
+}
+
+// A launch in this terminal that cannot start says why and leaves the caller running.
+func TestLaunch_HereThatCannotStart(t *testing.T) {
+	if err := LaunchHere(exec.Command("true"), t.TempDir(), "/no/such/shell", ""); err == nil || !strings.Contains(err.Error(), "/no/such/shell") {
+		t.Errorf("err %v", err)
+	}
+	if err := LaunchHere(exec.Command("true"), filepath.Join(t.TempDir(), "missing"), "/bin/sh", ""); err == nil {
+		t.Error("no error for a folder that is not there")
+	}
+}
+
+// Launch, which the dashboard and the TUI reach over their own requests, never hands its process away: "here"
+// is not one of its session managers, so a server asked for it refuses and keeps running.
+func TestLaunch_NeverHandsItsProcessAway(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	err := Launch(exec.Command("touch", marker), "claude", dir, "here", "/bin/sh", "") // #nosec G204
+	if err == nil || !strings.Contains(err.Error(), "unsupported session manager") {
+		t.Fatalf("err %v", err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Error("the command ran")
+	}
+}

@@ -3,9 +3,11 @@ package spawn
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/debuglog"
@@ -57,7 +59,7 @@ func Launch(cmd *exec.Cmd, providerName, dir, sessionMgr, shell, envPrefix strin
 	case "iterm":
 		return launchITerm(cmd, dir, shell, envPrefix)
 	case "direct":
-		return fmt.Errorf("%w: \"direct\" started the agent with nothing to type to it or read its answer; use \"tmux\" or \"iterm\"", ErrNoTerminal)
+		return fmt.Errorf("%w: \"direct\" started the agent with nothing to type to it or read its answer; use \"here\", \"tmux\" or \"iterm\"", ErrNoTerminal)
 	default:
 		return fmt.Errorf("spawn: unsupported session manager %q (want \"tmux\" or \"iterm\")", sessionMgr)
 	}
@@ -192,6 +194,38 @@ func launchTmux(cmd *exec.Cmd, providerName, dir, shell, envPrefix string) error
 		return fmt.Errorf("spawn: failed to create tmux session %q: %w", sessionName, err)
 	}
 	return nil
+}
+
+// HereArgv is the command that runs the agent in the terminal aimux was started from: the login shell with one
+// script, as the tmux launch runs it (the shell's own setup, then what the launch asked for, then the agent
+// with every argument quoted).
+func HereArgv(cmd *exec.Cmd, shell, envPrefix string) []string {
+	parts := []string{filepath.Base(cmd.Args[0])}
+	for _, arg := range cmd.Args[1:] {
+		parts = append(parts, shellQuote(arg))
+	}
+	return []string{shell, "-lc", config.ShellRCPrefix(shell) + envPrefix + strings.Join(parts, " ")}
+}
+
+// LaunchHere replaces the calling process with the agent, in dir, in its terminal: the session behaves as if
+// the agent had been typed there. It returns only when it could not start. It is not one of Launch's session
+// managers on purpose: only a command a person typed may give its own process away, never a server that was
+// asked to over an API.
+func LaunchHere(cmd *exec.Cmd, dir, shell, envPrefix string) error {
+	if cmd == nil {
+		return fmt.Errorf("spawn: nil command")
+	}
+	path, err := exec.LookPath(shell)
+	if err == nil {
+		path, err = filepath.Abs(path) // before the folder changes under a relative path
+	}
+	if err != nil {
+		return fmt.Errorf("spawn: shell %q: %w", shell, err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		return fmt.Errorf("spawn: %w", err)
+	}
+	return fmt.Errorf("spawn: start in this terminal: %w", syscall.Exec(path, HereArgv(cmd, shell, envPrefix), os.Environ())) // #nosec G204 -- the owner's shell and the agent's command
 }
 
 // iTermCommand is what an iTerm2 pane runs for cmd in dir: the login shell, given one script. The pane's command
