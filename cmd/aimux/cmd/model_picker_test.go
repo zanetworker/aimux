@@ -106,7 +106,7 @@ func TestReadLineup_OnlyForAProxiedShell(t *testing.T) {
 		"a shell on another gateway":           {"ANTHROPIC_BASE_URL": "https://gateway.example.com"},
 		"a shell told to use another provider": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:7385", "CLAUDE_CODE_USE_VERTEX": "1"},
 	} {
-		lineup, why, err := readLineup(t.Context(), home, func(k string) string { return env[k] })
+		lineup, why, err := readLineup(t.Context(), home, func(k string) string { return env[k] }, true)
 		if err != nil || len(lineup.Options) != 0 {
 			t.Errorf("%s: %+v %v", name, lineup, err)
 		}
