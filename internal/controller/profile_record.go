@@ -10,6 +10,7 @@ import (
 
 	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/ledger"
+	"github.com/zanetworker/aimux/internal/profile"
 )
 
 // LaunchWriter is the ledger writer of what aimux itself started: one line per session launched from a profile.
@@ -34,8 +35,37 @@ func (l HostLaunch) WithSession(id string) HostLaunch {
 // launchWriteWait is how long RecordLaunch waits for another launch that holds the writer.
 const launchWriteWait = 2 * time.Second
 
-// LaunchedBySpawn is the ledger's word for a session `aimux spawn` started.
-const LaunchedBySpawn = "spawn"
+// What of aimux started a session, as the ledger says it: the command, the TUI's launcher, the dashboard's.
+const (
+	LaunchedBySpawn     = "spawn"
+	LaunchedByTUI       = "tui"
+	LaunchedByDashboard = "dashboard"
+)
+
+// PlanHostSpawn is what a launch on this machine starts: from the profile named, or from none when the name is
+// empty, under a session id from newID when the harness takes one. provider and model are what was asked for
+// beside it. launcher says what of aimux is starting it. Every frontend plans a local launch through this, so
+// each refuses the same things and records the same way (RecordLaunch).
+func PlanHostSpawn(profileName, provider, model, launcher string, resolve func(name string) (profile.Manifest, error), newID func() string) (HostLaunch, error) {
+	var l HostLaunch
+	if profileName == "" {
+		l = PlainHostLaunch(provider)
+		l.Model = model
+	} else {
+		m, err := resolve(profileName)
+		if err != nil {
+			return HostLaunch{}, err
+		}
+		if l, err = HostProfileLaunch(m, provider, model); err != nil {
+			return HostLaunch{}, err
+		}
+	}
+	l.Launcher = launcher
+	if newID != nil {
+		l = l.WithSession(newID())
+	}
+	return l, nil
+}
 
 // PlainHostLaunch is a launch of provider's harness on the host from no profile: nothing is added to its
 // command but, with WithSession, the id it is recorded under. A provider with no registered host gives a
@@ -57,6 +87,10 @@ func RecordLaunch(dir string, l HostLaunch, now time.Time) error {
 	if l.Session == "" {
 		return nil
 	}
+	launcher := l.Launcher
+	if launcher == "" {
+		launcher = LaunchedBySpawn
+	}
 	var w *ledger.Writer
 	var err error
 	for deadline := time.Now().Add(launchWriteWait); ; time.Sleep(50 * time.Millisecond) {
@@ -69,7 +103,7 @@ func RecordLaunch(dir string, l HostLaunch, now time.Time) error {
 		return err
 	}
 	w.Write(ledger.Line{At: now, Kind: ledger.KindSession, Session: l.Session, Harness: l.Harness, Place: ledger.PlaceHost,
-		Profile: l.Profile, ProfileDigest: l.Digest, Launcher: LaunchedBySpawn, Learned: ledger.LearnedSeen})
+		Profile: l.Profile, ProfileDigest: l.Digest, Launcher: launcher, Learned: ledger.LearnedSeen})
 	failed := w.Stats().Failed
 	if err := w.Close(); err != nil {
 		return err

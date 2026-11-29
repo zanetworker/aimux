@@ -16,6 +16,7 @@ The main view shows agent cards grouped by project. Each card displays:
 
 - **Provider badge** (Claude, Codex) with color coding
 - **State**: needs you, working, idle (or error), the words the TUI and the phone use. A Claude Code session at a permission prompt reads "needs you" when Claude Code's session registry reports it waiting, and also from `aimux remote hooks install`'s markers
+- **Launching from a profile**: the launch dialog has a Profile row (none, or a profile that starts on this machine) and one set of permission modes for every agent
 - **Launch mode badge** (tmux or direct; direct marks a session with no tmux session behind it, one you started in a terminal yourself or in an iTerm2 pane)
 - **Title**: the title you wrote, else your `/rename` name, else one aimux generated, else Claude Code's own name for the session, else its first message (chosen as in the TUI, `aimux sessions` and the phone clients)
 - **Project name** and git branch

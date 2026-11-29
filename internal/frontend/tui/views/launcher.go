@@ -10,6 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/zanetworker/aimux/internal/history"
+
+	"github.com/zanetworker/aimux/internal/controller"
 )
 
 // --- Styles ---
@@ -59,6 +61,9 @@ type LaunchMsg struct {
 	OTELEnabled    bool
 	Environment    string // named environment from config (e.g. "local", "sandbox")
 	AgentConfig    string // named agent config (from agents.yaml), empty for raw provider
+	Profile        string // the profile to start from (one that runs on this machine); empty for none
+	// ModeChosen: the owner moved Permissions in the launcher; false: Mode is where the launcher started it.
+	ModeChosen bool
 }
 
 // LaunchResumeMsg is emitted when the user picks a session to resume from the launcher.
@@ -124,6 +129,11 @@ type LauncherView struct {
 	shellCursor   int
 	sessionMgrs   []string
 	sessionMgrCursor int
+	// The profile choice: "none" first, then the profiles that start on this machine.
+	profiles          []controller.ProfileInfo
+	profileCursor     int // 0: none
+	modeChosen        bool // the owner moved the Permissions choice, so a profile no longer sets it
+	defaultModeCursor int  // where Permissions starts: the owner's default mode
 	otelEnabled   bool // toggle for OTEL tracing on spawned session
 	otelAvailable bool // true if OTEL receiver is running
 	optionField   int  // 0=model, 1=permissions, 2=environment (or runtime), 3=execution, 4=shell, 5=session, 6=otel
@@ -168,6 +178,9 @@ type LauncherConfig struct {
 	DefaultShell          string   // e.g. "/bin/zsh"
 	DefaultSessionManager string   // "tmux" or "iterm"
 	SessionManagers       []string // what to offer (controller.SessionManagers); empty: tmux alone
+	// Profiles are the profiles that start on this machine (controller.ListProfiles, the launchable ones); the
+	// launcher offers "none" and these.
+	Profiles []controller.ProfileInfo
 	DefaultMode           string   // "default", "bypass", "plan", "acceptEdits", "dontAsk"
 	RemoteAvailable       bool              // true when OpenShell backend is configured and reachable
 	Environments          []string          // named environments from config (sorted, "local" first)
@@ -282,6 +295,8 @@ func NewLauncherView(recentDirs []RecentDirEntry, providerOpts map[string]Provid
 		shellCursor:      0,
 		sessionMgrs:      sessionMgrs,
 		sessionMgrCursor: sessionMgrCursor,
+		profiles:          lCfg.Profiles,
+		defaultModeCursor: modeCursor,
 		otelAvailable:    otelAvailable,
 		otelEnabled:      otelAvailable,
 		providerOpts:     providerOpts,
@@ -537,6 +552,34 @@ func (l *LauncherView) hasMultipleEnvironments() bool {
 	return len(l.environments) > 1
 }
 
+// optionProfile is the Profile row among the options: after every other row, whichever of those are shown.
+const optionProfile = 7
+
+// selectedProfile is the profile chosen, and false for none.
+func (l *LauncherView) selectedProfile() (controller.ProfileInfo, bool) {
+	if l.profileCursor < 1 || l.profileCursor > len(l.profiles) {
+		return controller.ProfileInfo{}, false
+	}
+	return l.profiles[l.profileCursor-1], true
+}
+
+// modeForProfile puts Permissions where the chosen profile starts, unless the owner set them by hand: the
+// owner's default for a profile that loads the owner's setup (and for none), the agent's own for one that
+// starts clean, which a global default must not reach.
+func (l *LauncherView) modeForProfile() {
+	if l.modeChosen {
+		return
+	}
+	l.modeCursor = l.defaultModeCursor
+	if p, ok := l.selectedProfile(); ok && !p.OwnerDefaults {
+		for i, m := range l.modes {
+			if m == "default" {
+				l.modeCursor = i
+			}
+		}
+	}
+}
+
 func (l *LauncherView) updateOptions(key string) tea.Cmd {
 	// 0=model, 1=permissions, 2=environment (or runtime), 3=execution, 4=shell, 5=session, 6=otel
 	maxField := 5
@@ -547,9 +590,13 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 	case "j", "down":
 		if l.optionField < maxField {
 			l.optionField++
+		} else if l.optionField == maxField && len(l.profiles) > 0 {
+			l.optionField = optionProfile
 		}
 	case "k", "up":
-		if l.optionField > 0 {
+		if l.optionField == optionProfile {
+			l.optionField = maxField
+		} else if l.optionField > 0 {
 			l.optionField--
 		}
 	case "l", "right":
@@ -558,6 +605,12 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 			if l.modelCursor < len(l.models)-1 { l.modelCursor++ }
 		case 1:
 			if l.modeCursor < len(l.modes)-1 { l.modeCursor++ }
+			l.modeChosen = true
+		case optionProfile:
+			if l.profileCursor < len(l.profiles) {
+				l.profileCursor++
+				l.modeForProfile()
+			}
 		case 2:
 			if l.hasMultipleEnvironments() {
 				if l.envCursor < len(l.environments)-1 { l.envCursor++ }
@@ -579,6 +632,12 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 			if l.modelCursor > 0 { l.modelCursor-- }
 		case 1:
 			if l.modeCursor > 0 { l.modeCursor-- }
+			l.modeChosen = true
+		case optionProfile:
+			if l.profileCursor > 0 {
+				l.profileCursor--
+				l.modeForProfile()
+			}
 		case 2:
 			if l.hasMultipleEnvironments() {
 				if l.envCursor > 0 { l.envCursor-- }
@@ -705,6 +764,10 @@ func (l *LauncherView) emitLaunch() tea.Cmd {
 		OTELEnabled:    l.otelEnabled,
 		Environment:    envName,
 		AgentConfig:    l.selectedConfigName(),
+	}
+	msg.ModeChosen = l.modeChosen
+	if p, ok := l.selectedProfile(); ok {
+		msg.Profile = p.Name
 	}
 	return func() tea.Msg { return msg }
 }
@@ -1110,6 +1173,18 @@ func (l *LauncherView) viewOptions() string {
 			}
 		}
 		b.WriteString(otelLabel + otelValue + "\n")
+	}
+
+	// The profile to start from: none, or one that starts on this machine, with what it means under the row.
+	if len(l.profiles) > 0 {
+		names := []string{"none"}
+		for _, p := range l.profiles {
+			names = append(names, plain(p.Name))
+		}
+		b.WriteString(l.renderOptionRow("Profile:", names, l.profileCursor, l.optionField == optionProfile))
+		if p, ok := l.selectedProfile(); ok && p.Note != "" {
+			b.WriteString(launcherHintStyle.Render(fmt.Sprintf("%-13s%s", "", p.Note)) + "\n")
+		}
 	}
 
 	b.WriteString("\n")

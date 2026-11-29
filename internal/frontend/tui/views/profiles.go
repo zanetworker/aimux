@@ -154,6 +154,8 @@ func (v *ProfilesView) detail(width int) []string {
 	switch {
 	case p.Launchable:
 		lines = append(lines, wrap(profileDimStyle, "Start it:  aimux spawn --profile "+plain(p.Name))...)
+	case p.CannotStart != "":
+		lines = append(lines, wrap(profileWarnStyle, "Cannot start here: "+plain(p.CannotStart))...)
 	case !p.Available:
 		lines = append(lines, wrap(profileWarnStyle, "Not available on this machine yet.")...)
 	default:

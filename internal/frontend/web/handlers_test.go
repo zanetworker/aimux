@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -1431,5 +1432,54 @@ func TestHandleMachine(t *testing.T) {
 		if text, _ := doc["error"].(string); code != http.StatusInternalServerError || text == "" {
 			t.Errorf("%s with a failing reader: %d %s", path, code, body)
 		}
+	}
+}
+
+// The dashboard lists the profiles as every other frontend does, and a launch may name one: the launch function
+// gets it, and a refusal of the profile is the caller's mistake (400), not the server's.
+func TestProfilesEndpointAndLaunchWithAProfile(t *testing.T) {
+	s := NewServer(0)
+	s.SetProfileDir(t.TempDir())
+	var got spawn.LaunchOpts
+	s.SetLaunchFunc(func(opts spawn.LaunchOpts) (spawn.LaunchResult, error) {
+		got = opts
+		if opts.Profile == "research" {
+			return spawn.LaunchResult{}, fmt.Errorf("%w: research runs in a sandbox", controller.ErrProfileNotHost)
+		}
+		return spawn.LaunchResult{TmuxSession: "aimux-claude-test"}, nil
+	})
+	go func() { _ = s.Start() }()
+	defer s.Stop()
+	time.Sleep(100 * time.Millisecond)
+
+	resp, err := http.Get(s.URL() + "/api/profiles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Profiles []controller.ProfileInfo `json:"profiles"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/profiles: %d %v", resp.StatusCode, err)
+	}
+	_ = resp.Body.Close()
+	if len(doc.Profiles) != 6 || doc.Profiles[0].Name != "coding" || !doc.Profiles[0].Launchable || len(doc.Profiles[0].Means) == 0 {
+		t.Errorf("profiles %+v", doc.Profiles)
+	}
+
+	post := func(profileName string) int {
+		body, _ := json.Marshal(map[string]string{"provider": "claude", "dir": t.TempDir(), "profile": profileName})
+		resp, err := http.Post(s.URL()+"/api/agents/launch", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+	if code := post("base"); code != http.StatusOK || got.Profile != "base" {
+		t.Errorf("launch with base: %d, opts %+v", code, got)
+	}
+	if code := post("research"); code != http.StatusBadRequest {
+		t.Errorf("launch with a sandbox profile: %d, want 400", code)
 	}
 }

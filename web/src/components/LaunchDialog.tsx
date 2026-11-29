@@ -22,6 +22,9 @@ export function LaunchDialog({ open, onClose, onLaunched }: Props) {
   const [execution, setExecution] = useState('local');
   const [shell, setShell] = useState('');
   const [sessionMgr, setSessionMgr] = useState('tmux');
+  // The profile to start from: '' for none, else one that starts on this machine (GET /api/profiles).
+  const [profile, setProfile] = useState('');
+  const [profiles, setProfiles] = useState<{ name: string; note?: string; launchable: boolean; owner_defaults: boolean }[]>([]);
   const [otelEnabled, setOtelEnabled] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [launchError, setLaunchError] = useState('');
@@ -58,6 +61,10 @@ export function LaunchDialog({ open, onClose, onLaunched }: Props) {
   useEffect(() => {
     if (!open) return;
     setDir('');
+    fetch('/api/profiles')
+      .then(r => r.json())
+      .then(d => setProfiles((d.profiles || []).filter((x: { launchable: boolean }) => x.launchable)))
+      .catch(() => {});
     fetch('/api/quick-launch')
       .then(r => r.json())
       .then(d => {
@@ -97,6 +104,7 @@ export function LaunchDialog({ open, onClose, onLaunched }: Props) {
         body: JSON.stringify({
           provider, dir, model, mode,
           runtime, execution, shell, session_manager: sessionMgr,
+          profile,
           otel_enabled: otelEnabled, user_prompt: prompt,
         }),
       });
@@ -110,7 +118,7 @@ export function LaunchDialog({ open, onClose, onLaunched }: Props) {
       onClose();
       setDir(''); setPrompt(''); setModel(''); setProvider('claude');
       setMode('default'); setRuntime('local'); setExecution('local');
-      setShell(''); setSessionMgr('tmux'); setOtelEnabled(false);
+      setShell(''); setSessionMgr('tmux'); setOtelEnabled(false); setProfile('');
     } catch (e) {
       setLaunchError(e instanceof Error ? e.message : 'Launch failed — check server');
     } finally { setSubmitting(false); }
@@ -281,10 +289,8 @@ export function LaunchDialog({ open, onClose, onLaunched }: Props) {
         <div style={{ marginBottom: 16 }}>
           <div style={label}>Permissions</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {(provider === 'codex'
-              ? ['default', 'full-auto', 'full-access', 'read-only']
-              : ['default', 'plan', 'acceptEdits', 'bypass', 'dontAsk']
-            ).map(m => (
+            {/* One set of modes for every agent; aimux turns each into the agent's own flags. */}
+            {['default', 'plan', 'acceptEdits', 'bypass', 'dontAsk'].map(m => (
               <button key={m} onClick={() => setMode(m)}
                 style={pill(mode === m)}>{m}</button>
             ))}
@@ -352,6 +358,24 @@ export function LaunchDialog({ open, onClose, onLaunched }: Props) {
             </div>
           </div>
         </div>
+
+        {/* Profile: none, or one that starts on this machine, with what it means */}
+        {profiles.length > 0 && (
+          <div style={{ marginBottom: 20 }}>
+            <div style={label}>Profile</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {[{ name: '', note: '' }, ...profiles].map(p => (
+                <button key={p.name || 'none'} onClick={() => setProfile(p.name)}
+                  style={pill(profile === p.name)}>{p.name || 'none'}</button>
+              ))}
+            </div>
+            {profile && (
+              <div style={{ marginTop: 6, fontSize: 12, color: 'var(--fg-3)' }}>
+                {profiles.find(p => p.name === profile)?.note}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* OTEL toggle */}
         <div style={{ marginBottom: 24 }}>

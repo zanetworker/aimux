@@ -52,6 +52,7 @@ type Server struct {
 	sessionRoots     []string // nil means defaultSessionRoots()
 	activity         *controller.LocalActivity
 	profiles         *controller.SessionProfiles
+	profileDir       string // where the owner's profiles are; the builtins are always listed
 
 	// Discovery cache to avoid redundant ps/tmux scans
 	cacheMu     sync.Mutex
@@ -116,6 +117,9 @@ func (s *Server) SetDiscoverFunc(fn func() ([]agent.Agent, error)) {
 func (s *Server) SetActivity(a *controller.LocalActivity) {
 	s.activity = a
 }
+
+// SetProfileDir tells the server where the owner's profiles are, for GET /api/profiles.
+func (s *Server) SetProfileDir(dir string) { s.profileDir = dir }
 
 // SetProfiles makes every discovery carry the profile each session was started from
 // (controller.SessionProfiles), as the TUI shows it.
@@ -269,6 +273,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/meter", s.handleMeter)
 	mux.HandleFunc("GET /api/timeline", s.handleTimeline)
 	mux.HandleFunc("GET /api/findings", s.handleFindings)
+	mux.HandleFunc("GET /api/profiles", s.handleProfiles)
 	mux.HandleFunc("GET /api/services", s.handleServices)
 	mux.HandleFunc("GET /api/proxy/doctor", s.handleProxyDoctor)
 	mux.HandleFunc("GET /api/engines", s.handleEngines)

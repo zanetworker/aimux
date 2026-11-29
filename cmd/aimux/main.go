@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/google/uuid"
 	"context"
 	"fmt"
 	"os"
@@ -370,6 +371,7 @@ func createWebServer(port int) *web.Server {
 	})
 	s.SetActivity(localActivity(registry, home))
 	s.SetProfiles(controller.NewSessionProfiles(home, cmd.ProfileDir()))
+	s.SetProfileDir(cmd.ProfileDir())
 	s.SetSearchFunc(func(q string, automated bool) ([]search.Result, error) {
 		rs, _, err := interactiveSearch.Query(context.Background(), q, dashboardSearchOpts(automated))
 		return rs, err
@@ -380,6 +382,11 @@ func createWebServer(port int) *web.Server {
 			return spawn.LaunchResult{}, fmt.Errorf("unknown provider: %s", opts.Provider)
 		}
 
+		// A profile here is one that runs on this machine: asked for with any other runtime, it is refused
+		// before anything is started, never dropped.
+		if opts.Profile != "" && opts.Runtime != "" && opts.Runtime != "local" {
+			return spawn.LaunchResult{}, fmt.Errorf("%w: profile %s runs on this machine, and the runtime asked for is %s", controller.ErrProfileNotHost, opts.Profile, opts.Runtime)
+		}
 		if opts.Runtime == "remote" {
 			if composeEngine == nil {
 				return spawn.LaunchResult{}, fmt.Errorf("remote runtime requires openshell backend configured")
@@ -395,11 +402,37 @@ func createWebServer(port int) *web.Server {
 		if !ok {
 			return spawn.LaunchResult{}, fmt.Errorf("provider %s does not support spawning", opts.Provider)
 		}
+		// What a launch on this machine starts from: the profile asked for, or none. The same plan, refusals
+		// and record as aimux spawn and the TUI's launcher (controller.PlanHostSpawn).
+		var plan controller.HostLaunch
+		if opts.Runtime == "" || opts.Runtime == "local" {
+			var planErr error
+			plan, planErr = controller.PlanHostSpawn(opts.Profile, opts.Provider, opts.Model, controller.LaunchedByDashboard,
+				func(name string) (profile.Manifest, error) {
+					user, _ := profile.LoadDir(cmd.ProfileDir())
+					return profile.Resolve(name, user)
+				}, uuid.NewString)
+			if planErr != nil {
+				// Whatever is wrong with the profile asked for (it does not resolve, it widens its parent, the
+				// launch refuses it) is what was asked for being wrong.
+				if opts.Profile != "" {
+					return spawn.LaunchResult{}, fmt.Errorf("%w: %w", controller.ErrProfileUnsupported, planErr)
+				}
+				return spawn.LaunchResult{}, planErr
+			}
+			if plan.Profile != "" {
+				opts.Model = plan.Model
+				if opts.Dir == "" {
+					opts.Dir = plan.Dir
+				}
+			}
+		}
 		spec, err := controller.CheckedLaunchSpec(h, controller.LaunchRequest{
 			Dir: opts.Dir, Model: opts.Model, Mode: opts.Mode, Prompt: opts.Prompt,
 			Shell: opts.Shell, SessionManager: opts.SessionManager,
 			OTELEnabled: opts.OTELEnabled, OTELEndpoint: opts.OTELEndpoint,
 			Runtime: opts.Runtime, ContainerOpts: opts.ContainerOpts,
+			ExtraArgs: plan.Args,
 		})
 		if err != nil {
 			return spawn.LaunchResult{}, err
@@ -410,6 +443,10 @@ func createWebServer(port int) *web.Server {
 		result, err := controller.ExecuteLocalLaunch(spec)
 		if err != nil {
 			return spawn.LaunchResult{}, err
+		}
+		// Recorded as started by aimux, with its profile: a ledger that cannot be written never fails a launch.
+		if rerr := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), plan, time.Now()); rerr != nil {
+			debuglog.Log("launch not recorded in the ledger: %v", rerr)
 		}
 		return spawn.LaunchResult{TmuxSession: result.TmuxSession}, nil
 	})

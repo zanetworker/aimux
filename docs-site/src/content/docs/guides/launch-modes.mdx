@@ -16,6 +16,7 @@ The launcher (`:new` in TUI, **+ Launch** in web dashboard, `aimux spawn` on CLI
 | **Execution** | `execution` | local, hybrid | local |
 | **Shell** | `shell` | /bin/zsh, /bin/bash, /bin/sh | $SHELL |
 | **Session** | `session_manager` | tmux in the launcher and dashboard; `aimux spawn --session` takes `here`, `tmux` and `iterm` | tmux; `here` for `aimux spawn` typed at a terminal |
+| **Profile** | none | none, or a [profile](/guides/profiles/) that starts on this machine | none |
 | **Tracing** | (per-launch) | ON, OFF | ON if OTEL receiver is running |
 
 ### TUI
@@ -89,7 +90,7 @@ One set of words for every agent. aimux turns each into the agent's own flags, a
 
 Set it for one launch with `aimux spawn --mode <mode>` or in the launcher. `default_mode` in the [config](/configuration/) sets it when none is asked for, for `aimux spawn`, for local and container launches from the TUI launcher, and for resuming from the TUI; a session started from a profile that starts clean never takes it. The dashboard's launch dialog sends the mode you pick and does not read `default_mode`, and a remote sandbox launch does not apply a mode yet.
 
-Codex's older words still work as the modes they meant: `read-only` is `plan`, `full-auto` is `acceptEdits`, `full-access` is `bypass`. The dashboard's launch dialog still labels Codex's choices with those older words.
+Codex's older words still work as the modes they meant: `read-only` is `plan`, `full-auto` is `acceptEdits`, `full-access` is `bypass`.
 
 ## Session Manager
 

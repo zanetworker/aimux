@@ -146,3 +146,31 @@ func TestRecordLaunch_WaitsForAnotherLaunch(t *testing.T) {
 		t.Errorf("lines %+v", lines)
 	}
 }
+
+// One plan for a local launch, whoever asks: from a profile or from none, refused for the same reasons, and
+// recorded with what of aimux started it.
+func TestPlanHostSpawn(t *testing.T) {
+	resolve := func(name string) (profile.Manifest, error) { return profile.Resolve(name, nil) }
+	const id = "3f0c2b1e-8a57-4d0e-9c1f-6b2a7d5e4c10"
+	newID := func() string { return id }
+	plain, err := PlanHostSpawn("", "claude", "opus", LaunchedByTUI, resolve, newID)
+	if err != nil || plain.Profile != "" || plain.Provider != "claude" || plain.Model != "opus" || plain.Session != id || plain.Launcher != LaunchedByTUI || !plain.OwnerDefaults {
+		t.Fatalf("plain: %+v %v", plain, err)
+	}
+	base, err := PlanHostSpawn("base", "", "", LaunchedByDashboard, resolve, newID)
+	if err != nil || base.Profile != "base" || base.Provider != "claude" || base.Session != id || base.OwnerDefaults || len(base.NotEnforced) != 1 {
+		t.Fatalf("base: %+v %v", base, err)
+	}
+	for name, args := range map[string][2]string{"a sandbox profile": {"research", ""}, "a profile that is not there": {"nope", ""}, "a clean profile under codex": {"base", "codex"}} {
+		if got, err := PlanHostSpawn(args[0], args[1], "", LaunchedByTUI, resolve, newID); err == nil || got.Provider != "" {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "ledger")
+	if err := RecordLaunch(dir, base, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Timeline(dir, id); err != nil || got.Session.Launcher != LaunchedByDashboard || got.Session.Profile != "base" {
+		t.Errorf("recorded: %+v %v", got.Session, err)
+	}
+}

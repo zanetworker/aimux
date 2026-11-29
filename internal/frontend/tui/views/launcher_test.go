@@ -1,9 +1,11 @@
 package views
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/zanetworker/aimux/internal/controller"
 )
 
 func testProviderOpts() map[string]ProviderOptions {
@@ -596,5 +598,93 @@ func TestLauncher_SessionManagersOffered(t *testing.T) {
 	}
 	if bare := NewLauncherView(nil, nil, false, LauncherConfig{}); len(bare.sessionMgrs) != 1 || bare.sessionMgrs[0] != "tmux" {
 		t.Errorf("with none given: %v", bare.sessionMgrs)
+	}
+}
+
+// The launcher's Profile choice: "none" and the profiles that start on this machine, after the other rows. A
+// profile that starts clean puts Permissions on the agent's own mode, one that loads the owner's setup back on
+// the owner's default, and a mode set by hand is left alone. The launch carries the profile chosen.
+func TestLauncher_ProfileChoice(t *testing.T) {
+	recent := []RecentDirEntry{{Path: "/tmp/myproject", Display: "myproject"}}
+	profiles := []controller.ProfileInfo{
+		{Name: "coding", Launchable: true, OwnerDefaults: true, Note: "host · network: everything"},
+		{Name: "base", Launchable: true, Note: "host · clean · network: the model only (not enforced)"},
+	}
+	start := func() *LauncherView {
+		l := NewLauncherView(recent, testProviderOpts(), false, LauncherConfig{DefaultRuntime: "local", DefaultMode: "bypass", Profiles: profiles})
+		sendEnter(l) // provider
+		sendEnter(l) // directory
+		for i := 0; i < 8; i++ {
+			sendKey(l, "j") // down to the last row, wherever it is
+		}
+		return l
+	}
+	l := start()
+	if l.optionField != optionProfile || l.modes[l.modeCursor] != "bypass" {
+		t.Fatalf("field %d, mode %q", l.optionField, l.modes[l.modeCursor])
+	}
+	if out := l.View(); !strings.Contains(out, "Profile:") || !strings.Contains(out, "none") || !strings.Contains(out, "coding") || !strings.Contains(out, "base") {
+		t.Errorf("options:\n%s", out)
+	}
+	sendKey(l, "l") // coding: the owner's setup, the owner's default mode
+	if p, ok := l.selectedProfile(); !ok || p.Name != "coding" || l.modes[l.modeCursor] != "bypass" {
+		t.Errorf("coding: %+v, mode %q", p, l.modes[l.modeCursor])
+	}
+	sendKey(l, "l") // base: starts clean, so not the owner's bypass
+	if p, _ := l.selectedProfile(); p.Name != "base" || l.modes[l.modeCursor] != "default" {
+		t.Errorf("base: %+v, mode %q", p, l.modes[l.modeCursor])
+	}
+	if out := l.View(); !strings.Contains(out, "not enforced") {
+		t.Errorf("the chosen profile's meaning is not shown:\n%s", out)
+	}
+	sendKey(l, "l") // past the last: stays
+	if p, _ := l.selectedProfile(); p.Name != "base" {
+		t.Errorf("past the last: %q", p.Name)
+	}
+	launch, ok := sendEnter(l)().(LaunchMsg)
+	if !ok || launch.Profile != "base" || launch.Mode != "" || launch.ModeChosen { // the agent's own mode is sent as no mode
+		t.Errorf("launch %+v", launch)
+	}
+	sendKey(l, "h")
+	sendKey(l, "h") // back to none: the owner's default again
+	if _, ok := l.selectedProfile(); ok || l.modes[l.modeCursor] != "bypass" {
+		t.Errorf("none: mode %q", l.modes[l.modeCursor])
+	}
+	sendKey(l, "k") // up leaves the Profile row for the one above it
+	if l.optionField == optionProfile {
+		t.Error("k did not leave the Profile row")
+	}
+
+	// Permissions set by hand are kept when a profile is then chosen.
+	l = start()
+	for l.optionField != 1 {
+		sendKey(l, "k")
+	}
+	sendKey(l, "h") // bypass -> acceptEdits
+	sendKey(l, "h") // -> plan
+	if l.modes[l.modeCursor] != "plan" {
+		t.Fatalf("mode %q", l.modes[l.modeCursor])
+	}
+	for l.optionField != optionProfile {
+		sendKey(l, "j")
+	}
+	sendKey(l, "l")
+	sendKey(l, "l")
+	if launch := sendEnter(l)().(LaunchMsg); launch.Profile != "base" || launch.Mode != "plan" || !launch.ModeChosen {
+		t.Errorf("a mode set by hand: %+v", launch)
+	}
+
+	// With no profiles to offer there is no Profile row, and a launch names none.
+	bare := NewLauncherView(recent, testProviderOpts(), false, LauncherConfig{DefaultRuntime: "local"})
+	sendEnter(bare)
+	sendEnter(bare)
+	for i := 0; i < 8; i++ {
+		sendKey(bare, "j")
+	}
+	if bare.optionField == optionProfile || strings.Contains(bare.View(), "Profile:") {
+		t.Errorf("a Profile row with nothing to offer:\n%s", bare.View())
+	}
+	if launch := sendEnter(bare)().(LaunchMsg); launch.Profile != "" {
+		t.Errorf("launch %+v", launch)
 	}
 }

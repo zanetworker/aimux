@@ -25,6 +25,8 @@ import (
 	"github.com/zanetworker/aimux/internal/spawn"
 	"github.com/zanetworker/aimux/internal/tasks"
 	"github.com/zanetworker/aimux/internal/team"
+	"github.com/zanetworker/aimux/internal/profile"
+	"github.com/zanetworker/aimux/internal/provider"
 	"github.com/zanetworker/aimux/internal/trace"
 )
 
@@ -42,6 +44,8 @@ type launchRequest struct {
 	TaskListID     string `json:"task_list_id,omitempty"`
 	UserPrompt     string `json:"user_prompt,omitempty"`
 	Environment    string `json:"environment,omitempty"`
+	// Profile is the profile to start from, one that runs on this machine; empty for none.
+	Profile string `json:"profile,omitempty"`
 	AgentConfig    string `json:"agent_config,omitempty"`
 }
 
@@ -122,10 +126,18 @@ func (s *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		Shell:          req.Shell,
 		SessionManager: req.SessionManager,
 		OTELEnabled:    req.OTELEnabled,
+		Profile:        req.Profile,
 	}
 	result, err := s.launchFn(opts)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		// A profile that cannot be started this way, or a mode the agent lacks, is what was asked for being wrong.
+		status := http.StatusInternalServerError
+		for _, asked := range []error{controller.ErrProfileNotHost, controller.ErrProfileConflict, controller.ErrProfileUnsupported, profile.ErrUnknownProfile, provider.ErrModeUnsupported} {
+			if errors.Is(err, asked) {
+				status = http.StatusBadRequest
+			}
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 	if result.SandboxName != "" && result.OTELSessionID != "" && s.sessionStore != nil {
@@ -1425,4 +1437,11 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 // handleModels serves the report `aimux models --json` prints.
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the models", s.machine.Models)
+}
+
+// handleProfiles lists the profiles as every frontend does (controller.ListProfiles): the ones that start on
+// this machine first, each with what it means.
+func (s *Server) handleProfiles(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"profiles": controller.ListProfiles(s.profileDir)})
 }
