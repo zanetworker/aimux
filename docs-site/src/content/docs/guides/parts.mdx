@@ -225,8 +225,12 @@ direct · anthropic claude-opus-5-5
 proxy :7385 ok · codex gpt-6.2-sol
 proxy :7385 DOWN · codex gpt-6.2-sol
 proxy :7385 ok · anthropic claude-opus-5-5 (the anthropic engine is off)
+proxy :7385 ok · REFUSED claude-opus-5-5: this shell reaches only Codex
+proxy :7385 ok · anthropic claude-opus-5-5 · last answer: codex:gpt-6.2-sol, asked claude-opus-5-5
 another gateway
 ```
+
+The line up to here is what the shell says will happen. With `--session <id>` (an id or the start of one) it also says what did happen: when the last answer of that session's main conversation came from another model than it asked for, the line ends with `last answer: ..., asked ...`. That is read from the ledger, and `--json` carries it as `last` (`asked`, `answered`, `engine`, `at`, `same`) whether or not the two agree. `REFUSED` means the shell carries only the proxy key, so the model named cannot be reached and the proxy will not answer it with another; the command exits 1.
 
 `--model` is the model the session is on now, as Claude Code names it, so the line follows `/model`; without it the model the shell pins is used, if it pins one. The command reads the shell's environment and the proxy's keyless health answer, waits half a second at most, and never prints the proxy key or sends it anywhere.
 

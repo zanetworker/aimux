@@ -72,3 +72,22 @@ func TestRouteOf_HTTPSOnThisMachineIsNotTheProxy(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// In a shell that carries only the proxy key, a session's main conversation that names a Claude model is refused,
+// and the route says so: it used to say "codex", which is who answered before the proxy refused.
+func TestRouteOf_APlainModelInACodexShellIsRefused(t *testing.T) {
+	env := map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:7385", SessionEnvMarker: SessionEnvCodexed, "ANTHROPIC_MODEL": "codex:gpt-6.2-sol"}
+	if got := routeOf(env, "claude-sonnet-5-5"); !got.Refused || got.Model != "claude-sonnet-5-5" {
+		t.Fatalf("%+v", got)
+	}
+	for _, model := range []string{"codex:gpt-6.2-sol", "", "lab:deepseek-v4"} {
+		if got := routeOf(env, model); got.Refused {
+			t.Errorf("%q: %+v", model, got)
+		}
+	}
+	// With the Claude login kept, the same name goes to Anthropic.
+	env[SessionEnvMarker] = SessionEnvEngines
+	if got := routeOf(env, "claude-sonnet-5-5"); got.Refused || got.Engine != EngineNameAnthropic {
+		t.Fatalf("%+v", got)
+	}
+}

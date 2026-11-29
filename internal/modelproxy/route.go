@@ -28,6 +28,9 @@ type Route struct {
 	Engine string `json:"engine,omitempty"`
 	// Model is the model without its engine prefix; empty when none is known.
 	Model string `json:"model,omitempty"`
+	// Refused: a session's main conversation on Model is refused in this shell. The shell carries only the proxy
+	// key, so every call goes to Codex, and the proxy does not answer a model with another one.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // RouteOf reads a shell's route from its environment. model is the model a session is on now, which follows
@@ -70,8 +73,9 @@ func RouteOf(getenv func(string) string, model string) Route {
 	}
 	// A shell set for Codex alone sends the proxy key and no Claude login, so a model with no engine named is
 	// answered by Codex.
+	refused := false
 	if mode == SessionEnvCodexed && !named {
-		engine = "codex"
+		engine, refused = "codex", bare != ""
 	}
-	return Route{Through: true, Port: port, Mode: mode, Engine: engine, Model: bare}
+	return Route{Through: true, Port: port, Mode: mode, Engine: engine, Model: bare, Refused: refused}
 }

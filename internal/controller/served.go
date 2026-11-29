@@ -112,6 +112,44 @@ func ServedMismatches(dir string, since time.Time) (ServedReport, error) {
 	return report, err
 }
 
+// ServedLast is the last answer of a session's main conversation.
+type ServedLast struct {
+	Asked    string    `json:"asked"`
+	Answered string    `json:"answered"`
+	Engine   string    `json:"engine"`
+	At       time.Time `json:"at"`
+	Same     bool      `json:"same"` // the model that answered is the one asked for
+}
+
+// LastAnswer reads the last answered call of a session's main conversation from the ledger's index. session is
+// its id or the start of it. ok is false when there is no ledger, no such session, or no answered call of it yet.
+func LastAnswer(dir, session string) (last ServedLast, ok bool, err error) {
+	if session == "" {
+		return last, false, nil
+	}
+	ix, open, err := openLedgerIndex(dir)
+	if err != nil || !open {
+		return last, false, err
+	}
+	defer func() { _ = ix.Close() }()
+	// The newest answered calls, newest first; the first that is the main conversation's is the one.
+	err = each(ix.DB(), `SELECT agent, role, side, request_model, response_model, engine, at FROM model_calls
+		WHERE substr(session, 1, length(?1)) = ?1 AND response_model != '' ORDER BY at DESC LIMIT 50`, []any{session},
+		func(scan func(...any) error) error {
+			var agent, role, asked, answered, engine string
+			var side bool
+			var at int64
+			if err := scan(&agent, &role, &side, &asked, &answered, &engine, &at); err != nil {
+				return err
+			}
+			if !ok && rowAgent(agent, role, side) == "root" {
+				last, ok = ServedLast{Asked: asked, Answered: answered, Engine: engine, At: time.UnixMilli(at).UTC(), Same: SameModel(asked, answered)}, true
+			}
+			return nil
+		})
+	return last, ok, err
+}
+
 // servedFinding is the diagnosis's line about the check; none when it was not run.
 func servedFinding(f ProxyFacts) []ProxyFinding {
 	switch {

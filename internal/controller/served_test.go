@@ -126,3 +126,33 @@ func TestDiagnoseProxy_SaysWhetherModelsWereSubstituted(t *testing.T) {
 		t.Errorf("unreadable: %+v", got)
 	}
 }
+
+// The last answer of a session's main conversation: what it asked for, what answered, and whether they are the same.
+func TestLastAnswer(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	call := func(role, asked, served, engine string, ago time.Duration) ledger.Line {
+		return ledger.Line{Kind: ledger.KindModelCall, Session: "146917eb-whats-new", Role: role, Side: role != "main", Call: "m" + ago.String(),
+			At: now.Add(-ago), RequestModel: asked, ResponseModel: served, Engine: engine, Outcome: ledger.OutcomeOK}
+	}
+	dir := meterLedger(t,
+		call("main", "claude-fable-5-2", "codex:gpt-6.2-sol", "codex", 3*time.Hour),
+		call("main", "claude-opus-5-5", "claude-opus-5-5-20261001", "anthropic", time.Hour),
+		call("main", "claude-opus-5-5", "", "anthropic", 30*time.Minute),                    // failed: nothing answered
+		call("background", "claude-haiku-5-5", "codex:gpt-6.2-sol", "codex", time.Minute), // side work is not the conversation
+	)
+	got, ok, err := LastAnswer(dir, "146917eb")
+	want := ServedLast{Asked: "claude-opus-5-5", Answered: "claude-opus-5-5-20261001", Engine: "anthropic", At: now.Add(-time.Hour), Same: true}
+	if err != nil || !ok || got != want {
+		t.Fatalf("%+v %v %v, want %+v", got, ok, err, want)
+	}
+	if _, ok, err := LastAnswer(dir, "nope"); ok || err != nil {
+		t.Errorf("an unknown session: %v %v", ok, err)
+	}
+	if _, ok, err := LastAnswer(t.TempDir()+"/none", "146917eb"); ok || err != nil {
+		t.Errorf("no ledger: %v %v", ok, err)
+	}
+	other := meterLedger(t, call("main", "claude-fable-5-2", "codex:gpt-6.2-sol", "codex", time.Hour))
+	if got, ok, _ := LastAnswer(other, "146917eb-whats-new"); !ok || got.Same || got.Answered != "codex:gpt-6.2-sol" {
+		t.Errorf("a substitution: %+v", got)
+	}
+}

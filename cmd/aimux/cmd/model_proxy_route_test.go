@@ -5,10 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/ledger"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func routeRun(t *testing.T, env map[string]string, model string, asJSON bool) (string, error) {
@@ -89,6 +93,52 @@ func TestProxyRoute_AnotherListenerIsNotAimux(t *testing.T) {
 	t.Cleanup(other.Close)
 	out, err := routeRun(t, map[string]string{"ANTHROPIC_BASE_URL": other.URL, "AIMUX_MODEL_PROXY_ENV": "engines"}, "claude-opus-5-5", false)
 	if err == nil || !strings.Contains(out, "NOT AIMUX") {
+		t.Fatalf("%q, %v", out, err)
+	}
+}
+
+// With --session the route also says what last answered that session, from the ledger, and a shell that cannot
+// reach the model named says it will be refused.
+func TestProxyRoute_LastAnswerAndRefusal(t *testing.T) {
+	port := proxyAnswering(t, "codex", "anthropic")
+	dir := filepath.Join(t.TempDir(), "ledger")
+	w, err := ledger.OpenWriter(dir, "model-proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(ledger.Line{Kind: ledger.KindModelCall, Session: "146917eb-whats-new", Role: "main", Call: "m1", At: time.Now().Add(-time.Minute),
+		RequestModel: "claude-opus-5-5", ResponseModel: "codex:gpt-6.2-sol", Engine: "codex", Outcome: ledger.OutcomeOK})
+	_ = w.Close()
+	run := func(env map[string]string, model, session string, asJSON bool) (string, error) {
+		var out bytes.Buffer
+		err := runProxyRouteFor(context.Background(), func(k string) string { return env[k] }, routeAsk{model: model, session: session, ledgerDir: dir}, asJSON, &out)
+		return out.String(), err
+	}
+	engines := map[string]string{"ANTHROPIC_BASE_URL": fmt.Sprintf("http://127.0.0.1:%d/k/%s", port, envTestKey), "AIMUX_MODEL_PROXY_ENV": "engines"}
+	out, err := run(engines, "claude-opus-5-5", "146917eb", false)
+	if err != nil || out != fmt.Sprintf("proxy :%d ok · anthropic claude-opus-5-5 · last answer: codex:gpt-6.2-sol, asked claude-opus-5-5\n", port) {
+		t.Fatalf("%q, %v", out, err)
+	}
+	jout, _ := run(engines, "claude-opus-5-5", "146917eb", true)
+	var doc struct {
+		Last *controller.ServedLast `json:"last"`
+	}
+	if json.Unmarshal([]byte(jout), &doc) != nil || doc.Last == nil || doc.Last.Same || doc.Last.Answered != "codex:gpt-6.2-sol" || strings.Contains(jout, envTestKey) {
+		t.Fatalf("%s", jout)
+	}
+	// A session with no call yet, and no session asked: nothing about a last answer.
+	for _, session := range []string{"", "ffff0000"} {
+		if out, _ := run(engines, "claude-opus-5-5", session, false); strings.Contains(out, "last answer") {
+			t.Errorf("session %q: %q", session, out)
+		}
+	}
+	// The key-only shell: the model named will be refused, said in the line, and the command exits 1.
+	codexOnly := map[string]string{"ANTHROPIC_BASE_URL": fmt.Sprintf("http://127.0.0.1:%d", port), "AIMUX_MODEL_PROXY_ENV": "codex"}
+	out, err = run(codexOnly, "claude-opus-5-5", "", false)
+	if err == nil || !strings.Contains(out, "REFUSED claude-opus-5-5") || !strings.Contains(out, "only Codex") {
+		t.Fatalf("%q, %v", out, err)
+	}
+	if out, err = run(codexOnly, "codex:gpt-6.2-sol", "", false); err != nil || strings.Contains(out, "REFUSED") {
 		t.Fatalf("%q, %v", out, err)
 	}
 }
