@@ -21,7 +21,7 @@ func TestHosts(t *testing.T) {
 			t.Errorf("HostForProvider(%q) = %v %v", h.Provider(), byProvider, ok)
 		}
 	}
-	if !names["claude-code"] || !names["codex"] || !names["gemini-cli"] {
+	if !names["claude-code"] || !names["codex"] {
 		t.Errorf("hosts %v", names)
 	}
 	if _, ok := HostFor("nope"); ok {
@@ -46,10 +46,10 @@ func TestClaudeCode_HostCapabilities(t *testing.T) {
 	}
 }
 
-// A capability is claimed one at a time. Codex and Gemini claim neither yet; when one does, its flags get a
-// test here, checked against the real CLI.
+// A capability is claimed one at a time. Codex claims neither yet; when it does, its flags get a test here,
+// checked against the real CLI.
 func TestHostsWithoutCapabilities(t *testing.T) {
-	for _, name := range []string{"codex", "gemini-cli"} {
+	for _, name := range []string{"codex"} {
 		h, ok := HostFor(name)
 		if !ok {
 			t.Fatalf("%s is not registered", name)

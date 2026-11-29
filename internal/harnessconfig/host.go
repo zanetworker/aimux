@@ -21,8 +21,9 @@ type SessionStarter interface {
 	SessionArgs(id string) []string
 }
 
-// hosts is every harness a profile can start on the host. Adding one is a type in this package and a line here.
-var hosts = []Host{claudeCode{}, codexCLI{}, geminiCLI{}}
+// hosts is every harness a profile can start on the host. Adding one is a type in this package and a line here,
+// once the provider it names is one provider.NewRegistry builds: a host nothing can launch is not registered.
+var hosts = []Host{claudeCode{}, codexCLI{}}
 
 // Hosts lists the registered hosts, in order; the first is the default.
 func Hosts() []Host { return append([]Host(nil), hosts...) }
@@ -47,13 +48,8 @@ func HostForProvider(provider string) (Host, bool) {
 	return nil, false
 }
 
-// codexCLI and geminiCLI start on the host and nothing more yet: no clean start, no session id at start.
+// codexCLI starts on the host and nothing more yet: no clean start, no session id at start.
 type codexCLI struct{}
 
 func (codexCLI) Name() string     { return "codex" }
 func (codexCLI) Provider() string { return "codex" }
-
-type geminiCLI struct{}
-
-func (geminiCLI) Name() string     { return "gemini-cli" }
-func (geminiCLI) Provider() string { return "gemini" }
