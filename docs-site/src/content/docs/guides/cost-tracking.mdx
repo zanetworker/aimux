@@ -33,6 +33,32 @@ Agent cards and the list view show CPU%, memory, token counts, and cost. The sta
 
 Models not in the pricing table show `$0.00`. To add custom model pricing, submit a PR to `internal/cost/tracker.go`.
 
+## Which models there are: `aimux models`
+
+`aimux models` is the one list of the models aimux knows of. Nothing in it is kept by hand: each column is
+read from where the fact already lives. A model is listed when Codex lists it, when you named it in the
+settings, or when it answered a call in the last 7 days. A Claude model that nothing on this machine has used
+in that time is not listed, though a session can still name it.
+
+```bash
+aimux models           # the table
+aimux models --json    # the same as JSON (the dashboard serves it at /api/models)
+```
+
+| Column | Where it comes from |
+|---|---|
+| `MODEL` | Codex's own list of its models (`~/.codex/models_cache.json`), the models you named in `parts.inference-proxy.models`, and every model that answered a call in the last 7 days. `(default)` marks the model a plain Codex session uses. |
+| `ENGINE` | The engine in front of the model's name, or `anthropic` for a Claude model. `(off)` when the running model proxy does not answer with it. |
+| `WINDOW` | The tokens of conversation the model takes, from Codex's list. For a Claude model it reads `Claude Code`: Claude Code knows that figure and aimux does not. |
+| `PRICED` | Whether aimux's price table has the model. With `no`, its calls and tokens are counted and no cost is put on them. |
+| `YOUR NAMES` | Your names for it in the settings, and in brackets the kinds of work that use it. |
+| `CALLS 7D`, `LAST` | How many calls it answered in the last 7 days and when last, from the ledger. |
+
+A new model needs no step from you for its window: Codex rewrites its list when it runs, and the next
+`aimux model proxy env` and `aimux models` read it. What the list cannot fix is said under the table: a model you
+named that Codex no longer lists, an engine that is off, and, at the top, a default Codex model missing from
+Codex's list or a settings file that could not be read.
+
 ## What your sessions spent: `aimux cost`
 
 `aimux cost` reads the ledger, the record the model proxy writes of every model call, and sums it.

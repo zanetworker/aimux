@@ -1418,3 +1418,8 @@ func (s *Server) handleProxyDoctor(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the engines", s.machine.Engines)
 }
+
+// handleModels serves the report `aimux models --json` prints.
+func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
+	writeMachine(w, r, "the models", s.machine.Models)
+}

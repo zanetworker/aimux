@@ -448,9 +448,9 @@ func TestSessionDiffsHandler_WithSessionFile(t *testing.T) {
 
 	s := NewServer(0)
 	s.sessionRoots = []string{tmpDir}
-	s.SetProviderLookup(func(name string) interface{ ParseTrace(string) ([]trace.Turn, error) } {
-		return &provider.Claude{}
-	})
+	s.SetProviderLookup(func(name string) interface {
+		ParseTrace(string) ([]trace.Turn, error)
+	} { return &provider.Claude{} })
 	go func() { _ = s.Start() }()
 	defer s.Stop()
 	time.Sleep(100 * time.Millisecond)
@@ -484,31 +484,31 @@ func makeTestAgents() []agent.Agent {
 			PID: 1001, SessionID: "sess-1", Name: "aimux",
 			ProviderName: "claude", Model: "claude-opus-4-6[1m]",
 			WorkingDir: "/home/user/projects/aimux",
-			Status: agent.StatusActive, TokensIn: 5000, TokensOut: 2000,
+			Status:     agent.StatusActive, TokensIn: 5000, TokensOut: 2000,
 			EstCostUSD: 0.85, CPUPercent: 12.5, MemoryMB: 400,
-			StartTime: time.Now().Add(-10 * time.Minute),
+			StartTime:    time.Now().Add(-10 * time.Minute),
 			LastActivity: time.Now().Add(-1 * time.Minute),
-			GitBranch: "main", LastAction: "Ed main.go",
+			GitBranch:    "main", LastAction: "Ed main.go",
 		},
 		{
 			PID: 1002, SessionID: "sess-2", Name: "showtime",
 			ProviderName: "codex", Model: "o4-mini",
 			WorkingDir: "/home/user/projects/showtime",
-			Status: agent.StatusIdle, TokensIn: 3000, TokensOut: 1000,
+			Status:     agent.StatusIdle, TokensIn: 3000, TokensOut: 1000,
 			EstCostUSD: 0.25, CPUPercent: 0.5, MemoryMB: 200,
-			StartTime: time.Now().Add(-30 * time.Minute),
+			StartTime:    time.Now().Add(-30 * time.Minute),
 			LastActivity: time.Now().Add(-5 * time.Minute),
-			GitBranch: "feat/record", LastAction: "Sh go test",
+			GitBranch:    "feat/record", LastAction: "Sh go test",
 		},
 		{
 			PID: 1003, SessionID: "sess-3", Name: "aimux",
 			ProviderName: "claude", Model: "claude-sonnet-4-5",
 			WorkingDir: "/home/user/projects/aimux",
-			Status: agent.StatusActive, TokensIn: 8000, TokensOut: 4000,
+			Status:     agent.StatusActive, TokensIn: 8000, TokensOut: 4000,
 			EstCostUSD: 0.42, CPUPercent: 8.0, MemoryMB: 350,
-			StartTime: time.Now().Add(-5 * time.Minute),
+			StartTime:    time.Now().Add(-5 * time.Minute),
 			LastActivity: time.Now(),
-			GitBranch: "main", LastAction: "Rd config.go",
+			GitBranch:    "main", LastAction: "Rd config.go",
 		},
 	}
 }
@@ -1067,9 +1067,9 @@ func TestHandleGetTrace_RemoteAgent(t *testing.T) {
 
 	s := NewServer(0)
 	s.SetDiscoverFunc(func() ([]agent.Agent, error) { return agents, nil })
-	s.SetProviderLookup(func(name string) interface{ ParseTrace(string) ([]trace.Turn, error) } {
-		return &provider.Claude{}
-	})
+	s.SetProviderLookup(func(name string) interface {
+		ParseTrace(string) ([]trace.Turn, error)
+	} { return &provider.Claude{} })
 	s.SetSessionStore(sessionStore)
 	s.SetOTELStore(otelStore)
 
@@ -1150,9 +1150,9 @@ func TestHandleGetTrace_LocalAgent(t *testing.T) {
 
 	s := NewServer(0)
 	s.SetDiscoverFunc(func() ([]agent.Agent, error) { return agents, nil })
-	s.SetProviderLookup(func(name string) interface{ ParseTrace(string) ([]trace.Turn, error) } {
-		return &provider.Claude{}
-	})
+	s.SetProviderLookup(func(name string) interface {
+		ParseTrace(string) ([]trace.Turn, error)
+	} { return &provider.Claude{} })
 
 	go func() { _ = s.Start() }()
 	defer s.Stop()
@@ -1361,13 +1361,13 @@ func TestHandleMachine(t *testing.T) {
 	get := func(s *Server, path string) (int, map[string]any, string) {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		handler := map[string]http.HandlerFunc{"/api/services": s.handleServices, "/api/proxy/doctor": s.handleProxyDoctor, "/api/engines": s.handleEngines}[path]
+		handler := map[string]http.HandlerFunc{"/api/services": s.handleServices, "/api/proxy/doctor": s.handleProxyDoctor, "/api/engines": s.handleEngines, "/api/models": s.handleModels}[path]
 		handler(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		var doc map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &doc)
 		return rec.Code, doc, rec.Body.String()
 	}
-	paths := []string{"/api/services", "/api/proxy/doctor", "/api/engines"}
+	paths := []string{"/api/services", "/api/proxy/doctor", "/api/engines", "/api/models"}
 
 	// A server handed no readers says so, as JSON, and is not a server error.
 	for _, path := range paths {
@@ -1393,6 +1393,9 @@ func TestHandleMachine(t *testing.T) {
 		Engines: func(context.Context) (any, error) {
 			return map[string]any{"port": 7386, "engines": []map[string]any{{"name": "codex", "on": true}}}, nil
 		},
+		Models: func(context.Context) (any, error) {
+			return controller.ModelsReport{Rows: []controller.ModelRow{{Name: "codex:gpt-6.2-sol", Engine: "codex", Window: 475000, Calls: 9}}}, nil
+		},
 	})
 	code, doc, body := get(s, "/api/services")
 	services, _ := doc["services"].([]any)
@@ -1409,6 +1412,10 @@ func TestHandleMachine(t *testing.T) {
 	if code, _, body = get(s, "/api/engines"); code != http.StatusOK || !strings.Contains(body, `"codex"`) {
 		t.Fatalf("engines: %d %s", code, body)
 	}
+	code, doc, body = get(s, "/api/models")
+	if rows, _ := doc["rows"].([]any); code != http.StatusOK || len(rows) != 1 || rows[0].(map[string]any)["window"] != float64(475000) {
+		t.Fatalf("models: %d %s", code, body)
+	}
 
 	// A reader that could not read says why, as JSON.
 	s.SetMachineReaders(MachineReaders{
@@ -1417,6 +1424,7 @@ func TestHandleMachine(t *testing.T) {
 			return controller.ProxyReport{}, errors.New("read the model proxy key: the secret store is locked")
 		},
 		Engines: func(context.Context) (any, error) { return nil, errors.New("config.yaml: line 3: not a mapping") },
+		Models:  func(context.Context) (any, error) { return nil, errors.New("read the ledger: the index is locked") },
 	})
 	for _, path := range paths {
 		code, doc, body := get(s, path)
