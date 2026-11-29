@@ -241,6 +241,7 @@ func TestCodexModelList(t *testing.T) {
 		{"slug":"gpt-6.2-astra","context_window":272000},
 		{"slug":"","context_window":272000},
 		{"slug":"not a name","context_window":272000},
+		{"slug":"gpt-hidden","context_window":272000,"visibility":"hide"},
 		{"slug":"gpt-broken","context_window":5}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

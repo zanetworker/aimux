@@ -56,6 +56,7 @@ func RegisterAll(d Deps) {
 	rootCmd.AddCommand(newCollectCmd())
 	rootCmd.AddCommand(newMCPCmd())
 	rootCmd.AddCommand(newModelCmd())
+	rootCmd.AddCommand(newClaudeCmd())
 	rootCmd.AddCommand(newChatCmd())
 	rootCmd.AddCommand(newRemoteCmd())
 	rootCmd.AddCommand(newBrowserCmd())

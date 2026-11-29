@@ -65,7 +65,7 @@ Models not in the pricing table show `$0.00`. To add custom model pricing, submi
 ## Which models there are: `aimux models`
 
 `aimux models` is the one list of the models aimux knows of. Nothing in it is kept by hand: each column is
-read from where the fact already lives. A model is listed when Codex lists it, when you named it in the
+read from where the fact already lives. A model is listed when Codex lists it for use, when you named it in the
 settings, when it answered a call in the last 7 days, or when a session's status line reported its window. A
 Claude model that nothing on this machine has used is not listed, though a session can still name it.
 
@@ -76,7 +76,7 @@ aimux models --json    # the same as JSON (the dashboard serves it at /api/model
 
 | Column | Where it comes from |
 |---|---|
-| `MODEL` | Codex's own list of its models (`~/.codex/models_cache.json`), the models you named in `parts.inference-proxy.models`, every model that answered a call in the last 7 days, and every Claude model a status line reported a window for (kept until the file is deleted, whatever its calls). `(default)` marks the model a plain Codex session uses. |
+| `MODEL` | Codex's own list of its models (`~/.codex/models_cache.json`), less the ones Codex hides there (a reserve, its own review model), the models you named in `parts.inference-proxy.models`, every model that answered a call in the last 7 days, and every Claude model a status line reported a window for (kept until the file is deleted, whatever its calls). `(default)` marks the model a plain Codex session uses. |
 | `ENGINE` | The engine in front of the model's name, or `anthropic` for a Claude model. `(off)` when the running model proxy does not answer with it. |
 | `WINDOW` | The tokens of conversation the model takes. A Codex model's comes from Codex's list. A Claude model's is the one a session on it last reported (below); `not known` until one has. |
 | `PRICED` | Whether aimux's price table has the model. With `no`, its calls and tokens are counted and no cost is put on them. |
