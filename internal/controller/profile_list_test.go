@@ -18,6 +18,7 @@ func TestListProfiles(t *testing.T) {
 	}
 	write("mine", "name: mine\nextends: builtin:coding\nharness: claude-code\n")
 	write("broken", "name: broken\nextends: builtin:nope\n")
+	write("codex-clean", "name: codex-clean\nextends: builtin:base\nharness: codex\n")
 	list := ListProfiles(dir)
 	names := make([]string, len(list))
 	byName := map[string]ProfileInfo{}
@@ -25,7 +26,7 @@ func TestListProfiles(t *testing.T) {
 		names[i] = p.Name
 		byName[p.Name] = p
 	}
-	if got := strings.Join(names, " "); got != "coding base mine broken page research research-with-work work-readonly" {
+	if got := strings.Join(names, " "); got != "coding base mine broken codex-clean page research research-with-work work-readonly" {
 		t.Errorf("order: %s", got)
 	}
 	coding, mine, work, broken := byName["coding"], byName["mine"], byName["work-readonly"], byName["broken"]
@@ -40,6 +41,13 @@ func TestListProfiles(t *testing.T) {
 	}
 	if broken.Launchable || broken.Problem == "" || broken.Digest != "" || len(broken.Means) != 0 {
 		t.Errorf("broken: %+v", broken)
+	}
+	// A profile that runs here and that the launch itself would refuse is not offered, and says why.
+	if cc := byName["codex-clean"]; cc.Launchable || cc.Runs != "host" || !strings.Contains(cc.CannotStart, "codex") {
+		t.Errorf("codex-clean: %+v", cc)
+	}
+	if !coding.OwnerDefaults || byName["base"].OwnerDefaults {
+		t.Errorf("owner defaults: coding %v, base %v", coding.OwnerDefaults, byName["base"].OwnerDefaults)
 	}
 	// LaunchableProfiles is the list a launcher offers: only what starts on this machine, by name.
 	if got := strings.Join(LaunchableProfiles(dir), " "); got != "coding base mine" {

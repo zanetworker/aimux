@@ -19,6 +19,11 @@ type ProfileInfo struct {
 	// Note is the profile in one line, Means in plain words a line each (ProfileNote, DescribeProfile).
 	Note  string   `json:"note,omitempty"`
 	Means []string `json:"means,omitempty"`
+	// CannotStart is why a profile that runs on this machine still cannot be started here (it lists tool sets,
+	// which need a sandbox), in the launch's own words.
+	CannotStart string `json:"cannot_start,omitempty"`
+	// OwnerDefaults: it starts with the owner's own setup, so the owner's default permission mode applies.
+	OwnerDefaults bool `json:"owner_defaults"`
 	// Problem is why it does not resolve; the other fields are then empty.
 	Problem string `json:"problem,omitempty"`
 }
@@ -53,7 +58,15 @@ func ListProfiles(profileDir string) []ProfileInfo {
 			continue
 		}
 		info.Runs, info.Harness, info.Digest, info.Available = m.Runs, m.Harness, m.Digest(), m.Available
-		info.Launchable = m.Runs == "host" && m.Available
+		info.OwnerDefaults = m.Settings.InheritUser
+		if m.Runs == "host" && m.Available {
+			// Launchable is what the launch itself says: asked with no agent named, as a launcher first shows it.
+			if _, err := HostProfileLaunch(m, "", ""); err != nil {
+				info.CannotStart = err.Error()
+			} else {
+				info.Launchable = true
+			}
+		}
 		info.Note, info.Means = ProfileNote(m), DescribeProfile(m)
 		out = append(out, info)
 	}

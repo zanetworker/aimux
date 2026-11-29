@@ -364,6 +364,7 @@ func (a App) openLauncher() (tea.Model, tea.Cmd) {
 		DefaultShell:          a.cfg.ResolveShell(),
 		DefaultSessionManager: a.cfg.SessionManager,
 		SessionManagers:       controller.SessionManagers(),
+		Profiles:              launchableProfiles(),
 		DefaultMode:           provider.CanonicalMode(a.cfg.DefaultMode),
 		RemoteAvailable:       a.composeEngine != nil,
 		Environments:          envNames,
@@ -889,4 +890,16 @@ func aimuxConfigDir() string {
 		return filepath.Join(home, ".aimux")
 	}
 	return ".aimux"
+}
+
+// launchableProfiles is the profiles the launcher offers: the ones that start on this machine.
+func launchableProfiles() []controller.ProfileInfo {
+	home, _ := os.UserHomeDir()
+	var out []controller.ProfileInfo
+	for _, p := range controller.ListProfiles(profileDir(home)) {
+		if p.Launchable {
+			out = append(out, p)
+		}
+	}
+	return out
 }

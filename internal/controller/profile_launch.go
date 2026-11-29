@@ -28,6 +28,9 @@ type HostLaunch struct {
 	// default permission mode applies to it too. A profile that starts clean takes no default from the owner: it
 	// starts in the harness's own mode unless the launch names one.
 	OwnerDefaults bool
+	// Launcher is what of aimux starts the session, as the ledger records it: "spawn" (the command, and the
+	// word when none is set), "tui", "dashboard".
+	Launcher string
 	// Session is the session id the harness is started under, set by WithSession; empty when it chose its own.
 	Session string
 	Model   string // the model to start with; empty: the harness's own default

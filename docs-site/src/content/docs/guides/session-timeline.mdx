@@ -28,7 +28,7 @@ TIME      AGENT         WHAT                         OUTCOME  TOOK       TOKENS 
 13:50:01  a5cc4826e23…  claude-haiku-5-5 · medium    ok       1.4s       71.4k in, 0 cached, 80 out       seen
 ```
 
-The first line is the session: its id, harness and version, where it runs, and, when `aimux spawn` started it, `started by aimux spawn`, with `profile <name>` before it when it was started from one (`--json`: `session.launcher`). Such a session is listed from the moment it starts, before any call has passed the proxy, when its agent takes a session id at start (Claude Code); a Codex launch from a profile has no line until the proxy sees its first call, and that line names no profile. With `--json` these are `session.profile` and `session.profile_digest`.
+The first line is the session: its id, harness and version, where it runs, and, when aimux started it, `started by aimux spawn` (or `tui`, or `dashboard`, for the launchers), with `profile <name>` before it when it was started from one (`--json`: `session.launcher`). Such a session is listed from the moment it starts, before any call has passed the proxy, when its agent takes a session id at start (Claude Code); a Codex launch from a profile has no line until the proxy sees its first call, and that line names no profile. With `--json` these are `session.profile` and `session.profile_digest`.
 
 | Column | Meaning |
 |---|---|

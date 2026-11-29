@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/google/uuid"
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/cache"
 	aimuxcompose "github.com/zanetworker/aimux/internal/compose"
@@ -27,6 +28,7 @@ import (
 	"github.com/zanetworker/aimux/internal/history"
 	aimuxotel "github.com/zanetworker/aimux/internal/otel"
 	"github.com/zanetworker/aimux/internal/plugin"
+	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/provider"
 	"github.com/zanetworker/aimux/internal/sandboxsync"
 	"github.com/zanetworker/aimux/internal/session"
@@ -816,6 +818,13 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+		// A profile here is one that runs on this machine: chosen with any other runtime, the launch is refused
+		// before anything is started, never started without it.
+		if msg.Profile != "" && runtime != "" && runtime != "local" {
+			a.statusHint = fmt.Sprintf("Launch failed: profile %s runs on this machine, and the runtime chosen is %s", msg.Profile, runtime)
+			return a, nil
+		}
+
 		// Remote path: async launch with TUI-specific loading state
 		if runtime == "remote" {
 			if a.composeEngine == nil {
@@ -858,10 +867,38 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		// What a launch on this machine starts from: the profile chosen, or none. The same plan, refusals and
+		// record as aimux spawn (controller.PlanHostSpawn).
+		var plan controller.HostLaunch
+		if runtime == "" || runtime == "local" {
+			home, _ := os.UserHomeDir()
+			var planErr error
+			plan, planErr = controller.PlanHostSpawn(msg.Profile, msg.Provider, msg.Model, controller.LaunchedByTUI,
+				func(name string) (profile.Manifest, error) {
+					user, _ := profile.LoadDir(profileDir(home))
+					return profile.Resolve(name, user)
+				}, uuid.NewString)
+			if planErr != nil {
+				a.statusHint = fmt.Sprintf("Launch failed: %v", planErr)
+				return a, nil
+			}
+			if plan.Profile != "" {
+				msg.Model = plan.Model
+				if msg.Dir == "" {
+					msg.Dir = plan.Dir
+				}
+			}
+		}
+		// Permissions the owner did not set are the default, and the default follows the profile as it is now:
+		// a global default does not reach a profile that starts clean, whatever the launcher showed.
+		if !msg.ModeChosen && plan.Profile != "" && !plan.OwnerDefaults {
+			msg.Mode = ""
+		}
 		spec, specErr := controller.CheckedLaunchSpec(p, controller.LaunchRequest{
 			Dir:            msg.Dir,
 			Model:          msg.Model,
 			Mode:           msg.Mode,
+			ExtraArgs:      plan.Args,
 			Shell:          msg.Shell,
 			SessionManager: msg.SessionManager,
 			OTELEnabled:    msg.OTELEnabled,
@@ -879,6 +916,12 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if _, err := controller.ExecuteLocalLaunch(spec); err != nil {
 			a.statusHint = fmt.Sprintf("Launch failed: %v", err)
 			return a, nil
+		}
+		// Recorded as started by aimux, with its profile: a ledger that cannot be written never fails a launch.
+		if home, err := os.UserHomeDir(); err == nil {
+			if err := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), plan, time.Now()); err != nil {
+				debuglog.Log("launch not recorded in the ledger: %v", err)
+			}
 		}
 
 		envName := msg.Environment
