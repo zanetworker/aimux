@@ -124,8 +124,11 @@ func ExecuteLocalLaunch(spec LaunchSpec) (LaunchResult, error) {
 		}
 	}
 
-	tmuxName := spawn.TmuxSessionName(spec.Provider, spec.Dir)
-	return LaunchResult{TmuxSession: tmuxName}, nil
+	// Only a tmux launch has a tmux session to name; a container launch is wrapped in one too.
+	if spec.Runtime != "container" && spec.SessionManager != "" && spec.SessionManager != "tmux" {
+		return LaunchResult{}, nil
+	}
+	return LaunchResult{TmuxSession: spawn.TmuxSessionName(spec.Provider, spec.Dir)}, nil
 }
 
 // ResolveLaunchRuntime maps an environment type to the runtime string

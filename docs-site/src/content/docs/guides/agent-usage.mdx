@@ -109,6 +109,8 @@ Block until a spawned agent session finishes:
 aimux spawn claude --dir ./project --wait --json
 ```
 
+`--wait` follows the session's tmux session. With `--session iterm` the session starts in a pane of the iTerm2 window, there is no tmux session (`tmux_session` is empty in the JSON answer, and the text answer says "in a pane of this window"), and `--wait` is refused before anything starts.
+
 Returns duration on completion. Eliminates the need for agents to write polling loops.
 
 ## Feedback

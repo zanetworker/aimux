@@ -123,6 +123,9 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				}
 				runtime = controller.ResolveLaunchRuntime(envCfg)
 			}
+			if err := controller.CheckSessionManager(sessionMgr, runtime, wait); err != nil {
+				return err
+			}
 			if fromProfile.Profile != "" && runtime != "" && runtime != "local" {
 				return fmt.Errorf("profile %s runs on the host, and the runtime asked for is %s", fromProfile.Profile, runtime)
 			}
@@ -225,7 +228,11 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 					_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(b))
 				}
 			} else {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Spawned %s (tmux: %s)\n", provider, tmuxSession)
+				if tmuxSession != "" {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Spawned %s (tmux: %s)\n", provider, tmuxSession)
+				} else {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Spawned %s in a pane of this window\n", provider)
+				}
 			}
 
 			if wait && tmuxSession != "" {
@@ -266,7 +273,7 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 	cmd.Flags().StringVar(&envFlag, "environment", "", "Named environment (from config.yaml environments section)")
 	cmd.Flags().StringVar(&execution, "execution", "", "Execution: local (default) or hybrid")
 	cmd.Flags().StringVar(&shell, "shell", "", "Login shell (default: $SHELL)")
-	cmd.Flags().StringVar(&sessionMgr, "session", "", "Session manager: tmux (default) or direct")
+	cmd.Flags().StringVar(&sessionMgr, "session", "", "Where it starts: tmux (default), or iterm for a pane of this iTerm2 window")
 	cmd.Flags().BoolVar(&otel, "otel", false, "Enable OTEL telemetry")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show spawn command without executing")
 	cmd.Flags().BoolVar(&wait, "wait", false, "Block until the spawned session exits")

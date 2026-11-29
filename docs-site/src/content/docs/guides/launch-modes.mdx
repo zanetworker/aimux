@@ -15,7 +15,7 @@ The launcher (`:new` in TUI, **+ Launch** in web dashboard, `aimux spawn` on CLI
 | **Runtime** | `runtime` | local, container, remote | local |
 | **Execution** | `execution` | local, hybrid | local |
 | **Shell** | `shell` | /bin/zsh, /bin/bash, /bin/sh | $SHELL |
-| **Session** | `session_manager` | tmux, direct | tmux |
+| **Session** | `session_manager` | tmux | tmux |
 | **Tracing** | (per-launch) | ON, OFF | ON if OTEL receiver is running |
 
 ### TUI
@@ -78,7 +78,9 @@ hybrid:       laptop           remote (K8s pod / SSH host)
 ## Session Manager
 
 - **tmux** (default): Sessions persist after detach. You can close aimux and reattach later. Sessions appear with `tmux ls`.
-- **direct**: Agent runs in the foreground. When you close the terminal, the agent dies. Good for quick one-shot tasks.
+- **iterm**: A split pane in the iTerm2 window you are in, from the command line only: `aimux spawn claude --session iterm`, when aimux runs inside iTerm2 (not inside tmux in iTerm2). The launcher and the dashboard's launch dialog offer tmux alone, since they follow what they start by its tmux session. `--wait`, and a container or remote runtime, are refused with `--session iterm` before anything starts.
+
+`direct` is gone. It started the agent with no terminal, so nothing could type to it or read its answer; a `session_manager: direct` in a config now fails at launch with that explanation.
 
 ## Remote Sandboxes
 

@@ -1,6 +1,7 @@
 package spawn
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +25,7 @@ type LaunchOpts struct {
 	Runtime        string        // "local" or "container"
 	Execution      string        // "local" or "hybrid"
 	Shell          string        // e.g. "/bin/zsh"
-	SessionManager string        // "tmux" or "direct"
+	SessionManager string        // "tmux" or "iterm"
 	OTELEnabled    bool          // whether to inject OTEL env vars
 	OTELEndpoint   string        // for building env prefix
 	ContainerOpts  ContainerOpts // container engine/image if Runtime == "container"
@@ -32,6 +33,9 @@ type LaunchOpts struct {
 	Profile   string
 	ExtraArgs []string
 }
+
+// ErrNoTerminal: a session manager that gives the agent no terminal was asked for.
+var ErrNoTerminal = errors.New("spawn: no session manager of that name any more")
 
 // Launch runs a pre-built exec.Cmd in the specified session manager
 // (tmux or iTerm2). The provider name and directory are used to derive
@@ -51,11 +55,11 @@ func Launch(cmd *exec.Cmd, providerName, dir, sessionMgr, shell, envPrefix strin
 	case "tmux":
 		return launchTmux(cmd, providerName, dir, shell, envPrefix)
 	case "iterm":
-		return launchITerm(cmd, dir)
+		return launchITerm(cmd, dir, shell, envPrefix)
 	case "direct":
-		return launchDirect(cmd, dir, shell, envPrefix)
+		return fmt.Errorf("%w: \"direct\" started the agent with nothing to type to it or read its answer; use \"tmux\" or \"iterm\"", ErrNoTerminal)
 	default:
-		return fmt.Errorf("spawn: unsupported session manager %q (want \"tmux\", \"direct\", or \"iterm\")", sessionMgr)
+		return fmt.Errorf("spawn: unsupported session manager %q (want \"tmux\" or \"iterm\")", sessionMgr)
 	}
 }
 
@@ -190,43 +194,26 @@ func launchTmux(cmd *exec.Cmd, providerName, dir, shell, envPrefix string) error
 	return nil
 }
 
-// launchDirect runs the agent as a background process without a session manager.
-// The process dies when aimux exits. No detach/reattach support.
-func launchDirect(cmd *exec.Cmd, dir, shell, envPrefix string) error {
-	var cmdParts []string
-	cmdParts = append(cmdParts, filepath.Base(cmd.Args[0]))
-	for _, arg := range cmd.Args[1:] {
-		cmdParts = append(cmdParts, shellQuote(arg))
-	}
-	innerCmd := strings.Join(cmdParts, " ")
-	shellCmd := config.ShellRCPrefix(shell) + envPrefix + innerCmd
-
-	proc := exec.Command(shell, "-lc", shellCmd) // #nosec G204
-	proc.Dir = dir
-	if err := proc.Start(); err != nil {
-		return fmt.Errorf("spawn: direct launch failed: %w", err)
-	}
-	go func() { _ = proc.Wait() }()
-	return nil
-}
-
-// iTermCommand is the shell line an iTerm2 pane runs for cmd in dir. Every argument is quoted, so one with a
-// space stays one argument and an empty one (the one after --setting-sources) is not lost.
-func iTermCommand(cmd *exec.Cmd, dir string) string {
-	parts := []string{cmd.Path}
+// iTermCommand is what an iTerm2 pane runs for cmd in dir: the login shell, given one script. The pane's command
+// is started as a program, not read by a shell, so the cd, the settings in envPrefix and the agent's arguments
+// are one quoted script for the shell named first. Every argument is quoted: one with a space stays one, and an
+// empty one is not lost.
+func iTermCommand(cmd *exec.Cmd, dir, shell, envPrefix string) string {
+	parts := []string{filepath.Base(cmd.Args[0])}
 	for _, arg := range cmd.Args[1:] {
 		parts = append(parts, shellQuote(arg))
 	}
-	return fmt.Sprintf("cd %s && %s", shellQuote(dir), strings.Join(parts, " "))
+	script := "cd " + shellQuote(dir) + " && " + config.ShellRCPrefix(shell) + envPrefix + strings.Join(parts, " ")
+	return shell + " -lc " + shellQuote(script)
 }
 
 // launchITerm opens an iTerm2 split pane running the command.
-func launchITerm(cmd *exec.Cmd, dir string) error {
+func launchITerm(cmd *exec.Cmd, dir, shell, envPrefix string) error {
 	if !jump.IsITerm2() {
 		return fmt.Errorf("spawn: iTerm2 runtime requested but terminal is not iTerm2")
 	}
 
-	if err := jump.ITerm2SplitPane(iTermCommand(cmd, dir)); err != nil {
+	if err := jump.ITerm2SplitPane(iTermCommand(cmd, dir, shell, envPrefix)); err != nil {
 		return fmt.Errorf("spawn: failed to create iTerm2 split pane: %w", err)
 	}
 	return nil
