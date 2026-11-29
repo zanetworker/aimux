@@ -224,3 +224,41 @@ func TestHaikuLongPromptPricing(t *testing.T) {
 		t.Errorf("session totals = %.5f, want the standard rate %.5f", got, want)
 	}
 }
+
+// OpenAI's models as Codex names them, at OpenAI's published API rates (USD per million tokens). A session names
+// them with the engine in front; that prefix is not part of the model.
+func TestCodexModels(t *testing.T) {
+	for model, want := range map[string]ModelPricing{
+		"gpt-6.2-astra": {Input: 8, CacheRead: 0.40, Output: 40},
+		"gpt-6.2-sol":   {Input: 2, CacheRead: 0.10, Output: 10},
+		"gpt-6.1-sol":   {Input: 2, CacheRead: 0.10, Output: 10},
+		"gpt-6.1-terra": {Input: 1, CacheRead: 0.05, Output: 5},
+		"gpt-6-astra":   {Input: 10, CacheRead: 1, Output: 50},
+		"gpt-6-sol":     {Input: 2, CacheRead: 0.20, Output: 10},
+		"gpt-6-luna":    {Input: 0.10, CacheRead: 0.01, Output: 0.50},
+		"gpt-5.6-sol":   {Input: 4, CacheRead: 0.40, Output: 20},
+		"gpt-5.6-terra": {Input: 2, CacheRead: 0.20, Output: 12},
+		"gpt-5.6-luna":  {Input: 0.20, CacheRead: 0.02, Output: 1.20},
+	} {
+		// A million of each: uncached input, output, cached input.
+		got := Calculate("codex:"+model, 1_000_000, 1_000_000, 1_000_000, 0)
+		if sum := want.Input + want.Output + want.CacheRead; math.Abs(got-sum) > 1e-9 {
+			t.Errorf("%s: %v, want %v", model, got, sum)
+		}
+		if !Priced(model) || !Priced("codex:"+model) {
+			t.Errorf("%s is not priced", model)
+		}
+	}
+	// A request whose input passes 272,000 tokens, cached input included, is billed whole at the long rates:
+	// twice for input and cached input, one and a half times for output.
+	if got, want := CalculateRequest("codex:gpt-6.2-sol", 100_000, 10_000, 200_000, 0), 0.1*4+0.01*15+0.2*0.20; math.Abs(got-want) > 1e-9 {
+		t.Errorf("long request: %v, want %v", got, want)
+	}
+	if got, want := CalculateRequest("codex:gpt-6.2-sol", 100_000, 10_000, 172_000, 0), 0.1*2+0.01*10+0.172*0.10; math.Abs(got-want) > 1e-9 {
+		t.Errorf("at the threshold: %v, want %v", got, want)
+	}
+	// Only an engine's prefix is dropped: another prefix names another model, which has no price.
+	if Priced("enmaas:gpt-6.2-sol") || Priced("codex:no-such-model") || Calculate("codex:", 1, 1, 0, 0) != 0 {
+		t.Error("a model with no price here was priced")
+	}
+}

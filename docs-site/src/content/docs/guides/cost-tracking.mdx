@@ -19,7 +19,36 @@ aimux tracks token usage (input, output, cache read, cache write) per agent and 
 
 Short aliases: `opus` = claude-opus-4-6, `sonnet` = claude-sonnet-4-5, `haiku` = claude-haiku-3-5.
 
-Pricing data last verified: 2026-02-28.
+Pricing data in the table above last verified: 2026-02-28. The table in the code (`internal/cost/tracker.go`)
+is newer than this page for Claude models; `aimux models` says which models have a price.
+
+### OpenAI models through Codex
+
+At OpenAI's Standard API rates ([pricing page](https://developers.openai.com/api/docs/pricing)), in USD per
+million tokens. A session names these with `codex:` in front; the price is the same.
+
+| Model | Input | Cached input | Output |
+|-------|-------|--------------|--------|
+| gpt-6.2-astra | $8.00 | $0.40 | $40.00 |
+| gpt-6.2-sol | $2.00 | $0.10 | $10.00 |
+| gpt-6.1-sol | $2.00 | $0.10 | $10.00 |
+| gpt-6.1-terra | $1.00 | $0.05 | $5.00 |
+| gpt-6-astra | $10.00 | $1.00 | $50.00 |
+| gpt-6-sol | $2.00 | $0.20 | $10.00 |
+| gpt-6-luna | $0.10 | $0.01 | $0.50 |
+| gpt-5.6-sol | $4.00 | $0.40 | $20.00 |
+| gpt-5.6-terra | $2.00 | $0.20 | $12.00 |
+| gpt-5.6-luna | $0.20 | $0.02 | $1.20 |
+
+- A single request whose input passes 272,000 tokens, cached input included, is priced whole at twice the input
+  and cached rates and one and a half times the output rate. That applies where one request is priced. A Codex
+  session's cost in the TUI and dashboard is priced from its token totals at the standard rates, so a session
+  with requests that long reads lower than the API would charge.
+- Codex on a ChatGPT login is not billed by the token. For those sessions the figure is what the same tokens
+  would cost on the API, not what you paid.
+- The Fast, Batch and Ultrafast tiers and OpenAI's cache-write rates are not applied. `codex-auto-review` and
+  `gpt-reserve` are not on OpenAI's page and have no price.
+- `gpt-5.6-sol` is at the promotional rate OpenAI lists until November 30, 2026.
 
 ## TUI
 
