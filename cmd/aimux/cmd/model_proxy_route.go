@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/zanetworker/aimux/internal/controller"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -37,13 +39,21 @@ type routeReport struct {
 	SchemaVersion int `json:"schema_version"`
 	modelproxy.Route
 	Proxy *routeProxy `json:"proxy,omitempty"`
+	// Last is the last answer of the session asked about, from the ledger: what it asked for and what answered.
+	Last *controller.ServedLast `json:"last,omitempty"`
+}
+
+// routeAsk is what a route is asked about: the model the session is on, and, to learn what last answered it,
+// the session and the ledger to look in.
+type routeAsk struct {
+	model, session, ledgerDir string
 }
 
 // errRouteBroken: the shell's sessions go through a proxy that cannot answer them.
 var errRouteBroken = errors.New("this shell's sessions go through the model proxy, and it cannot answer them as things are")
 
 func newModelProxyRouteCmd() *cobra.Command {
-	var model string
+	var model, session string
 	cmd := &cobra.Command{
 		Use:   "route",
 		Short: "Say where this shell's Claude Code sessions go: direct or through the model proxy, on which engine, and whether the proxy answers",
@@ -55,21 +65,43 @@ func newModelProxyRouteCmd() *cobra.Command {
 			"--model names the model the session is on now, which follows /model; without it the model the shell pins\n" +
 			"is used, if it pins one. --json gives the same as an object: through_proxy, port, mode (direct, engines,\n" +
 			"codex, unmarked, elsewhere), engine, model, and proxy with its state (ok, degraded, down, not aimux),\n" +
-			"build, engines and engine_on. It never prints the proxy key and sends it nowhere.\n" +
-			"Exits 1 when the sessions go through a proxy that does not answer, or whose engine for that model is off.",
+			"build, engines and engine_on; refused, when the model named will be refused in this shell (it carries only\n" +
+			"the proxy key, so only Codex can be reached); and, with --session, last: what that session's main\n" +
+			"conversation last asked for and what answered it, from the ledger, with same false when they differ. It never prints the proxy key and sends it nowhere.\n" +
+			"Exits 1 when the sessions go through a proxy that does not answer, whose engine for that model is off, or\n" +
+			"that will refuse the model.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return runProxyRoute(cmd.Context(), os.Getenv, model, jsonOutput, cmd.OutOrStdout())
+			ask := routeAsk{model: model, session: session}
+			if home, err := os.UserHomeDir(); err == nil {
+				ask.ledgerDir = filepath.Join(home, ".aimux", "ledger")
+			}
+			return runProxyRouteFor(cmd.Context(), os.Getenv, ask, jsonOutput, cmd.OutOrStdout())
 		},
 	}
+	cmd.Flags().StringVar(&session, "session", "", "A session's id or the start of it: adds what last answered its main conversation, from the ledger")
 	cmd.Flags().StringVar(&model, "model", "", "The model the session is on now, as Claude Code names it (codex:gpt-6.2-sol, claude-opus-5-5)")
 	return cmd
 }
 
 func runProxyRoute(ctx context.Context, getenv func(string) string, model string, asJSON bool, out io.Writer) error {
-	report := routeReport{SchemaVersion: 1, Route: modelproxy.RouteOf(getenv, model)}
+	return runProxyRouteFor(ctx, getenv, routeAsk{model: model}, asJSON, out)
+}
+
+func runProxyRouteFor(ctx context.Context, getenv func(string) string, ask routeAsk, asJSON bool, out io.Writer) error {
+	report := routeReport{SchemaVersion: 1, Route: modelproxy.RouteOf(getenv, ask.model)}
+	// What last answered the session: the one thing here that is a record, where the rest is what the shell says.
+	// A ledger that cannot be read leaves it out; the route is still said.
+	if ask.session != "" && ask.ledgerDir != "" {
+		if last, ok, err := controller.LastAnswer(ask.ledgerDir, ask.session); err == nil && ok {
+			report.Last = &last
+		}
+	}
 	var broken error
+	if report.Refused {
+		broken = errRouteBroken
+	}
 	if report.Through {
 		report.Proxy = askRouteProxy(ctx, report.Route)
 		p := report.Proxy
@@ -136,8 +168,15 @@ func routeLine(r routeReport) string {
 		state = map[string]string{routeProxyDown: "DOWN", routeProxyNotAimux: "NOT AIMUX"}[state]
 	}
 	line := fmt.Sprintf("proxy :%d %s · %s", r.Port, state, what)
+	if r.Refused {
+		line = fmt.Sprintf("proxy :%d %s · REFUSED %s: this shell reaches only Codex", r.Port, state, r.Model)
+	}
 	if r.Proxy.EngineOn != nil && !*r.Proxy.EngineOn {
 		line += fmt.Sprintf(" (the %s engine is off)", r.Engine)
+	}
+	// Said only when another model answered than the one asked for: the case nothing else on a screen shows.
+	if r.Last != nil && !r.Last.Same {
+		line += fmt.Sprintf(" · last answer: %s, asked %s", r.Last.Answered, r.Last.Asked)
 	}
 	return line
 }
