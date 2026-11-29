@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/zanetworker/aimux/internal/config"
-	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/discovery"
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 )
 
 func providerNames(ps []Provider) string {
