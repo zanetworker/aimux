@@ -47,6 +47,11 @@ type routeReport struct {
 // the session and the ledger to look in.
 type routeAsk struct {
 	model, session, ledgerDir string
+	// A status line's report of the session's context window: the tokens it takes and how many are used. Kept
+	// in windowsPath when there is a session, a model and a window.
+	window, used int
+	windowsPath  string
+	now          time.Time
 }
 
 // errRouteBroken: the shell's sessions go through a proxy that cannot answer them.
@@ -54,6 +59,7 @@ var errRouteBroken = errors.New("this shell's sessions go through the model prox
 
 func newModelProxyRouteCmd() *cobra.Command {
 	var model, session string
+	var window, used int
 	cmd := &cobra.Command{
 		Use:   "route",
 		Short: "Say where this shell's Claude Code sessions go: direct or through the model proxy, on which engine, and whether the proxy answers",
@@ -67,20 +73,25 @@ func newModelProxyRouteCmd() *cobra.Command {
 			"codex, unmarked, elsewhere), engine, model, and proxy with its state (ok, degraded, down, not aimux),\n" +
 			"build, engines and engine_on; refused, when the model named will be refused in this shell (it carries only\n" +
 			"the proxy key, so only Codex can be reached); and, with --session, last: what that session's main\n" +
-			"conversation last asked for and what answered it, from the ledger, with same false when they differ. It never prints the proxy key and sends it nowhere.\n" +
+			"conversation last asked for and what answered it, from the ledger, with same false when they differ.\n" +
+			"--window and --used, with --session and --model, are a status line handing on what Claude Code told it of the\n" +
+			"session's context window; it is kept in ~/.aimux/windows.json, where aimux models reads it. It never prints the proxy key and sends it nowhere.\n" +
 			"Exits 1 when the sessions go through a proxy that does not answer, whose engine for that model is off, or\n" +
 			"that will refuse the model.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			ask := routeAsk{model: model, session: session}
+			ask := routeAsk{model: model, session: session, window: window, used: used, now: time.Now()}
 			if home, err := os.UserHomeDir(); err == nil {
 				ask.ledgerDir = filepath.Join(home, ".aimux", "ledger")
+				ask.windowsPath = filepath.Join(home, ".aimux", "windows.json")
 			}
 			return runProxyRouteFor(cmd.Context(), os.Getenv, ask, jsonOutput, cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().StringVar(&session, "session", "", "A session's id or the start of it: adds what last answered its main conversation, from the ledger")
+	cmd.Flags().IntVar(&window, "window", 0, "The session's context window in tokens, as Claude Code tells its status line; with --session and --model it is kept for aimux models")
+	cmd.Flags().IntVar(&used, "used", 0, "With --window: the tokens of that window in use")
 	cmd.Flags().StringVar(&model, "model", "", "The model the session is on now, as Claude Code names it (codex:gpt-6.2-sol, claude-opus-5-5)")
 	return cmd
 }
@@ -97,6 +108,11 @@ func runProxyRouteFor(ctx context.Context, getenv func(string) string, ask route
 		if last, ok, err := controller.LastAnswer(ask.ledgerDir, ask.session); err == nil && ok {
 			report.Last = &last
 		}
+	}
+	// What the status line says of the session's window is kept for `aimux models`. It is a note on the side: one
+	// that cannot be kept changes nothing here.
+	if ask.window > 0 && ask.session != "" && ask.model != "" && ask.windowsPath != "" {
+		_, _ = controller.RecordWindow(ask.windowsPath, controller.WindowSeen{Session: ask.session, Model: ask.model, Window: ask.window, Used: ask.used, At: ask.now})
 	}
 	var broken error
 	if report.Refused {

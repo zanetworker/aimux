@@ -43,6 +43,10 @@ func TestReadModels(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// A status line reported a session on Opus, 150k of 200k used.
+	if _, err := controller.RecordWindow(filepath.Join(home, ".aimux", "windows.json"), controller.WindowSeen{Session: "5f85f379-aaaa", Model: "claude-opus-5-5", Window: 200000, Used: 150000, At: now.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
 	getenv := func(string) string { return "" }
 	engines := func(context.Context, int) []string { return []string{"codex"} }
 	report, err := readModels(context.Background(), home, getenv, engines, now)
@@ -59,7 +63,7 @@ func TestReadModels(t *testing.T) {
 	if astra := byName["codex:gpt-6.2-astra"]; astra.Window != 258400 || astra.Calls != 0 {
 		t.Errorf("astra %+v", astra)
 	}
-	if opus := byName["claude-opus-5-5"]; opus.Calls != 1 || !opus.Priced || opus.WindowFrom != controller.WindowFromClaudeCode || opus.EngineOn {
+	if opus := byName["claude-opus-5-5"]; opus.Calls != 1 || !opus.Priced || opus.Window != 200000 || opus.WindowFrom != controller.WindowFromSession || opus.EngineOn {
 		t.Errorf("opus %+v", opus)
 	}
 	if len(report.Problems) != 0 {
@@ -71,7 +75,7 @@ func TestReadModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, want := range []string{"MODEL", "codex:gpt-6.2-sol (default)", "475.0k", "Claude Code", "anthropic (off)", "claude-opus-5-5: the anthropic engine is not on in the running proxy", "WINDOW is the tokens"} {
+	for _, want := range []string{"MODEL", "codex:gpt-6.2-sol (default)", "475.0k", "200.0k", "anthropic (off)", "SESSION", "5f85f379", "75%", "50.0k", "claude-opus-5-5: the anthropic engine is not on in the running proxy", "WINDOW is the tokens"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}

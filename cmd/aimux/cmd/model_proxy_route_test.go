@@ -142,3 +142,33 @@ func TestProxyRoute_LastAnswerAndRefusal(t *testing.T) {
 		t.Fatalf("%q, %v", out, err)
 	}
 }
+
+// A status line hands on the session's window with its route call: it is kept, and the route is said as before.
+func TestProxyRoute_KeepsTheWindowReported(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "windows.json")
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	run := func(ask routeAsk) string {
+		t.Helper()
+		ask.windowsPath, ask.now = path, now
+		var out bytes.Buffer
+		if err := runProxyRouteFor(context.Background(), func(string) string { return "" }, ask, false, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if line := run(routeAsk{model: "claude-opus-5-5[1m]", session: "146917eb-1666", window: 1000000, used: 366000}); !strings.Contains(line, "direct") {
+		t.Errorf("line %q", line)
+	}
+	seen, err := controller.ReadWindows(path)
+	if err != nil || seen.Models["claude-opus-5-5[1m]"].Window != 1000000 || seen.Sessions["146917eb-1666"].Used != 366000 {
+		t.Fatalf("%+v %v", seen, err)
+	}
+	// No window, no session or no model: nothing is kept, and a report that cannot be kept does not break the route.
+	run(routeAsk{model: "claude-fable-5-2", session: "other"})
+	run(routeAsk{model: "claude-fable-5-2", window: 200000})
+	run(routeAsk{session: "other", window: 200000})
+	run(routeAsk{model: "claude-fable-5-2", session: "other", window: 200000, used: -5})
+	if seen, _ = controller.ReadWindows(path); len(seen.Sessions) != 1 || len(seen.Models) != 1 {
+		t.Errorf("%+v", seen)
+	}
+}
