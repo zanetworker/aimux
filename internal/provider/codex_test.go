@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"math"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -494,5 +495,45 @@ func TestCodexOTELEnv(t *testing.T) {
 		if !strings.Contains(env, r) {
 			t.Errorf("OTELEnv missing %q, got:\n%s", r, env)
 		}
+	}
+}
+
+// Codex counts cached input inside its input tokens. Each token is charged once: uncached input at the input
+// rate, cached input at the cached rate.
+func TestCodexSessionCost(t *testing.T) {
+	// gpt-6.2-sol: 2 per million input, 0.10 cached, 10 output.
+	got := codexSessionCost("gpt-6.2-sol", 1_000_000, 100_000, 600_000)
+	if want := 0.4*2 + 0.6*0.10 + 0.1*10; math.Abs(got-want) > 1e-9 {
+		t.Errorf("cost %v, want %v", got, want)
+	}
+	// A report with more cached than input charges no negative input.
+	if got := codexSessionCost("gpt-6.2-sol", 100, 0, 500); got < 0 || math.Abs(got-500*0.10/1e6) > 1e-12 {
+		t.Errorf("cost %v", got)
+	}
+	if got := codexSessionCost("no-such-model", 1000, 1000, 0); got != 0 {
+		t.Errorf("unknown model cost %v", got)
+	}
+}
+
+// Current Codex records the model a turn runs on in its turn context, and nowhere else: a session started with a
+// plain `codex` is priced only if the parser reads it there. The last turn's model is the session's.
+func TestCodexParseSession_ModelFromTurnContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	lines := []string{
+		`{"timestamp":"2026-11-29T09:37:29.758Z","type":"session_meta","payload":{"id":"s-1","cwd":"/tmp/project"}}`,
+		`{"timestamp":"2026-11-29T09:37:30.000Z","type":"turn_context","payload":{"cwd":"/tmp/project","model":"gpt-6.2-astra"}}`,
+		`{"timestamp":"2026-11-29T09:38:00.000Z","type":"turn_context","payload":{"cwd":"/tmp/project","model":"gpt-6.2-sol"}}`,
+		`{"timestamp":"2026-11-29T09:38:10.000Z","type":"turn_context","payload":{"cwd":"/tmp/project"}}`,
+		`{"timestamp":"2026-11-29T09:38:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000000,"cached_input_tokens":600000,"output_tokens":100000}}}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info := (&Codex{}).parseSession(path)
+	if info.model != "gpt-6.2-sol" {
+		t.Fatalf("model = %q, want gpt-6.2-sol", info.model)
+	}
+	if got, want := codexSessionCost(info.model, info.tokensIn, info.tokensOut, info.cachedIn), 0.4*2+0.6*0.10+0.1*10; math.Abs(got-want) > 1e-9 {
+		t.Errorf("cost %v, want %v", got, want)
 	}
 }

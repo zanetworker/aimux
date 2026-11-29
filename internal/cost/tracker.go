@@ -106,15 +106,45 @@ var pricing = map[string]ModelPricing{
 		Input:  2.00,
 		Output: 8.00,
 	},
+	// OpenAI's models as Codex names them, at the Standard API rates for a prompt of 272,000 tokens or fewer
+	// (developers.openai.com/api/docs/pricing, read 2026-11-29). Input is uncached input; CacheRead is cached
+	// input. OpenAI's separate cache-write rates are not here: Codex reports no cache-write tokens. A Codex
+	// session on a ChatGPT login is not billed by the token, so for it these are what the same tokens would cost
+	// on the API. gpt-5.6-sol's rate is the promotional one, listed until 2026-11-30.
+	"gpt-6.2-astra": {Input: 8.00, CacheRead: 0.40, Output: 40.00},
+	"gpt-6.2-sol":   {Input: 2.00, CacheRead: 0.10, Output: 10.00},
+	"gpt-6.1-sol":   {Input: 2.00, CacheRead: 0.10, Output: 10.00},
+	"gpt-6.1-terra": {Input: 1.00, CacheRead: 0.05, Output: 5.00},
+	"gpt-6-astra":   {Input: 10.00, CacheRead: 1.00, Output: 50.00},
+	"gpt-6-sol":     {Input: 2.00, CacheRead: 0.20, Output: 10.00},
+	"gpt-6-luna":    {Input: 0.10, CacheRead: 0.01, Output: 0.50},
+	"gpt-5.6-sol":   {Input: 4.00, CacheRead: 0.40, Output: 20.00},
+	"gpt-5.6-terra": {Input: 2.00, CacheRead: 0.20, Output: 12.00},
+	"gpt-5.6-luna":  {Input: 0.20, CacheRead: 0.02, Output: 1.20},
+}
+
+// openAILongPrompt is the input size past which OpenAI bills a whole request at its long-context rates: twice
+// for input and cached input, one and a half times for output.
+const openAILongPrompt = 272_000
+
+func init() {
+	for model, p := range pricing {
+		if strings.HasPrefix(model, "gpt-6") || strings.HasPrefix(model, "gpt-5.6") {
+			longPromptPricing[model] = longPrompt{Threshold: openAILongPrompt,
+				Pricing: ModelPricing{Input: p.Input * 2, CacheRead: p.CacheRead * 2, Output: p.Output * 1.5}}
+		}
+	}
 }
 
 // longPromptPricing holds the rates a model charges for one request whose prompt passes its threshold.
-// Claude Haiku 5.5 is the only model priced this way today: a prompt over 100,000 tokens, counting input,
-// cache reads and cache writes together, is billed at five times the standard rates.
-var longPromptPricing = map[string]struct {
+// Claude Haiku 5.5: a prompt over 100,000 tokens, counting input, cache reads and cache writes together, is
+// billed at five times the standard rates. OpenAI's models are added from their standard rates (init, above).
+type longPrompt struct {
 	Threshold int64
 	Pricing   ModelPricing
-}{
+}
+
+var longPromptPricing = map[string]longPrompt{
 	"claude-haiku-5-5": {Threshold: 100_000, Pricing: ModelPricing{
 		Input:      0.50,
 		Output:     2.50,
@@ -130,7 +160,7 @@ var aliases = map[string]string{
 	"haiku":  "claude-haiku-5-5",
 }
 
-// normalizeModel strips version/context suffixes (e.g. [1m], @20250929)
+// normalizeModel strips version/context suffixes (e.g. [1m], @20250929) and the codex: engine prefix,
 // and resolves short aliases to canonical model names.
 func normalizeModel(m string) string {
 	// Strip [suffix] like [1m]
@@ -143,6 +173,8 @@ func normalizeModel(m string) string {
 	}
 	m = strings.TrimSpace(m)
 	m = strings.ToLower(m)
+	// A session names a Codex model with its engine in front (codex:gpt-6.2-sol); the price is the model's.
+	m = strings.TrimPrefix(m, "codex:")
 
 	if canonical, ok := aliases[m]; ok {
 		return canonical

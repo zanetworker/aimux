@@ -57,7 +57,7 @@ func TestReadModels(t *testing.T) {
 	for _, r := range report.Rows {
 		byName[r.Name] = r
 	}
-	if sol := byName["codex:gpt-6.2-sol"]; sol.Window != 475000 || sol.Calls != 2 || !sol.Default || sol.Priced {
+	if sol := byName["codex:gpt-6.2-sol"]; sol.Window != 475000 || sol.Calls != 2 || !sol.Default || !sol.Priced {
 		t.Errorf("sol %+v", sol)
 	}
 	if astra := byName["codex:gpt-6.2-astra"]; astra.Window != 258400 || astra.Calls != 0 {

@@ -288,13 +288,7 @@ func (c *Codex) enrichAgent(a *agent.Agent, tmuxSessions []discovery.TmuxSession
 	if info.tokensIn > 0 || info.tokensOut > 0 {
 		a.TokensIn = info.tokensIn
 		a.TokensOut = info.tokensOut
-		a.EstCostUSD = cost.Calculate(
-			a.Model,
-			info.tokensIn,
-			info.tokensOut,
-			info.cachedIn,
-			0,
-		)
+		a.EstCostUSD = codexSessionCost(a.Model, info.tokensIn, info.tokensOut, info.cachedIn)
 	}
 	if !info.lastTimestamp.IsZero() {
 		a.LastActivity = info.lastTimestamp
@@ -455,6 +449,16 @@ func (c *Codex) parseSession(path string) codexSessionInfo {
 				if meta.Model != "" {
 					info.model = meta.Model
 				}
+			}
+		}
+
+		// Current Codex records the model a turn runs on in its turn context; the last turn's is the session's.
+		if entry.Type == "turn_context" {
+			var turn struct {
+				Model string `json:"model"`
+			}
+			if json.Unmarshal(entry.Payload, &turn) == nil && turn.Model != "" {
+				info.model = turn.Model
 			}
 		}
 
@@ -882,4 +886,10 @@ func codexToolName(name string) string {
 		}
 		return name
 	}
+}
+
+// codexSessionCost prices a Codex session's token totals. Codex counts cached input inside its input tokens; the
+// price table charges the two apart, so each token is charged once.
+func codexSessionCost(model string, tokensIn, tokensOut, cachedIn int64) float64 {
+	return cost.Calculate(model, max(tokensIn-cachedIn, 0), tokensOut, cachedIn, 0)
 }
