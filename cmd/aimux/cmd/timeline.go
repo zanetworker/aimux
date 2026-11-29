@@ -104,6 +104,9 @@ func sessionHeading(s controller.TimelineSession) string {
 	if s.Profile != "" {
 		parts = append(parts, "profile "+printable(s.Profile))
 	}
+	if s.Launcher != "" {
+		parts = append(parts, "started by aimux "+printable(s.Launcher))
+	}
 	if !s.FirstAt.IsZero() {
 		first, last := s.FirstAt.Local(), s.LastAt.Local()
 		span := first.Format("2006-01-02 15:04") + " to " + last.Format("15:04")

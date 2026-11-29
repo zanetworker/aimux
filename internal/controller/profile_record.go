@@ -34,12 +34,27 @@ func (l HostLaunch) WithSession(id string) HostLaunch {
 // launchWriteWait is how long RecordLaunch waits for another launch that holds the writer.
 const launchWriteWait = 2 * time.Second
 
-// RecordLaunch writes the session's line to the ledger in dir: its harness, that it runs on the host, and the
-// profile and digest it was started from. A launch with no session id or no profile writes nothing. The ledger
+// LaunchedBySpawn is the ledger's word for a session `aimux spawn` started.
+const LaunchedBySpawn = "spawn"
+
+// PlainHostLaunch is a launch of provider's harness on the host from no profile: nothing is added to its
+// command but, with WithSession, the id it is recorded under. A provider with no registered host gives a
+// launch that records nothing.
+func PlainHostLaunch(provider string) HostLaunch {
+	l := HostLaunch{Provider: provider, OwnerDefaults: true}
+	if host, ok := harnessconfig.HostForProvider(provider); ok {
+		l.Harness = host.Name()
+	}
+	return l
+}
+
+// RecordLaunch writes the session's line to the ledger in dir: its harness, that it runs on the host, that
+// aimux started it, and the profile and digest it was started from when there is one. A launch with no session
+// id writes nothing. The ledger
 // has one writer per file, so a launch at the same moment is waited for; the error is the caller's to report,
 // never a reason to stop a session that has already started.
 func RecordLaunch(dir string, l HostLaunch, now time.Time) error {
-	if l.Session == "" || l.Profile == "" {
+	if l.Session == "" {
 		return nil
 	}
 	var w *ledger.Writer
@@ -54,7 +69,7 @@ func RecordLaunch(dir string, l HostLaunch, now time.Time) error {
 		return err
 	}
 	w.Write(ledger.Line{At: now, Kind: ledger.KindSession, Session: l.Session, Harness: l.Harness, Place: ledger.PlaceHost,
-		Profile: l.Profile, ProfileDigest: l.Digest, Learned: ledger.LearnedSeen})
+		Profile: l.Profile, ProfileDigest: l.Digest, Launcher: LaunchedBySpawn, Learned: ledger.LearnedSeen})
 	failed := w.Stats().Failed
 	if err := w.Close(); err != nil {
 		return err

@@ -9,6 +9,7 @@ export interface Agent {
   Status: number; // 0=Active, 1=Idle, 2=WaitingPermission, 3=Error, 4=Unknown
   Profile?: string; // the profile the session was started from (aimux spawn --profile), when it was
   ProfileNote?: string; // what that profile means, in one line
+  Launcher?: string; // what of aimux started the session ("spawn"); absent when it was started by hand
   Activity?: string; // the server's session state: working, needs_you, idle, gone (stateLabel prints it)
   GitBranch: string;
   CPUPercent: number;

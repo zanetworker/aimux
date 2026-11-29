@@ -93,6 +93,9 @@ func TestSessionProfiles_Apply(t *testing.T) {
 	if agents[1].Profile != "" || agents[3].Profile != "" {
 		t.Errorf("sessions with no profile: %+v %+v", agents[1], agents[3])
 	}
+	if a.Launcher != LaunchedBySpawn {
+		t.Errorf("launcher %q", a.Launcher)
+	}
 	// A profile that no longer resolves is still named; there is nothing to say of what it means.
 	if agents[2].Profile != "deleted-since" || agents[2].ProfileNote != "" {
 		t.Errorf("a profile deleted since: %+v", agents[2])
@@ -103,6 +106,17 @@ func TestSessionProfiles_Apply(t *testing.T) {
 		if got := fresh.DefaultMode(id, "bypass"); got != want {
 			t.Errorf("default mode of %q: %q, want %q", id, got, want)
 		}
+	}
+	// A session aimux started from no profile is marked as started by aimux, and takes the owner's default.
+	plain := PlainHostLaunch("claude").WithSession("22222222-3333-4444-8555-666666666666")
+	if err := RecordLaunch(dir, plain, now); err != nil {
+		t.Fatal(err)
+	}
+	spawned := []agent.Agent{{SessionID: plain.Session}}
+	fresh.Refresh()
+	fresh.Apply(spawned)
+	if spawned[0].Launcher != LaunchedBySpawn || spawned[0].Profile != "" || fresh.DefaultMode(plain.Session, "bypass") != "bypass" {
+		t.Errorf("a plain spawn: %+v, default mode %q", spawned[0], fresh.DefaultMode(plain.Session, "bypass"))
 	}
 	// A session recorded after the last reading is still found: the ledger is read at the question.
 	const later = "77777777-2222-4333-8444-555555555555"

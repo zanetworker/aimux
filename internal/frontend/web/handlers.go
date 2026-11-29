@@ -919,6 +919,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 			"activity":     a.Activity,
 			"profile":      a.Profile,
 			"profileNote":  a.ProfileNote,
+			"launcher":     a.Launcher,
 			"source":       a.Source.String(),
 			"sessionFile":  a.SessionFile,
 			"tmuxSession":  a.TMuxSession,

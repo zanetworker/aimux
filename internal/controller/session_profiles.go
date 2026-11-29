@@ -120,6 +120,7 @@ type SessionProfiles struct {
 // shownProfile is a session's profile as a list shows it.
 type shownProfile struct {
 	name, note string
+	launcher   string // what of aimux started it
 	// ownerDefaults: the profile, still the one the session started from, loads the owner's own setup.
 	ownerDefaults bool
 }
@@ -159,7 +160,7 @@ func (p *SessionProfiles) Apply(agents []agent.Agent) {
 	for i := range agents {
 		a := &agents[i]
 		if s, ok := shown[a.SessionID]; ok && a.SessionID != "" {
-			a.Profile, a.ProfileNote = s.name, s.note
+			a.Profile, a.ProfileNote, a.Launcher = s.name, s.note, s.launcher
 		}
 	}
 }
@@ -195,15 +196,20 @@ func (p *SessionProfiles) load() (map[string]shownProfile, error) {
 		return shown, err
 	}
 	defer func() { _ = ix.Close() }()
-	rows, err := ix.DB().Query(`SELECT id, profile, profile_digest FROM sessions WHERE profile != ''`)
+	rows, err := ix.DB().Query(`SELECT id, profile, profile_digest, launcher FROM sessions WHERE profile != '' OR launcher != ''`)
 	if err != nil {
 		return shown, err
 	}
 	defer func() { _ = rows.Close() }()
 	now := map[string]*profile.Manifest{} // each profile resolved once per reading; nil: it no longer resolves
 	for rows.Next() {
-		var id, name, digest string
-		if rows.Scan(&id, &name, &digest) != nil {
+		var id, name, digest, launcher string
+		if rows.Scan(&id, &name, &digest, &launcher) != nil {
+			continue
+		}
+		if name == "" {
+			// Started by aimux from no profile: the owner's own setup, as a session typed by hand has.
+			shown[id] = shownProfile{launcher: launcher, ownerDefaults: true}
 			continue
 		}
 		m, seen := now[name]
@@ -213,7 +219,7 @@ func (p *SessionProfiles) load() (map[string]shownProfile, error) {
 			}
 			now[name] = m
 		}
-		s := shownProfile{name: name}
+		s := shownProfile{name: name, launcher: launcher}
 		switch {
 		case m == nil:
 		case digest != "" && m.Digest() != digest:

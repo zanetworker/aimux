@@ -75,9 +75,23 @@ func TestRecordLaunch(t *testing.T) {
 		t.Errorf("the second launch: %+v %v", second.Session, err)
 	}
 
-	// Nothing to record: no session id (a harness that takes none), or no profile.
+	// Nothing to record: no session id (a harness that takes none).
 	if err := RecordLaunch(dir, HostLaunch{Profile: "base", Harness: "codex"}, now); err != nil {
 		t.Errorf("a launch with no session id: %v", err)
+	}
+	// A launch from no profile is recorded too: aimux started it.
+	plain := PlainHostLaunch("claude").WithSession("11111111-2222-4333-8444-555555555555")
+	if plain.Harness != "claude-code" || !plain.OwnerDefaults || len(plain.Args) != 2 {
+		t.Fatalf("plain launch %+v", plain)
+	}
+	if err := RecordLaunch(dir, plain, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Timeline(dir, plain.Session); err != nil || got.Session.Launcher != LaunchedBySpawn || got.Session.Profile != "" || got.Session.Harness != "claude-code" {
+		t.Errorf("a plain launch: %+v %v", got.Session, err)
+	}
+	if PlainHostLaunch("something-else").WithSession("11111111-2222-4333-8444-555555555556").Session != "" {
+		t.Error("a provider with no host was given a session id")
 	}
 	lines, _, err := ledger.ReadDir(dir)
 	if err != nil {
@@ -87,13 +101,13 @@ func TestRecordLaunch(t *testing.T) {
 	for _, l := range lines {
 		if l.Writer == LaunchWriter {
 			n++
-			if l.Kind != ledger.KindSession || l.Learned != ledger.LearnedSeen || l.Profile == "" || l.Harness != "claude-code" {
+			if l.Kind != ledger.KindSession || l.Learned != ledger.LearnedSeen || l.Launcher != LaunchedBySpawn || l.Harness != "claude-code" {
 				t.Errorf("line %+v", l)
 			}
 		}
 	}
-	if n != 2 {
-		t.Errorf("%d lines by the launcher, want 2", n)
+	if n != 3 {
+		t.Errorf("%d lines by the launcher, want 3", n)
 	}
 }
 

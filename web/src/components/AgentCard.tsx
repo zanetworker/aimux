@@ -121,13 +121,13 @@ export function AgentCard({ agent, selected, starred, onClick, onKill, onToggleS
         }}>
           {agent.TMuxSession ? 'tmux' : 'direct'}
         </span>
-        {agent.Profile && (
-          <span title={agent.ProfileNote || undefined} style={{
+        {(agent.Profile || agent.Launcher) && (
+          <span title={agent.Profile ? (agent.ProfileNote || undefined) : `started by aimux ${agent.Launcher}`} style={{
             padding: '2px 5px', borderRadius: 2, fontSize: 10, fontWeight: 600,
             letterSpacing: '0.04em', fontFamily: 'var(--mono)',
             background: 'var(--bg-2)', color: 'var(--fg-3)',
           }}>
-            {agent.Profile}
+            {agent.Profile || agent.Launcher}
           </span>
         )}
         {(isRemote || isK8s) && (

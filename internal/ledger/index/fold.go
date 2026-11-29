@@ -119,7 +119,7 @@ func (f *folder) line(l ledger.Line, counts *fileCounts) error {
 			counts.unmatched++
 			return nil
 		}
-		args := append([]any{l.Session}, facts(at, l.Harness, l.HarnessVersion, l.Place, l.Sandbox, l.StartedBy, l.Profile, l.ProfileDigest)...)
+		args := append([]any{l.Session}, facts(at, l.Harness, l.HarnessVersion, l.Place, l.Sandbox, l.StartedBy, l.Profile, l.ProfileDigest, launcherOf(l))...)
 		_, err := f.sess.Exec(append(args, at, at)...)
 		return err
 	case ledger.KindAgent:
@@ -183,4 +183,13 @@ func (f *folder) flush() error {
 		_ = stmt.Close()
 	}
 	return nil
+}
+
+// launcherOf is what of aimux started the session a session line is about. A line written by the launcher
+// before it said so (a launch from a profile, recorded before aimux.launcher existed) was still a spawn.
+func launcherOf(l ledger.Line) string {
+	if l.Launcher == "" && l.Writer == "launcher" {
+		return "spawn"
+	}
+	return l.Launcher
 }

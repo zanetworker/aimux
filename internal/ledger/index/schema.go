@@ -8,12 +8,12 @@ import (
 
 // schemaVersion names the shape of the tables below. An index of another version is dropped and built again
 // from the files: nothing in it is the truth.
-const schemaVersion = "5"
+const schemaVersion = "6"
 
 // sessionFacts and agentFacts are the columns that hold a fact, each with the time of the line that said it, so
 // that the latest word wins whatever order the lines arrive in.
 var (
-	sessionFacts = []string{"harness", "harness_version", "place", "sandbox", "started_by", "profile", "profile_digest"}
+	sessionFacts = []string{"harness", "harness_version", "place", "sandbox", "started_by", "profile", "profile_digest", "launcher"}
 	agentFacts   = []string{"parent", "type"}
 )
 
