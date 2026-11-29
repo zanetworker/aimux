@@ -56,7 +56,7 @@ aimux spawn claude --dir ./project --model opus --wait --json
 aimux spawn claude --dry-run --json
 ```
 
-Valid providers: `claude`, `codex`. Use `--wait` to block until the session finishes. Use `--dry-run` to preview without executing.
+Valid providers: `claude`, `codex`. Use `--wait` to block until the session finishes (it follows a tmux session, so it is refused with `--session iterm`). Use `--dry-run` to preview without executing.
 
 ## Delivering output
 

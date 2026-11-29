@@ -55,7 +55,7 @@ type LaunchMsg struct {
 	Runtime        string // "local" or "container" — derived from Environment when set
 	Execution      string // "local" or "hybrid"
 	Shell          string // e.g. "/bin/zsh"
-	SessionManager string // "tmux" or "direct"
+	SessionManager string // "tmux" or "iterm"
 	OTELEnabled    bool
 	Environment    string // named environment from config (e.g. "local", "sandbox")
 	AgentConfig    string // named agent config (from agents.yaml), empty for raw provider
@@ -166,7 +166,8 @@ type LauncherConfig struct {
 	DefaultRuntime        string   // "local" or "container"
 	DefaultExecution      string   // "local" or "hybrid"
 	DefaultShell          string   // e.g. "/bin/zsh"
-	DefaultSessionManager string   // "tmux" or "direct"
+	DefaultSessionManager string   // "tmux" or "iterm"
+	SessionManagers       []string // what to offer (controller.SessionManagers); empty: tmux alone
 	DefaultMode           string   // "default", "bypass", "plan", "acceptEdits", "dontAsk"
 	RemoteAvailable       bool              // true when OpenShell backend is configured and reachable
 	Environments          []string          // named environments from config (sorted, "local" first)
@@ -238,7 +239,10 @@ func NewLauncherView(recentDirs []RecentDirEntry, providerOpts map[string]Provid
 		}
 	}
 
-	sessionMgrs := []string{"tmux", "direct"}
+	sessionMgrs := lCfg.SessionManagers
+	if len(sessionMgrs) == 0 {
+		sessionMgrs = []string{"tmux"}
+	}
 	sessionMgrCursor := 0
 	for i, s := range sessionMgrs {
 		if s == lCfg.DefaultSessionManager {

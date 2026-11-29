@@ -32,7 +32,7 @@ providers:
 runtime: "local"              # WHERE: local | container
 execution: "local"            # WHERE tools run: local | hybrid
 shell: "/bin/zsh"             # WHICH: shell binary
-session_manager: "tmux"       # SESSION: tmux | direct
+session_manager: "tmux"       # SESSION: tmux (iterm from the command line only)
 # terminal emulator: auto-detected (not configurable)
 
 refresh_interval: "2s"
@@ -159,7 +159,7 @@ aimux has six orthogonal configuration axes:
 | `runtime` | string | `"local"` | WHERE: `"local"` or `"container"` |
 | `shell` | string | `$SHELL` | WHICH shell for agent sessions. Falls back to `$SHELL`, then `/bin/sh` |
 | `execution` | string | `"local"` | WHERE tools run: `"local"` or `"hybrid"` |
-| `session_manager` | string | `"tmux"` | HOW terminal sessions are managed |
+| `session_manager` | string | `"tmux"` | Where a session starts: `tmux`, or `iterm` for a pane of the iTerm2 window aimux runs in. `direct` is no longer accepted |
 
 ## Resume
 

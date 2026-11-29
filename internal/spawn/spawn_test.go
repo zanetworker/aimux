@@ -1,6 +1,7 @@
 package spawn
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,35 +95,21 @@ func TestLaunchInContainer_EngineMissing(t *testing.T) {
 	}
 }
 
-func TestLaunch_DirectSessionManager(t *testing.T) {
-	cmd := exec.Command("sleep", "0.1")
-	err := Launch(cmd, "claude", t.TempDir(), "direct", "/bin/sh", "")
-	if err != nil {
-		t.Errorf("Launch with direct session manager should succeed, got: %v", err)
-	}
-}
-
-func TestLaunchDirect_ProcessRuns(t *testing.T) {
+// "direct" started the agent with no terminal: nothing could type to it or read what it said. It is gone, and
+// asking for it says what to use.
+func TestLaunch_DirectIsGone(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "marker.txt")
-
-	cmd := exec.Command("touch", marker) // #nosec G204
-	err := Launch(cmd, "claude", dir, "direct", "/bin/sh", "")
-	if err != nil {
-		t.Fatalf("Launch direct: %v", err)
+	err := Launch(exec.Command("touch", marker), "claude", dir, "direct", "/bin/sh", "") // #nosec G204
+	if !errors.Is(err, ErrNoTerminal) || !strings.Contains(err.Error(), "tmux") || !strings.Contains(err.Error(), "iterm") {
+		t.Fatalf("err %v", err)
 	}
-
-	// The process runs in the background; on a busy machine it can take a
-	// while, so wait for its marker rather than a fixed time.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(marker); err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("direct launch process did not run (marker file not created within 5 s)")
-		}
-		time.Sleep(20 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Error("the command ran")
+	}
+	if err := Launch(exec.Command("true"), "claude", dir, "zellij", "/bin/sh", ""); err == nil || errors.Is(err, ErrNoTerminal) || !strings.Contains(err.Error(), "zellij") {
+		t.Errorf("an unknown session manager: %v", err)
 	}
 }
 
@@ -162,15 +149,26 @@ func TestListAimuxTmuxSessions_NoTmux(t *testing.T) {
 	_ = sessions
 }
 
-// The line an iTerm2 pane runs keeps every argument whole when a real shell reads it: an empty one, one with a space.
-func TestITermCommand_KeepsArgumentBoundaries(t *testing.T) {
+// What an iTerm2 pane runs is one program with one script: started as a program (no shell reads the line), it
+// changes to the folder, sets what the launch asked for and keeps every argument whole.
+func TestITermCommand_IsOneShellWithOneScript(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command("/usr/bin/printf", "[%s]", "--setting-sources", "", "two words", "it's")
-	out, err := exec.Command("/bin/sh", "-c", iTermCommand(cmd, dir)).Output() // #nosec G204 -- the line under test
+	line := iTermCommand(cmd, dir, "/bin/sh", "MARK=on ")
+	// Split the line as iTerm2 does, into a program and its arguments, with no shell in between.
+	out, err := exec.Command("/usr/bin/python3", "-c", // #nosec G204 -- the line under test
+		"import shlex,subprocess,sys; a=shlex.split(sys.argv[1]); print(len(a)); sys.stdout.flush(); subprocess.run(a)", line).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(out); got != "[--setting-sources][][two words][it's]" {
-		t.Errorf("the shell saw %s", got)
+	if got := string(out); got != "3\n[--setting-sources][][two words][it's]" {
+		t.Errorf("as a program: %q", got)
+	}
+	// The script runs in the folder and carries the launch's settings.
+	probe := iTermCommand(exec.Command("/bin/sh", "-c", `printf '%s %s' "$MARK" "$(pwd -P)"`), dir, "/bin/sh", "MARK=on ")
+	out, err = exec.Command("/bin/sh", "-c", probe).Output() // #nosec G204 -- the line under test
+	real, _ := filepath.EvalSymlinks(dir)
+	if err != nil || string(out) != "on "+real {
+		t.Errorf("folder and settings: %q %v, want %q", out, err, "on "+real)
 	}
 }

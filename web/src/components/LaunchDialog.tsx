@@ -345,7 +345,7 @@ export function LaunchDialog({ open, onClose, onLaunched }: Props) {
           <div style={{ flex: 1 }}>
             <div style={label}>Session</div>
             <div style={{ display: 'flex', gap: 6 }}>
-              {['tmux', 'direct'].map(s => (
+              {['tmux'].map(s => (
                 <button key={s} onClick={() => setSessionMgr(s)}
                   style={pill(sessionMgr === s)}>{s}</button>
               ))}

@@ -581,3 +581,20 @@ func TestLauncherRuntimeViewRenders(t *testing.T) {
 		t.Error("expected 'Runtime:' in options view with single env")
 	}
 }
+
+// The launcher offers the session managers it is given and starts on the configured one: "direct" is never
+// among them, and with none given it offers tmux alone.
+func TestLauncher_SessionManagersOffered(t *testing.T) {
+	inITerm := NewLauncherView(nil, nil, false, LauncherConfig{SessionManagers: []string{"tmux", "iterm"}, DefaultSessionManager: "iterm"})
+	if len(inITerm.sessionMgrs) != 2 || inITerm.sessionMgrs[inITerm.sessionMgrCursor] != "iterm" {
+		t.Errorf("offered %v, on %d", inITerm.sessionMgrs, inITerm.sessionMgrCursor)
+	}
+	// A config left on a manager that is no longer offered starts on the first.
+	stale := NewLauncherView(nil, nil, false, LauncherConfig{SessionManagers: []string{"tmux"}, DefaultSessionManager: "direct"})
+	if len(stale.sessionMgrs) != 1 || stale.sessionMgrs[stale.sessionMgrCursor] != "tmux" {
+		t.Errorf("offered %v, on %d", stale.sessionMgrs, stale.sessionMgrCursor)
+	}
+	if bare := NewLauncherView(nil, nil, false, LauncherConfig{}); len(bare.sessionMgrs) != 1 || bare.sessionMgrs[0] != "tmux" {
+		t.Errorf("with none given: %v", bare.sessionMgrs)
+	}
+}
