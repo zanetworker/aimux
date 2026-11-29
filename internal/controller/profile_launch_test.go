@@ -51,6 +51,11 @@ func TestHostProfileLaunch(t *testing.T) {
 		}
 	}
 
+	// Only a profile that starts with the owner's setup takes the owner's default permission mode.
+	if !got.OwnerDefaults || clean.OwnerDefaults {
+		t.Errorf("owner defaults: coding %v, base %v", got.OwnerDefaults, clean.OwnerDefaults)
+	}
+
 	// A profile's directory is carried, for a frontend to use when none was named.
 	if withDir, _ := HostProfileLaunch(hostProfile(func(m *profile.Manifest) { m.Dir = "/work/project" }), "", ""); withDir.Dir != "/work/project" {
 		t.Errorf("dir %q", withDir.Dir)

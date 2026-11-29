@@ -584,6 +584,25 @@ func TestSessionManagerFromFile(t *testing.T) {
 	}
 }
 
+// default_mode in the file is the mode a launch starts in when none is asked for. It was read and then dropped:
+// the merge over the defaults left it out.
+func TestDefaultModeFromFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	_ = os.WriteFile(path, []byte("default_mode: bypass\n"), 0o600)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DefaultMode != "bypass" {
+		t.Errorf("DefaultMode = %q, want bypass", cfg.DefaultMode)
+	}
+	// Not in the file: none, so each harness starts in its own default.
+	_ = os.WriteFile(path, []byte("shell: /bin/zsh\n"), 0o600)
+	if cfg, err := Load(path); err != nil || cfg.DefaultMode != "" {
+		t.Errorf("with no default_mode: %q %v", cfg.DefaultMode, err)
+	}
+}
+
 func TestModeFlags(t *testing.T) {
 	tests := []struct {
 		mode string

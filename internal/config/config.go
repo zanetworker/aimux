@@ -348,6 +348,9 @@ func Load(path string) (Config, error) {
 	if fileCfg.SessionManager != "" {
 		cfg.SessionManager = fileCfg.SessionManager
 	}
+	if fileCfg.DefaultMode != "" {
+		cfg.DefaultMode = fileCfg.DefaultMode
+	}
 	if fileCfg.Shell != "" {
 		cfg.Shell = fileCfg.Shell
 	}

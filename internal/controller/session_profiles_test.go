@@ -1,12 +1,14 @@
 package controller
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zanetworker/aimux/internal/agent"
+	"github.com/zanetworker/aimux/internal/ledger/index"
 	"github.com/zanetworker/aimux/internal/profile"
 )
 
@@ -94,6 +96,32 @@ func TestSessionProfiles_Apply(t *testing.T) {
 	// A profile that no longer resolves is still named; there is nothing to say of what it means.
 	if agents[2].Profile != "deleted-since" || agents[2].ProfileNote != "" {
 		t.Errorf("a profile deleted since: %+v", agents[2])
+	}
+	// The owner's default mode reaches a session with no profile and not one started clean, changed or deleted.
+	fresh := &SessionProfiles{LedgerDir: dir, Resolve: p.Resolve}
+	for id, want := range map[string]string{started: "", gone: "", changed: "", "0aaaaaaa-0000-4000-8000-000000000000": "bypass", "": "bypass"} {
+		if got := fresh.DefaultMode(id, "bypass"); got != want {
+			t.Errorf("default mode of %q: %q, want %q", id, got, want)
+		}
+	}
+	// A session recorded after the last reading is still found: the ledger is read at the question.
+	const later = "77777777-2222-4333-8444-555555555555"
+	if err := RecordLaunch(dir, HostLaunch{Profile: "base", Digest: base.Digest(), Harness: "claude-code", Session: later}, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fresh.DefaultMode(later, "bypass"); got != "" {
+		t.Errorf("a clean session recorded since the last reading: %q", got)
+	}
+	// A ledger that cannot be read is not a session with no profile.
+	broken := filepath.Join(t.TempDir(), "ledger")
+	if err := os.MkdirAll(filepath.Join(broken, index.Name), 0o700); err != nil { // a folder where the index file goes
+		t.Fatal(err)
+	}
+	if got := (&SessionProfiles{LedgerDir: broken}).DefaultMode(started, "bypass"); got != "" {
+		t.Errorf("with a ledger that cannot be read: %q", got)
+	}
+	if got := (*SessionProfiles)(nil).DefaultMode(started, "bypass"); got != "bypass" {
+		t.Errorf("with no reader: %q", got)
 	}
 	// No reader at all: nothing changes.
 	(*SessionProfiles)(nil).Apply(agents)

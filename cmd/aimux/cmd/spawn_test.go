@@ -353,3 +353,64 @@ func TestSpawnCmd_StartsHereAtATerminal(t *testing.T) {
 		t.Errorf("not at a terminal: %+v %v", launched, err)
 	}
 }
+
+// The owner's default mode reaches a plain launch and a profile that starts with the owner's setup; a profile
+// that starts clean keeps the harness's own mode unless the launch names one.
+func TestSpawnCmd_DefaultModeAndProfiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AIMUX_PROFILE_DIR", t.TempDir())
+	run := func(args ...string) string {
+		var launched *spawn.LaunchOpts
+		c := newSpawnCmd([]string{"claude", "codex"}, func(opts spawn.LaunchOpts) (int, string, error) {
+			launched = &opts
+			return 1, "aimux-test", nil
+		}, "bypass", nil)
+		rootCmd.SetOut(&bytes.Buffer{})
+		rootCmd.SetErr(&bytes.Buffer{})
+		rootCmd.SetArgs(append([]string{"spawn"}, args...))
+		rootCmd.AddCommand(c)
+		defer rootCmd.RemoveCommand(c)
+		if err := rootCmd.Execute(); err != nil || launched == nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return launched.Mode
+	}
+	for want, args := range map[string][]string{
+		"bypass":  {"claude", "--dir", "/tmp"},
+		"plan":    {"claude", "--mode", "plan", "--dir", "/tmp"},
+		"default": {"--profile", "base", "--dir", "/tmp"},
+	} {
+		if got := run(args...); got != want {
+			t.Errorf("%v: mode %q, want %q", args, got, want)
+		}
+	}
+	if got := run("--profile", "coding", "--dir", "/tmp"); got != "bypass" {
+		t.Errorf("coding: mode %q, want the owner's default", got)
+	}
+	if got := run("--profile", "base", "--mode", "bypass", "--dir", "/tmp"); got != "bypass" {
+		t.Errorf("base with a mode asked for: %q", got)
+	}
+}
+
+// A mode the agent does not have is refused before anything is planned or recorded: no dry-run answer, no launch.
+func TestSpawnCmd_RefusesAModeTheAgentLacks(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, args := range [][]string{
+		{"claude", "--mode", "auto", "--dry-run", "--dir", "/tmp"},
+		{"codex", "--mode", "auto", "--dir", "/tmp"},
+		{"--profile", "coding", "--mode", "read-only", "--dir", "/tmp"},
+	} {
+		launched, stdout, _, err := runSpawn(t, true, args...)
+		if err == nil || launched != nil || stdout != "" || !strings.Contains(err.Error(), "mode") {
+			t.Errorf("%v: launched %v, out %q, err %v", args, launched != nil, stdout, err)
+		}
+	}
+	home, _ := os.UserHomeDir()
+	if lines, _, _ := ledger.ReadDir(filepath.Join(home, ".aimux", "ledger")); len(lines) != 0 {
+		t.Errorf("a refused launch was recorded: %+v", lines)
+	}
+	// Codex's older word is still a mode for Codex.
+	if _, stdout, _, err := runSpawn(t, true, "codex", "--mode", "full-auto", "--dry-run", "--dir", "/tmp"); err != nil || !strings.Contains(stdout, "full-auto") {
+		t.Errorf("codex full-auto: %v %s", err, stdout)
+	}
+}

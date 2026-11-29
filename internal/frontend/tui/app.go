@@ -788,7 +788,8 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case views.LaunchResumeMsg:
 		a.launcherActive = false
 		a.launcherView = nil
-		return a.resumeSession(msg.SessionID, msg.Dir, msg.FilePath, a.cfg.DefaultMode)
+		// The owner's default mode, unless the session was started from a profile that does not take it.
+		return a.resumeSession(msg.SessionID, msg.Dir, msg.FilePath, a.profiles.DefaultMode(msg.SessionID, a.cfg.DefaultMode))
 	case views.LaunchMsg:
 		a.launcherActive = false
 		a.launcherView = nil
@@ -851,7 +852,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
-		spec := controller.BuildLaunchSpec(p, controller.LaunchRequest{
+		spec, specErr := controller.CheckedLaunchSpec(p, controller.LaunchRequest{
 			Dir:            msg.Dir,
 			Model:          msg.Model,
 			Mode:           msg.Mode,
@@ -862,6 +863,10 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			Runtime:        runtime,
 			ContainerOpts:  cOpts,
 		})
+		if specErr != nil {
+			a.statusHint = fmt.Sprintf("Launch failed: %v", specErr)
+			return a, nil
+		}
 		if spec.Shell == "/bin/sh" && a.cfg.ResolveShell() != "" {
 			spec.Shell = a.cfg.ResolveShell()
 		}
@@ -1116,7 +1121,13 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.statusHint = "No session ID to resume"
 			return a, nil
 		}
-		return a.resumeSession(msg.SessionID, msg.WorkingDir, msg.FilePath, msg.Mode)
+		mode := msg.Mode
+		// A mode the owner set in the view is used as it is. The view's starting mode is the owner's default,
+		// which a session started from a profile that does not take the default resumes without.
+		if !msg.ModeChosen {
+			mode = controller.ResolveMode("", a.profiles.DefaultMode(msg.SessionID, a.cfg.DefaultMode))
+		}
+		return a.resumeSession(msg.SessionID, msg.WorkingDir, msg.FilePath, mode)
 	case views.AnnotationMsg:
 		// Persist annotation to disk and update views
 		if a.evalStore != nil {

@@ -349,7 +349,7 @@ func (a App) openLauncher() (tea.Model, tea.Cmd) {
 		DefaultShell:          a.cfg.ResolveShell(),
 		DefaultSessionManager: a.cfg.SessionManager,
 		SessionManagers:       controller.SessionManagers(),
-		DefaultMode:           a.cfg.DefaultMode,
+		DefaultMode:           provider.CanonicalMode(a.cfg.DefaultMode),
 		RemoteAvailable:       a.composeEngine != nil,
 		Environments:          envNames,
 		EnvironmentHealth:     envHealth,

@@ -1,6 +1,8 @@
 package controller_test
 
 import (
+	"strings"
+	"fmt"
 	"os/exec"
 	"testing"
 
@@ -135,5 +137,36 @@ func TestBuildLaunchSpec_NilHarness(t *testing.T) {
 	spec := controller.BuildLaunchSpec(nil, controller.LaunchRequest{Dir: "/tmp"})
 	if spec.Cmd != nil {
 		t.Error("expected nil Cmd for nil harness")
+	}
+}
+
+// modeHarness is a harness that has the modes it lists and no other.
+type modeHarness struct {
+	fakeHarness
+	modes []string
+}
+
+func (h *modeHarness) ModeArgs(mode string) ([]string, error) {
+	for _, m := range h.modes {
+		if m == mode {
+			return nil, nil
+		}
+	}
+	return nil, fmt.Errorf("no mode %q", mode)
+}
+
+// A launch asks the harness whether it can start in the mode: one it does not have is refused, with nothing
+// built to run. A harness that says nothing about modes is launched as before.
+func TestCheckedLaunchSpec(t *testing.T) {
+	h := &modeHarness{fakeHarness: fakeHarness{name: "claude", cmd: exec.Command("claude")}, modes: []string{"", "plan"}}
+	if spec, err := controller.CheckedLaunchSpec(h, controller.LaunchRequest{Dir: "/tmp", Mode: "plan"}); err != nil || spec.Cmd == nil {
+		t.Errorf("a mode it has: %+v %v", spec, err)
+	}
+	if spec, err := controller.CheckedLaunchSpec(h, controller.LaunchRequest{Dir: "/tmp", Mode: "auto"}); err == nil || spec.Cmd != nil || !strings.Contains(err.Error(), "auto") {
+		t.Errorf("a mode it does not have: %+v %v", spec, err)
+	}
+	plain := &fakeHarness{name: "other", cmd: exec.Command("other")}
+	if spec, err := controller.CheckedLaunchSpec(plain, controller.LaunchRequest{Dir: "/tmp", Mode: "anything"}); err != nil || spec.Cmd == nil {
+		t.Errorf("a harness with no modes of its own: %+v %v", spec, err)
 	}
 }

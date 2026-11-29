@@ -24,6 +24,10 @@ type HostLaunch struct {
 	Digest   string // the manifest's digest, what a record of the session carries
 	Provider string // the provider that launches its harness: "claude", "codex"
 	Harness  string // the profile's harness, as the ledger names it: "claude-code"
+	// OwnerDefaults says the profile starts with the owner's own setup (settings.inherit_user), so the owner's
+	// default permission mode applies to it too. A profile that starts clean takes no default from the owner: it
+	// starts in the harness's own mode unless the launch names one.
+	OwnerDefaults bool
 	// Session is the session id the harness is started under, set by WithSession; empty when it chose its own.
 	Session string
 	Model   string // the model to start with; empty: the harness's own default
@@ -56,7 +60,7 @@ func HostProfileLaunch(m profile.Manifest, provider, model string) (HostLaunch, 
 	if len(m.Tools) > 0 {
 		return HostLaunch{}, fmt.Errorf("%w: profile %q lists tool sets, which reach a session through the tool gateway of a sandbox", ErrProfileUnsupported, m.Name)
 	}
-	launch := HostLaunch{Profile: m.Name, Digest: m.Digest(), Provider: want, Harness: host.Name(), Model: model, Dir: m.Dir}
+	launch := HostLaunch{Profile: m.Name, Digest: m.Digest(), Provider: want, Harness: host.Name(), Model: model, Dir: m.Dir, OwnerDefaults: m.Settings.InheritUser}
 	if m.Model.Name != "" {
 		launch.Model = m.Model.Name
 	}
