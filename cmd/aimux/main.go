@@ -357,6 +357,7 @@ func createWebServer(port int) *web.Server {
 	s.SetMachineReaders(web.MachineReaders{
 		Services:    cmd.ServicesReader(home, version),
 		ProxyDoctor: cmd.ProxyDoctorReader(home, version),
+		Models:      cmd.ModelsReader(home),
 		Engines:     cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
 		Findings:    cmd.FindingsReader(home, version),
 	})

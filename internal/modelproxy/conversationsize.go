@@ -172,6 +172,38 @@ func SessionEnvWindow(tokens int) []string {
 	}
 }
 
+// CodexListed is a model in Codex's own list, with the tokens of conversation it takes: 0 when the list gives no
+// usable window for it.
+type CodexListed struct {
+	Slug   string
+	Window int
+}
+
+// CodexModelList is every model in Codex's list, in the list's order. A slug that is not a model's name is left
+// out. ok is false when the list cannot be read.
+func CodexModelList(cachePath string) (models []CodexListed, ok bool) {
+	data, err := os.ReadFile(cachePath) // #nosec G304 -- Codex's own list of its models, in the owner's home
+	if err != nil {
+		return nil, false
+	}
+	var cache struct {
+		Models []struct {
+			Slug string `json:"slug"`
+		} `json:"models"`
+	}
+	if json.Unmarshal(data, &cache) != nil {
+		return nil, false
+	}
+	for _, m := range cache.Models {
+		if !ValidCodexModel(m.Slug) {
+			continue
+		}
+		window, _ := CodexContextWindow(cachePath, m.Slug)
+		models = append(models, CodexListed{Slug: m.Slug, Window: window})
+	}
+	return models, true
+}
+
 // CodexShellWindow is the window to tell a shell whose sessions can be on the Codex models named: the smallest
 // among those Codex's list knows. A name may carry the codex: prefix; one that is empty or names another kind of
 // model is passed over. When the list knows none of them, it is the smallest of every model in the list, which

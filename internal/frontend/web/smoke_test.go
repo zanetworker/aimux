@@ -1,8 +1,8 @@
 package web
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,10 +31,11 @@ func (p *stubParser) ParseTrace(_ string) ([]trace.Turn, error) {
 // This is the single test that catches regressions across the entire API surface.
 //
 // Status code semantics:
-//   500 = FAIL (real server error / panic)
-//   503 = LOG  (feature not configured — blind spot warning)
-//   404 = OK   (resource not found, expected for nonexistent IDs)
-//   200 = OK   (success, validate JSON)
+//
+//	500 = FAIL (real server error / panic)
+//	503 = LOG  (feature not configured — blind spot warning)
+//	404 = OK   (resource not found, expected for nonexistent IDs)
+//	200 = OK   (success, validate JSON)
 //
 // Run with: go test ./internal/frontend/web/ -run Smoke -timeout 60s -v
 func TestAPISmoke_AllEndpoints(t *testing.T) {
@@ -64,14 +65,17 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 	s.SetRecentDirsFunc(func(max int) []RecentDirInfo {
 		return []RecentDirInfo{{Path: "/tmp/test", Display: "test", Age: "1m"}}
 	})
-	s.SetProviderLookup(func(name string) interface{ ParseTrace(string) ([]trace.Turn, error) } {
-		return &stubParser{}
-	})
+	s.SetProviderLookup(func(name string) interface {
+		ParseTrace(string) ([]trace.Turn, error)
+	} { return &stubParser{} })
 	s.SetKillFunc(func(pid int, tmuxSession string) error { return nil })
 	s.SetMachineReaders(MachineReaders{
-		Services:    func(context.Context) (any, error) { return controller.StatusOverview{CLIBuild: "1"}, nil },
-		ProxyDoctor: func(context.Context) (controller.ProxyReport, error) { return controller.ProxyReport{Verdict: "ok"}, nil },
-		Engines:     func(context.Context) (any, error) { return map[string]any{"engines": []any{}}, nil },
+		Services: func(context.Context) (any, error) { return controller.StatusOverview{CLIBuild: "1"}, nil },
+		ProxyDoctor: func(context.Context) (controller.ProxyReport, error) {
+			return controller.ProxyReport{Verdict: "ok"}, nil
+		},
+		Engines: func(context.Context) (any, error) { return map[string]any{"engines": []any{}}, nil },
+		Models:  func(context.Context) (any, error) { return controller.ModelsReport{Rows: []controller.ModelRow{}}, nil },
 	})
 	s.SetController(controller.New(cfg))
 	s.SetTaskProvider(&mockTaskProvider{
@@ -117,6 +121,7 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		"/api/findings",
 		"/api/proxy/doctor",
 		"/api/engines",
+		"/api/models",
 		"/api/teams",
 		"/api/health/providers",
 		"/api/health/remote",

@@ -409,3 +409,28 @@ func TestEngineCommands(t *testing.T) {
 		t.Errorf("setup --check: %v\n%s", err, out)
 	}
 }
+
+// With nothing on the machine, aimux models answers with the default model alone, says Codex's list is missing,
+// and exits 0.
+func TestModelsJSON(t *testing.T) {
+	cmd := exec.Command(binaryPath, "models", "--json")
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "CODEX_HOME=")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("models --json failed: %v\n%s", err, out)
+	}
+	var report struct {
+		Rows []struct {
+			Name    string `json:"name"`
+			Default bool   `json:"default"`
+			Window  int    `json:"window"`
+		} `json:"rows"`
+		Problems []string `json:"problems"`
+	}
+	if err := json.Unmarshal(out, &report); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+	if len(report.Rows) != 1 || !report.Rows[0].Default || report.Rows[0].Window != 0 || len(report.Problems) != 1 {
+		t.Errorf("unexpected report: %s", out)
+	}
+}

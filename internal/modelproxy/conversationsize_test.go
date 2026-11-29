@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -229,5 +230,26 @@ func TestCodexShellWindow(t *testing.T) {
 	}
 	if _, ok := CodexShellWindow(filepath.Join(t.TempDir(), "none.json"), "gpt-6.2-sol"); ok {
 		t.Error("no file gave a window")
+	}
+}
+
+// Codex's own list of its models, each with the tokens of conversation it takes.
+func TestCodexModelList(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "models_cache.json")
+	if err := os.WriteFile(cache, []byte(`{"models":[
+		{"slug":"gpt-6.2-sol","context_window":500000,"effective_context_window_percent":95},
+		{"slug":"gpt-6.2-astra","context_window":272000},
+		{"slug":"","context_window":272000},
+		{"slug":"not a name","context_window":272000},
+		{"slug":"gpt-broken","context_window":5}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := CodexModelList(cache)
+	want := []CodexListed{{"gpt-6.2-sol", 475000}, {"gpt-6.2-astra", 244800}, {"gpt-broken", 0}}
+	if !ok || !slices.Equal(got, want) {
+		t.Fatalf("%+v %v, want %+v", got, ok, want)
+	}
+	if _, ok := CodexModelList(filepath.Join(t.TempDir(), "none.json")); ok {
+		t.Error("no file gave a list")
 	}
 }
