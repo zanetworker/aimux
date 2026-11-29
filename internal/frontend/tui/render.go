@@ -27,7 +27,7 @@ func (a App) View() string {
 	// Set contextual hints based on current view
 	switch a.currentView {
 	case viewAgents:
-		a.headerView.SetHint("Enter:open  a:attend  *:pin  B:starred  t:traces  w:timeline  c:costs  T:tasks  S:sessions  P:plugins  M:system  C:copy-id  F:focus-tab  d:diff  :new:launch  x:kill  s:sort  /:filter  ?:help")
+		a.headerView.SetHint("Enter:open  a:attend  *:pin  B:starred  t:traces  w:timeline  c:costs  T:tasks  S:sessions  P:plugins  M:system  R:profiles  C:copy-id  F:focus-tab  d:diff  :new:launch  x:kill  s:sort  /:filter  ?:help")
 	case viewLogs:
 		a.headerView.SetHint("j/k:scroll  Enter:expand  a:annotate  N:note  *:pin  C:copy-id  $:costs  :export  :export-otel  Esc:back")
 	case viewCosts:
@@ -53,6 +53,8 @@ func (a App) View() string {
 		a.headerView.SetHint("j/k:scroll  d/u:page  r:refresh  Esc:back")
 	case viewSystem:
 		a.headerView.SetHint("j/k:scroll  d/u:page  r:refresh  Esc:back")
+	case viewProfiles:
+		a.headerView.SetHint("j/k:move  r:refresh  Esc:back")
 	case viewWaterfall:
 		a.headerView.SetHint("j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back")
 	case viewHelp:
@@ -100,6 +102,9 @@ func (a App) View() string {
 	case viewSystem:
 		a.systemView.SetSize(a.width, contentHeight)
 		content = a.systemView.View()
+	case viewProfiles:
+		a.profilesView.SetSize(a.width, contentHeight)
+		content = a.profilesView.View()
 	case viewWaterfall:
 		a.waterfallView.SetSize(a.width, contentHeight)
 		content = a.waterfallView.View()
@@ -359,10 +364,10 @@ func (a App) renderStatusBar() string {
 		// Show group hint if selected agent is grouped
 		selected := a.agentsView.Selected()
 		if selected != nil && selected.GroupCount > 1 {
-			hints = fmt.Sprintf(" x%d = %d grouped  Enter:open  F:focus-tab  t:traces  c:costs  T:tasks  S:sessions  M:system  x:kill  ?:help",
+			hints = fmt.Sprintf(" x%d = %d grouped  Enter:open  F:focus-tab  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  x:kill  ?:help",
 				selected.GroupCount, selected.GroupCount)
 		} else {
-			hints = " j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  s:sort  ?:help  q:quit"
+			hints = " j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit"
 		}
 		if a.filterInput.Value() != "" {
 			hints += fmt.Sprintf("  [filter: %s]", a.filterInput.Value())

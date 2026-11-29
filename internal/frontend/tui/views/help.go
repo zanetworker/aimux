@@ -70,6 +70,7 @@ func (v *HelpView) View() string {
 	writeHelp(&b, "T", "Tasks view")
 	writeHelp(&b, "S", "Sessions browser (past sessions)")
 	writeHelp(&b, "M / H", "System: what is worth a look, harnesses and sandboxes, services, proxy, engines")
+	writeHelp(&b, "R", "Profiles: every profile, what each means in plain words, how to start it")
 	writeHelp(&b, "M", "System: services, model proxy, engines, model calls")
 	writeHelp(&b, ":new / :n", "Launch new agent (provider, dir, options)")
 	writeHelp(&b, "x", "Kill selected agent (with confirmation)")
