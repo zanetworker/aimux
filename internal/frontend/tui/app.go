@@ -53,6 +53,7 @@ const (
 	viewPlugin
 	viewSystem
 	viewWaterfall
+	viewProfiles
 )
 
 // tickMsg triggers periodic refresh.
@@ -123,6 +124,7 @@ type App struct {
 	helpView       *views.HelpView
 	healthView     *views.HealthView
 	systemView     *views.SystemView
+	profilesView   *views.ProfilesView
 	waterfallView  *views.WaterfallView // one session's calls on a clock, from the ledger
 	waterfallOf    string               // the session it shows
 	waterfallAt    time.Time            // when the reading on the screen began
@@ -328,6 +330,7 @@ func NewApp() App {
 		helpView:         views.NewHelpView(),
 		healthView:       views.NewHealthView(),
 		systemView:       views.NewSystemView(),
+		profilesView:     views.NewProfilesView(),
 		waterfallView:    views.NewWaterfallView(),
 		tasksView:        views.NewTasksView(),
 		layout:           NewLayout(0, 0),
@@ -731,6 +734,9 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.systemView.SetHealth(provider.SystemHealth(msg))
 		return a, nil
 
+	case profilesMsg:
+		a.profilesView.SetProfiles(msg)
+		return a, nil
 	case systemMsg:
 		// Two reads can be in flight; the one taken earlier never replaces the one taken later.
 		if snap := controller.SystemSnapshot(msg); !snap.At.Before(a.systemView.ReadAt()) {
@@ -1516,6 +1522,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if a.currentView == viewAgents {
 			return a.openSystem()
 		}
+	case "R":
+		if a.currentView == viewAgents {
+			return a.openProfiles()
+		}
 	case "d":
 		if a.currentView == viewAgents && a.previewPane != nil {
 			if a.previewPane.IsDiffExpanded() {
@@ -1753,6 +1763,15 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "r":
 			return a, a.readWaterfall(a.waterfallOf)
 		}
+	case viewProfiles:
+		switch msg.String() {
+		case "j", "down":
+			a.profilesView.Move(1)
+		case "k", "up":
+			a.profilesView.Move(-1)
+		case "r":
+			return a, a.readProfiles
+		}
 	case viewSystem:
 		switch msg.String() {
 		case "j", "down":
@@ -1851,6 +1870,8 @@ func (a App) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 		return a.openHealth()
 	case "system":
 		return a.openSystem()
+	case "profiles":
+		return a.openProfiles()
 	case "help":
 		return a.navigateTo(viewHelp, "Help")
 	case "export":

@@ -158,6 +158,21 @@ func (a App) openSystem() (tea.Model, tea.Cmd) {
 	return model, tea.Batch(a.readSystem, a.readSystemHealth())
 }
 
+// profilesMsg is one reading of the profiles, for the Profiles view.
+type profilesMsg []controller.ProfileInfo
+
+// readProfiles reads the builtins and the owner's profile files, off the UI thread.
+func (a App) readProfiles() tea.Msg {
+	home, _ := os.UserHomeDir()
+	return profilesMsg(controller.ListProfiles(profileDir(home)))
+}
+
+// openProfiles opens the Profiles view and starts a reading; the view keeps its last one until it arrives.
+func (a App) openProfiles() (tea.Model, tea.Cmd) {
+	model, _ := a.navigateTo(viewProfiles, "Profiles")
+	return model, a.readProfiles
+}
+
 // waterfallMsg is one reading of a session's calls from the ledger, for the Timeline view.
 type waterfallMsg struct {
 	at      time.Time // when the read began: a read that began earlier never replaces a later one

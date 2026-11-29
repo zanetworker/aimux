@@ -181,6 +181,8 @@ A session started from a profile shows it wherever sessions are listed:
 - **Dashboard**: a tag on the session's card; hover it for the same line. `GET /api/agents` carries `profile`, `profileNote` and `launcher` (`spawn` for a session `aimux spawn` recorded as it started).
 - **Command line**: `aimux timeline <session>` names it in its first line.
 
+The TUI's Profiles view (`R` on the agents screen, or `:profiles`) lists every profile with the selected one in plain words beside it and how to start it; profiles that start on this machine come first.
+
 `aimux profile show <name>` ends with what the profile means in plain words, as comments under its YAML (`--json`: `means`): where it runs, what of yours it loads, what it reaches and whether that is enforced there, its tools, and which agent may run it.
 
 Only sessions aimux started from a profile carry one. A session `aimux spawn` started from no profile is marked `‹spawn›` (preview: `Started by: aimux spawn`; dashboard: a `spawn` tag), so it is told from one you started by typing the agent's own command, which has no mark at all. Codex sessions are not marked yet: Codex takes no session id at start, so aimux cannot record them as they start. The lists read this from the ledger on the side, at most every 15 seconds, so a session may show its profile a moment after it appears. If the profile has changed since the session started, the line says `changed since this session started`: the session still runs under what the profile was.
