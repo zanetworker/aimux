@@ -18,7 +18,8 @@ var nameRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 type claudeCode struct{}
 
-func (claudeCode) Name() string { return "claude-code" }
+func (claudeCode) Name() string     { return "claude-code" }
+func (claudeCode) Provider() string { return "claude" }
 
 // CleanArgs: no user, project or local settings (so no skills or hooks of the owner's), and only the MCP servers
 // of --mcp-config, of which there is none. Settings sources and MCP discovery are separate in Claude Code, so

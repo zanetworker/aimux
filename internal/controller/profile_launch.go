@@ -26,8 +26,8 @@ type HostLaunch struct {
 	Harness  string // the profile's harness, as the ledger names it: "claude-code"
 	// Session is the session id the harness is started under, set by WithSession; empty when it chose its own.
 	Session string
-	Model    string // the model to start with; empty: the harness's own default
-	Dir      string // the profile's working directory, empty when it names none; not a permission
+	Model   string // the model to start with; empty: the harness's own default
+	Dir     string // the profile's working directory, empty when it names none; not a permission
 	// Args are the harness's flags the profile adds to its command.
 	Args []string
 	// NotEnforced says, a sentence each, what the profile asks for that nothing holds on the host. A session on
@@ -35,9 +35,6 @@ type HostLaunch struct {
 	// and file limits. A frontend shows these at launch; it never starts such a profile in silence.
 	NotEnforced []string
 }
-
-// hostProviders maps a profile's harness to the provider that launches it.
-var hostProviders = map[string]string{"claude-code": "claude", "codex": "codex"}
 
 // HostProfileLaunch resolves a launch from a profile that runs on the host. provider and model are what the
 // owner asked for beside the profile, empty when nothing: each must agree with the profile where the profile
@@ -48,10 +45,11 @@ func HostProfileLaunch(m profile.Manifest, provider, model string) (HostLaunch, 
 	if m.Runs != "host" {
 		return HostLaunch{}, fmt.Errorf("%w: %q runs in %q, which starts through aimux remote serve", ErrProfileNotHost, m.Name, m.Runs)
 	}
-	want, ok := hostProviders[m.Harness]
+	host, ok := harnessconfig.HostFor(m.Harness)
 	if !ok {
 		return HostLaunch{}, fmt.Errorf("%w: profile %q names the harness %q, which nothing here launches", ErrProfileUnsupported, m.Name, m.Harness)
 	}
+	want := host.Provider()
 	if provider != "" && provider != want {
 		return HostLaunch{}, fmt.Errorf("%w: profile %q runs %s, and %s was asked for", ErrProfileConflict, m.Name, want, provider)
 	}
@@ -71,12 +69,11 @@ func HostProfileLaunch(m profile.Manifest, provider, model string) (HostLaunch, 
 	}
 	if !m.Settings.InheritUser {
 		// How a harness starts with nothing of the owner's is the harness's own knowledge.
-		adapter, err := harnessconfig.For(m.Harness)
-		host, ok := adapter.(harnessconfig.HostAdapter)
-		if err != nil || !ok {
-			return HostLaunch{}, fmt.Errorf("%w: profile %q starts without the owner's settings, and %s has no way to do that here", ErrProfileUnsupported, m.Name, want)
+		clean, ok := host.(harnessconfig.CleanStarter)
+		if !ok {
+			return HostLaunch{}, fmt.Errorf("%w: profile %q starts without the owner's settings, and %s has no way to do that here", ErrProfileUnsupported, m.Name, m.Harness)
 		}
-		launch.Args = append(launch.Args, host.CleanArgs()...)
+		launch.Args = append(launch.Args, clean.CleanArgs()...)
 	}
 	if m.Network.Default == "deny" {
 		launch.NotEnforced = append(launch.NotEnforced,

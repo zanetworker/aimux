@@ -2,11 +2,13 @@ package controller
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/profile"
 )
 
@@ -77,6 +79,7 @@ func TestHostProfileLaunch_RefusesWhatItCannotDo(t *testing.T) {
 		"another provider than its":                           {hostProfile(nil), "codex", "", ErrProfileConflict, "claude"},
 		"another model than its":                              {hostProfile(func(m *profile.Manifest) { m.Model.Name = "claude-opus-5-5" }), "", "claude-haiku-5-5", ErrProfileConflict, "claude-opus-5-5"},
 		"a migrated profile of another provider":              {hostProfile(func(m *profile.Manifest) { m.Model.Provider = "codex" }), "", "", ErrProfileUnsupported, "codex"},
+		"a harness with no provider here":                     {hostProfile(func(m *profile.Manifest) { m.Harness = "gemini-cli" }), "", "", ErrProfileUnsupported, "gemini-cli"},
 		"a harness nothing launches":                          {hostProfile(func(m *profile.Manifest) { m.Harness = "gemini-next" }), "", "", ErrProfileUnsupported, "gemini-next"},
 		"tool sets, on the host":                              {hostProfile(func(m *profile.Manifest) { m.Tools = []string{"jira:readonly"} }), "", "", ErrProfileUnsupported, "tool"},
 		"a clean slate for a harness that has no flag for it": {hostProfile(func(m *profile.Manifest) { m.Harness, m.Settings.InheritUser = "codex", false }), "", "", ErrProfileUnsupported, "settings"},
@@ -106,3 +109,40 @@ func (profileTestHarness) SpawnCommand(_, _, _ string) *exec.Cmd {
 	return exec.Command("claude", "--model", "opus")
 }
 func (profileTestHarness) OTELEnv(string) string { return "" }
+
+// The launch from a profile names no harness itself: which harnesses exist, what launches each and what each
+// can do is the adapters' knowledge (internal/harnessconfig). A harness name written out here is a second
+// place to edit when one is added.
+func TestProfileLaunch_NamesNoHarness(t *testing.T) {
+	names := []string{}
+	for _, h := range harnessconfig.Hosts() {
+		names = append(names, `"`+h.Name()+`"`, `"`+h.Provider()+`"`)
+	}
+	for _, file := range []string{"profile_launch.go", "profile_record.go"} {
+		src, err := os.ReadFile(file) // #nosec G304 -- two fixed file names of this package
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			code, _, _ := strings.Cut(line, "//")
+			for _, name := range names {
+				if strings.Contains(code, name) {
+					t.Errorf("%s:%d names the harness %s", file, i+1, name)
+				}
+			}
+		}
+	}
+}
+
+// A harness that starts on the host but cannot start clean or take a session id is still launched from a
+// profile that needs neither, and the launch says nothing false about it.
+func TestHostProfileLaunch_AHarnessWithFewerCapabilities(t *testing.T) {
+	m := hostProfile(func(m *profile.Manifest) { m.Harness = "codex" })
+	got, err := HostProfileLaunch(m, "", "")
+	if err != nil || got.Provider != "codex" || got.Harness != "codex" || len(got.Args) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if withID := got.WithSession("3f0c2b1e-8a57-4d0e-9c1f-6b2a7d5e4c10"); withID.Session != "" {
+		t.Errorf("a session id was given to a harness that takes none: %+v", withID)
+	}
+}

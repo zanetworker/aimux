@@ -21,12 +21,12 @@ var sessionIDRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 // can say which profile the session came from before the harness has made a call. A harness that takes no id at
 // start, and an id that is not one, leave the launch as it was: the harness picks its own and nothing is recorded.
 func (l HostLaunch) WithSession(id string) HostLaunch {
-	adapter, err := harnessconfig.For(l.Harness)
-	host, ok := adapter.(harnessconfig.HostAdapter)
-	if err != nil || !ok || !sessionIDRE.MatchString(id) {
+	host, _ := harnessconfig.HostFor(l.Harness)
+	starter, ok := host.(harnessconfig.SessionStarter)
+	if !ok || !sessionIDRE.MatchString(id) {
 		return l
 	}
-	l.Args = append(slices.Clone(l.Args), host.SessionArgs(id)...)
+	l.Args = append(slices.Clone(l.Args), starter.SessionArgs(id)...)
 	l.Session = id
 	return l
 }

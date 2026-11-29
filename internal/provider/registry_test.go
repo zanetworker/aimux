@@ -14,6 +14,7 @@ import (
 
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/discovery"
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 )
 
 func providerNames(ps []Provider) string {
@@ -250,5 +251,16 @@ func TestLiveOf(t *testing.T) {
 	}
 	if len(LiveOf(nil, time.Second)) != 0 {
 		t.Fatal("LiveOf(nil) is not empty")
+	}
+}
+
+// Every harness a profile can start on the host names a provider this registry builds: a host nothing can
+// launch would pass a profile's checks and fail at the launch.
+func TestHostsNameRegisteredProviders(t *testing.T) {
+	reg := NewRegistry(t.TempDir(), config.Default())
+	for _, h := range harnessconfig.Hosts() {
+		if reg.ByName(h.Provider()) == nil {
+			t.Errorf("host %q names the provider %q, which the registry does not build", h.Name(), h.Provider())
+		}
 	}
 }

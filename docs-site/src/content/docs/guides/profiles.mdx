@@ -156,9 +156,9 @@ aimux spawn --profile base --dry-run --json  # what would start, and what the ho
 
 | In the profile | On the host |
 |---|---|
-| `harness` | The agent that starts: `claude-code` is Claude Code, `codex` is Codex |
+| `harness` | The agent that starts. Every profile resolves to `claude-code` today: the builtins name it and a child may not change it. The launcher itself knows `claude-code` and `codex`, each registered once with what it can do |
 | `model.name` | Passed to the agent. `--model` with a different one is refused |
-| `settings.inherit_user: false` | Claude Code starts with `--setting-sources "" --strict-mcp-config`: no user, project or local settings, and no MCP servers from any configuration, a project's `.mcp.json` included. Refused for a harness with no such start |
+| `settings.inherit_user: false` | Claude Code starts with `--setting-sources "" --strict-mcp-config`: no user, project or local settings, and no MCP servers from any configuration, a project's `.mcp.json` included. Refused for a harness that has not registered a clean start (today only Claude Code has) |
 | `dir` | The working directory when `--dir` is not given |
 | `network`, `files` | **Not enforced.** Nothing limits what a session on your Mac reaches. The command prints one line per limit it cannot hold, on stderr, and `--dry-run --json` lists them under `not_enforced` |
 | `tools` | Refused: tool sets reach a session through the tool gateway of a sandbox |
