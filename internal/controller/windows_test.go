@@ -51,7 +51,7 @@ func TestRecordWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor
 		t.Fatal(err)
 	}
 	began := time.Now()
