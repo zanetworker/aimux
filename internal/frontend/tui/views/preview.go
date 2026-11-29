@@ -459,6 +459,19 @@ func (p *PreviewPane) renderHeader() string {
 		branchLine = previewLabelStyle.Render("Branch: ") + previewValueStyle.Render(a.GitBranch)
 	}
 
+	// Profile line: the profile the session was started from and what it means.
+	if a.Profile != "" {
+		profileLine := previewLabelStyle.Render("Profile: ") + previewValueStyle.Render(a.Profile)
+		if a.ProfileNote != "" {
+			// On its own line, wrapped to the pane: its end may say a limit is not enforced.
+			profileLine += "\n" + previewLabelStyle.Width(max(p.width-2, 20)).Render("  "+a.ProfileNote)
+		}
+		if branchLine != "" {
+			branchLine += "\n"
+		}
+		branchLine += profileLine
+	}
+
 	// Memory line
 	var memLine string
 	if a.MemoryMB > 0 {

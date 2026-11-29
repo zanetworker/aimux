@@ -158,6 +158,7 @@ type App struct {
 	orchestrator *discovery.Orchestrator
 	// activity sets each agent's state service activity after discovery
 	activity *controller.LocalActivity
+	profiles *controller.SessionProfiles // the profile each session was started from
 
 	// Provider access for ResumeCommand — the orchestrator's AgentProvider
 	// interface only exposes Name() and Discover(), so we keep the full
@@ -332,6 +333,7 @@ func NewApp() App {
 		layout:           NewLayout(0, 0),
 		orchestrator:     orch,
 		activity:         newLocalActivity(providers, home),
+		profiles:         controller.NewSessionProfiles(home, profileDir(home)),
 		providers:        providers,
 		breadcrumbs:      []string{"Agents"},
 		hiddenAgents:     make(map[string]bool),
@@ -401,6 +403,14 @@ func (a App) Init() tea.Cmd {
 // newLocalActivity is the TUI's session state service: every enabled
 // provider's live sessions, the hook markers under home, and the hooks'
 // settings file for the "Permission alerts need ..." hint.
+// profileDir is where the owner's profiles are: AIMUX_PROFILE_DIR, else ~/.config/aimux/profiles.
+func profileDir(home string) string {
+	if d := os.Getenv("AIMUX_PROFILE_DIR"); d != "" {
+		return d
+	}
+	return filepath.Join(home, ".config", "aimux", "profiles")
+}
+
 func newLocalActivity(providers []provider.Provider, home string) *controller.LocalActivity {
 	l := controller.NewLocalActivity(provider.LiveOf(providers, discovery.LiveTTL), waiting.Dir(home))
 	if home != "" {
@@ -430,6 +440,7 @@ func (a App) discoverUnlessRunning() tea.Msg {
 func (a App) discoverInstances() tea.Msg {
 	instances, _ := a.orchestrator.Discover()
 	a.activity.Apply(instances) // needs you / working / idle, as the phone shows them
+	a.profiles.Apply(instances) // the profile a session was started from, read here, off the UI thread
 	a.activity.HooksInstalled() // re-reads the settings here, off the UI thread, when due
 	files := make([]string, 0, len(instances))
 	for _, in := range instances {

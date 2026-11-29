@@ -366,6 +366,7 @@ func createWebServer(port int) *web.Server {
 		Findings:    cmd.FindingsReader(home, version),
 	})
 	s.SetActivity(localActivity(registry, home))
+	s.SetProfiles(controller.NewSessionProfiles(home, cmd.ProfileDir()))
 	s.SetSearchFunc(func(q string, automated bool) ([]search.Result, error) {
 		rs, _, err := interactiveSearch.Query(context.Background(), q, dashboardSearchOpts(automated))
 		return rs, err

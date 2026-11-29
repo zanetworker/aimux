@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/profile"
 	"gopkg.in/yaml.v3"
 )
@@ -75,6 +76,9 @@ var builtinProfileNames = []string{"page", "work-readonly", "research", "researc
 const migrationNote = "note: v1 profiles are replaced by ~/.config/aimux/profiles; run aimux profile migrate"
 
 // profileDir is $AIMUX_PROFILE_DIR or ~/.config/aimux/profiles.
+// ProfileDir is where the owner's profiles are: AIMUX_PROFILE_DIR, else ~/.config/aimux/profiles.
+func ProfileDir() string { return profileDir() }
+
 func profileDir() string {
 	if d := os.Getenv("AIMUX_PROFILE_DIR"); d != "" {
 		return d
@@ -181,8 +185,9 @@ func newProfileShowCmd() *cobra.Command {
 			if jsonOutput {
 				b, _ := json.MarshalIndent(struct {
 					profile.Manifest
-					Digest string `json:"digest"`
-				}{m, m.Digest()}, "", "  ")
+					Digest string   `json:"digest"`
+					Means  []string `json:"means"`
+				}{m, m.Digest(), controller.DescribeProfile(m)}, "", "  ")
 				_, _ = fmt.Fprintln(out, string(b))
 				return nil
 			}
@@ -192,6 +197,11 @@ func newProfileShowCmd() *cobra.Command {
 			}
 			_, _ = fmt.Fprint(out, string(b))
 			_, _ = fmt.Fprintf(out, "digest: %s\n", m.Digest())
+			// What it means, as comments: the output stays the profile's own YAML.
+			_, _ = fmt.Fprintln(out, "# in plain words:")
+			for _, line := range controller.DescribeProfile(m) {
+				_, _ = fmt.Fprintf(out, "#   %s\n", line)
+			}
 			return nil
 		},
 	}

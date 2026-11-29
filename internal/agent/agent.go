@@ -132,8 +132,12 @@ type Agent struct {
 	ParentPID    int           // process tree parent (0 = top-level)
 	Subagent     subagent.Info // from OTEL correlation
 	Badges       []BadgeValue  // evaluated badge results from project files
-	Location     string        // "local", "container", or "remote"
-	SandboxName  string        // OpenShell sandbox name (remote only)
+	// Profile is the profile the session was started from (aimux spawn --profile), empty for none, and ProfileNote
+	// what it means in one line; both set by controller.SessionProfiles.
+	Profile     string
+	ProfileNote string
+	Location    string // "local", "container", or "remote"
+	SandboxName string // OpenShell sandbox name (remote only)
 }
 
 // IsSubagent returns true if this agent is nested under another agent.

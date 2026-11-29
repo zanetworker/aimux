@@ -1,0 +1,208 @@
+package controller
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/agent"
+	"github.com/zanetworker/aimux/internal/profile"
+)
+
+// DescribeProfile says what a profile means, a short line each, in the order an owner asks: where the session
+// runs, what of theirs it loads, what it reaches, which tools it gets, and which agent may run it. A limit that
+// nothing holds where the profile runs says so.
+func DescribeProfile(m profile.Manifest) []string {
+	onHost := m.Runs == "host"
+	var out []string
+	switch m.Runs {
+	case "host":
+		out = append(out, "runs on this machine")
+	case "sandbox":
+		out = append(out, "runs in a sandbox")
+	case "acp":
+		out = append(out, "runs as a side-panel session with no tools")
+	default:
+		out = append(out, "runs as a pipeline of other profiles")
+	}
+	// Only the host can load the owner's settings; the other engines always start clean.
+	if m.Settings.InheritUser && onHost {
+		out = append(out, "your settings, skills, hooks and MCP servers")
+	} else {
+		out = append(out, "starts clean: none of your settings, skills, hooks or MCP servers")
+	}
+	if m.Runs == "run" {
+		out = append(out, "network: each stage reaches what its own profile allows")
+	} else {
+		out = append(out, "network: "+networkWords(m, onHost))
+	}
+	if len(m.Files.Read) > 0 || len(m.Files.Write) > 0 {
+		files := fmt.Sprintf("files: %d to read, %d to write", len(m.Files.Read), len(m.Files.Write))
+		if onHost {
+			files += " (not enforced on this machine)"
+		}
+		out = append(out, files)
+	}
+	if len(m.Tools) > 0 {
+		out = append(out, "tools: "+strings.Join(m.Tools, ", "))
+	}
+	out = append(out, agentWords(m.Harness))
+	return out
+}
+
+// ProfileNote is a profile in one line, for a row or a preview.
+func ProfileNote(m profile.Manifest) string {
+	parts := []string{m.Runs}
+	if !m.Settings.InheritUser {
+		parts = append(parts, "clean")
+	}
+	network := "network: " + networkWords(m, false)
+	if m.Runs == "host" && m.Network.Default == "deny" {
+		network += " (not enforced)"
+	}
+	return strings.Join(append(parts, network), " · ")
+}
+
+func networkWords(m profile.Manifest, sayUnenforced bool) string {
+	if m.Network.Default != "deny" {
+		return "everything"
+	}
+	names := map[string]string{"model": "the model", "gateway": "the tool gateway", "web": "the web, read only"}
+	var reach []string
+	for _, a := range m.Network.Allow {
+		if n, ok := names[a]; ok {
+			reach = append(reach, n)
+		}
+	}
+	words := "nothing"
+	switch len(reach) {
+	case 0:
+	case 1:
+		words = reach[0] + " only"
+	default:
+		words = strings.Join(reach[:len(reach)-1], ", ") + " and " + reach[len(reach)-1]
+	}
+	if sayUnenforced {
+		words += " (not enforced on this machine)"
+	}
+	return words
+}
+
+// agentWords names the agent a profile is pinned to, in the name people use for it where one is known.
+func agentWords(harness string) string {
+	switch harness {
+	case "":
+		return "no agent pinned: the one you start it with, if it can do what the profile asks"
+	case "claude-code":
+		return "Claude Code only"
+	}
+	return harness + " only"
+}
+
+// SessionProfiles puts the profile a session was started from on the agents of a list: Agent.Profile and a line
+// saying what it means (Agent.ProfileNote), which each list shows in its own way. It reads the ledger's index,
+// where `aimux spawn --profile` recorded the launch. Apply never waits for that reading: it serves the last one
+// and, when that is older than the TTL, starts another on the side, so a list is never held up by the ledger.
+type SessionProfiles struct {
+	LedgerDir string
+	// Resolve is the profile by name, as it is now; nil: names only.
+	Resolve func(name string) (profile.Manifest, error)
+	TTL     time.Duration // how long one reading of the ledger serves; 0: 15 s
+
+	mu      sync.Mutex
+	reading bool
+	readAt  time.Time
+	shown   map[string]shownProfile // by session
+}
+
+// shownProfile is a session's profile as a list shows it.
+type shownProfile struct{ name, note string }
+
+// ProfileChangedNote is what stands for a profile's meaning when the profile is no longer the one the session
+// was started from: describing today's would misdescribe a session that is still running under the old one.
+const ProfileChangedNote = "changed since this session started"
+
+// NewSessionProfiles reads the ledger under home and the owner's profiles in profileDir (with the builtins).
+func NewSessionProfiles(home, profileDir string) *SessionProfiles {
+	return &SessionProfiles{
+		LedgerDir: filepath.Join(home, ".aimux", "ledger"),
+		Resolve: func(name string) (profile.Manifest, error) {
+			user, _ := profile.LoadDir(profileDir) // what loads is used; a bad file hides only itself
+			return profile.Resolve(name, user)
+		},
+	}
+}
+
+// Apply sets the profile of each agent whose session has one, from the last reading. An agent with none, and
+// every agent before the first reading or when the ledger cannot be read, is left as it was.
+func (p *SessionProfiles) Apply(agents []agent.Agent) {
+	if p == nil {
+		return // a frontend built without one shows no profiles
+	}
+	p.mu.Lock()
+	ttl := p.TTL
+	if ttl == 0 {
+		ttl = 15 * time.Second
+	}
+	if !p.reading && (p.shown == nil || time.Since(p.readAt) >= ttl) {
+		p.reading = true
+		go p.Refresh()
+	}
+	shown := p.shown
+	p.mu.Unlock()
+	for i := range agents {
+		a := &agents[i]
+		if s, ok := shown[a.SessionID]; ok && a.SessionID != "" {
+			a.Profile, a.ProfileNote = s.name, s.note
+		}
+	}
+}
+
+// Refresh reads the ledger now. Apply calls it on the side; a caller that must not show a list without profiles
+// calls it first.
+func (p *SessionProfiles) Refresh() {
+	shown := p.load()
+	p.mu.Lock()
+	p.shown, p.readAt, p.reading = shown, time.Now(), false
+	p.mu.Unlock()
+}
+
+func (p *SessionProfiles) load() map[string]shownProfile {
+	shown := map[string]shownProfile{}
+	ix, ok, err := openLedgerIndex(p.LedgerDir)
+	if err != nil || !ok {
+		return shown
+	}
+	defer func() { _ = ix.Close() }()
+	rows, err := ix.DB().Query(`SELECT id, profile, profile_digest FROM sessions WHERE profile != ''`)
+	if err != nil {
+		return shown
+	}
+	defer func() { _ = rows.Close() }()
+	now := map[string]*profile.Manifest{} // each profile resolved once per reading; nil: it no longer resolves
+	for rows.Next() {
+		var id, name, digest string
+		if rows.Scan(&id, &name, &digest) != nil {
+			continue
+		}
+		m, seen := now[name]
+		if !seen && p.Resolve != nil {
+			if resolved, err := p.Resolve(name); err == nil {
+				m = &resolved
+			}
+			now[name] = m
+		}
+		s := shownProfile{name: name}
+		switch {
+		case m == nil:
+		case digest != "" && m.Digest() != digest:
+			s.note = ProfileChangedNote
+		default:
+			s.note = ProfileNote(*m)
+		}
+		shown[id] = s
+	}
+	return shown
+}

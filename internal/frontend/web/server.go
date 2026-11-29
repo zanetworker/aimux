@@ -51,6 +51,7 @@ type Server struct {
 	otelStore        controller.OTELLookup
 	sessionRoots     []string // nil means defaultSessionRoots()
 	activity         *controller.LocalActivity
+	profiles         *controller.SessionProfiles
 
 	// Discovery cache to avoid redundant ps/tmux scans
 	cacheMu     sync.Mutex
@@ -116,6 +117,12 @@ func (s *Server) SetActivity(a *controller.LocalActivity) {
 	s.activity = a
 }
 
+// SetProfiles makes every discovery carry the profile each session was started from
+// (controller.SessionProfiles), as the TUI shows it.
+func (s *Server) SetProfiles(p *controller.SessionProfiles) {
+	s.profiles = p
+}
+
 func (s *Server) SetLaunchFunc(fn func(opts spawn.LaunchOpts) (spawn.LaunchResult, error)) {
 	s.launchFn = fn
 }
@@ -142,6 +149,7 @@ func (s *Server) cachedDiscover() ([]agent.Agent, error) {
 	}
 	s.enrichRemoteAgents(agents)
 	s.activity.Apply(agents)
+	s.profiles.Apply(agents)
 	s.cacheAgents = agents
 	s.cacheTime = time.Now()
 	return agents, nil

@@ -172,6 +172,20 @@ To keep one of your profiles on one agent, pin it: `harness: claude-code` in a p
 
 The session is recorded as it starts. Claude Code is started under a session id aimux picks (`--session-id`), and the ledger gets a line with the profile's name and digest, so `aimux timeline <session>` names the profile (`... · host · profile base`) before the session has made a call. With `--json` the answer carries `session_id`. This holds for an agent that takes a session id at start, which today is Claude Code: a Codex launch has no `session_id`, writes no ledger line at launch, and says so on stderr. If the ledger cannot be written the session still starts, and the command says so on stderr.
 
+### Seeing which profile a session runs under
+
+A session started from a profile shows it wherever sessions are listed:
+
+- **TUI**: the profile after the session's name (`myproject ‹coding›`), and in the preview a line with what it means (`Profile: base  host · clean · network: the model only (not enforced)`).
+- **Dashboard**: a tag on the session's card; hover it for the same line. `GET /api/agents` carries `profile` and `profileNote`.
+- **Command line**: `aimux timeline <session>` names it in its first line.
+
+`aimux profile show <name>` ends with what the profile means in plain words, as comments under its YAML (`--json`: `means`): where it runs, what of yours it loads, what it reaches and whether that is enforced there, its tools, and which agent may run it.
+
+Only sessions aimux started from a profile carry one; a session you start by typing the agent's own command has none. The lists read this from the ledger on the side, at most every 15 seconds, so a session may show its profile a moment after it appears. If the profile has changed since the session started, the line says `changed since this session started`: the session still runs under what the profile was.
+
+This is on the lists of running sessions. The history lists (the TUI's Sessions view, the dashboard's history, `aimux sessions`) do not show a profile yet.
+
 The TUI and dashboard launchers do not take a profile yet.
 
 ## Commands
@@ -183,7 +197,7 @@ aimux profile check my-notes      # resolve, validate, check the sandbox name an
 aimux profile migrate             # write each v1 profile as a v2 file
 ```
 
-`show` prints the full digest; the `list` table shortens it to 12 characters. All four accept `--json`. `check` exits 1 when the profile does not resolve (its message names the field that widens), when its sandbox name is over 19 characters with the `aimux-` prefix or is not lowercase ASCII letters and digits in dash-separated runs (no leading, trailing or doubled dash), or when a role it names does not check (the message names the role and the cause). `list` prints a profile that does not resolve with `-` as its digest and the reason on stderr.
+`show` prints the full digest and, last, what the profile means in plain words; the `list` table shortens it to 12 characters. All four accept `--json`. `check` exits 1 when the profile does not resolve (its message names the field that widens), when its sandbox name is over 19 characters with the `aimux-` prefix or is not lowercase ASCII letters and digits in dash-separated runs (no leading, trailing or doubled dash), or when a role it names does not check (the message names the role and the cause). `list` prints a profile that does not resolve with `-` as its digest and the reason on stderr.
 
 A profile that does not resolve (it widens its parent or extends a missing profile) stays in `aimux profile list` with empty `runs`, `available: false` and digest `-`; the reason is printed on stderr and the command still exits 0. `aimux profile show` and `aimux profile check` exit 1 with the reason. `aimux profile check` also exits 1 for a sandbox profile whose sandbox name is invalid (`aimux-<name>` must be lowercase ASCII letters and digits in dash-separated runs, with no leading, trailing or doubled dash, at most 19 characters; policy compilation refuses it too) and for a role that does not check (see `roles` above), naming the role and its cause.
 
