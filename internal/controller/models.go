@@ -13,8 +13,8 @@ import (
 
 // Where a model's context window is known from.
 const (
-	WindowFromCodex      = "Codex's list"
-	WindowFromClaudeCode = "Claude Code" // its own figure for a model it knows; aimux does not have it
+	WindowFromCodex   = "Codex's list"
+	WindowFromSession = "a session" // what a session's status line reported; the only way a Claude model's is known
 )
 
 // CodexModelInfo is a model from Codex's own list, with the tokens of conversation it takes.
@@ -43,6 +43,13 @@ type ModelSources struct {
 	EnginesOn       []string // the engines the proxy answers with; nil when it did not say
 	Priced          func(model string) bool
 	Used            []ModelUse
+	// Seen is the window last reported for a model by a session's status line. Only a model no other source
+	// gives a window for takes it: Codex's models keep Codex's.
+	Seen map[string]ModelWindow
+	// Sessions are the sessions seen lately and how full each is; passed through.
+	Sessions []WindowRow
+	// WindowsProblem says why Seen and Sessions are not here, when the file of them could not be read.
+	WindowsProblem string
 }
 
 // ModelRow is one model.
@@ -65,8 +72,10 @@ type ModelRow struct {
 
 // ModelsReport is the list, with what is wrong with the whole of it said first.
 type ModelsReport struct {
-	Rows     []ModelRow `json:"rows"`
-	Problems []string   `json:"problems,omitempty"`
+	Rows []ModelRow `json:"rows"`
+	// Sessions seen lately by how full their window is, the fullest first.
+	Sessions []WindowRow `json:"sessions"`
+	Problems []string    `json:"problems,omitempty"`
 }
 
 // engineOfModel is the engine in front of a model's first colon, or anthropic for a name with none.
@@ -80,7 +89,10 @@ func engineOfModel(name string) string {
 // Models joins the sources into one row per model: every model Codex lists, every model the settings name, the
 // default, and every model that answered a call.
 func Models(src ModelSources) ModelsReport {
-	report := ModelsReport{Rows: []ModelRow{}}
+	report := ModelsReport{Rows: []ModelRow{}, Sessions: src.Sessions}
+	if report.Sessions == nil {
+		report.Sessions = []WindowRow{}
+	}
 	rows := map[string]*ModelRow{}
 	row := func(name string) *ModelRow {
 		if rows[name] == nil {
@@ -119,6 +131,12 @@ func Models(src ModelSources) ModelsReport {
 			r.Roles = append(r.Roles, role)
 		}
 	}
+	for name, w := range src.Seen {
+		if w.Window > 0 && engineOfModel(name) == "anthropic" {
+			r := row(name)
+			r.Window, r.WindowFrom = w.Window, WindowFromSession
+		}
+	}
 	for _, u := range src.Used {
 		if u.Model == "" {
 			continue
@@ -142,10 +160,7 @@ func Models(src ModelSources) ModelsReport {
 		if src.Priced != nil {
 			r.Priced = src.Priced(r.Name)
 		}
-		switch {
-		case r.Engine == "anthropic":
-			r.WindowFrom = WindowFromClaudeCode
-		case r.Engine == "codex" && src.CodexListed && !listed[r.Name]:
+		if r.Engine == "codex" && src.CodexListed && !listed[r.Name] {
 			r.Notes = append(r.Notes, "not in Codex's list of its models, so its window is not known")
 		}
 		if r.EngineKnown && !r.EngineOn {
@@ -167,6 +182,9 @@ func Models(src ModelSources) ModelsReport {
 	}
 	if src.SettingsProblem != "" {
 		report.Problems = append(report.Problems, src.SettingsProblem)
+	}
+	if src.WindowsProblem != "" {
+		report.Problems = append(report.Problems, src.WindowsProblem)
 	}
 	return report
 }

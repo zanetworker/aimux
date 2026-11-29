@@ -28,10 +28,13 @@ func newModelsCmd() *cobra.Command {
 		Long: "One list of the models aimux knows of, put together from where each fact already lives:\n" +
 			"Codex's own list of its models (and their context windows), the engines the running model proxy answers\n" +
 			"with, the models and roles you named in ~/.aimux/config.yaml, aimux's price table, and the ledger (how\n" +
-			"many calls each model answered in the last 7 days). WINDOW is the tokens of conversation a model takes;\n" +
-			"for a Claude model it reads Claude Code, since Claude Code knows that figure and aimux does not. A\n" +
+			"many calls each model answered in the last 7 days), and what status lines reported of sessions' context\n" +
+			"windows. WINDOW is the tokens of conversation a model takes. A\n" +
 			"model with something missing says what under the table. A model is listed when Codex lists it, you named\n" +
-			"it, or it answered a call in the last 7 days; a Claude model nothing here has used yet is not listed.\n" +
+			"it, it answered a call in the last 7 days, or a session's status line reported its window; a Claude model\n" +
+			"nothing here has used yet is not listed. A Claude model's WINDOW is a number once a status line reported\n" +
+			"one (aimux model proxy route --window, kept in ~/.aimux/windows.json) and reads not known until then.\n" +
+			"Under the table come the sessions seen in the last hour, by how full their window is.\n" +
 			"It reads only; the one file it may write is\n" +
 			"the index beside the ledger.",
 		Args: cobra.NoArgs,
@@ -109,6 +112,13 @@ func readModels(ctx context.Context, home string, getenv func(string) string, en
 		return controller.ModelsReport{}, fmt.Errorf("read the ledger: %w", err)
 	}
 	src.Used = used
+	// What status lines reported. A file that cannot be read leaves the windows not known, and the report says so.
+	if seen, err := controller.ReadWindows(filepath.Join(home, ".aimux", "windows.json")); err == nil {
+		src.Seen = seen.Models
+		src.Sessions = controller.NearWindow(seen, now, time.Hour)
+	} else {
+		src.WindowsProblem = "~/.aimux/windows.json could not be read, so no Claude model's window and no session's fill is shown; deleting it lets status lines write it again"
+	}
 	return controller.Models(src), nil
 }
 
@@ -138,11 +148,8 @@ func writeModels(out io.Writer, report controller.ModelsReport) error {
 			engine += " (off)"
 		}
 		window := "not known"
-		switch {
-		case r.Window > 0:
+		if r.Window > 0 {
 			window = costCount(int64(r.Window))
-		case r.WindowFrom == controller.WindowFromClaudeCode:
-			window = "Claude Code"
 		}
 		priced := "yes"
 		if !r.Priced {
@@ -168,10 +175,21 @@ func writeModels(out io.Writer, report controller.ModelsReport) error {
 		}
 	}
 	_ = table.Flush()
-	text.WriteString("\nWINDOW is the tokens of conversation a model takes. For a Claude model, Claude Code knows it and aimux does not.\n")
+	text.WriteString("\nWINDOW is the tokens of conversation a model takes. A Codex model's comes from Codex's list. A Claude model's is\n")
+	text.WriteString("known once a session on it has drawn its status line through the proxy; until then it is not known.\n")
 	text.WriteString("PRICED no: aimux counts that model's calls and tokens and puts no cost on them.\n")
 	if len(notes) > 0 {
 		text.WriteString("\n" + strings.Join(notes, "\n") + "\n")
+	}
+	if len(report.Sessions) > 0 {
+		text.WriteString("\nSessions seen in the last hour, the fullest first:\n\n")
+		sessions := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(sessions, "SESSION\tMODEL\tUSED\tWINDOW\tFULL\tLEFT\tSEEN")
+		for _, s := range report.Sessions {
+			_, _ = fmt.Fprintf(sessions, "%s\t%s\t%s\t%s\t%d%%\t%s\t%s\n", printable(s.Session[:min(len(s.Session), 8)]), cut(printable(s.Model), 36),
+				costCount(int64(s.Used)), costCount(int64(s.Window)), s.Percent, costCount(int64(s.Left)), s.At.Local().Format("15:04"))
+		}
+		_ = sessions.Flush()
 	}
 	_, err := io.WriteString(out, text.String())
 	return err

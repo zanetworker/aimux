@@ -37,8 +37,8 @@ Models not in the pricing table show `$0.00`. To add custom model pricing, submi
 
 `aimux models` is the one list of the models aimux knows of. Nothing in it is kept by hand: each column is
 read from where the fact already lives. A model is listed when Codex lists it, when you named it in the
-settings, or when it answered a call in the last 7 days. A Claude model that nothing on this machine has used
-in that time is not listed, though a session can still name it.
+settings, when it answered a call in the last 7 days, or when a session's status line reported its window. A
+Claude model that nothing on this machine has used is not listed, though a session can still name it.
 
 ```bash
 aimux models           # the table
@@ -47,12 +47,32 @@ aimux models --json    # the same as JSON (the dashboard serves it at /api/model
 
 | Column | Where it comes from |
 |---|---|
-| `MODEL` | Codex's own list of its models (`~/.codex/models_cache.json`), the models you named in `parts.inference-proxy.models`, and every model that answered a call in the last 7 days. `(default)` marks the model a plain Codex session uses. |
+| `MODEL` | Codex's own list of its models (`~/.codex/models_cache.json`), the models you named in `parts.inference-proxy.models`, every model that answered a call in the last 7 days, and every Claude model a status line reported a window for (kept until the file is deleted, whatever its calls). `(default)` marks the model a plain Codex session uses. |
 | `ENGINE` | The engine in front of the model's name, or `anthropic` for a Claude model. `(off)` when the running model proxy does not answer with it. |
-| `WINDOW` | The tokens of conversation the model takes, from Codex's list. For a Claude model it reads `Claude Code`: Claude Code knows that figure and aimux does not. |
+| `WINDOW` | The tokens of conversation the model takes. A Codex model's comes from Codex's list. A Claude model's is the one a session on it last reported (below); `not known` until one has. |
 | `PRICED` | Whether aimux's price table has the model. With `no`, its calls and tokens are counted and no cost is put on them. |
 | `YOUR NAMES` | Your names for it in the settings, and in brackets the kinds of work that use it. |
 | `CALLS 7D`, `LAST` | How many calls it answered in the last 7 days and when last, from the ledger. |
+
+Claude Code decides a Claude model's window itself and writes it to no file, but it tells its status line each
+session's window and how much of it is used. A status line that asks aimux for the route can hand that on:
+
+```bash
+aimux model proxy route --json --model <id> --session <id> --window <tokens> --used <tokens>
+```
+
+aimux keeps the last window seen per model, and how full each session was, in `~/.aimux/windows.json`. The
+claude-hud fork (branch `report-window` and later) does this on every draw for a session in a shell that goes through the proxy. `aimux models` then
+shows the window as a number, a row for a variant such as `claude-opus-5-5[1m]`, and under the table the sessions
+seen in the last hour, the fullest first:
+
+```text
+SESSION   MODEL                USED    WINDOW  FULL  LEFT    SEEN
+146917eb  claude-fable-5-2     150.0k  200.0k  75%   50.0k   12:43
+```
+
+A session in a shell that does not go through the proxy, or with another status line, reports nothing and is
+not in that table.
 
 A new model needs no step from you for its window: Codex rewrites its list when it runs, and the next
 `aimux model proxy env` and `aimux models` read it. What the list cannot fix is said under the table: a model you

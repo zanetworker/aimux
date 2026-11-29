@@ -20,6 +20,9 @@ func TestModels_OneListFromEverySource(t *testing.T) {
 		Roles:        map[string]string{"subagent": "implement"},
 		EnginesOn:    []string{"codex", "anthropic"},
 		Priced:       func(model string) bool { return strings.HasPrefix(model, "claude-") },
+		// Windows a status line reported: a Claude model's are known only this way; a Codex model's stay Codex's.
+		Seen:     map[string]ModelWindow{"claude-opus-5-5": {Window: 200000}, "claude-opus-5-5[1m]": {Window: 1000000}, "codex:gpt-6.2-sol": {Window: 1}},
+		Sessions: []WindowRow{{Session: "s1", Model: "claude-opus-5-5", Window: 200000, Used: 100000, Percent: 50}},
 		Used: []ModelUse{
 			{Model: "codex:gpt-6.2-sol", Engine: "codex", Calls: 900, LastAt: time.Unix(200, 0)},
 			{Model: "claude-opus-5-5", Engine: "anthropic", Calls: 300, LastAt: time.Unix(300, 0)},
@@ -44,7 +47,7 @@ func TestModels_OneListFromEverySource(t *testing.T) {
 		order = append(order, r.Name)
 	}
 	// By engine, then the most used first, then by name.
-	want := "claude-opus-5-5 claude-fable-5-2 codex:gpt-6.2-sol codex:gpt-5-retired codex:gpt-6.2-astra enmaas:rits/deepseek-v4"
+	want := "claude-opus-5-5 claude-fable-5-2 claude-opus-5-5[1m] codex:gpt-6.2-sol codex:gpt-5-retired codex:gpt-6.2-astra enmaas:rits/deepseek-v4"
 	if got := strings.Join(order, " "); got != want {
 		t.Errorf("rows:\n%s\nwant\n%s", got, want)
 	}
@@ -53,9 +56,18 @@ func TestModels_OneListFromEverySource(t *testing.T) {
 		strings.Join(sol.Names, ",") != "implement" || strings.Join(sol.Roles, ",") != "subagent" || !sol.EngineOn || len(sol.Notes) != 1 || !strings.Contains(sol.Notes[0], "no price") {
 		t.Errorf("sol %+v", sol)
 	}
-	// A Claude model's window is Claude Code's, which aimux does not know: said, not guessed.
+	// A Claude model's window is the one a session reported; one no session reported is not known, never guessed.
+	if big := row("claude-opus-5-5[1m]"); big.Window != 1000000 || big.WindowFrom != WindowFromSession || !big.Priced || big.Calls != 0 {
+		t.Errorf("1m %+v", big)
+	}
+	if fable := row("claude-fable-5-2"); fable.Window != 0 || fable.WindowFrom != "" {
+		t.Errorf("fable %+v", fable)
+	}
+	if len(report.Sessions) != 1 || report.Sessions[0].Session != "s1" {
+		t.Errorf("sessions %+v", report.Sessions)
+	}
 	opus := row("claude-opus-5-5")
-	if opus.Window != 0 || opus.WindowFrom != WindowFromClaudeCode || !opus.Priced || strings.Join(opus.Names, ",") != "review" || len(opus.Notes) != 0 {
+	if opus.Window != 200000 || opus.WindowFrom != WindowFromSession || !opus.Priced || strings.Join(opus.Names, ",") != "review" || len(opus.Notes) != 0 {
 		t.Errorf("opus %+v", opus)
 	}
 	// Named in the settings and gone from Codex's list: the row says so.
@@ -89,7 +101,11 @@ func TestModels_OneListFromEverySource(t *testing.T) {
 	if got := Models(src); len(got.Problems) != 2 || !strings.Contains(got.Problems[1], "aimux setup --check") {
 		t.Errorf("problems %v", got.Problems)
 	}
-	if empty := Models(ModelSources{}); empty.Rows == nil || len(empty.Rows) != 0 {
+	src.WindowsProblem = "~/.aimux/windows.json could not be read"
+	if got := Models(src); len(got.Problems) != 3 || got.Problems[2] != src.WindowsProblem {
+		t.Errorf("problems %v", got.Problems)
+	}
+	if empty := Models(ModelSources{}); empty.Rows == nil || len(empty.Rows) != 0 || empty.Sessions == nil {
 		t.Errorf("nothing known: %+v", empty)
 	}
 }
