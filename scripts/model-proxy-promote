@@ -120,8 +120,44 @@ activate_hud() (
   ln -s "$hud_checkout" "$stage/current" && mv -fh "$stage/current" "$hud_root/current"
 )
 
+# report_old_pins names the pins that are neither live nor the most recent other one. It deletes nothing: a
+# pin is a frozen checkout under the owner's home, and the space it holds is not worth a script deciding that
+# a checkout someone edited, committed in, or filled with build output is disposable. The owner removes what
+# they want, with git worktree remove or rm, having looked.
+report_old_pins() {
+  local keep_live=$1 keep_previous=$2 entry name registered=() loose=()
+  for entry in "$hud_root"/*; do
+    name=${entry##*/}
+    [[ -L $entry || ! -d $entry ]] && continue
+    [[ $name =~ ^[0-9a-f]{40}$ ]] || continue
+    [[ $name == "$keep_live" || $name == "$keep_previous" ]] && continue
+    if git -C "$hud_repo" worktree list --porcelain 2>/dev/null | grep -qxF "worktree $entry"; then
+      registered+=("$name")
+    else
+      loose+=("$name")
+    fi
+  done
+  (( ${#registered[@]} + ${#loose[@]} )) || return 0
+  printf 'note: HUD pins under %s that are neither live nor the rollback target:\n' "$hud_root" >&2
+  if (( ${#registered[@]} )); then
+    printf '      %s\n        remove one with: git -C %s worktree remove %s/<pin>\n' "${registered[*]}" "$hud_repo" "$hud_root" >&2
+  fi
+  if (( ${#loose[@]} )); then
+    printf '      %s\n        git no longer registers these, so worktree remove refuses them. Look first\n' "${loose[*]}" >&2
+    printf '        (they may hold edits or build output), then remove with: rm -rf %s/<pin>\n' "$hud_root" >&2
+  fi
+}
+
+# live_hud_pin is the commit the current pin points at, empty when there is none yet.
+live_hud_pin() {
+  local target
+  target=$(readlink "$hud_root/current" 2>/dev/null) || return 0
+  printf '%s' "${target##*/}"
+}
+
+
 main() {
-  local action=${1:-} dev_pid= scratch= lock= key= hud_checkout=
+  local action=${1:-} dev_pid= scratch= lock= key= hud_checkout= previous_pin=
   case "$action" in
     -h|--help) printf 'Usage: %s {build-dev|pin-hud [commit]|promote [hud-commit]|rollback}\n' "$0"; return ;;
     build-dev|rollback) [[ $# == 1 ]] || die 'Too many arguments; see --help.' ;;
@@ -149,8 +185,17 @@ main() {
       exit 0
       ;;
     pin-hud)
+      # The same lock a promote takes: preparing, activating and pruning pins must not interleave with
+      # another run doing the same, or one run's new pin could be pruned by the other.
+      mkdir -p "$bin_dir" || die "Cannot use $bin_dir."
+      mkdir "$bin_dir/.aimux-model-proxy-promotion" ||
+        die "Another promotion, rollback or upgrade is in progress (lock: $bin_dir/.aimux-model-proxy-promotion)."
+      # bin_dir is global, so the handler still has it under Bash 3.2, which drops main's locals before EXIT.
+      trap 'rm -rf "$bin_dir/.aimux-model-proxy-promotion"' EXIT
+      previous_pin=$(live_hud_pin)
       prepare_hud "${2:-HEAD}" || die 'HUD checkout is missing or not clean; no change to the active pin.'
       activate_hud
+      report_old_pins "${hud_checkout##*/}" "$previous_pin"
       printf 'Pinned HUD to %s\n' "$hud_checkout"
       exit 0
       ;;
@@ -208,7 +253,9 @@ main() {
     die "Candidate failed and automatic rollback did not recover the stable proxy. Backup: $previous"
   fi
   rollback_armed=0
+  previous_pin=$(live_hud_pin)
   activate_hud || die 'Stable proxy is healthy, but the HUD pin could not be switched.'
+  report_old_pins "${hud_checkout##*/}" "$previous_pin"
   printf 'Promoted the tested binary; port 7385 is healthy. Rollback: %s rollback\n' "$0"
   exit 0
 }

@@ -87,6 +87,27 @@ PLIST
     [[ $(< "$current/src/index.ts") == second && $(< "$repo/src/index.ts") == 'in progress' ]]
     if bash "$script" pin-hud refs/heads/does-not-exist; then exit 1; fi
     [[ $(< "$current/src/index.ts") == second ]]
+    # A third pin names the ones that are now neither live nor the rollback target, and deletes nothing: a
+    # pin is a checkout under the owner's home, and only they decide it is disposable.
+    git -C "$repo" add src/index.ts
+    git -C "$repo" -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm third
+    third=$(git -C "$repo" rev-parse HEAD)
+    second=$(git -C "$repo" rev-parse HEAD~1)
+    note=$(bash "$script" pin-hud "$third" 2>&1 >/dev/null)
+    [[ $(< "$current/src/index.ts") == 'in progress' ]]
+    [[ $note == *"$first"* ]] || { printf 'the older pin was not named: %s\n' "$note"; exit 1; }
+    [[ $note != *"$second"* ]] || { printf 'the rollback pin was named as old: %s\n' "$note"; exit 1; }
+    for pin in "$first" "$second" "$third"; do
+      [[ -e $HOME/.claude/claude-hud-pins/$pin/src/index.ts ]] || { printf 'pin %s was deleted\n' "$pin"; exit 1; }
+    done
+    # A second run while one holds the lock is refused rather than racing it.
+    mkdir -p "$HOME/go/bin/.aimux-model-proxy-promotion"
+    if bash "$script" pin-hud "$third" 2>/dev/null; then printf 'pin-hud ran while locked\n'; exit 1; fi
+    rmdir "$HOME/go/bin/.aimux-model-proxy-promotion"
+    # The lock is released when a pin succeeds, so the next one is not blocked by a leftover.
+    bash "$script" pin-hud "$second" >/dev/null 2>&1
+    [[ ! -e $HOME/go/bin/.aimux-model-proxy-promotion ]] || { printf 'the lock was left behind\n'; exit 1; }
+    bash "$script" pin-hud "$third" >/dev/null 2>&1 || { printf 'a later pin was blocked by a stale lock\n'; exit 1; }
     ;;
   inference)
     # A real local HTTP server stands in for the stable proxy: inference_ok must see the answer, not just a 200.
