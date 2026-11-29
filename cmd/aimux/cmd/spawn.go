@@ -16,6 +16,7 @@ import (
 	"github.com/zanetworker/aimux/internal/deliver"
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/spawn"
+	"golang.org/x/term"
 )
 
 type spawnFn func(opts spawn.LaunchOpts) (pid int, tmuxSession string, err error)
@@ -123,6 +124,20 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				}
 				runtime = controller.ResolveLaunchRuntime(envCfg)
 			}
+			if sessionMgr == "direct" {
+				return fmt.Errorf("--session direct is gone: it started the agent with nothing to type to it or read its answer. Use here, tmux or iterm")
+			}
+			scripted := jsonOutput || wait || deliverTarget != ""
+			if sessionMgr == "" && (runtime == "" || runtime == "local") {
+				// Typed at a terminal, the session starts where it was typed, as the agent itself would.
+				sessionMgr = controller.DefaultSessionManager(spawnOnTerminal(), scripted)
+			}
+			if sessionMgr == "here" && !spawnOnTerminal() && !dryRun {
+				return fmt.Errorf("--session here needs a terminal to hand over, and this command has none; use --session tmux")
+			}
+			if sessionMgr == "here" && scripted {
+				return fmt.Errorf("--session here runs the session in this terminal, so it has no answer to print, wait on or deliver; use --session tmux")
+			}
 			if err := controller.CheckSessionManager(sessionMgr, runtime, wait); err != nil {
 				return err
 			}
@@ -189,20 +204,30 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				Profile:        fromProfile.Profile,
 				ExtraArgs:      fromProfile.Args,
 			}
-			pid, tmuxSession, err := spawnAgent(opts)
-			if err != nil {
-				return fmt.Errorf("spawn failed: %w", err)
-			}
-			if fromProfile.Profile != "" && fromProfile.Session == "" {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %s takes no session id at start\n", fromProfile.Profile, fromProfile.Harness)
-			}
-			if fromProfile.Session != "" {
-				// The session has started: a ledger that cannot be written is said, never a reason to fail.
+			record := func() {
+				if fromProfile.Profile != "" && fromProfile.Session == "" {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %s takes no session id at start\n", fromProfile.Profile, fromProfile.Harness)
+				}
+				if fromProfile.Session == "" {
+					return
+				}
+				// A ledger that cannot be written is said, never a reason to fail the launch.
 				if home, herr := os.UserHomeDir(); herr != nil {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %v\n", fromProfile.Profile, herr)
 				} else if rerr := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), fromProfile, time.Now()); rerr != nil {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %v\n", fromProfile.Profile, rerr)
 				}
+			}
+			// A launch in this terminal replaces aimux with the agent, so what it records is written first.
+			if sessionMgr == "here" {
+				record()
+			}
+			pid, tmuxSession, err := spawnAgent(opts)
+			if err != nil {
+				return fmt.Errorf("spawn failed: %w", err)
+			}
+			if sessionMgr != "here" {
+				record()
 			}
 
 			if jsonOutput {
@@ -273,10 +298,15 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 	cmd.Flags().StringVar(&envFlag, "environment", "", "Named environment (from config.yaml environments section)")
 	cmd.Flags().StringVar(&execution, "execution", "", "Execution: local (default) or hybrid")
 	cmd.Flags().StringVar(&shell, "shell", "", "Login shell (default: $SHELL)")
-	cmd.Flags().StringVar(&sessionMgr, "session", "", "Where it starts: tmux (default), or iterm for a pane of this iTerm2 window")
+	cmd.Flags().StringVar(&sessionMgr, "session", "", "Where it starts: here (this terminal, the default when typed at one), tmux (the default for scripts: --json, --wait, --deliver), or iterm (a new pane of this iTerm2 window)")
 	cmd.Flags().BoolVar(&otel, "otel", false, "Enable OTEL telemetry")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show spawn command without executing")
 	cmd.Flags().BoolVar(&wait, "wait", false, "Block until the spawned session exits")
 	cmd.Flags().StringVar(&deliverTarget, "deliver", "", "Delivery target: stdout (default), file:<path>, webhook:<url>")
 	return cmd
+}
+
+// spawnOnTerminal says whether a person is at a terminal: both the input and the output of the command are one.
+var spawnOnTerminal = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) // #nosec G115 -- file descriptors
 }

@@ -28,7 +28,7 @@ You run five agents in five tmux panes and lose track of which one rewrote `auth
 brew install zanetworker/aimux/aimux
 ```
 
-Requires tmux. No config, SDK or instrumentation: aimux reads the session files Claude Code and Codex already write.
+Requires tmux for the dashboard's embedded sessions and for sessions started detached; `aimux spawn` typed at a terminal starts in that terminal and needs none. No config, SDK or instrumentation: aimux reads the session files Claude Code and Codex already write.
 
 ## Quickstart
 
@@ -96,6 +96,7 @@ Use the Claude Code or Codex built-in history instead if you run one agent at a 
 | Task | Command |
 |---|---|
 | Search past sessions in all projects | `aimux sessions "auth.go" --all --list --json --limit 5` |
+| Start an agent in this terminal | `aimux spawn claude` (or `aimux spawn --profile coding`) |
 | Start an agent and wait for it | `aimux spawn claude --dir ./proj --wait --json` |
 | Start an agent from a profile | `aimux spawn --profile coding`, or another agent under the same profile with `aimux spawn codex --profile coding`; `aimux spawn --profile base --dry-run --json` shows what the host does not enforce |
 | Resume a past session | `aimux resume <session-id>` |

@@ -15,7 +15,7 @@ The launcher (`:new` in TUI, **+ Launch** in web dashboard, `aimux spawn` on CLI
 | **Runtime** | `runtime` | local, container, remote | local |
 | **Execution** | `execution` | local, hybrid | local |
 | **Shell** | `shell` | /bin/zsh, /bin/bash, /bin/sh | $SHELL |
-| **Session** | `session_manager` | tmux | tmux |
+| **Session** | `session_manager` | tmux in the launcher and dashboard; `aimux spawn --session` takes `here`, `tmux` and `iterm` | tmux; `here` for `aimux spawn` typed at a terminal |
 | **Tracing** | (per-launch) | ON, OFF | ON if OTEL receiver is running |
 
 ### TUI
@@ -77,8 +77,11 @@ hybrid:       laptop           remote (K8s pod / SSH host)
 
 ## Session Manager
 
-- **tmux** (default): Sessions persist after detach. You can close aimux and reattach later. Sessions appear with `tmux ls`.
+- **here** (command line only; the default when you type `aimux spawn` at a terminal): the session starts in the terminal you typed in, exactly as if you had typed the agent's own command. aimux hands the terminal over and is gone; a profile's ledger line is written first.
+- **tmux** (the default in the launcher and the dashboard, and for `aimux spawn` when a script is reading: `--json`, `--wait`, `--deliver`, or no terminal): Sessions persist after detach. You can close aimux and reattach later. Sessions appear with `tmux ls`.
 - **iterm**: A split pane in the iTerm2 window you are in, from the command line only: `aimux spawn claude --session iterm`, when aimux runs inside iTerm2 (not inside tmux in iTerm2). The launcher and the dashboard's launch dialog offer tmux alone, since they follow what they start by its tmux session. `--wait`, and a container or remote runtime, are refused with `--session iterm` before anything starts.
+
+`--session here` with `--json`, `--wait` or `--deliver` is refused: a session that takes over the terminal has no answer to print or wait on.
 
 `direct` is gone. It started the agent with no terminal, so nothing could type to it or read its answer; a `session_manager: direct` in a config now fails at launch with that explanation.
 

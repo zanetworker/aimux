@@ -306,3 +306,50 @@ func TestSpawnCmd_ProfileIsRecorded(t *testing.T) {
 		t.Errorf("%d ledger lines after a dry run, want the one launch", len(lines))
 	}
 }
+
+// Typed at a terminal, a session starts in that terminal, as the agent itself would; anything a script reads
+// starts a tmux session; and what is asked for by name is what is used.
+func TestSpawnCmd_StartsHereAtATerminal(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	atTerminal := func(on bool) func() {
+		old := spawnOnTerminal
+		spawnOnTerminal = func() bool { return on }
+		return func() { spawnOnTerminal = old }
+	}
+	defer atTerminal(true)()
+	if launched, _, _, err := runSpawn(t, false, "claude", "--dir", "/tmp"); err != nil || launched == nil || launched.SessionManager != "here" {
+		t.Fatalf("at a terminal: %+v %v", launched, err)
+	}
+	if launched, _, _, err := runSpawn(t, true, "claude", "--dir", "/tmp"); err != nil || launched == nil || launched.SessionManager != "tmux" {
+		t.Errorf("with --json: %+v %v", launched, err)
+	}
+	if launched, _, _, err := runSpawn(t, false, "claude", "--session", "tmux", "--dir", "/tmp"); err != nil || launched == nil || launched.SessionManager != "tmux" {
+		t.Errorf("tmux asked for: %+v %v", launched, err)
+	}
+	// A profile's session is recorded before the terminal is handed over.
+	launched, _, _, err := runSpawn(t, false, "--profile", "coding", "--dir", "/tmp")
+	if err != nil || launched == nil || launched.SessionManager != "here" {
+		t.Fatalf("a profile at a terminal: %+v %v", launched, err)
+	}
+	home, _ := os.UserHomeDir()
+	if lines, _, _ := ledger.ReadDir(filepath.Join(home, ".aimux", "ledger")); len(lines) != 1 || lines[0].Profile != "coding" {
+		t.Errorf("ledger %+v", lines)
+	}
+	for name, args := range map[string][]string{
+		"here with an answer to print": {"claude", "--session", "here"},
+		"direct":                       {"claude", "--session", "direct"},
+	} {
+		asJSON := name != "direct"
+		if launched, _, _, err := runSpawn(t, asJSON, args...); err == nil || launched != nil || !strings.Contains(err.Error(), "tmux") {
+			t.Errorf("%s: launched %v, err %v", name, launched != nil, err)
+		}
+	}
+	// Not at a terminal: a tmux session, as before, and no terminal to hand over when one is asked for.
+	defer atTerminal(false)()
+	if launched, _, _, err := runSpawn(t, false, "claude", "--session", "here", "--dir", "/tmp"); err == nil || launched != nil || !strings.Contains(err.Error(), "terminal") {
+		t.Errorf("here with no terminal: launched %v, err %v", launched != nil, err)
+	}
+	if launched, _, _, err := runSpawn(t, false, "claude", "--dir", "/tmp"); err != nil || launched == nil || launched.SessionManager != "tmux" {
+		t.Errorf("not at a terminal: %+v %v", launched, err)
+	}
+}

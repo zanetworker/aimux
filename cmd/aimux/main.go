@@ -264,6 +264,10 @@ func buildSpawnFn(disco *discovery.Orchestrator, cfg config.Config) func(opts sp
 		if spec.Shell == "/bin/sh" {
 			spec.Shell = cfg.ResolveShell()
 		}
+		// Only this, the launch of a command a person typed, may give its terminal to the agent.
+		if spec.SessionManager == "here" {
+			return 0, "", controller.ExecuteHereLaunch(spec)
+		}
 		result, err := controller.ExecuteLocalLaunch(spec)
 		if err != nil {
 			return 0, "", err
