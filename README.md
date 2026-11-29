@@ -96,6 +96,7 @@ Use the Claude Code or Codex built-in history instead if you run one agent at a 
 | Task | Command |
 |---|---|
 | Search past sessions in all projects | `aimux sessions "auth.go" --all --list --json --limit 5` |
+| Start Claude Code with every model aimux can answer in its `/model` picker | `aimux claude` (alias it: `alias claude='aimux claude'`); `aimux model picker` shows the lineup |
 | Start an agent in this terminal | `aimux spawn claude` (or `aimux spawn --profile coding`) |
 | Start an agent and wait for it | `aimux spawn claude --dir ./proj --wait --json` |
 | Start an agent from a profile | `aimux spawn --profile coding`, or another agent under the same profile with `aimux spawn codex --profile coding`; `aimux spawn --profile base --dry-run --json` shows what the host does not enforce |
@@ -153,6 +154,7 @@ router         Inspect and try Auto mode's mode router: status and test
 sandbox        The OpenShell sandboxes profiles and the tool runner run in: status, setup (images and providers) and verify
 sessions       Browse and search past sessions
 setup          Check every concern and run only the missing setup steps; on a terminal, offer to review changed tools
+claude         Start Claude Code in this terminal, with the models aimux can answer in its /model picker
 spawn          Start a new AI agent session
 status         Check the model proxy, MCP proxy, tool gateway, and collector
 tools          Review the tools aimux exposes: status, diff and approve pins; add or remove sources

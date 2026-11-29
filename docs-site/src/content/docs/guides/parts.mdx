@@ -202,11 +202,35 @@ A role reaches a session through its shell. `aimux model proxy env` reads the ro
 
 ## Switch engine inside a session
 
-After `eval "$(aimux model proxy env)"`, sessions started from that shell list a Codex model in `/model`, next to the Claude ones, so switching engine is a choice from the list:
+After `eval "$(aimux model proxy env)"`, sessions started from that shell list one Codex model in `/model`, next to the Claude ones, so switching engine is a choice from the list:  This one row is all `ANTHROPIC_CUSTOM_MODEL_OPTION` can carry; for a row per model the proxy can answer, start the session with `aimux claude` (below).
 
 ```text
 9. Codex gpt-6.2-sol     aimux proxy, on your ChatGPT plan
 ```
+
+### Every model aimux can answer, in the picker
+
+`aimux claude` starts Claude Code in this terminal with the picker filled in from what aimux can reach at that
+moment: a row per model the running proxy can answer, built from the engines it reports and the models Codex
+lists. Claude's own models keep their built-in rows.
+
+```bash
+alias claude='aimux claude'          # every session you start gets the lineup
+alias clauded='aimux claude --dangerously-skip-permissions'
+aimux model picker                   # what the lineup would be, and what was left out
+aimux model picker --write           # put it in ~/.aimux/model-picker.json without starting a session
+```
+
+Every argument goes to `claude` untouched, so `-c` and `--resume` work as they always do, and a `--settings`
+of your own wins over aimux's.
+
+The lineup carries one context window for the session: the smallest among its rows, so a session that switches
+between them compacts before its engine refuses the conversation. With `gpt-6.2-sol` (475k) and
+`gpt-6.2-astra` (258k) both offered, every session is told 258k.
+
+A model is left out when the proxy cannot answer it: its engine is off, or it has no engine prefix and so
+would go to Anthropic, which is where a row of your own for another gateway fails. `aimux model picker` names
+each one and why.
 
 Any other model the proxy answers is chosen by name: `/model codex:gpt-6.2-astra`, or `/model <upstream>:<model>` for a named upstream. `/model` and a Claude model goes back. Claude Code reads the entry when it starts, so a session that was already running needs `claude --resume` from the shell to show it. Claude Code has room for one such entry: when the shell already has one of its own (`ANTHROPIC_CUSTOM_MODEL_OPTION`), aimux leaves it and says to switch by name. `aimux model proxy env --off` removes the entry again, and only when it is aimux's.
 

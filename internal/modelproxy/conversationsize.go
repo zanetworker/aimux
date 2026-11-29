@@ -179,8 +179,9 @@ type CodexListed struct {
 	Window int
 }
 
-// CodexModelList is every model in Codex's list, in the list's order. A slug that is not a model's name is left
-// out. ok is false when the list cannot be read.
+// CodexModelList is every model Codex lists for use, in the list's order. A slug that is not a model's name,
+// and a model Codex hides (a reserve, its own review model), are left out. ok is false when the list cannot be
+// read.
 func CodexModelList(cachePath string) (models []CodexListed, ok bool) {
 	data, err := os.ReadFile(cachePath) // #nosec G304 -- Codex's own list of its models, in the owner's home
 	if err != nil {
@@ -189,13 +190,16 @@ func CodexModelList(cachePath string) (models []CodexListed, ok bool) {
 	var cache struct {
 		Models []struct {
 			Slug string `json:"slug"`
+			// Visibility is Codex's own word for whether a model is one to offer: "list", or "hide" for the
+			// ones it keeps for itself (a reserve, its own review model).
+			Visibility string `json:"visibility"`
 		} `json:"models"`
 	}
 	if json.Unmarshal(data, &cache) != nil {
 		return nil, false
 	}
 	for _, m := range cache.Models {
-		if !ValidCodexModel(m.Slug) {
+		if !ValidCodexModel(m.Slug) || (m.Visibility != "" && m.Visibility != "list") {
 			continue
 		}
 		window, _ := CodexContextWindow(cachePath, m.Slug)
