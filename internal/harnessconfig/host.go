@@ -108,3 +108,16 @@ func shortFlags(arg string) string {
 	}
 	return letters
 }
+
+// anyWord is whether the arguments hold one of the words as an argument of its own. A flag's value counts:
+// a harness's own subcommand may follow its global options, and without that harness's table of which option
+// takes a value, a value that reads as one of the words is taken for it. Reading a word of a prompt as a
+// subcommand only means a launch adds nothing, which is the safe way to be wrong.
+func anyWord(args []string, words map[string]bool) bool {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") && words[arg] {
+			return true
+		}
+	}
+	return false
+}

@@ -352,6 +352,8 @@ func TestClaudeCode_ReadsItsOwnArguments(t *testing.T) {
 		// --desktop hands over to the Claude Desktop app: no session starts in this terminal.
 		{"--desktop"},
 		{"mcp"}, {"mcp", "list"}, {"plugin", "list"}, {"update"}, {"doctor"},
+		// A subcommand after an option of the caller's or of a wrapper's: claude --verbose mcp help.
+		{"--permission-mode", "default", "mcp", "list"}, {"--verbose", "doctor"},
 	}
 	for _, args := range leaveAlone {
 		if reader.StartsNewSession(args) {

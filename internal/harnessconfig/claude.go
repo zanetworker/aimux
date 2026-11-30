@@ -183,13 +183,13 @@ var (
 	}
 )
 
-// StartsNewSession reads a subcommand only in the first argument, which is where Claude Code's own parser
-// takes one: a word later on is a prompt or the value of an option.
+// StartsNewSession: a run of Claude Code's own is one aimux adds nothing to, whether its subcommand comes
+// first or after the global options a caller or a wrapper of theirs wrote (claude --verbose mcp help).
 func (claudeCode) StartsNewSession(args []string) bool {
 	if anyFlag(args, claudeOwnsSession) || anyFlag(args, claudeNoSession) {
 		return false
 	}
-	return len(args) == 0 || !claudeSubcommands[args[0]]
+	return !anyWord(args, claudeSubcommands)
 }
 
 func (claudeCode) SetsPermission(args []string) bool { return anyFlag(args, claudeSetsPermission) }
