@@ -71,6 +71,13 @@ func CanonicalMode(mode string) string {
 // CheckMode says whether the provider named name can start in mode, before anything is built or recorded. A
 // provider that says nothing about modes accepts any.
 func CheckMode(name, mode string) error {
+	_, err := ModeArgsFor(name, mode)
+	return err
+}
+
+// ModeArgsFor is the flags the provider named gives for a mode. A provider that says nothing about modes
+// gives none and no error, since nothing of its command line is aimux's to set.
+func ModeArgsFor(name, mode string) ([]string, error) {
 	var m ModeMapper
 	switch name {
 	case "claude":
@@ -78,8 +85,7 @@ func CheckMode(name, mode string) error {
 	case "codex":
 		m = &Codex{}
 	default:
-		return nil
+		return nil, nil
 	}
-	_, err := m.ModeArgs(mode)
-	return err
+	return m.ModeArgs(mode)
 }

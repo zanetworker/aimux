@@ -216,13 +216,31 @@ lists. Claude's own models keep their built-in rows.
 
 ```bash
 alias claude='aimux claude'          # every session you start gets the lineup
-alias clauded='aimux claude --dangerously-skip-permissions'
 aimux model picker                   # what the lineup would be, and what was left out
 aimux model picker --write           # put it in ~/.aimux/model-picker.json without starting a session
 ```
 
-Every argument goes to `claude` untouched, so `-c` and `--resume` work as they always do, and a `--settings`
-of your own wins over aimux's.
+Every argument goes to the harness untouched, so `-c` and `--resume` work as they always do, and a
+`--settings` of your own wins over aimux's.
+
+Beside the lineup, a wrapper adds two things to a session it starts fresh:
+
+| What | When |
+|---|---|
+| Your `default_mode` as a permission flag | you named no permission flag yourself |
+| A session id, so the launch is recorded in the ledger | always, for a new session |
+
+A command line that carries on a session (`-c`, `--resume`, a `--session-id` of your own) gets neither: the
+session exists already, with its own mode and its own id. Nor does one that starts no session at all, such as
+`aimux claude --version` or `aimux claude mcp list`. With `default_mode: bypass` in `~/.aimux/config.yaml`,
+`aimux claude` is what `clauded` used to be; name the flag yourself for a session that should differ.
+
+There is a wrapper for each harness aimux can prepare a session for, which today is Claude Code alone: the
+harness is the one that knows what its own flags mean, and until it says so, aimux adds nothing to it rather
+than guessing with another harness's vocabulary. The picker file is the same: it is Claude Code's settings
+document, and a harness that reads no such file is started without one.
+
+`aimux spawn` writes the same lineup, so a session started either way offers the same models.
 
 The session is told the **largest** window among the rows, so the model that holds most keeps its room, and a
 model that holds less gets its own auto-compact window (`modelSettings`), so it compacts at its own limit in the

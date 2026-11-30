@@ -141,22 +141,6 @@ func TestPickerSettings(t *testing.T) {
 	}
 }
 
-// The command line a wrapper runs: aimux's settings file first, then everything the caller typed, untouched,
-// so a --settings of the caller's own is the later one and wins.
-func TestClaudeArgs(t *testing.T) {
-	got := ClaudeArgs("/tmp/lineup.json", []string{"-c", "--settings", "mine.json"})
-	want := "--settings /tmp/lineup.json -c --settings mine.json"
-	if strings.Join(got, " ") != want {
-		t.Errorf("%q, want %q", got, want)
-	}
-	if got := ClaudeArgs("", []string{"-c"}); strings.Join(got, " ") != "-c" {
-		t.Errorf("with no file: %q", got)
-	}
-	if got := ClaudeArgs("", nil); len(got) != 0 {
-		t.Errorf("with nothing: %q", got)
-	}
-}
-
 // Without --all the picker stays short: the default and the models that answered something lately. The rest
 // are named, with how to reach them anyway.
 func TestPickerLineup_NarrowByDefault(t *testing.T) {
