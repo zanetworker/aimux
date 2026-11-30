@@ -151,3 +151,48 @@ func mcpConfig(baseURL, token string, servers []string) string {
 	b, _ := json.Marshal(map[string]any{"mcpServers": m})
 	return string(b)
 }
+
+// Claude Code's own command line, as far as a launch has to understand it.
+var (
+	// claudeOwnsSession: the caller has already decided which session this is.
+	claudeOwnsSession = map[string]bool{
+		"-c": true, "--continue": true, "-r": true, "--resume": true,
+		"--session-id": true, "--from-pr": true, "--teleport": true,
+	}
+	// claudeNoSession: a run that starts no session in this terminal, because it prints and exits or
+	// hands over to the Claude Desktop app.
+	claudeNoSession = map[string]bool{
+		"-v": true, "--version": true, "-h": true, "--help": true, "--desktop": true,
+	}
+	// claudeSetsPermission: the caller has already said how much the session may do. --restricted is a
+	// choice of its own, which Claude Code refuses together with bypass; a --settings file of the caller's
+	// may hold permissions.defaultMode, which an added flag would override whatever their order.
+	claudeSetsPermission = map[string]bool{
+		"--permission-mode": true, "--dangerously-skip-permissions": true,
+		"--restricted": true, "--settings": true,
+		// Bypass made available, not turned on: adding the flag would turn it on.
+		"--allow-dangerously-skip-permissions": true,
+	}
+	// claudeSubcommands are Claude Code's own commands, none of which starts a session.
+	claudeSubcommands = map[string]bool{
+		"agents": true, "attach": true, "auth": true, "auto-mode": true, "doctor": true,
+		"gateway": true, "import": true, "install": true, "logs": true, "mcp": true,
+		"plugin": true, "plugins": true, "purge": true, "respawn": true, "rm": true,
+		"setup-token": true, "stop": true, "kill": true, "ultrareview": true,
+		"update": true, "upgrade": true,
+	}
+)
+
+// StartsNewSession reads a subcommand only in the first argument, which is where Claude Code's own parser
+// takes one: a word later on is a prompt or the value of an option.
+func (claudeCode) StartsNewSession(args []string) bool {
+	if anyFlag(args, claudeOwnsSession) || anyFlag(args, claudeNoSession) {
+		return false
+	}
+	return len(args) == 0 || !claudeSubcommands[args[0]]
+}
+
+func (claudeCode) SetsPermission(args []string) bool { return anyFlag(args, claudeSetsPermission) }
+
+// PickerArgs: Claude Code reads a model picker from a settings document.
+func (claudeCode) PickerArgs(path string) []string { return []string{"--settings", path} }

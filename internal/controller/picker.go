@@ -155,14 +155,3 @@ func PickerSettings(l Lineup) (map[string]any, bool) {
 	}
 	return doc, true
 }
-
-// ClaudeArgs is the command line a wrapper runs: aimux's settings file first, then what the caller typed,
-// untouched. Ours comes first so a --settings of the caller's own is the later one and wins. An empty path
-// adds nothing.
-func ClaudeArgs(settingsPath string, args []string) []string {
-	out := make([]string, 0, len(args)+2)
-	if settingsPath != "" {
-		out = append(out, "--settings", settingsPath)
-	}
-	return append(out, args...)
-}

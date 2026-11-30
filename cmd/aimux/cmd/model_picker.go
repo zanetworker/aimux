@@ -12,9 +12,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/modelproxy"
 )
 
@@ -40,6 +42,30 @@ func readLineup(ctx context.Context, home string, getenv func(string) string, al
 		return controller.Lineup{}, "", err
 	}
 	return controller.PickerLineup(report, all), "", nil
+}
+
+// pickerArgs is what a launch adds so its session offers the models aimux can answer: the lineup written to
+// a file, named the way the harness reads one. Nothing is added for a harness that reads no such file, since
+// the flag that carries it is one harness's, nor for a session that does not run on this machine, which
+// cannot read a path written here. A lineup that cannot be built is said on warn and never stops the launch:
+// the point is to start the session.
+func pickerArgs(ctx context.Context, host harnessconfig.Host, home string, onThisMachine bool, warn io.Writer) []string {
+	writer, reads := host.(harnessconfig.PickerWriter)
+	if !reads || !onThisMachine {
+		return nil
+	}
+	lineup, _, err := readLineup(ctx, home, os.Getenv, os.Getenv(pickerAllVar) == "1")
+	if err == nil {
+		var path string
+		if path, err = writeLineup(home, lineup); err == nil {
+			if path == "" {
+				return nil
+			}
+			return writer.PickerArgs(path)
+		}
+	}
+	_, _ = fmt.Fprintf(warn, "aimux: the /model picker is %s's own: %v\n", host.Name(), err)
+	return nil
 }
 
 // writeLineup writes the lineup as a Claude Code settings file and answers with its path. A lineup with no
@@ -153,38 +179,57 @@ func writePicker(out io.Writer, l controller.Lineup, path, why string) {
 	}
 }
 
-func newClaudeCmd() *cobra.Command {
+// newHarnessCmds is one command per harness aimux can prepare a session for (`aimux claude`), each handing
+// this terminal to that harness with every argument untouched, adding only what aimux has to add. A harness
+// that does not read its own command line is left out: aimux would have nothing to add that is safely its,
+// and a wrapper that only passed the arguments on would be that harness's own command under another name.
+func newHarnessCmds(defaultMode string) []*cobra.Command {
+	var cmds []*cobra.Command
+	for _, host := range harnessconfig.Hosts() {
+		if _, reads := host.(harnessconfig.ArgsReader); !reads {
+			continue
+		}
+		cmds = append(cmds, newHarnessCmd(host, defaultMode))
+	}
+	return cmds
+}
+
+func newHarnessCmd(host harnessconfig.Host, defaultMode string) *cobra.Command {
+	name := host.Provider()
 	return &cobra.Command{
-		Use:   "claude [arguments for claude]",
-		Short: "Start Claude Code in this terminal with the models aimux can answer in its /model picker",
-		Long: "Runs claude in this terminal, as typing it would, with one thing added: the /model picker lists the\n" +
-			"models the aimux proxy can answer now (aimux model picker), and the session is told the context window\n" +
-			"that fits every one of them. Every argument is passed to claude untouched, so -c and --resume work as\n" +
-			"they always do; a --settings of your own wins over aimux's.\n\n" +
-			"The picker offers the default model and the ones used lately; set AIMUX_PICKER_ALL=1 for every model\n" +
-			"the proxy can answer. A model with no row is still reachable with /model <name>, and still compacts at\n" +
-			"its own limit.\n\n" +
-			"Alias it to use it everywhere: alias claude='aimux claude'.",
-		DisableFlagParsing: true, // every flag belongs to claude, not to aimux
+		Use:   name + " [arguments for " + name + "]",
+		Short: "Start " + name + " in this terminal, with aimux's /model picker and the session recorded",
+		Long: "Runs " + name + " in this terminal, as typing it would, with what aimux adds: the /model picker lists\n" +
+			"the models the aimux proxy can answer (aimux model picker), the session is told the context window that\n" +
+			"fits them, your default permission mode is applied when you name none, and the session is recorded as\n" +
+			"started by aimux. Carrying on a session (-c, --resume) adds none of that: the session already exists.\n\n" +
+			"Every argument is passed to " + name + " untouched, so a flag of your own always wins.\n\n" +
+			"Alias it to use it everywhere: alias " + name + "='aimux " + name + "'.",
+		DisableFlagParsing: true, // every flag belongs to the harness, not to aimux
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
-			path := ""
-			// A lineup that cannot be built is said and never stops the session: the point is to start Claude.
-			if lineup, _, err := readLineup(cmd.Context(), home, os.Getenv, os.Getenv(pickerAllVar) == "1"); err != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "aimux: the /model picker is Claude Code's own: %v\n", err)
-			} else if path, err = writeLineup(home, lineup); err != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "aimux: the /model picker is Claude Code's own: %v\n", err)
-				path = ""
-			}
-			bin, err := execLookPath("claude")
+			// What aimux adds. A mode the harness lacks is the one thing here worth stopping for.
+			run, err := controller.WrapHarnessRun(host, args, defaultMode, uuid.NewString)
 			if err != nil {
-				return fmt.Errorf("find claude: %w", err)
+				return err
 			}
-			argv := append([]string{bin}, controller.ClaudeArgs(path, args)...)
+			picker := pickerArgs(cmd.Context(), host, home, true, cmd.ErrOrStderr())
+			bin, err := execLookPath(name)
+			if err != nil {
+				return fmt.Errorf("find %s: %w", name, err)
+			}
+			// Recorded before the handover, since after it this process is the harness.
+			if run.Launch.Session != "" {
+				if err := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), run.Launch, time.Now()); err != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "aimux: not recorded in the ledger: %v\n", err)
+				}
+			}
+			// The caller's own arguments come last, so a file or a flag of theirs is the later one and wins.
+			argv := append([]string{bin}, append(picker, append(run.Args, args...)...)...)
 			return execReplace(bin, argv, os.Environ())
 		},
 	}

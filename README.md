@@ -96,7 +96,7 @@ Use the Claude Code or Codex built-in history instead if you run one agent at a 
 | Task | Command |
 |---|---|
 | Search past sessions in all projects | `aimux sessions "auth.go" --all --list --json --limit 5` |
-| Start Claude Code with the models aimux can answer in its `/model` picker | `aimux claude` (alias it: `alias claude='aimux claude'`); offers the default and the ones used lately, `AIMUX_PICKER_ALL=1` for all; `aimux model picker` shows the lineup |
+| Start a harness with the models aimux can answer in its `/model` picker | `aimux claude` (alias it: `alias claude='aimux claude'`); a new session also gets your `default_mode` and is recorded, a resumed one is left alone. `AIMUX_PICKER_ALL=1` for every model; `aimux model picker` shows the lineup |
 | Start an agent in this terminal | `aimux spawn claude` (or `aimux spawn --profile coding`) |
 | Start an agent and wait for it | `aimux spawn claude --dir ./proj --wait --json` |
 | Start an agent from a profile | `aimux spawn --profile coding`, or another agent under the same profile with `aimux spawn codex --profile coding`; `aimux spawn --profile base --dry-run --json` shows what the host does not enforce |

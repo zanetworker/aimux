@@ -1,5 +1,7 @@
 package harnessconfig
 
+import "strings"
+
 // Host is a harness that can be started on the owner's machine. It is the one registration a harness needs for a
 // profile to launch it there: its name as profiles and the ledger write it, and the provider that launches it.
 // What more it can do is said by the optional interfaces below, each on its own: a harness without one is still
@@ -53,3 +55,56 @@ type codexCLI struct{}
 
 func (codexCLI) Name() string     { return "codex" }
 func (codexCLI) Provider() string { return "codex" }
+
+// ArgsReader is a Host that can read its own command line: a launch asks it what the caller's arguments mean
+// rather than knowing any harness's flags itself. A host without it is launched exactly as the caller wrote
+// it, since another harness's flag vocabulary is not this one's.
+type ArgsReader interface {
+	// StartsNewSession: this command line starts a new session aimux may prepare. False when the run carries
+	// on a session, names a session id of its own, or starts no session at all (a version or help request,
+	// or one of the harness's own subcommands).
+	StartsNewSession(args []string) bool
+	// SetsPermission: the arguments already say how much the session may do, so a default must not be added.
+	SetsPermission(args []string) bool
+}
+
+// PickerWriter is a Host whose model picker aimux can fill in, given a settings file it has written.
+type PickerWriter interface {
+	// PickerArgs go before the caller's own arguments, so a file of the caller's wins.
+	PickerArgs(path string) []string
+}
+
+// anyFlag is whether the arguments hold one of the flags: by itself, as the name of a --name=value pair, as
+// one letter of a cluster of short flags (-cp is -c -p), or as a short flag with its value attached
+// (-r<id>). Every argument is read, a bare -- included: a harness may take that token as an option's value
+// and keep parsing, and missing a flag of the caller's would add one over their choice, while reading one
+// that is only text adds nothing. The second is the safe way to be wrong.
+func anyFlag(args []string, flags map[string]bool) bool {
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		if flags[name] {
+			return true
+		}
+		for _, letter := range shortFlags(name) {
+			if flags["-"+string(letter)] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// shortFlags is the short flags an argument may hold: the letters of a cluster (-cp), or the first letter
+// alone when what follows is a value attached to it (-r<id>). Nothing for a long flag or a plain word.
+func shortFlags(arg string) string {
+	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
+		return ""
+	}
+	letters := arg[1:]
+	for i, r := range letters {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return letters[:i]
+		}
+	}
+	return letters
+}

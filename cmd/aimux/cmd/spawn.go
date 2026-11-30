@@ -14,6 +14,7 @@ import (
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/deliver"
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/profile"
 	agents "github.com/zanetworker/aimux/internal/provider"
 	"github.com/zanetworker/aimux/internal/spawn"
@@ -227,6 +228,16 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				OTELEnabled:    otel,
 				Profile:        fromProfile.Profile,
 				ExtraArgs:      fromProfile.Args,
+			}
+			// The same /model picker a wrapper gives, so a session started either way offers the same models.
+			// A profile that starts clean does not get it: the file is the owner's, and the profile said no
+			// to the owner's setup.
+			ownerSetup := fromProfile.Profile == "" || fromProfile.OwnerDefaults
+			if host, known := harnessconfig.HostForProvider(provider); known && ownerSetup {
+				if home, herr := os.UserHomeDir(); herr == nil {
+					onThisMachine := runtime == "" || runtime == controller.RuntimeLocal
+					opts.ExtraArgs = append(opts.ExtraArgs, pickerArgs(cmd.Context(), host, home, onThisMachine, cmd.ErrOrStderr())...)
+				}
 			}
 			record := func() {
 				if fromProfile.Profile != "" && fromProfile.Session == "" {

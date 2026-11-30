@@ -3,6 +3,7 @@ package harnessconfig
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -323,5 +324,74 @@ func TestClaudePrint_StreamJSONInput(t *testing.T) {
 	s, _ = claude(t).Config(Capabilities{}, Launch{Mode: ModeHeadless})
 	if _, ok := flagVal(s.Argv, "--input-format"); ok {
 		t.Fatalf("--input-format without an image: %q", s.Argv)
+	}
+}
+
+// Claude Code reads its own command line, so the launch never has to know its flags. A run that carries on a
+// session, names a session id of its own, or starts no session at all is one aimux leaves alone.
+func TestClaudeCode_ReadsItsOwnArguments(t *testing.T) {
+	h, _ := HostFor("claude-code")
+	reader, ok := h.(ArgsReader)
+	if !ok {
+		t.Fatal("Claude Code does not read its own arguments")
+	}
+	starts := [][]string{{}, {"--model", "opus"}, {"a prompt"}, {"--continue-something"}}
+	for _, args := range starts {
+		if !reader.StartsNewSession(args) {
+			t.Errorf("%q starts no new session", args)
+		}
+	}
+	leaveAlone := [][]string{
+		{"-c"}, {"--continue"}, {"--resume"}, {"--resume", "abc"}, {"--model", "opus", "-c"},
+		{"--session-id", "abc"}, {"--from-pr"}, {"--teleport"},
+		// Claude Code reads -cp as -c -p, and rejects --session-id with it unless --fork-session is there.
+		{"-cp"}, {"-cp", "a prompt"},
+		// A value attached to a short flag: -r<uuid> is a resume.
+		{"-r11111111-2222-3333-4444-555555555555"},
+		{"--version"}, {"-v"}, {"--help"}, {"-h"},
+		// --desktop hands over to the Claude Desktop app: no session starts in this terminal.
+		{"--desktop"},
+		{"mcp"}, {"mcp", "list"}, {"plugin", "list"}, {"update"}, {"doctor"},
+	}
+	for _, args := range leaveAlone {
+		if reader.StartsNewSession(args) {
+			t.Errorf("%q starts a new session aimux may prepare", args)
+		}
+	}
+	// --restricted is a permission choice of its own, and Claude Code refuses it together with bypass. A
+	// settings file of the caller's may set permissions.defaultMode, which an added flag would override.
+	for _, args := range [][]string{
+		{"--permission-mode", "plan"}, {"--dangerously-skip-permissions"}, {"--permission-mode=plan"},
+		{"--restricted"}, {"--settings", "mine.json"},
+		// Bypass made available is a choice of the caller's; adding the flag would turn it on.
+		{"--allow-dangerously-skip-permissions"},
+		// Text after -- is read no differently: missing a permission choice would add one over the
+		// caller's, while reading one that is only text adds nothing, which is the safe way to be wrong.
+		{"-p", "--", "--permission-mode"},
+	} {
+		if !reader.SetsPermission(args) {
+			t.Errorf("%q does not set the permission mode", args)
+		}
+	}
+	for _, args := range [][]string{{}, {"--model", "opus"}, {"--permission-modes"}} {
+		if reader.SetsPermission(args) {
+			t.Errorf("%q sets the permission mode", args)
+		}
+	}
+}
+
+// The picker is one harness's, not every harness's: Claude Code takes a settings file, Codex does not.
+func TestPickerIsAHarnessCapability(t *testing.T) {
+	claude, _ := HostFor("claude-code")
+	writer, ok := claude.(PickerWriter)
+	if !ok {
+		t.Fatal("Claude Code cannot be given a model picker")
+	}
+	if got, want := writer.PickerArgs("/tmp/p.json"), []string{"--settings", "/tmp/p.json"}; !slices.Equal(got, want) {
+		t.Errorf("picker args = %q, want %q", got, want)
+	}
+	codex, _ := HostFor("codex")
+	if _, ok := codex.(PickerWriter); ok {
+		t.Error("Codex takes a model picker file, which its CLI rejects")
 	}
 }

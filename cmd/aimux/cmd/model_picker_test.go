@@ -2,14 +2,18 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/harnessconfig"
+	"github.com/zanetworker/aimux/internal/ledger"
 )
 
 // The lineup is written as a Claude Code settings file: its picker rows and the window that fits every one of
@@ -60,7 +64,7 @@ func TestWriteLineup(t *testing.T) {
 }
 
 // aimux claude hands this terminal to claude with every argument the caller typed, untouched, and aimux's
-// settings file before them. A picker that cannot be built is said and never stops the session.
+// settings file before them. These runs carry on a session (-c), so aimux adds nothing else. A picker that cannot be built is said and never stops the session.
 func TestClaudeCmd_HandsOverWithTheArgumentsTyped(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -72,7 +76,8 @@ func TestClaudeCmd_HandsOverWithTheArgumentsTyped(t *testing.T) {
 	defer func() { execLookPath, execReplace = oldLook, oldExec }()
 
 	var errOut bytes.Buffer
-	c := newClaudeCmd()
+	claude, _ := harnessconfig.HostFor("claude-code")
+	c := newHarnessCmd(claude, "")
 	c.SetOut(&bytes.Buffer{})
 	c.SetErr(&errOut)
 	c.SetArgs([]string{"-c", "--settings", "mine.json"})
@@ -88,7 +93,7 @@ func TestClaudeCmd_HandsOverWithTheArgumentsTyped(t *testing.T) {
 	}
 	// claude missing is the one thing that stops it, with a message naming what was not found.
 	execLookPath = func(string) (string, error) { return "", errors.New("not in PATH") }
-	c = newClaudeCmd()
+	c = newHarnessCmd(claude, "")
 	c.SetOut(&bytes.Buffer{})
 	c.SetErr(&bytes.Buffer{})
 	c.SetArgs(nil)
@@ -112,6 +117,81 @@ func TestReadLineup_OnlyForAProxiedShell(t *testing.T) {
 		}
 		if !strings.Contains(why, "do not go through the model proxy") {
 			t.Errorf("%s: why %q", name, why)
+		}
+	}
+}
+
+// A new session through the wrapper is given the owner's default mode and a session id, and is recorded as
+// started by aimux; one that carries on a session is given neither and recorded not at all.
+func TestHarnessCmd_RecordsANewSessionOnly(t *testing.T) {
+	claude, _ := harnessconfig.HostFor("claude-code")
+	run := func(mode string, args ...string) ([]string, int) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		var argv []string
+		oldLook, oldExec := execLookPath, execReplace
+		execLookPath = func(string) (string, error) { return "/usr/local/bin/claude", nil }
+		execReplace = func(_ string, a, _ []string) error { argv = a; return nil }
+		defer func() { execLookPath, execReplace = oldLook, oldExec }()
+		c := newHarnessCmd(claude, mode)
+		c.SetOut(&bytes.Buffer{})
+		c.SetErr(&bytes.Buffer{})
+		c.SetArgs(append([]string{}, args...)) // never nil: cobra would read the test binary's own arguments
+		if err := c.Execute(); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		lines, _, _ := ledger.ReadDir(filepath.Join(home, ".aimux", "ledger"))
+		return argv, len(lines)
+	}
+	argv, recorded := run("bypass")
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "--dangerously-skip-permissions") || !strings.Contains(joined, "--session-id") || recorded != 1 {
+		t.Errorf("a new session: %q, %d recorded", argv, recorded)
+	}
+	argv, recorded = run("bypass", "-c")
+	joined = strings.Join(argv, " ")
+	if strings.Contains(joined, "--session-id") || strings.Contains(joined, "dangerously") || recorded != 0 {
+		t.Errorf("carrying on a session: %q, %d recorded", argv, recorded)
+	}
+	if argv[len(argv)-1] != "-c" {
+		t.Errorf("the caller's argument was lost: %q", argv)
+	}
+}
+
+// The /model lineup is one harness's file: Claude Code reads a settings document, Codex's CLI rejects the
+// flag that carries it, and a session off this machine cannot read a path written here.
+func TestPickerArgs_OnlyForAHarnessThatReadsTheFile(t *testing.T) {
+	home := t.TempDir()
+	claude, _ := harnessconfig.HostFor("claude-code")
+	codex, _ := harnessconfig.HostFor("codex")
+	var warn bytes.Buffer
+
+	if got := pickerArgs(context.Background(), codex, home, true, &warn); got != nil {
+		t.Errorf("codex was given %q", got)
+	}
+	if warn.Len() != 0 {
+		t.Errorf("a harness without a picker was complained about: %q", warn.String())
+	}
+	if got := pickerArgs(context.Background(), claude, home, false, &warn); got != nil {
+		t.Errorf("a session away from this machine was given a local path: %q", got)
+	}
+}
+
+// A wrapper exists for a harness aimux can prepare, and for no other: a command that only passed its
+// arguments on would be the harness's own command under another name. Codex gets one once it reads its
+// arguments, with no change here.
+func TestHarnessCmds_OnlyForAHarnessAimuxPrepares(t *testing.T) {
+	var names []string
+	for _, c := range newHarnessCmds("") {
+		names = append(names, strings.Fields(c.Use)[0])
+	}
+	if len(names) != 1 || names[0] != "claude" {
+		t.Errorf("wrappers = %q, want claude alone", names)
+	}
+	for _, host := range harnessconfig.Hosts() {
+		_, reads := host.(harnessconfig.ArgsReader)
+		if reads != slices.Contains(names, host.Provider()) {
+			t.Errorf("%s reads its arguments = %v, has a wrapper = %v", host.Name(), reads, slices.Contains(names, host.Provider()))
 		}
 	}
 }
