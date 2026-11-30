@@ -1,10 +1,13 @@
 package controller_test
 
 import (
-	"strings"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
@@ -44,9 +47,9 @@ func TestResolveLaunchRuntime_EmptyType(t *testing.T) {
 
 func TestEnvironmentNames(t *testing.T) {
 	envs := map[string]config.EnvironmentConfig{
-		"local":    {Type: "local"},
-		"sandbox":  {Type: "openshell", Gateway: "https://gw.example.com"},
-		"cluster":  {Type: "k8s", RedisURL: "redis://localhost"},
+		"local":   {Type: "local"},
+		"sandbox": {Type: "openshell", Gateway: "https://gw.example.com"},
+		"cluster": {Type: "k8s", RedisURL: "redis://localhost"},
 	}
 	names := controller.EnvironmentNames(envs)
 
@@ -83,9 +86,9 @@ type fakeHarness struct {
 	otel string
 }
 
-func (h *fakeHarness) Name() string                              { return h.name }
+func (h *fakeHarness) Name() string                                   { return h.name }
 func (h *fakeHarness) SpawnCommand(dir, model, mode string) *exec.Cmd { return h.cmd }
-func (h *fakeHarness) OTELEnv(endpoint string) string           { return h.otel }
+func (h *fakeHarness) OTELEnv(endpoint string) string                 { return h.otel }
 
 func TestBuildLaunchSpec_Basic(t *testing.T) {
 	harness := &fakeHarness{
@@ -168,5 +171,38 @@ func TestCheckedLaunchSpec(t *testing.T) {
 	plain := &fakeHarness{name: "other", cmd: exec.Command("other")}
 	if spec, err := controller.CheckedLaunchSpec(plain, controller.LaunchRequest{Dir: "/tmp", Mode: "anything"}); err != nil || spec.Cmd == nil {
 		t.Errorf("a harness with no modes of its own: %+v %v", spec, err)
+	}
+}
+
+// A runtime this function does not carry out is refused, and nothing is started. It used to treat anything
+// that was not "container" as the host, so a launch asked for a remote sandbox ran on the owner's machine,
+// with the owner's permission mode.
+func TestExecuteLocalLaunch_RefusesARuntimeItCannotCarryOut(t *testing.T) {
+	dir := t.TempDir()
+	for _, runtime := range []string{"remote", "k8s", "nonsense"} {
+		marker := filepath.Join(dir, runtime)
+		spec := controller.LaunchSpec{
+			Provider: "claude", Dir: dir, Runtime: runtime, SessionManager: "tmux",
+			Cmd: exec.Command("touch", marker), // #nosec G204 -- a marker in this test's temp dir
+		}
+		got, err := controller.ExecuteLocalLaunch(spec)
+		if err == nil || !strings.Contains(err.Error(), runtime) {
+			t.Errorf("%s: %+v %v", runtime, got, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if _, statErr := os.Stat(marker); statErr == nil {
+			t.Errorf("%s: the command ran anyway", runtime)
+		}
+	}
+	// The runtimes it does carry out are unchanged: empty and "local" are the host.
+	for _, runtime := range []string{"", "local"} {
+		marker := filepath.Join(dir, "ran-"+runtime)
+		spec := controller.LaunchSpec{
+			Provider: "claude", Dir: dir, Runtime: runtime, SessionManager: "here",
+			Cmd: exec.Command("touch", marker), // #nosec G204 -- a marker in this test's temp dir
+		}
+		if _, err := controller.ExecuteLocalLaunch(spec); err != nil && strings.Contains(err.Error(), "runtime") {
+			t.Errorf("%q was refused as a runtime: %v", runtime, err)
+		}
 	}
 }

@@ -132,7 +132,7 @@ func (s *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// A profile that cannot be started this way, or a mode the agent lacks, is what was asked for being wrong.
 		status := http.StatusInternalServerError
-		for _, asked := range []error{controller.ErrProfileNotHost, controller.ErrProfileConflict, controller.ErrProfileUnsupported, profile.ErrUnknownProfile, provider.ErrModeUnsupported} {
+		for _, asked := range []error{controller.ErrProfileNotHost, controller.ErrProfileConflict, controller.ErrProfileUnsupported, controller.ErrRuntimeNotLocal, profile.ErrUnknownProfile, provider.ErrModeUnsupported} {
 			if errors.Is(err, asked) {
 				status = http.StatusBadRequest
 			}

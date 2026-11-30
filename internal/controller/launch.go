@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"sort"
@@ -122,6 +123,16 @@ func CheckedLaunchSpec(h Harness, req LaunchRequest) (LaunchSpec, error) {
 	return BuildLaunchSpec(h, req), nil
 }
 
+// The runtimes ExecuteLocalLaunch carries out itself. Anything else belongs to a caller that can reach it.
+const (
+	RuntimeLocal     = "local"
+	RuntimeContainer = "container"
+	RuntimeRemote    = "remote"
+)
+
+// ErrRuntimeNotLocal: the launch asked for a runtime this machine's own launcher does not carry out.
+var ErrRuntimeNotLocal = errors.New("runtime not run from here")
+
 // ExecuteLocalLaunch runs a resolved LaunchSpec in the local environment.
 // This replaces the three duplicated launch paths in app.go, main.go (Web),
 // and main.go (CLI).
@@ -130,7 +141,16 @@ func ExecuteLocalLaunch(spec LaunchSpec) (LaunchResult, error) {
 		return LaunchResult{}, fmt.Errorf("no command to execute for provider %q", spec.Provider)
 	}
 
-	if spec.Runtime == "container" {
+	// A runtime this function does not carry out is refused. It used to treat anything that was not a
+	// container as the host, so a launch asked for a remote sandbox ran on the owner's machine instead, under
+	// the owner's permission mode. A caller that can reach the remote engine dispatches before calling this.
+	switch spec.Runtime {
+	case "", RuntimeLocal, RuntimeContainer:
+	default:
+		return LaunchResult{}, fmt.Errorf("%w: %q is not run from here", ErrRuntimeNotLocal, spec.Runtime)
+	}
+
+	if spec.Runtime == RuntimeContainer {
 		if err := spawn.LaunchInContainer(spec.Cmd, spec.Provider, spec.Dir, spec.Shell, spec.EnvPrefix, spec.ContainerOpts); err != nil {
 			return LaunchResult{}, fmt.Errorf("container launch: %w", err)
 		}
@@ -141,7 +161,7 @@ func ExecuteLocalLaunch(spec LaunchSpec) (LaunchResult, error) {
 	}
 
 	// Only a tmux launch has a tmux session to name; a container launch is wrapped in one too.
-	if spec.Runtime != "container" && spec.SessionManager != "" && spec.SessionManager != "tmux" {
+	if spec.Runtime != RuntimeContainer && spec.SessionManager != "" && spec.SessionManager != "tmux" {
 		return LaunchResult{}, nil
 	}
 	return LaunchResult{TmuxSession: spawn.TmuxSessionName(spec.Provider, spec.Dir)}, nil
