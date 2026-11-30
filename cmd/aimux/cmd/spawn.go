@@ -135,6 +135,15 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				}
 				runtime = controller.ResolveLaunchRuntime(envCfg)
 			}
+			// A runtime this command cannot carry out is refused before anything is planned, printed or
+			// recorded. It used to run on this machine instead, which is not what a sandbox was asked for.
+			if runtime != "" && runtime != controller.RuntimeLocal && runtime != controller.RuntimeContainer {
+				where := "the " + runtime + " runtime"
+				if envFlag != "" {
+					where = "the " + envFlag + " environment"
+				}
+				return fmt.Errorf("%s runs a session away from this machine, which aimux spawn cannot start; use the TUI launcher (:new) or the dashboard", where)
+			}
 			if sessionMgr == "direct" {
 				return fmt.Errorf("--session direct is gone: it started the agent with nothing to type to it or read its answer. Use here, tmux or iterm")
 			}

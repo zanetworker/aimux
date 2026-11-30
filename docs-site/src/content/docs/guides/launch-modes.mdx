@@ -19,6 +19,8 @@ The launcher (`:new` in TUI, **+ Launch** in web dashboard, `aimux spawn` on CLI
 | **Profile** | none | none, or a [profile](/guides/profiles/) that starts on this machine | none |
 | **Tracing** | (per-launch) | ON, OFF | ON if OTEL receiver is running |
 
+`aimux spawn` starts the `local` and `container` runtimes. A `remote` one comes from the TUI launcher or the dashboard, which hold the connection to the gateway; `aimux spawn` refuses it and says so.
+
 ### TUI
 
 Type `:new` to open the launcher overlay. Navigate with:
@@ -105,6 +107,10 @@ Codex's older words still work as the modes they meant: `read-only` is `plan`, `
 ## Remote Sandboxes
 
 Setting **Runtime: remote** provisions an isolated OpenShell sandbox for the agent instead of running it locally. This requires the OpenShell gateway to be running first — see [Remote Sandboxes](/guides/remote-sandboxes/) for the full setup guide.
+
+A remote sandbox is started from the TUI launcher (`:new`) or the dashboard's Launch dialog, which hold the
+connection to the gateway. `aimux spawn` cannot start one and says so: before this it ran the session on your
+own machine instead, under your own permission mode, which is not what a sandbox was asked for.
 
 When you launch with runtime `remote`:
 

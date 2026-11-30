@@ -442,3 +442,47 @@ func TestSpawnCmd_PlainSpawnIsRecorded(t *testing.T) {
 		t.Errorf("container: %+v %v", launched, err)
 	}
 }
+
+// A runtime this command cannot carry out is refused before anything is planned, printed or recorded, and the
+// message says where such a session can be started. It used to run on this machine instead.
+func TestSpawnCmd_RefusesARuntimeItCannotStart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	envs := map[string]config.EnvironmentConfig{"sandboxed": {Type: "openshell"}}
+	run := func(args ...string) (*spawn.LaunchOpts, string, error) {
+		var launched *spawn.LaunchOpts
+		c := newSpawnCmd([]string{"claude", "codex"}, func(opts spawn.LaunchOpts) (int, string, error) {
+			launched = &opts
+			return 1, "aimux-test", nil
+		}, "", envs)
+		var out bytes.Buffer
+		rootCmd.SetOut(&out)
+		rootCmd.SetErr(&bytes.Buffer{})
+		rootCmd.SetArgs(append([]string{"spawn"}, args...))
+		rootCmd.AddCommand(c)
+		defer rootCmd.RemoveCommand(c)
+		err := rootCmd.Execute()
+		return launched, out.String(), err
+	}
+	for name, args := range map[string][]string{
+		"a remote environment":          {"claude", "--environment", "sandboxed", "--dir", "/tmp"},
+		"a remote environment, dry run": {"claude", "--environment", "sandboxed", "--dir", "/tmp", "--dry-run"},
+		"a runtime named outright":      {"claude", "--runtime", "remote", "--dir", "/tmp"},
+	} {
+		launched, out, err := run(args...)
+		if err == nil || launched != nil || out != "" {
+			t.Errorf("%s: launched %v, out %q, err %v", name, launched != nil, out, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), "away from this machine") || !strings.Contains(err.Error(), "dashboard") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if lines, _, _ := ledger.ReadDir(filepath.Join(home, ".aimux", "ledger")); len(lines) != 0 {
+		t.Errorf("a refused launch was recorded: %+v", lines)
+	}
+	// A container runtime is still this command's to start.
+	if launched, _, err := run("claude", "--runtime", "container", "--dir", "/tmp"); err != nil || launched == nil {
+		t.Errorf("container: %+v %v", launched, err)
+	}
+}
