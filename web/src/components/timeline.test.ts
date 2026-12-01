@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { barStyle, failed, reasonedText, shownAgents, spanName, spanTook, stepTurn, took, toolTimeText, windowTitle } from './timeline.ts';
+import { barStyle, failed, reasonedText, unavailableNote, noRecordNote, shownAgents, spanName, spanTook, stepTurn, took, toolTimeText, windowTitle } from './timeline.ts';
 import type { Sums, TimelineWindow } from './timeline.ts';
 
 const sums = (over: Partial<Sums>): Sums => ({
@@ -83,4 +83,16 @@ test('the agents table stays short', () => {
   assert.equal(shownAgents(7), 7);
   assert.equal(shownAgents(8), 6);
   assert.equal(shownAgents(40), 6);
+});
+
+test('a row the Timeline cannot open says why, as the TUI says it (controller.TimelineUnavailable)', () => {
+  assert.equal(unavailableNote('0fd19e22-3d75-4a7e-9c1f-111111111111', ''), '');
+  assert.equal(unavailableNote('0fd19e22-3d75-4a7e-9c1f-111111111111', 'eng-coding'), '');
+  assert.match(unavailableNote('', 'eng-coding'), /sandbox eng-coding, whose model calls do not go through the model proxy yet/);
+  assert.match(unavailableNote('', ''), /no session id yet/);
+});
+
+test('a session the ledger has no record of names its sandbox (controller.TimelineNoRecord)', () => {
+  assert.equal(noRecordNote(''), 'The ledger has no record of this session: its calls did not go through the model proxy.');
+  assert.match(noRecordNote('eng-coding'), /sandbox eng-coding/);
 });

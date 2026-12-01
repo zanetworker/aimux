@@ -363,7 +363,7 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
           <TraceView turns={turns} sessionId={agent.SessionID} sessionFile={agent.SessionFile} provider={agent.ProviderName} />
         </div>
         <div style={{ flex: 1, display: activeTab === 'timeline' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
-          <TimelineView sessionId={agent.SessionID} active={activeTab === 'timeline'} />
+          <TimelineView sessionId={agent.SessionID} sandbox={agent.SandboxName || ''} active={activeTab === 'timeline'} />
         </div>
         <div style={{ flex: 1, display: activeTab === 'diffs' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
           <DiffReview sessionFile={agent.SessionFile} />
