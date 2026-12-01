@@ -35,6 +35,8 @@ type PartJob interface {
 	// Loaded reports whether the supervisor has the job at all. One that is not loaded is not running and will
 	// not be started again by itself.
 	Loaded() (bool, error)
+	// Remove deletes the job file; a job file that is not there is no error.
+	Remove() error
 }
 
 // PartService is one managed service and how to reach it.
@@ -51,6 +53,15 @@ type PartService struct {
 	CLIBuild string
 	// Hold, when set, takes whatever other lock guards the service for the length of a change.
 	Hold func() (release func(), err error)
+	// Former are its jobs under the names it had before (parts.Service.FormerLabels). One that is there while
+	// Job is not is moved to Job's name before anything else is done.
+	Former []FormerJob
+}
+
+// FormerJob is a service's job under a name it had before.
+type FormerJob struct {
+	Label string
+	Job   PartJob
 }
 
 // probeFor is the probe for the service as it runs with args.
@@ -69,6 +80,7 @@ const (
 	ActionStart  = "start"            // its job is as the settings state, and is not loaded: it is started
 	ActionStop   = "stop"             // the part is off and its service runs: it is stopped, and stays so
 	ActionSkip   = "skip"             // nothing is done, and Note says why
+	ActionMove   = "move"             // its job is under a name it had before: it is moved to its name, and restarts
 )
 
 // JobChange is one line of a plan.
@@ -94,6 +106,7 @@ const (
 	ApplyRolledBack = "rolled back"
 	ApplyFailed     = "failed"
 	ApplySkipped    = "skipped"
+	ApplyMoved      = "moved"
 )
 
 // JobResult is how applying one line of a plan went.
@@ -153,6 +166,17 @@ func planService(part string, svc PartService, stated parts.PartSettings) JobCha
 		return change
 	}
 	file, err := svc.Job.Read()
+	if errors.Is(err, os.ErrNotExist) {
+		// A job under a name the service had before is moved first, whatever the settings say: until then
+		// nothing aimux does about this service finds its job.
+		for _, f := range svc.Former {
+			if old, ferr := f.Job.Read(); ferr == nil {
+				change.Action, change.Restarts, change.sum = ActionMove, true, sha256.Sum256(old)
+				change.Note = fmt.Sprintf("its job is still named %s; it is moved to %s, then planned again", f.Label, svc.Service.Label)
+				return change
+			}
+		}
+	}
 	if !*stated.Enabled {
 		return planOff(change, svc, file, err)
 	}
@@ -329,6 +353,23 @@ func ApplyParts(ctx context.Context, services []PartService, s parts.Settings, p
 func applyService(ctx context.Context, svc PartService, line JobChange, wait time.Duration) (outcome, detail string, err error) {
 	if line.Action == ActionNone {
 		return ApplyUnchanged, "", nil
+	}
+	if line.Action == ActionMove {
+		for _, f := range svc.Former {
+			if old, ferr := f.Job.Read(); ferr != nil || sha256.Sum256(old) != line.sum {
+				continue
+			}
+			moved, err := MoveJob(ctx, f.Job, svc.Job, svc.Service.Label, svc.Probe, wait)
+			switch {
+			case moved && err == nil:
+				return ApplyMoved, "", nil
+			case moved:
+				return ApplyMoved, err.Error(), nil
+			default:
+				return ApplyFailed, "", err
+			}
+		}
+		return ApplySkipped, "its job under the old name changed since the plan; nothing was done", ErrStalePlan
 	}
 	old, err := svc.Job.Read()
 	if err != nil {

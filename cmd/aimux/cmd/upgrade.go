@@ -24,13 +24,16 @@ import (
 
 // upgradeService is a background service upgrade moves to its own copy of the program. The order is the order
 // they are upgraded in.
-type upgradeService struct{ id, name, label string }
+type upgradeService struct {
+	id, name, label string
+	service         parts.Service
+}
 
 var upgradeServices = func() []upgradeService {
 	var managed []upgradeService
 	for _, s := range parts.Services() {
 		if s.Managed {
-			managed = append(managed, upgradeService{s.ID, s.Name, s.Label})
+			managed = append(managed, upgradeService{s.ID, s.Name, s.Label, s})
 		}
 	}
 	return managed
@@ -114,6 +117,11 @@ func newUpgradeCmd() *cobra.Command {
 			for _, svc := range upgradeServices {
 				if !slices.Contains(ids, svc.id) {
 					continue
+				}
+				// A job still under a name the service had before is upgraded where it is; setup moves it.
+				if label, former := jobLabel(filepath.Join(home, "Library", "LaunchAgents"), svc.service); former {
+					svc.label = label
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s: its job is still named %s; aimux setup --apply moves it to %s\n", svc.name, label, svc.service.Label)
 				}
 				// A service that was turned off is kept off by launchd, and an upgrade would have to start it.
 				// It is left as it is, and said to be.

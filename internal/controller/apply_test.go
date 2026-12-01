@@ -50,6 +50,12 @@ type fileJob struct {
 
 func (j *fileJob) Read() ([]byte, error)   { return os.ReadFile(j.path) } // #nosec G304 -- the test's own file
 func (j *fileJob) Write(data []byte) error { return os.WriteFile(j.path, data, 0o600) }
+func (j *fileJob) Remove() error {
+	if err := os.Remove(j.path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
 func (j *fileJob) Reload() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -609,5 +615,38 @@ func TestPlanParts_TheCollectorIsAPart(t *testing.T) {
 	bad, err := parts.Parse([]byte("parts:\n  collector:\n    enabled: true\n    port: 4999\n"))
 	if err != nil || len(bad.Validate()) != 1 || !strings.Contains(bad.Validate()[0].String(), "port is not a setting of this part") {
 		t.Errorf("problems %v, err %v", bad.Validate(), err)
+	}
+}
+
+// A service whose job is still under a name it had before is moved by the plan: --check says so, with the two
+// names and a restart, and apply moves it; the next plan finds the job under its name and adopts it.
+func TestPlanParts_MovesAJobUnderItsFormerName(t *testing.T) {
+	jobText := strings.NewReplacer("com.aimux.model-proxy", "com.azaalouk.aimux-collect",
+		"<string>model</string>\n\t\t<string>proxy</string>\n\t\t<string>serve</string>", "<string>collect</string>").Replace(testJobFile)
+	dir := t.TempDir()
+	former := &fileJob{path: filepath.Join(dir, "com.azaalouk.aimux-collect.plist")}
+	if err := os.WriteFile(former.path, []byte(jobText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = former.Reload()
+	job := &fileJob{path: filepath.Join(dir, "com.aimux.collector.plist")}
+	collector := PartService{Service: parts.MustService("collector"), Dir: filepath.Join(dir, "services", "collector"),
+		Job: job, Probe: job.probe(), Former: []FormerJob{{Label: "com.azaalouk.aimux-collect", Job: former}}}
+	on := settings(t, "parts:\n  collector:\n    enabled: true\n")
+
+	plan := PlanParts([]PartService{collector}, on)
+	if len(plan) != 1 || plan[0].Action != ActionMove || !plan[0].Restarts ||
+		!strings.Contains(plan[0].Note, "com.azaalouk.aimux-collect") || !strings.Contains(plan[0].Note, "com.aimux.collector") {
+		t.Fatalf("plan = %+v, want a move between the two names, with a restart", plan)
+	}
+	results, err := ApplyParts(context.Background(), []PartService{collector}, on, plan, ApplyOptions{Wait: 2 * time.Second})
+	if err != nil || results[0].Outcome != ApplyMoved {
+		t.Fatalf("%+v, %v", results, err)
+	}
+	if data, err := os.ReadFile(job.path); err != nil || !strings.Contains(string(data), "<string>com.aimux.collector</string>") {
+		t.Fatalf("no job under the new name: %v", err)
+	}
+	if plan = PlanParts([]PartService{collector}, on); len(plan) != 1 || plan[0].Action != ActionAdopt {
+		t.Errorf("after the move: plan = %+v, want an adopt", plan)
 	}
 }

@@ -19,7 +19,7 @@ func TestServices_AreTheOnesStatusAndUpgradeKnow(t *testing.T) {
 	want := []row{
 		{"model-proxy", "model proxy", "com.aimux.model-proxy", 7385, true, "aimux upgrade model-proxy"},
 		{"mcp-proxy", "mcp proxy", "com.aimux.mcp-proxy", 7381, true, "aimux upgrade mcp-proxy"},
-		{"collector", "collector", "com.azaalouk.aimux-collect", 4318, true, "aimux upgrade collector"},
+		{"collector", "collector", "com.aimux.collector", 4318, true, "aimux upgrade collector"},
 		{"tool-gateway", "tool gateway", "com.aimux.tool-gateway", 7390, false, "aimux mcp proxy gateway install"},
 	}
 	var got []row
@@ -37,7 +37,7 @@ func TestServices_AreTheOnesStatusAndUpgradeKnow(t *testing.T) {
 }
 
 func TestServiceByID(t *testing.T) {
-	if s, ok := ServiceByID("collector"); !ok || s.Label != "com.azaalouk.aimux-collect" || !slices.Equal(s.Serve, []string{"collect"}) {
+	if s, ok := ServiceByID("collector"); !ok || s.Label != "com.aimux.collector" || !slices.Equal(s.FormerLabels, []string{"com.azaalouk.aimux-collect"}) || !slices.Equal(s.Serve, []string{"collect"}) {
 		t.Errorf("ServiceByID(collector) = %+v, %v", s, ok)
 	}
 	for _, id := range []string{"", "model proxy", "Model-Proxy", "nope"} {

@@ -248,7 +248,7 @@ func TestProbe_CollectorOlderBuildHasNoHealthAnswer(t *testing.T) {
 	// older build to restart, not a stranger on the port.
 	fix := "aimux upgrade collector"
 	plists := t.TempDir()
-	if err := os.WriteFile(filepath.Join(plists, "com.azaalouk.aimux-collect.plist"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(plists, "com.aimux.collector.plist"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// The collector running on the owner's machine on 2026-11-24 answers 200 with an empty body on any path.
@@ -264,6 +264,21 @@ func TestProbe_CollectorOlderBuildHasNoHealthAnswer(t *testing.T) {
 	// Without the launchd job, the same answer on the port is somebody else.
 	assertProbeRow(t, statusEnv{collectorAddr: addr, plistDir: t.TempDir()}, controller.ServiceStatus{
 		Name: "collector", Address: addr, RestartFix: fix, State: controller.ServiceDown, Reason: "wrong process",
+	})
+}
+
+// A collector whose job is still under the name it had before is installed all the same, and its row says the
+// job will be moved and how.
+func TestProbe_CollectorJobUnderItsFormerName(t *testing.T) {
+	plists := t.TempDir()
+	if err := os.WriteFile(filepath.Join(plists, "com.azaalouk.aimux-collect.plist"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addr := probeHTTPServer(t, http.NotFoundHandler())
+	assertProbeRow(t, statusEnv{collectorAddr: addr, plistDir: plists}, controller.ServiceStatus{
+		Name: "collector", Address: addr, RestartFix: "aimux upgrade collector",
+		State: controller.ServiceDegraded, Reason: "no health answer",
+		Attention: []controller.Attention{{Problem: "its job is still named com.azaalouk.aimux-collect; it is moved to com.aimux.collector", Fix: "aimux setup --apply"}},
 	})
 }
 
