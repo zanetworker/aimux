@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { shortTokens } from './system';
-import { barStyle, failed, reasonedText, unavailableNote, shownAgents, spanName, spanTook, stepTurn, toolTimeText, windowTitle } from './timeline';
+import { barStyle, failed, reasonedText, unavailableNote, noRecordNote, shownAgents, spanName, spanTook, stepTurn, toolTimeText, windowTitle } from './timeline';
 import type { Span, TimelinePage } from './timeline';
 
 // The Timeline tab: one session's model calls and tool calls on a clock, read from the ledger. It draws what
@@ -29,7 +29,7 @@ export function TimelineView({ sessionId, sandbox = '', active }: { sessionId: s
         if (!res.ok) {
           setPage(null);
           setError(res.status === 404
-            ? 'The ledger has no record of this session: its calls did not go through the model proxy.'
+            ? noRecordNote(sandbox)
             : (body.error || 'The ledger could not be read.'));
           return;
         }
@@ -42,7 +42,7 @@ export function TimelineView({ sessionId, sandbox = '', active }: { sessionId: s
     read();
     const timer = setInterval(read, refreshMs);
     return () => { stopped = true; clearInterval(timer); };
-  }, [sessionId, turn, active]);
+  }, [sessionId, sandbox, turn, active]);
 
   const unavailable = unavailableNote(sessionId, sandbox);
   if (unavailable) return <Note text={unavailable} />;

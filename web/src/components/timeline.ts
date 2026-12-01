@@ -114,3 +114,9 @@ export function unavailableNote(sessionId: string, sandbox: string): string {
   if (sandbox) return `This session runs in sandbox ${sandbox}, whose model calls do not go through the model proxy yet, so the ledger has no record of it.`;
   return 'This row has no session id yet, so there is nothing to look up in the ledger.';
 }
+
+// noRecordNote says why the ledger has no record of a session: the words of controller.TimelineNoRecord.
+export function noRecordNote(sandbox: string): string {
+  if (sandbox) return `The ledger has no record of this session: it runs in sandbox ${sandbox}, whose model calls do not go through the model proxy yet.`;
+  return 'The ledger has no record of this session: its calls did not go through the model proxy.';
+}

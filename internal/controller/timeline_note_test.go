@@ -25,3 +25,13 @@ func TestTimelineUnavailable(t *testing.T) {
 		t.Errorf("a sandbox row with an id: %q, want it opened", got)
 	}
 }
+
+// A session the ledger has no record of: the sandbox it runs in is named, since that is why.
+func TestTimelineNoRecord(t *testing.T) {
+	if got := TimelineNoRecord(""); !strings.Contains(got, "did not go through the model proxy") || strings.Contains(got, "sandbox") {
+		t.Errorf("host session: %q", got)
+	}
+	if got := TimelineNoRecord("eng-coding"); !strings.Contains(got, "sandbox eng-coding") || !strings.Contains(got, "model proxy") {
+		t.Errorf("sandbox session: %q", got)
+	}
+}

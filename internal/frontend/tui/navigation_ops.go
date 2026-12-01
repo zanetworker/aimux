@@ -185,12 +185,13 @@ type waterfallMsg struct {
 // a few milliseconds, and the answer comes back as a message.
 func (a App) readWaterfall(session string) tea.Cmd {
 	dir := filepath.Join(aimuxConfigDir(), "ledger")
+	sandbox := a.waterfallSandbox
 	return func() tea.Msg {
 		began := time.Now()
 		act, err := controller.SessionWaterfall(dir, session)
 		switch {
 		case errors.Is(err, controller.ErrNoSession):
-			return waterfallMsg{at: began, session: session, err: "The ledger has no record of this session: its calls did not go through the model proxy."}
+			return waterfallMsg{at: began, session: session, err: controller.TimelineNoRecord(sandbox)}
 		case err != nil:
 			return waterfallMsg{at: began, session: session, err: "The ledger could not be read: " + err.Error()}
 		}
@@ -208,7 +209,7 @@ func (a App) openWaterfall(ag *agent.Agent) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	a.waterfallView = views.NewWaterfallView()
-	a.waterfallOf, a.waterfallAt = ag.SessionID, time.Time{}
+	a.waterfallOf, a.waterfallAt, a.waterfallSandbox = ag.SessionID, time.Time{}, ag.SandboxName
 	model, _ := a.navigateTo(viewWaterfall, "Timeline ["+ag.Name+"]")
 	return model, a.readWaterfall(ag.SessionID)
 }

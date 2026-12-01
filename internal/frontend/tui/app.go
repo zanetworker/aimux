@@ -120,16 +120,17 @@ type App struct {
 	cachedSessions []history.Session
 	// sessionsLoadSeq identifies the latest sessions scan; older results
 	// are dropped.
-	sessionsLoadSeq uint64
+	sessionsLoadSeq     uint64
 	sessionsLoadPending bool   // a scan for sessionsLoadSeq is running
 	sessionsLoadDir     string // the directory it scans ("" for all)
-	helpView       *views.HelpView
-	healthView     *views.HealthView
-	systemView     *views.SystemView
-	profilesView   *views.ProfilesView
-	waterfallView  *views.WaterfallView // one session's calls on a clock, from the ledger
-	waterfallOf    string               // the session it shows
-	waterfallAt    time.Time            // when the reading on the screen began
+	helpView            *views.HelpView
+	healthView          *views.HealthView
+	systemView          *views.SystemView
+	profilesView        *views.ProfilesView
+	waterfallView       *views.WaterfallView // one session's calls on a clock, from the ledger
+	waterfallOf         string               // the session it shows
+	waterfallSandbox    string               // the sandbox that session runs in, "" on this machine
+	waterfallAt         time.Time            // when the reading on the screen began
 	// systemReader reads this machine for the System view; nil when the program that built the app gave none.
 	systemReader func(context.Context) controller.SystemSnapshot
 

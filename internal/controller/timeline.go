@@ -569,3 +569,12 @@ func TimelineUnavailable(sessionID, sandbox string) string {
 		return "This row has no session id yet, so there is nothing to look up in the ledger"
 	}
 }
+
+// TimelineNoRecord says why the ledger has no record of a session: its calls did not go through the model
+// proxy, and for a sandbox (sandbox != "") that is because sandboxes do not use it yet.
+func TimelineNoRecord(sandbox string) string {
+	if sandbox != "" {
+		return "The ledger has no record of this session: it runs in sandbox " + sandbox + ", whose model calls do not go through the model proxy yet."
+	}
+	return "The ledger has no record of this session: its calls did not go through the model proxy."
+}
