@@ -145,18 +145,40 @@ func PlanParts(services []PartService, s parts.Settings) []JobChange {
 	var plan []JobChange
 	for _, part := range parts.Parts() {
 		stated, listed := s.Parts[part.ID]
-		if !listed {
-			continue
-		}
 		for _, id := range part.Services {
 			at := slices.IndexFunc(services, func(svc PartService) bool { return svc.Service.ID == id })
 			if at < 0 {
 				continue // a service aimux does not manage, the tool gateway
 			}
-			plan = append(plan, planService(part.ID, services[at], stated))
+			// A job under a name its service had before is moved whatever the settings leave out: a rename is
+			// not a setting. A part turned off is not moved, since starting the moved job would turn it on.
+			if !listed || stated.Enabled == nil || *stated.Enabled {
+				if move, ok := planMove(part.ID, services[at]); ok {
+					plan = append(plan, move)
+					continue
+				}
+			}
+			if listed {
+				plan = append(plan, planService(part.ID, services[at], stated))
+			}
 		}
 	}
 	return plan
+}
+
+// planMove is the move of a service's job from a name it had before, when its job is there and not under its
+// name now: until it is moved, nothing aimux does about the service finds its job.
+func planMove(part string, svc PartService) (JobChange, bool) {
+	if _, err := svc.Job.Read(); !errors.Is(err, os.ErrNotExist) {
+		return JobChange{}, false
+	}
+	for _, f := range svc.Former {
+		if old, err := f.Job.Read(); err == nil {
+			return JobChange{Part: part, Service: svc.Service.ID, Action: ActionMove, Restarts: true, sum: sha256.Sum256(old),
+				Note: fmt.Sprintf("its job is still named %s; it is moved to %s", f.Label, svc.Service.Label)}, true
+		}
+	}
+	return JobChange{}, false
 }
 
 func planService(part string, svc PartService, stated parts.PartSettings) JobChange {
@@ -166,17 +188,6 @@ func planService(part string, svc PartService, stated parts.PartSettings) JobCha
 		return change
 	}
 	file, err := svc.Job.Read()
-	if errors.Is(err, os.ErrNotExist) {
-		// A job under a name the service had before is moved first, whatever the settings say: until then
-		// nothing aimux does about this service finds its job.
-		for _, f := range svc.Former {
-			if old, ferr := f.Job.Read(); ferr == nil {
-				change.Action, change.Restarts, change.sum = ActionMove, true, sha256.Sum256(old)
-				change.Note = fmt.Sprintf("its job is still named %s; it is moved to %s, then planned again", f.Label, svc.Service.Label)
-				return change
-			}
-		}
-	}
 	if !*stated.Enabled {
 		return planOff(change, svc, file, err)
 	}
@@ -322,7 +333,12 @@ func ApplyParts(ctx context.Context, services []PartService, s parts.Settings, p
 			}
 			releases = append(releases, release)
 		}
-		fresh := planService(line.Part, svc, s.Parts[line.Part])
+		var fresh JobChange
+		if line.Action == ActionMove {
+			fresh, _ = planMove(line.Part, svc)
+		} else {
+			fresh = planService(line.Part, svc, s.Parts[line.Part])
+		}
 		// The whole job file, not only its arguments: a program or an environment that changed since the plan
 		// was shown is a job the owner did not see.
 		if fresh.Action != line.Action || !slices.Equal(fresh.Was, line.Was) || !slices.Equal(fresh.Now, line.Now) || fresh.sum != line.sum {

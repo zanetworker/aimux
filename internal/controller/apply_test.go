@@ -650,3 +650,30 @@ func TestPlanParts_MovesAJobUnderItsFormerName(t *testing.T) {
 		t.Errorf("after the move: plan = %+v, want an adopt", plan)
 	}
 }
+
+// A rename is not a setting: a job under a former name is moved whether or not the settings name its part, but
+// not for a part the settings turn off, whose job is kept as it is.
+func TestPlanParts_MovesWhateverTheSettingsLeaveOut(t *testing.T) {
+	jobText := strings.NewReplacer("com.aimux.model-proxy", "com.azaalouk.aimux-collect",
+		"<string>model</string>\n\t\t<string>proxy</string>\n\t\t<string>serve</string>", "<string>collect</string>").Replace(testJobFile)
+	dir := t.TempDir()
+	former := &fileJob{path: filepath.Join(dir, "com.azaalouk.aimux-collect.plist")}
+	if err := os.WriteFile(former.path, []byte(jobText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	job := &fileJob{path: filepath.Join(dir, "com.aimux.collector.plist")}
+	collector := PartService{Service: parts.MustService("collector"), Dir: filepath.Join(dir, "services", "collector"),
+		Job: job, Probe: job.probe(), Former: []FormerJob{{Label: "com.azaalouk.aimux-collect", Job: former}}}
+	for _, config := range []string{
+		"parts:\n  inference-proxy:\n    enabled: true\n", // the collector not named
+		"parts:\n  collector:\n    enabled: true\n",
+	} {
+		plan := PlanParts([]PartService{collector}, settings(t, config))
+		if len(plan) != 1 || plan[0].Service != "collector" || plan[0].Action != ActionMove {
+			t.Errorf("%q: plan = %+v, want the collector moved", config, plan)
+		}
+	}
+	if plan := PlanParts([]PartService{collector}, settings(t, "parts:\n  collector:\n    enabled: false\n")); len(plan) == 1 && plan[0].Action == ActionMove {
+		t.Errorf("a part turned off was moved, which starts it: %+v", plan)
+	}
+}
