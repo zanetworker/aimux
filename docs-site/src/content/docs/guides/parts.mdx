@@ -223,6 +223,9 @@ aimux model picker --write           # put it in ~/.aimux/model-picker.json with
 Every argument goes to the harness untouched, so `-c` and `--resume` work as they always do, and a
 `--settings` of your own wins over aimux's.
 
+Each launch gets its own picker file under `~/.aimux/pickers/`, named after its contents, so two sessions
+started at once never read each other's lineup. A file no launch has used for a week is cleared.
+
 Beside the lineup, a wrapper adds two things to a session it starts fresh:
 
 | What | When |

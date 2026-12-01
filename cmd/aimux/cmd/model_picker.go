@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -63,7 +65,7 @@ func pickerArgs(ctx context.Context, host harnessconfig.Host, home string, onThi
 	lineup, _, err := readLineup(ctx, home, os.Getenv, os.Getenv(pickerAllVar) == "1")
 	if err == nil {
 		var path string
-		if path, err = writeLineup(home, lineup); err == nil {
+		if path, err = writeLaunchLineup(home, lineup, time.Now()); err == nil {
 			if path == "" {
 				return nil
 			}
@@ -87,30 +89,78 @@ func writeLineup(home string, l controller.Lineup) (string, error) {
 		return "", err
 	}
 	path := pickerPath(home)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", fmt.Errorf("make the aimux folder: %w", err)
+	return path, writeWhole(path, append(data, '\n'))
+}
+
+// launchPickerAge is how long a launch's picker file is kept after it was last handed to a launch.
+const launchPickerAge = 7 * 24 * time.Hour
+
+// writeLaunchLineup is writeLineup for a launch: the file is named after its contents
+// (~/.aimux/pickers/<hash>.json), so no later launch can replace what an earlier one handed its harness, and
+// launches with the same lineup share a file. Files no launch was handed for a week are removed here; the one
+// just handed over is touched, never removed.
+func writeLaunchLineup(home string, l controller.Lineup, now time.Time) (string, error) {
+	doc, ok := controller.PickerSettings(l)
+	if !ok {
+		return "", nil
 	}
-	// Written whole or not at all: two launches at once must never hand Claude Code half a file.
-	temp, err := os.CreateTemp(filepath.Dir(path), ".model-picker-*.json")
+	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("write the picker: %w", err)
+		return "", err
 	}
-	defer func() { _ = os.Remove(temp.Name()) }()
-	if err := temp.Chmod(0o600); err != nil {
-		_ = temp.Close()
-		return "", fmt.Errorf("write the picker: %w", err)
+	data = append(data, '\n')
+	sum := sha256.Sum256(data)
+	dir := filepath.Join(home, ".aimux", "pickers")
+	path := filepath.Join(dir, hex.EncodeToString(sum[:8])+".json")
+	if _, err := os.Stat(path); err == nil { // #nosec G703 -- home, a fixed folder and a hex hash
+		// Same contents already there: mark it used, so it is not cleared under a session that reads it.
+		_ = os.Chtimes(path, now, now)
+	} else if err := writeWhole(path, data); err != nil {
+		return "", err
+	} else {
+		_ = os.Chtimes(path, now, now)
 	}
-	if _, err := temp.Write(append(data, '\n')); err != nil {
-		_ = temp.Close()
-		return "", fmt.Errorf("write the picker: %w", err)
-	}
-	if err := temp.Close(); err != nil {
-		return "", fmt.Errorf("write the picker: %w", err)
-	}
-	if err := os.Rename(temp.Name(), path); err != nil {
-		return "", fmt.Errorf("write the picker: %w", err)
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			full := filepath.Join(dir, e.Name())
+			if full == path || filepath.Ext(e.Name()) != ".json" {
+				continue
+			}
+			// A file that cannot be read or removed stays; clearing is housekeeping, never a reason to fail.
+			if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > launchPickerAge {
+				_ = os.Remove(full)
+			}
+		}
 	}
 	return path, nil
+}
+
+// writeWhole writes data to path whole or not at all, 0600: two launches at once must never hand Claude Code
+// half a file.
+func writeWhole(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { // #nosec G703 -- a path aimux built under home
+		return fmt.Errorf("make the aimux folder: %w", err)
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), ".model-picker-*.json")
+	if err != nil {
+		return fmt.Errorf("write the picker: %w", err)
+	}
+	defer func() { _ = os.Remove(temp.Name()) }() // #nosec G703 -- the temp file just created beside it
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write the picker: %w", err)
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write the picker: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("write the picker: %w", err)
+	}
+	if err := os.Rename(temp.Name(), path); err != nil { // #nosec G703 -- a path aimux built under home
+		return fmt.Errorf("write the picker: %w", err)
+	}
+	return nil
 }
 
 func newModelPickerCmd() *cobra.Command {
