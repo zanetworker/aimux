@@ -1,9 +1,9 @@
 package main
 
 import (
-	"github.com/google/uuid"
 	"context"
 	"fmt"
+	"github.com/google/uuid"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -368,6 +368,7 @@ func createWebServer(port int) *web.Server {
 		Models:      cmd.ModelsReader(home),
 		Engines:     cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
 		Findings:    cmd.FindingsReader(home, version),
+		System:      cmd.SystemReader(home, version, cwd),
 	})
 	s.SetActivity(localActivity(registry, home))
 	s.SetProfiles(controller.NewSessionProfiles(home, cmd.ProfileDir()))
@@ -468,13 +469,19 @@ func createWebServer(port int) *web.Server {
 	// Wire provider lookup for trace parsing
 	s.SetProviderLookup(func(name string) interface {
 		ParseTrace(string) ([]trace.Turn, error)
-	} { p := disco.ProviderFor(name); if p == nil {
+	} {
+		p := disco.ProviderFor(name)
+		if p == nil {
+			return claude
+		}
+		type tracer interface {
+			ParseTrace(string) ([]trace.Turn, error)
+		}
+		if t, ok := p.(tracer); ok {
+			return t
+		}
 		return claude
-	}; type tracer interface {
-		ParseTrace(string) ([]trace.Turn, error)
-	}; if t, ok := p.(tracer); ok {
-		return t
-	}; return claude })
+	})
 
 	s.SetController(controller.New(cfg))
 	s.SetConfig(cfg)

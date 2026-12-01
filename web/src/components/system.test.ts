@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, shortDuration, shortTokens, toolNotes, toolTime, verdictLine } from './system.ts';
+import { meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc } from './system.ts';
 
 test('token counts are shortened to what a table can hold', () => {
   assert.equal(shortTokens(0), '0');
@@ -101,4 +101,15 @@ test('the tool table says what it leaves out', () => {
     'No tool calls were recorded in this time.', '1 call a model asked for never came back.',
     '2 reported by a harness with no record of the call.', 'The ledger has lines that could not be counted, so these figures are low.',
   ]);
+});
+
+test('pageForKey opens a page by its key, and never while typing', () => {
+  const doc: OverviewDoc = { verdict: [], level: 'ok', needs_you: [], pages: [
+    { id: 'findings', key: '1', name: 'Worth a look', line: '', level: 'ok', window: 'last 7 days' },
+    { id: 'engines', key: '4', name: 'Engines', line: '', level: 'ok', window: 'now' },
+  ] };
+  assert.equal(pageForKey(doc, '4', false), 'engines');
+  assert.equal(pageForKey(doc, '9', false), null);
+  assert.equal(pageForKey(doc, '4', true), null);
+  assert.equal(pageForKey(null, '1', false), null);
 });

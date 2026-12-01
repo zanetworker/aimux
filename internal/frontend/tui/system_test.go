@@ -52,15 +52,44 @@ func TestSystemView_OpensReadsAndRefreshes(t *testing.T) {
 		t.Fatalf("before the reading arrives (reads %d):\n%s", reads, out)
 	}
 	a = deliver(a, cmd)
-	// Both reads have arrived: the machine, and the harnesses the Health screen showed.
-	if out := a.systemView.View(); reads != 1 || !strings.Contains(out, "model proxy") || !strings.Contains(out, "SERVICES") || !strings.Contains(out, "HARNESSES AND SANDBOXES") {
+	key := func(k string) {
+		t.Helper()
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		if k == "esc" {
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		}
+		model, _ := a.Update(msg)
+		a = model.(App)
+	}
+	// The reading has arrived: the screen opens on the overview, not on a page.
+	if out := a.systemView.View(); reads != 1 || !strings.Contains(out, "1 service ok") || !strings.Contains(out, "2 Services") || strings.Contains(out, "SERVICE  ") {
 		t.Fatalf("after the reading (reads %d):\n%s", reads, out)
 	}
+	// 2 opens the services page; 6 the harnesses the Health screen showed.
+	key("2")
+	if out := a.systemView.View(); !strings.Contains(out, "SERVICES") || !strings.Contains(out, "model proxy") {
+		t.Fatalf("page 2:\n%s", out)
+	}
+	key("6")
+	if out := a.systemView.View(); !strings.Contains(out, "HARNESSES AND SANDBOXES") {
+		t.Fatalf("page 6:\n%s", out)
+	}
+	// Esc goes back to the overview first, and only then leaves the screen.
+	key("esc")
+	if a.currentView != viewSystem || a.systemView.Page() != "" {
+		t.Fatalf("Esc on a page: view %d, page %q", a.currentView, a.systemView.Page())
+	}
+	key("esc")
+	if a.currentView == viewSystem {
+		t.Fatal("Esc on the overview stayed on the System view")
+	}
+	model, _ = a.executeCommand("system")
+	a = model.(App)
 
 	// r reads again; the screen keeps the last reading until the new one arrives.
 	model, cmd = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
 	a = model.(App)
-	if cmd == nil || !strings.Contains(a.systemView.View(), "model proxy") {
+	if cmd == nil || !strings.Contains(a.systemView.View(), "1 service ok") {
 		t.Fatal("r did not start a read, or cleared the screen")
 	}
 	if deliver(a, cmd); reads != 2 {
@@ -96,6 +125,7 @@ func TestSystemView_AnOlderReadingDoesNotReplaceANewerOne(t *testing.T) {
 	now := time.Now()
 	model, _ := app.Update(reading(now, "the newer reading"))
 	model, _ = model.(App).Update(reading(now.Add(-time.Minute), "the older reading"))
+	model.(App).systemView.OpenPage("2") // the services page names them
 	if out := model.(App).systemView.View(); !strings.Contains(out, "the newer reading") || strings.Contains(out, "the older reading") {
 		t.Fatalf("an older reading replaced a newer one:\n%s", out)
 	}

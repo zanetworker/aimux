@@ -21,12 +21,12 @@ import (
 	"github.com/zanetworker/aimux/internal/history"
 	"github.com/zanetworker/aimux/internal/insight"
 	"github.com/zanetworker/aimux/internal/plugin"
+	"github.com/zanetworker/aimux/internal/profile"
+	"github.com/zanetworker/aimux/internal/provider"
 	"github.com/zanetworker/aimux/internal/sessiondiff"
 	"github.com/zanetworker/aimux/internal/spawn"
 	"github.com/zanetworker/aimux/internal/tasks"
 	"github.com/zanetworker/aimux/internal/team"
-	"github.com/zanetworker/aimux/internal/profile"
-	"github.com/zanetworker/aimux/internal/provider"
 	"github.com/zanetworker/aimux/internal/trace"
 )
 
@@ -45,8 +45,8 @@ type launchRequest struct {
 	UserPrompt     string `json:"user_prompt,omitempty"`
 	Environment    string `json:"environment,omitempty"`
 	// Profile is the profile to start from, one that runs on this machine; empty for none.
-	Profile string `json:"profile,omitempty"`
-	AgentConfig    string `json:"agent_config,omitempty"`
+	Profile     string `json:"profile,omitempty"`
+	AgentConfig string `json:"agent_config,omitempty"`
 }
 
 func (s *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
@@ -1412,9 +1412,23 @@ func (s *Server) handleFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	var read func(context.Context) (controller.FindingsReport, error)
 	if s.machine.Findings != nil {
-		read = func(ctx context.Context) (controller.FindingsReport, error) { return s.machine.Findings(ctx, opts.Since) }
+		read = func(ctx context.Context) (controller.FindingsReport, error) {
+			return s.machine.Findings(ctx, opts.Since)
+		}
 	}
 	writeMachine(w, r, "the findings", read)
+}
+
+// handleSystemOverview serves the System tab's first screen: controller.SystemOverview over one reading of the
+// machine, the same reading and the same answer as the TUI's System view.
+func (s *Server) handleSystemOverview(w http.ResponseWriter, r *http.Request) {
+	var read func(context.Context) (controller.Overview, error)
+	if s.machine.System != nil {
+		read = func(ctx context.Context) (controller.Overview, error) {
+			return controller.SystemOverview(s.machine.System(ctx)), nil
+		}
+	}
+	writeMachine(w, r, "this machine", read)
 }
 
 // handleServices serves the background services and their health: what `aimux status --json` prints.

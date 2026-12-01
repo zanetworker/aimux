@@ -113,7 +113,7 @@ func TestDiagnoseProxy_SaysWhetherModelsWereSubstituted(t *testing.T) {
 	}
 	// All of it from before the running proxy started: said, and not a thing to fix. One since then is.
 	base.StartedAt = now.Add(time.Minute)
-	if got := finding(base); got.Level != FindingWarn || !strings.Contains(got.Detail, "52 of 300") || !strings.Contains(got.Detail, "none since the running proxy started") || strings.Contains(got.Fix, "upgrade") {
+	if got := finding(base); got.Level != FindingOK || !strings.Contains(got.Detail, "52 of 300") || !strings.Contains(got.Detail, "none since the running proxy started") || strings.Contains(got.Fix, "upgrade") {
 		t.Errorf("history: %+v", got)
 	}
 	base.StartedAt = now.Add(-time.Minute)

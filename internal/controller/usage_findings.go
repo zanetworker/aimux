@@ -26,6 +26,8 @@ type UsageFinding struct {
 	Title string       `json:"title"` // the finding in one sentence
 	Rows  []FindingRow `json:"rows"`
 	Fix   string       `json:"fix,omitempty"` // a command, or what to do in words
+	// Session is the session the finding points at, when it names one, so a frontend can open it.
+	Session string `json:"session,omitempty"`
 }
 
 // FindingsReport is what is worth a look on this machine, most pressing first.
@@ -174,7 +176,7 @@ func UsageFindings(in FindingsInputs) (FindingsReport, error) {
 	if worst != "" {
 		fix = "aimux timeline " + shortSession(worst) + "   (the session where " + failing[0].Name + " failed most)"
 	}
-	add(UsageFinding{ID: "failing-tools", Level: FindingWarn, Title: countWord(len(failing), "tool fails", "tools fail") + " often", Rows: failing, Fix: fix})
+	add(UsageFinding{ID: "failing-tools", Level: FindingWarn, Title: countWord(len(failing), "tool fails", "tools fail") + " often", Rows: failing, Fix: fix, Session: worst})
 
 	// Asked for, never came back, and the agent that asked went on.
 	var lost []FindingRow

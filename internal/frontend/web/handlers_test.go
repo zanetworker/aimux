@@ -1483,3 +1483,34 @@ func TestProfilesEndpointAndLaunchWithAProfile(t *testing.T) {
 		t.Errorf("launch with a sandbox profile: %d, want 400", code)
 	}
 }
+
+// GET /api/system/overview is the System tab's first screen: the verdict, what needs the owner and a line per
+// page, from controller.SystemOverview over one reading of the machine, the same as the TUI's System view.
+func TestHandleSystemOverview(t *testing.T) {
+	get := func(s *Server, path string) (int, map[string]any, string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.handleSystemOverview(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		var doc map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &doc)
+		return rec.Code, doc, rec.Body.String()
+	}
+	if code, doc, body := get(NewServer(0), "/api/system/overview"); code != http.StatusServiceUnavailable || doc["error"] == nil {
+		t.Fatalf("with no reader: %d %s", code, body)
+	}
+	s := NewServer(0)
+	s.SetMachineReaders(MachineReaders{System: func(context.Context) controller.SystemSnapshot {
+		return controller.SystemSnapshot{At: time.Now(), Services: controller.StatusOverview{Services: []controller.ServiceStatus{
+			{Name: "collector", State: controller.ServiceDown, Attention: []controller.Attention{{Problem: "does not answer", Fix: "aimux upgrade collector"}}},
+		}}}
+	}})
+	code, doc, body := get(s, "/api/system/overview")
+	if code != http.StatusOK || doc["level"] != "fail" || !strings.Contains(body, "1 of 1 services down") {
+		t.Fatalf("overview: %d %s", code, body)
+	}
+	needs, _ := doc["needs_you"].([]any)
+	pages, _ := doc["pages"].([]any)
+	if len(needs) != 1 || len(pages) != 6 || !strings.Contains(body, `"page":"services"`) || !strings.Contains(body, "aimux upgrade collector") {
+		t.Errorf("needs you %d, pages %d: %s", len(needs), len(pages), body)
+	}
+}

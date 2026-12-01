@@ -7,19 +7,24 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/provider"
 )
 
-// SystemView is the :system screen: the background services, the model proxy's diagnosis, the engines and roles,
-// and the last day's model calls by role. It is what `aimux status`, `aimux model proxy doctor`,
-// `aimux engine list` and `aimux cost --by role` print, from one controller.SystemSnapshot, and it only shows.
+// SystemView is the :system screen. It opens on an overview that fits one screen (controller.SystemOverview: the
+// verdict, what needs the owner, a line per page) and shows one page at a time behind it: what `aimux findings`,
+// `aimux status`, `aimux model proxy doctor`, `aimux engine list` and `aimux cost --by role` print, and the
+// harnesses and sandboxes, from one controller.SystemSnapshot. It only shows.
 type SystemView struct {
 	health        *provider.SystemHealth // the harnesses and the sandboxes' gateway; nil: not read
 	snap          *controller.SystemSnapshot
 	width, height int
-	offset        int // lines scrolled past
+	offset        int    // lines scrolled past, on a page
+	page          string // the open page's id; "" is the overview
+	cursor        int    // the selected line of the overview: the items that need the owner, then the pages
+	cursorLine    int    // where the selected line was drawn, so View can keep it on screen
 	now           func() time.Time
 }
 
@@ -30,6 +35,21 @@ func NewSystemView() *SystemView { return &SystemView{now: time.Now} }
 func (v *SystemView) SetSnapshot(s controller.SystemSnapshot) {
 	s = plainSnapshot(s)
 	v.snap = &s
+	// A new reading may hold fewer items: the selection stays on a line that exists.
+	v.cursor = max(0, min(v.cursor, v.selectable()-1))
+}
+
+// overviewItems is how many of the items that need the owner the overview lists; the rest are counted, so the
+// overview fits a terminal however many there are.
+const overviewItems = 5
+
+// shown is how many items the overview lists.
+func shown(o controller.Overview) int { return min(len(o.NeedsYou), overviewItems) }
+
+// selectable is how many lines of the overview can be selected: the items listed, then the pages.
+func (v *SystemView) selectable() int {
+	o := v.overview()
+	return shown(o) + len(o.Pages)
 }
 
 // SetHealth gives the screen the harnesses installed and the state of the sandboxes' gateway, what the Health
@@ -52,12 +72,75 @@ func (v *SystemView) SetSize(w, h int) { v.width, v.height = w, h }
 // Scroll moves the screen by lines, down when positive. View keeps it inside the page.
 func (v *SystemView) Scroll(lines int) { v.offset += lines }
 
+// Page is the open page's id (controller.PageServices and the rest); "" when the overview is shown.
+func (v *SystemView) Page() string { return v.page }
+
+// OpenPage opens the page a key names ("1" to "6"), and says whether one was opened.
+func (v *SystemView) OpenPage(key string) bool {
+	for _, p := range v.overview().Pages {
+		if p.Key == key {
+			v.page, v.offset = p.ID, 0
+			return true
+		}
+	}
+	return false
+}
+
+// Back returns from a page to the overview and says so; on the overview there is nothing to go back to here.
+func (v *SystemView) Back() bool {
+	if v.page == "" {
+		return false
+	}
+	v.page, v.offset = "", 0
+	return true
+}
+
+// Move selects another line of the overview, down when positive; on a page it scrolls.
+func (v *SystemView) Move(lines int) {
+	if v.page != "" {
+		v.Scroll(lines)
+		return
+	}
+	v.cursor = max(0, min(v.cursor+lines, v.selectable()-1))
+}
+
+// Open acts on the selected line of the overview: an item that names a session hands it back for the caller to
+// open; anything else opens the page its details are on. On a page it does nothing.
+func (v *SystemView) Open() (session string) {
+	if v.page != "" || v.snap == nil {
+		return ""
+	}
+	o := v.overview()
+	switch {
+	case v.cursor < shown(o):
+		item := o.NeedsYou[v.cursor]
+		if item.Session != "" {
+			return item.Session
+		}
+		v.page, v.offset = item.Page, 0
+	case v.cursor-shown(o) < len(o.Pages):
+		v.page, v.offset = o.Pages[v.cursor-shown(o)].ID, 0
+	}
+	return ""
+}
+
+func (v *SystemView) overview() controller.Overview {
+	if v.snap == nil {
+		return controller.Overview{}
+	}
+	return controller.SystemOverview(*v.snap)
+}
+
 // View renders the page, cut to the screen's height from the scroll position.
 func (v *SystemView) View() string {
 	if v.snap == nil {
 		return healthDimStyle.Render("  Reading this machine...")
 	}
-	lines := strings.Split(strings.TrimRight(v.page(), "\n"), "\n")
+	body := v.overviewBody()
+	if v.page != "" {
+		body = v.pageBody(v.page)
+	}
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
 	if v.width > 0 {
 		// A table row wider than the screen is cut at its edge; sentences were wrapped when the page was built.
 		fit := lipgloss.NewStyle().MaxWidth(v.width)
@@ -66,6 +149,10 @@ func (v *SystemView) View() string {
 				lines[i] = fit.Render(line)
 			}
 		}
+	}
+	if v.page == "" && v.height > 0 {
+		// The overview scrolls only as far as it must to keep the selected line on screen.
+		v.offset = max(min(v.offset, v.cursorLine), v.cursorLine-v.height+1)
 	}
 	if v.height > 0 && len(lines) > v.height {
 		v.offset = max(0, min(v.offset, len(lines)-v.height))
@@ -76,14 +163,93 @@ func (v *SystemView) View() string {
 	return strings.Join(lines, "\n")
 }
 
-func (v *SystemView) page() string {
+// overviewBody is the overview: the verdict, what needs the owner with where its details are, and a line per
+// page. An item's text is cut to one line, so the whole of it fits a terminal.
+func (v *SystemView) overviewBody() string {
+	var b strings.Builder
+	o := v.overview()
+	render := map[string]func(...string) string{
+		controller.FindingFail: healthFailStyle.Render, controller.FindingWarn: systemWarnStyle.Render,
+		controller.FindingOK: healthOKStyle.Render,
+	}
+	b.WriteString(healthTitleStyle.Render("SYSTEM") + "   " + render[o.Level](strings.Join(o.Verdict, " · ")) + "\n\n")
+	// fit cuts text to room terminal cells, whole characters at a time.
+	fit := func(text string, room int) string {
+		if room > 3 && lipgloss.Width(text) > room {
+			return ansi.Truncate(text, room, "…")
+		}
+		return text
+	}
+	line := 0
+	marker := func() string {
+		defer func() { line++ }()
+		if line == v.cursor {
+			v.cursorLine = strings.Count(b.String(), "\n")
+			return "❯ "
+		}
+		return "  "
+	}
+	b.WriteString(healthTitleStyle.Render("NEEDS YOU") + "\n")
+	if len(o.NeedsYou) == 0 {
+		b.WriteString(healthDimStyle.Render("  Nothing needs you.") + "\n")
+	}
+	for _, n := range o.NeedsYou[:shown(o)] {
+		where := "page " + pageKey(o, n.Page)
+		if n.Session != "" {
+			where = "opens the session"
+		}
+		room := v.width - 8 - len(where)
+		if v.width == 0 {
+			room = 0
+		}
+		b.WriteString(marker() + render[n.Level]("! ") + fit(n.Text, room) + "  " + healthDimStyle.Render("↵ "+where) + "\n")
+	}
+	if rest := len(o.NeedsYou) - shown(o); rest > 0 {
+		b.WriteString(healthDimStyle.Render(fmt.Sprintf("    and %d more on the pages below", rest)) + "\n")
+	}
+	b.WriteString("\n" + healthTitleStyle.Render("PAGES") + healthDimStyle.Render("   1-6 or Enter opens one") + "\n")
+	for _, p := range o.Pages {
+		lead := fmt.Sprintf("%s %-13s", p.Key, p.Name)
+		room := v.width - 6 - len(lead) - 14
+		if v.width == 0 {
+			room = 0
+		}
+		text := fit(p.Line, room)
+		if p.Level == controller.FindingWarn || p.Level == controller.FindingFail {
+			text = render[p.Level](text)
+		}
+		b.WriteString(marker() + lead + " " + text + "  " + healthDimStyle.Render(p.Window) + "\n")
+	}
+	return b.String()
+}
+
+// pageKey is the key that opens a page, or the page's id when the overview has no such page.
+func pageKey(o controller.Overview, id string) string {
+	for _, p := range o.Pages {
+		if p.ID == id {
+			return p.Key
+		}
+	}
+	return id
+}
+
+// pageBody is one page: its title with the window its figures cover and the command that prints the same, then
+// what that command shows.
+func (v *SystemView) pageBody(id string) string {
 	var b strings.Builder
 	s, now := v.snap, v.now()
+	o := v.overview()
 	section := func(title, command string) {
 		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString(healthTitleStyle.Render(title) + healthDimStyle.Render("   "+command) + "\n")
+		window := ""
+		for _, p := range o.Pages {
+			if p.ID == id {
+				window = "   " + p.Window
+			}
+		}
+		b.WriteString(healthTitleStyle.Render(title) + healthDimStyle.Render(window+"   "+command) + "\n")
 	}
 	// sentence writes text wrapped to the screen: lead before its first line, the same indent before the rest.
 	sentence := func(lead, text string, render func(string) string) {
@@ -104,170 +270,184 @@ func (v *SystemView) page() string {
 		b.WriteString(healthSectionStyle.Render("  "+fmt.Sprintf(format, columns...)) + "\n")
 	}
 
-	section("WORTH A LOOK", "aimux findings")
-	switch {
-	case s.FindingsErr != "":
-		unread(s.FindingsErr)
-	case len(s.Findings.Findings) == 0:
-		note("Nothing worth a look in the last 7 days.")
-	}
-	for i, f := range s.Findings.Findings {
-		if i > 0 {
-			b.WriteString("\n")
-		}
-		mark, render := "  ", asIs
-		if f.Level == controller.FindingWarn {
-			mark, render = "! ", func(s string) string { return systemWarnStyle.Render(s) }
-		}
-		sentence("  "+mark, f.Title, render)
-		width := 0
-		for _, row := range f.Rows {
-			width = max(width, lipgloss.Width(row.Name))
-		}
-		width = min(width, 44)
-		for _, row := range f.Rows {
-			sentence(fmt.Sprintf("      %-*s  ", width, row.Name), row.Value, asIs)
-		}
-		if f.Fix != "" {
-			sentence("      do: ", f.Fix, func(s string) string { return healthDimStyle.Render(s) })
-		}
-	}
-	if s.Findings.Incomplete {
-		note("The ledger has lines that could not be read, so this may be short.")
-	}
-
-	if v.health != nil {
-		section("HARNESSES AND SANDBOXES", "")
-		health := HealthView{health: *v.health}
-		b.WriteString(strings.TrimRight(health.Body(), "\n") + "\n")
-	}
-
-	section("SERVICES", "aimux status")
-	header("%-14s %-14s %-22s %-6s %-17s %s", "SERVICE", "STATE", "BUILD", "UP", "ADDRESS", "LAST ACTIVITY")
-	for _, svc := range s.Services.Services {
-		build, up := controller.BuildNumber(svc.Build), "-"
-		if build == "" {
-			build = "-"
-		}
-		if svc.BuildNote != "" {
-			build += " (" + svc.BuildNote + ")"
-		}
-		if svc.StartedAt != nil {
-			up = age(now.Sub(*svc.StartedAt))
-		}
-		activity := svc.ActivityNote
+	if id == controller.PageFindings {
+		section("WORTH A LOOK", "aimux findings")
 		switch {
-		case svc.Reason != "":
-			activity = svc.Reason // for a service that is not well, why matters more than when it last worked
-		case svc.LastActivity != nil:
-			activity = strings.TrimSpace(svc.ActivityNote + " " + age(now.Sub(*svc.LastActivity)) + " ago")
+		case s.FindingsErr != "":
+			unread(s.FindingsErr)
+		case len(s.Findings.Findings) == 0:
+			note("Nothing worth a look in the last 7 days.")
 		}
-		fmt.Fprintf(&b, "  %-14s %s %-22s %-6s %-17s %s\n", svc.Name, levelCell(string(svc.State), 14), build, up, dash(svc.Address), dash(activity))
-	}
-	if items := s.Services.Attention(); len(items) > 0 {
-		for _, item := range items {
-			sentence("  ", item.Problem, asIs)
-			if item.Fix != "" {
-				sentence("    "+healthDimStyle.Render("fix:")+" ", item.Fix, asIs)
+		for i, f := range s.Findings.Findings {
+			if i > 0 {
+				b.WriteString("\n")
 			}
-		}
-	} else {
-		note("Nothing needs attention. This aimux is build " + controller.BuildNumber(s.Services.CLIBuild) + ".")
-	}
-
-	section("MODEL PROXY", "aimux model proxy doctor")
-	if s.DoctorErr != "" {
-		unread(s.DoctorErr)
-	} else {
-		fmt.Fprintf(&b, "  %s Checked on port %d.\n", controller.ProxyHeadline(s.Doctor.Findings), s.Doctor.Port)
-		passing := 0
-		for _, f := range s.Doctor.Findings {
-			if f.Level == controller.FindingOK {
-				passing++
-				continue
+			mark, render := "  ", asIs
+			if f.Level == controller.FindingWarn {
+				mark, render = "! ", func(s string) string { return systemWarnStyle.Render(s) }
 			}
-			sentence("  "+levelCell(f.Level, 5)+" ", f.Detail, asIs)
+			sentence("  "+mark, f.Title, render)
+			width := 0
+			for _, row := range f.Rows {
+				width = max(width, lipgloss.Width(row.Name))
+			}
+			width = min(width, 44)
+			for _, row := range f.Rows {
+				sentence(fmt.Sprintf("      %-*s  ", width, row.Name), row.Value, asIs)
+			}
 			if f.Fix != "" {
-				sentence("        "+healthDimStyle.Render("what to do:")+" ", f.Fix, asIs)
+				sentence("      do: ", f.Fix, func(s string) string { return healthDimStyle.Render(s) })
 			}
 		}
-		if passing > 0 {
-			note(fmt.Sprintf("%d %s", passing, map[bool]string{true: "check passes", false: "checks pass"}[passing == 1]))
-		}
-		// How much of each plan is left, as the proxy last saw it; nothing until an answer has said.
-		for _, line := range s.Doctor.Allowance {
-			sentence("  ", line, asIs)
+		if s.Findings.Incomplete {
+			note("The ledger has lines that could not be read, so this may be short.")
 		}
 	}
 
-	section("ENGINES AND ROLES", "aimux engine list")
-	if s.EnginesErr != "" {
-		unread(s.EnginesErr)
-	} else {
-		header("%-14s %-12s %-8s %-18s %s", "ENGINE", "IN THE FILE", "RUNNING", "TYPE", "KEY")
-		differ, said := false, false
-		for _, e := range s.Engines {
-			file, running, differs := e.Words()
-			differ, said = differ || differs, said || running != "-"
-			fmt.Fprintf(&b, "  %-14s %-12s %-8s %-18s %s\n", e.Name, file, running, e.Type, dash(e.KeyAt))
+	if id == controller.PageMachine {
+		section("HARNESSES AND SANDBOXES", "aimux findings")
+		if v.health != nil {
+			health := HealthView{health: *v.health}
+			b.WriteString(strings.TrimRight(health.Body(), "\n") + "\n")
+		} else {
+			note("Reading the harnesses and sandboxes...")
 		}
-		switch {
-		case len(s.Engines) > 0 && !said:
-			note(fmt.Sprintf("The inference proxy on port %d did not say which engines it runs: it does not answer, or it is a build from before it said.", s.EnginesPort))
-		case differ:
-			sentence("  ", "The running proxy and the file differ. To make them match: aimux setup --apply", asIs)
-		}
-		b.WriteString("\n")
-		header("%-14s %-12s %-28s %s", "ROLE", "USES", "MODEL", "ANSWERED BY")
-		for _, r := range s.Roles {
-			model := dash(r.Model)
-			if r.Model == "" && r.Role == "main" {
-				model = "chosen in the session"
+	}
+
+	if id == controller.PageServices {
+		section("SERVICES", "aimux status")
+		header("%-14s %-14s %-22s %-6s %-17s %s", "SERVICE", "STATE", "BUILD", "UP", "ADDRESS", "LAST ACTIVITY")
+		for _, svc := range s.Services.Services {
+			build, up := controller.BuildNumber(svc.Build), "-"
+			if build == "" {
+				build = "-"
 			}
-			fmt.Fprintf(&b, "  %-14s %-12s %-28s %s\n", r.Role, dash(r.Entry), model, strings.TrimSpace(dash(r.Engine)+" "+r.Note))
+			if svc.BuildNote != "" {
+				build += " (" + svc.BuildNote + ")"
+			}
+			if svc.StartedAt != nil {
+				up = age(now.Sub(*svc.StartedAt))
+			}
+			activity := svc.ActivityNote
+			switch {
+			case svc.Reason != "":
+				activity = svc.Reason // for a service that is not well, why matters more than when it last worked
+			case svc.LastActivity != nil:
+				activity = strings.TrimSpace(svc.ActivityNote + " " + age(now.Sub(*svc.LastActivity)) + " ago")
+			}
+			fmt.Fprintf(&b, "  %-14s %s %-22s %-6s %-17s %s\n", svc.Name, levelCell(string(svc.State), 14), build, up, dash(svc.Address), dash(activity))
 		}
-		if len(s.Subagents) > 0 {
+		if items := s.Services.Attention(); len(items) > 0 {
+			for _, item := range items {
+				sentence("  ", item.Problem, asIs)
+				if item.Fix != "" {
+					sentence("    "+healthDimStyle.Render("fix:")+" ", item.Fix, asIs)
+				}
+			}
+		} else {
+			note("Nothing needs attention. This aimux is build " + controller.BuildNumber(s.Services.CLIBuild) + ".")
+		}
+	}
+
+	if id == controller.PageProxy {
+		section("MODEL PROXY", "aimux model proxy doctor")
+		if s.DoctorErr != "" {
+			unread(s.DoctorErr)
+		} else {
+			fmt.Fprintf(&b, "  %s Checked on port %d.\n", controller.ProxyHeadline(s.Doctor.Findings), s.Doctor.Port)
+			passing := 0
+			for _, f := range s.Doctor.Findings {
+				if f.Level == controller.FindingOK {
+					passing++
+					continue
+				}
+				sentence("  "+levelCell(f.Level, 5)+" ", f.Detail, asIs)
+				if f.Fix != "" {
+					sentence("        "+healthDimStyle.Render("what to do:")+" ", f.Fix, asIs)
+				}
+			}
+			if passing > 0 {
+				note(fmt.Sprintf("%d %s", passing, map[bool]string{true: "check passes", false: "checks pass"}[passing == 1]))
+			}
+			// How much of each plan is left, as the proxy last saw it; nothing until an answer has said.
+			for _, line := range s.Doctor.Allowance {
+				sentence("  ", line, asIs)
+			}
+		}
+	}
+
+	if id == controller.PageEngines {
+		section("ENGINES AND ROLES", "aimux engine list")
+		if s.EnginesErr != "" {
+			unread(s.EnginesErr)
+		} else {
+			header("%-14s %-12s %-8s %-18s %s", "ENGINE", "IN THE FILE", "RUNNING", "TYPE", "KEY")
+			differ, said := false, false
+			for _, e := range s.Engines {
+				file, running, differs := e.Words()
+				differ, said = differ || differs, said || running != "-"
+				fmt.Fprintf(&b, "  %-14s %-12s %-8s %-18s %s\n", e.Name, file, running, e.Type, dash(e.KeyAt))
+			}
+			switch {
+			case len(s.Engines) > 0 && !said:
+				note(fmt.Sprintf("The inference proxy on port %d did not say which engines it runs: it does not answer, or it is a build from before it said.", s.EnginesPort))
+			case differ:
+				sentence("  ", "The running proxy and the file differ. To make them match: aimux setup --apply", asIs)
+			}
 			b.WriteString("\n")
-			header("%-28s %-20s %-24s %s", "SUBAGENT", "DEFINED IN", "NAMES THE MODEL", "RUNS ON")
-			for _, a := range s.Subagents {
-				runs := "the session's model"
-				switch {
-				case a.RunsOn != "" && a.FromRole:
-					runs = a.RunsOn + " (the subagent role)"
-				case a.RunsOn != "":
-					runs = a.RunsOn
+			header("%-14s %-12s %-28s %s", "ROLE", "USES", "MODEL", "ANSWERED BY")
+			for _, r := range s.Roles {
+				model := dash(r.Model)
+				if r.Model == "" && r.Role == "main" {
+					model = "chosen in the session"
 				}
-				fmt.Fprintf(&b, "  %-28s %-20s %-24s %s\n", truncate(a.Name, 28), a.DefinedIn, dash(a.Model), runs)
+				fmt.Fprintf(&b, "  %-14s %-12s %-28s %s\n", r.Role, dash(r.Entry), model, strings.TrimSpace(dash(r.Engine)+" "+r.Note))
+			}
+			if len(s.Subagents) > 0 {
+				b.WriteString("\n")
+				header("%-28s %-20s %-24s %s", "SUBAGENT", "DEFINED IN", "NAMES THE MODEL", "RUNS ON")
+				for _, a := range s.Subagents {
+					runs := "the session's model"
+					switch {
+					case a.RunsOn != "" && a.FromRole:
+						runs = a.RunsOn + " (the subagent role)"
+					case a.RunsOn != "":
+						runs = a.RunsOn
+					}
+					fmt.Fprintf(&b, "  %-28s %-20s %-24s %s\n", truncate(a.Name, 28), a.DefinedIn, dash(a.Model), runs)
+				}
 			}
 		}
 	}
 
-	section("MODEL CALLS", "aimux cost --since 24h --by role")
-	switch {
-	case s.MeterErr != "":
-		unread(s.MeterErr)
-	case s.Meter.Files == 0:
-		note("No ledger has been written on this machine yet.")
-	case len(s.Meter.Rows) == 0 && s.Meter.Unmatched == 0:
-		note("No model calls passed the proxy in the last day.")
-	}
-	if s.MeterErr == "" && len(s.Meter.Rows) > 0 {
-		header("%-14s %8s %8s %10s %10s %10s  %s", "ROLE", "CALLS", "FAILED", "INPUT", "CACHED", "OUTPUT", "ENGINES")
-		for _, r := range s.Meter.Rows {
-			approx := func(n int64) string {
-				if r.Estimated {
-					return "~" + formatTokens(n)
-				}
-				return formatTokens(n)
-			}
-			fmt.Fprintf(&b, "  %-14s %8d %8d %10s %10s %10s  %s\n", dash(r.Key), r.Requests, r.Failed,
-				approx(r.InputTokens), approx(r.CachedTokens), approx(r.OutputTokens), dash(strings.Join(r.Engines, ", ")))
+	if id == controller.PageCalls {
+		section("MODEL CALLS", "aimux cost --since 24h --by role")
+		switch {
+		case s.MeterErr != "":
+			unread(s.MeterErr)
+		case s.Meter.Files == 0:
+			note("No ledger has been written on this machine yet.")
+		case len(s.Meter.Rows) == 0 && s.Meter.Unmatched == 0:
+			note("No model calls passed the proxy in the last day.")
 		}
-	}
-	if s.MeterErr == "" && s.Meter.Files > 0 {
-		note("Counted from the ledger: calls and tokens, not money.")
-		for _, n := range controller.MeterNotes(s.Meter) {
-			note(n)
+		if s.MeterErr == "" && len(s.Meter.Rows) > 0 {
+			header("%-14s %8s %8s %10s %10s %10s  %s", "ROLE", "CALLS", "FAILED", "INPUT", "CACHED", "OUTPUT", "ENGINES")
+			for _, r := range s.Meter.Rows {
+				approx := func(n int64) string {
+					if r.Estimated {
+						return "~" + formatTokens(n)
+					}
+					return formatTokens(n)
+				}
+				fmt.Fprintf(&b, "  %-14s %8d %8d %10s %10s %10s  %s\n", dash(r.Key), r.Requests, r.Failed,
+					approx(r.InputTokens), approx(r.CachedTokens), approx(r.OutputTokens), dash(strings.Join(r.Engines, ", ")))
+			}
+		}
+		if s.MeterErr == "" && s.Meter.Files > 0 {
+			note("Counted from the ledger: calls and tokens, not money.")
+			for _, n := range controller.MeterNotes(s.Meter) {
+				note(n)
+			}
 		}
 	}
 	return b.String()

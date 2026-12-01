@@ -1,0 +1,244 @@
+package controller
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// The pages of the System screen behind its overview, in the order their keys (1 to 6) give them.
+const (
+	PageFindings = "findings" // what is worth a look, and what to do
+	PageServices = "services" // the background services
+	PageProxy    = "proxy"    // the model proxy's diagnosis and the plan's allowance
+	PageEngines  = "engines"  // engines, roles and what each subagent runs on
+	PageCalls    = "calls"    // model calls by role
+	PageMachine  = "machine"  // the harnesses installed and the sandboxes
+)
+
+// OverviewPage is one page of the System screen, as its overview line says it.
+type OverviewPage struct {
+	ID     string `json:"id"`
+	Key    string `json:"key"`  // "1" to "6": the key that opens it
+	Name   string `json:"name"` // what the page is called
+	Line   string `json:"line"` // what it says, in one line
+	Level  string `json:"level"`
+	Window string `json:"window"` // what its figures cover: "now", "last 24h", "last 7 days"
+}
+
+// NeedsYou is one thing that needs the owner, with where its details are and what to do.
+type NeedsYou struct {
+	Text    string `json:"text"`
+	Level   string `json:"level"` // FindingWarn or FindingFail
+	Page    string `json:"page"`  // the page that holds its details
+	Session string `json:"session,omitempty"`
+	Fix     string `json:"fix,omitempty"`
+}
+
+// Overview is the System screen on one screen: a verdict, what needs the owner, and a line per page.
+type Overview struct {
+	Verdict  []string       `json:"verdict"`
+	Level    string         `json:"level"` // the worst of NeedsYou; FindingOK when nothing needs the owner
+	NeedsYou []NeedsYou     `json:"needs_you"`
+	Pages    []OverviewPage `json:"pages"`
+}
+
+// SystemOverview is what a frontend shows before any detail: the answer to "does anything need me", from the same
+// snapshot the pages are drawn from, so the overview and the pages never disagree. It reads only the snapshot.
+func SystemOverview(s SystemSnapshot) Overview {
+	o := Overview{Level: FindingOK, NeedsYou: []NeedsYou{}}
+	var fails, warns []NeedsYou
+	add := func(n NeedsYou) {
+		if n.Level == FindingFail {
+			fails = append(fails, n)
+		} else {
+			warns = append(warns, n)
+		}
+	}
+
+	// Services.
+	ok, down := 0, 0
+	for _, svc := range s.Services.Services {
+		switch svc.State {
+		case ServiceOK:
+			ok++
+		case ServiceDown:
+			down++
+		}
+		for _, a := range svc.Attention {
+			level := FindingWarn
+			if svc.State == ServiceDown {
+				level = FindingFail
+			}
+			add(NeedsYou{Text: svc.Name + ": " + a.Problem, Level: level, Page: PageServices, Fix: a.Fix})
+		}
+	}
+	total := len(s.Services.Services)
+	servicesLine, servicesLevel := fmt.Sprintf("%d ok", ok), FindingOK
+	switch {
+	case total == 0:
+		servicesLine = "none found"
+	case down > 0:
+		servicesLine, servicesLevel = fmt.Sprintf("%d of %d down", down, total), FindingFail
+	case ok < total:
+		servicesLine, servicesLevel = fmt.Sprintf("%d ok, %d need a look", ok, total-ok), FindingWarn
+	}
+	if build := BuildNumber(s.Services.CLIBuild); build != "" && total > 0 {
+		servicesLine += " · this aimux is build " + build
+	}
+
+	// The model proxy's diagnosis. What it calls ok, history included, is not the owner's to act on.
+	proxyLevel, proxyLine := FindingOK, ProxyHeadline(s.Doctor.Findings)
+	if s.DoctorErr != "" {
+		proxyLevel, proxyLine = FindingWarn, "could not be read: "+s.DoctorErr
+	}
+	for _, f := range s.Doctor.Findings {
+		if f.Level == FindingFail || f.Level == FindingWarn {
+			add(NeedsYou{Text: "model proxy: " + f.Detail, Level: f.Level, Page: PageProxy, Fix: f.Fix})
+			proxyLevel = worse(proxyLevel, f.Level)
+		}
+	}
+	allowance := ""
+	if len(s.Doctor.Allowance) > 0 {
+		allowance = s.Doctor.Allowance[0]
+		if i := strings.Index(allowance, " (seen "); i > 0 {
+			allowance = allowance[:i]
+		}
+	}
+
+	// Findings: the warnings need the owner, the notes are on their page.
+	findingsLevel, findingsLine := FindingOK, "nothing worth a look"
+	notes := 0
+	for _, f := range s.Findings.Findings {
+		if f.Level == FindingWarn {
+			add(NeedsYou{Text: f.Title, Level: FindingWarn, Page: PageFindings, Session: f.Session, Fix: f.Fix})
+			findingsLevel = FindingWarn
+		} else {
+			notes++
+		}
+	}
+	if warned := len(s.Findings.Findings) - notes; warned > 0 || notes > 0 {
+		findingsLine = fmt.Sprintf("%d %s, %d %s", warned, pluralWord(warned, "needs you", "need you"), notes, pluralWord(notes, "note", "notes"))
+	}
+	if s.FindingsErr != "" {
+		findingsLevel, findingsLine = FindingWarn, "could not be read: "+s.FindingsErr
+	}
+
+	// Engines and roles.
+	enginesLevel, enginesLine := FindingOK, "none in the file"
+	var on []string
+	differ := false
+	for _, e := range s.Engines {
+		if e.On {
+			on = append(on, e.Name)
+		}
+		if _, _, d := e.Words(); d {
+			differ = true
+		}
+	}
+	if len(on) > 0 {
+		enginesLine = strings.Join(on, ", ") + " on"
+	}
+	if len(s.Subagents) > 0 {
+		own := 0
+		for _, a := range s.Subagents {
+			if a.RunsOn == "" {
+				own++
+			}
+		}
+		enginesLine += fmt.Sprintf(" · %d of %d subagents on the session's model", own, len(s.Subagents))
+	}
+	if differ {
+		enginesLevel, enginesLine = FindingWarn, enginesLine+" · the running proxy and the file differ"
+	}
+	if s.EnginesErr != "" {
+		enginesLevel, enginesLine = FindingWarn, "could not be read: "+s.EnginesErr
+	}
+
+	// Model calls.
+	callsLine, callsLevel := "none", FindingOK
+	switch {
+	case s.MeterErr != "":
+		callsLine, callsLevel = "could not be read: "+s.MeterErr, FindingWarn
+	case s.Meter.Files == 0:
+		callsLine = "no ledger has been written here yet"
+	case len(s.Meter.Rows) > 0:
+		requests, failed := 0, 0
+		var roles []string
+		for _, r := range s.Meter.Rows {
+			requests, failed = requests+r.Requests, failed+r.Failed
+			roles = append(roles, fmt.Sprintf("%s %d", dash0(r.Key), r.Requests))
+		}
+		callsLine = fmt.Sprintf("%d calls, %d failed · %s", requests, failed, strings.Join(roles, " · "))
+	}
+
+	// The machine: the sandboxes' state is a finding; the harnesses are on the page.
+	machineLine, machineLevel := "harnesses installed and the sandboxes", FindingOK
+	for _, f := range s.Findings.Findings {
+		if f.ID == "sandboxes" {
+			machineLine, machineLevel = f.Title, f.Level
+		}
+	}
+
+	o.NeedsYou = append(append(o.NeedsYou, fails...), warns...)
+	for _, n := range o.NeedsYou {
+		o.Level = worse(o.Level, n.Level)
+	}
+	switch {
+	case total == 0:
+	case down > 0:
+		o.Verdict = append(o.Verdict, fmt.Sprintf("%d of %d services down", down, total))
+	default:
+		o.Verdict = append(o.Verdict, fmt.Sprintf("%d %s ok", ok, pluralWord(ok, "service", "services")))
+	}
+	if n := len(o.NeedsYou); n > 0 {
+		o.Verdict = append(o.Verdict, fmt.Sprintf("%d %s", n, pluralWord(n, "needs you", "need you")))
+	} else {
+		o.Verdict = append(o.Verdict, "nothing needs you")
+	}
+	if allowance != "" {
+		o.Verdict = append(o.Verdict, allowance)
+	}
+
+	o.Pages = []OverviewPage{
+		{ID: PageFindings, Name: "Worth a look", Line: findingsLine, Level: findingsLevel, Window: window(s.At, s.Findings.Since, "last 7 days")},
+		{ID: PageServices, Name: "Services", Line: servicesLine, Level: servicesLevel, Window: "now"},
+		{ID: PageProxy, Name: "Model proxy", Line: proxyLine, Level: proxyLevel, Window: "now"},
+		{ID: PageEngines, Name: "Engines", Line: enginesLine, Level: enginesLevel, Window: "now"},
+		{ID: PageCalls, Name: "Model calls", Line: callsLine, Level: callsLevel, Window: window(s.At, s.MeterSince, "last 24h")},
+		{ID: PageMachine, Name: "Machine", Line: machineLine, Level: machineLevel, Window: "now"},
+	}
+	for i := range o.Pages {
+		o.Pages[i].Key = fmt.Sprintf("%d", i+1)
+	}
+	return o
+}
+
+// worse is the more serious of two levels.
+func worse(a, b string) string {
+	rank := map[string]int{FindingOK: 0, FindingNote: 0, FindingWarn: 1, FindingFail: 2}
+	if rank[b] > rank[a] {
+		return b
+	}
+	return a
+}
+
+// window says what span a page's figures cover, from when the snapshot was taken back to since; fallback when
+// either is not known.
+func window(at, since time.Time, fallback string) string {
+	if at.IsZero() || since.IsZero() || !since.Before(at) {
+		return fallback
+	}
+	d := at.Sub(since).Round(time.Hour)
+	if d >= 48*time.Hour && d%(24*time.Hour) == 0 {
+		return fmt.Sprintf("last %d days", int(d/(24*time.Hour)))
+	}
+	return fmt.Sprintf("last %dh", int(d/time.Hour))
+}
+
+func dash0(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

@@ -87,6 +87,8 @@ type SystemSnapshot struct {
 
 	Meter    MeterReport
 	MeterErr string
+	// MeterSince is where the meter starts counting; zero when not known.
+	MeterSince time.Time
 
 	// Findings is what is worth a look in the last week, and what to do about each.
 	Findings    FindingsReport

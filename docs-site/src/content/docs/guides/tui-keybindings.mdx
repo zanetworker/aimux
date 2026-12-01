@@ -103,14 +103,27 @@ Press `/` from the agent list to search across all active agent traces. Type a q
 
 ## System View
 
-`M` (or `H`) from the agent list, or `:system`, opens with what is worth a look from the last 7 days, each finding with what to do about it (what `aimux findings` prints), then the harnesses installed and the sandboxes' gateway (what the Health screen shows), and then shows on one screen what four commands print: `aimux status`, `aimux model proxy doctor`, `aimux engine list` and `aimux cost --since 24h --by role`. It reads only; where something is wrong, the line gives the command that fixes it. Under the model proxy it also says how much of your Claude plan is used and when it starts again. The dashboard's [System tab](/guides/web-dashboard/#system) shows the same from the same functions.
+`M` (or `H`) from the agent list, or `:system`, opens on an **overview that fits one screen**: a verdict line (services, how many things need you, how much of your Claude plan is used), the items that need you, and one line per page with the window its figures cover. Nothing to scroll to find out whether anything is wrong. The dashboard's [System tab](/guides/web-dashboard/#system) shows the same overview, from the same function.
 
-| Key | Action |
-|-----|--------|
-| `j` / `k` | Scroll a line |
-| `d` / `u` | Scroll ten lines |
-| `r` | Read the machine again |
-| `Esc` | Back |
+| Page | Key | What it shows | Window | The command behind it |
+|---|---|---|---|---|
+| Worth a look | `1` | Each finding with what to do about it | last 7 days | `aimux findings` |
+| Services | `2` | State, build, uptime, address, last activity, and fixes | now | `aimux status` |
+| Model proxy | `3` | The diagnosis, and how much of your Claude plan is used | now | `aimux model proxy doctor` |
+| Engines | `4` | Engines, roles, and what each subagent runs on | now | `aimux engine list` |
+| Model calls | `5` | Calls, failures and tokens by role, from the ledger | last 24h | `aimux cost --since 24h --by role` |
+| Machine | `6` | The harnesses installed and the sandboxes | now | |
+
+| Key | On the overview | On a page |
+|-----|--------|--------|
+| `j` / `k` | Move between the items and the pages | Scroll a line |
+| `Enter` | Open the page an item is on, or the Timeline of the session it names | |
+| `1`–`6` | Open a page | Open another page |
+| `d` / `u` | | Scroll ten lines |
+| `r` | Read the machine again | Read the machine again |
+| `Esc` | Leave the System view | Back to the overview |
+
+It reads only; where something is wrong, the line gives the command that fixes it. History the running proxy did not cause (calls answered by another model before it started) is reported as a passing check, not something that needs you.
 
 The screen keeps its last reading while a new one is taken. A part that cannot be read says why, and the others stay.
 
