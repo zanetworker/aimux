@@ -1606,6 +1606,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return a, cmd
 			}
 		}
+		// On a page of the System view, Esc goes back to its overview before it leaves the screen.
+		if a.currentView == viewSystem && a.systemView.Back() {
+			return a, nil
+		}
 		// Let logs view handle esc for its own filter/search mode first
 		if a.currentView == viewLogs && a.logsView != nil && a.logsView.HasActiveFilter() {
 			cmd := a.logsView.Update(msg)
@@ -1613,6 +1617,13 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return a.navigateBack()
 	case "enter", " ":
+		// Enter on the System overview opens the page an item is on, or the session it names
+		if a.currentView == viewSystem && msg.String() == "enter" {
+			if session := a.systemView.Open(); session != "" {
+				return a.openWaterfall(&agent.Agent{Name: session[:min(8, len(session))], SessionID: session})
+			}
+			return a, nil
+		}
 		// Enter on a call in the Timeline -> the same moment in the session's trace
 		if a.currentView == viewWaterfall && msg.String() == "enter" {
 			return a.openTraceAtSelectedCall()
@@ -1816,15 +1827,17 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, a.readProfiles
 		}
 	case viewSystem:
-		switch msg.String() {
+		switch k := msg.String(); k {
 		case "j", "down":
-			a.systemView.Scroll(1)
+			a.systemView.Move(1)
 		case "k", "up":
-			a.systemView.Scroll(-1)
+			a.systemView.Move(-1)
 		case "d":
 			a.systemView.Scroll(10)
 		case "u":
 			a.systemView.Scroll(-10)
+		case "1", "2", "3", "4", "5", "6":
+			a.systemView.OpenPage(k)
 		case "r":
 			a.statusHint = "Reading this machine..."
 			return a, tea.Batch(a.readSystem, a.readSystemHealth())

@@ -1,12 +1,13 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  activityText, ago, buildNumber, engineWords, isCommand, meterNotes, noFindings, shortTokens, toolNotes, toolTime, verdictLine,
-  type DoctorDoc, type EnginesDoc, type FindingsDoc, type MeterDoc, type ServicesDoc, type SubagentDoc, type ToolDoc,
+  activityText, ago, buildNumber, engineWords, isCommand, meterNotes, noFindings, pageForKey, shortTokens, toolNotes, toolTime, verdictLine,
+  type DoctorDoc, type EnginesDoc, type FindingsDoc, type MeterDoc, type OverviewDoc, type ServicesDoc, type SubagentDoc, type ToolDoc,
 } from './system';
 
-// The System page: what `aimux status`, `aimux model proxy doctor`, `aimux engine list` and `aimux cost` print,
-// read from the server's four endpoints. It shows and never changes anything; where something is wrong it gives
-// the command that fixes it.
+// The System page. It opens on an overview that fits one screen (GET /api/system/overview, the same
+// controller.SystemOverview the TUI shows): the verdict, what needs the owner, and a line per page. One page at a
+// time opens below it: what `aimux findings`, `aimux status`, `aimux model proxy doctor`, `aimux engine list` and
+// `aimux cost` print. It shows and never changes anything; where something is wrong it gives the command.
 
 // at is when data was read, by this browser's clock: ages on the page are counted from it.
 interface Loaded<T> { data: T | null; error: string | null; at: number; }
@@ -367,16 +368,109 @@ function Tools() {
   );
 }
 
+// The harnesses installed here and the state of the sandboxes: the TUI's sixth page.
+function Machine() {
+  const providers = useJSON<{ providers: { name: string; enabled: boolean; installed: boolean }[] }>('/api/health/providers', 60_000);
+  const findings = useJSON<FindingsDoc>('/api/findings?since=7d', 30_000);
+  const sandboxes = findings.data?.findings.find(f => f.id === 'sandboxes');
+  return (
+    <Section title="Harnesses and sandboxes" command="aimux findings" error={providers.error ?? findings.error}>
+      {providers.data && (
+        <Table head={['Harness', 'Installed', 'Enabled']}>
+          {providers.data.providers.map(p => (
+            <tr key={p.name} style={row}>
+              <td style={cell}>{p.name}</td>
+              <td style={cell}><Level level={p.installed ? 'ok' : 'down'} /></td>
+              <td style={{ ...cell, color: 'var(--fg-2)' }}>{p.enabled ? 'yes' : 'no'}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {sandboxes
+        ? (
+          <>
+            <Note><span style={{ color: 'var(--fg)' }}>{sandboxes.title}</span></Note>
+            <Table head={['Sandbox', 'State']}>
+              {sandboxes.rows.map(r => <tr key={r.name} style={row}><td style={{ ...cell, ...mono }}>{r.name}</td><td style={cell}>{r.value}</td></tr>)}
+            </Table>
+            {sandboxes.fix && <Note>Do: <Fix>{sandboxes.fix}</Fix></Note>}
+          </>
+        )
+        : findings.data && <Note>No sandbox is in trouble.</Note>}
+    </Section>
+  );
+}
+
+const pages: Record<string, () => ReactNode> = {
+  findings: () => <><Findings /><Tools /></>,
+  services: () => <Services />,
+  proxy: () => <Doctor />,
+  engines: () => <Engines />,
+  calls: () => <Spend />,
+  machine: () => <Machine />,
+};
+
+const chip: CSSProperties = {
+  display: 'grid', gridTemplateColumns: '18px 120px 1fr auto', gap: 10, alignItems: 'baseline', width: '100%', textAlign: 'left',
+  background: 'transparent', border: 0, borderBottom: '1px solid var(--border)', padding: '8px 4px', color: 'var(--fg)', fontSize: 12.5, cursor: 'pointer',
+};
+
+// The overview: the verdict, what needs the owner (each opens the page its details are on), and a line per page.
+function Overview({ doc, error, page, open }: { doc: OverviewDoc | null; error: string | null; page: string; open: (id: string) => void }) {
+  if (!doc) {
+    return <Note>{error ? `Could not be read: ${error}` : 'Reading this machine...'}</Note>;
+  }
+  return (
+    <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span aria-hidden style={{ width: 9, height: 9, borderRadius: '50%', background: levelColor[doc.level] ?? 'var(--fg-3)' }} />
+        {doc.verdict.join(' · ')}
+      </h2>
+      {doc.needs_you.length > 0 && (
+        <ul aria-label="Needs you" style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {doc.needs_you.map(n => (
+            <li key={n.page + n.text} style={{ display: 'flex', gap: 10, alignItems: 'baseline', fontSize: 12.5 }}>
+              <span style={{ color: levelColor[n.level] }}>!</span>
+              <button type="button" onClick={() => open(n.page)} style={{ ...chip, display: 'inline', width: 'auto', border: 0, padding: 0, textDecoration: 'underline', textDecorationColor: 'var(--border-hover)' }}>{n.text}</button>
+              {n.fix && <span style={{ color: 'var(--fg-2)' }}><Fix>{n.fix}</Fix></span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <nav aria-label="Pages" style={{ display: 'flex', flexDirection: 'column' }}>
+        {doc.pages.map(p => (
+          <button key={p.id} type="button" aria-current={page === p.id ? 'page' : undefined} onClick={() => open(page === p.id ? '' : p.id)}
+            style={{ ...chip, background: page === p.id ? 'var(--bg-2)' : 'transparent' }}>
+            <span style={{ ...mono, color: 'var(--fg-3)' }}>{p.key}</span>
+            <span style={{ fontWeight: 600 }}>{p.name}</span>
+            <span style={{ color: p.level === 'warn' || p.level === 'fail' ? levelColor[p.level] : 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.line}</span>
+            <span style={{ ...mono, color: 'var(--fg-3)' }}>{p.window}</span>
+          </button>
+        ))}
+      </nav>
+    </section>
+  );
+}
+
 export function SystemView() {
+  const { data, error } = useJSON<OverviewDoc>('/api/system/overview', 15_000);
+  const [page, setPage] = useState('');
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName);
+      if (e.key === 'Escape' && !typing) { setPage(''); return; }
+      const id = pageForKey(data, e.key, typing || e.metaKey || e.ctrlKey || e.altKey);
+      if (id) setPage(id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [data]);
+  const body = pages[page];
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px 40px' }}>
-      <div style={{ maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 36 }}>
-        <Findings />
-        <Services />
-        <Doctor />
-        <Engines />
-        <Spend />
-        <Tools />
+      <div style={{ maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 28 }}>
+        <Overview doc={data} error={error} page={page} open={setPage} />
+        {body && body()}
       </div>
     </div>
   );

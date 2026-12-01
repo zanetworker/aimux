@@ -185,7 +185,7 @@ func servedFinding(f ProxyFacts) []ProxyFinding {
 	// What happened before the running proxy started is history: it cannot be undone, and the proxy that did it
 	// is gone. It is said, and it is not a thing to fix. One since the start means the running proxy did it.
 	if !f.StartedAt.IsZero() && first.LastAt.Before(f.StartedAt) {
-		return []ProxyFinding{{ID: "served", Level: FindingWarn, Detail: detail + "; none since the running proxy started", Fix: look}}
+		return []ProxyFinding{{ID: "served", Level: FindingOK, Detail: detail + "; none since the running proxy started", Fix: look}}
 	}
 	return []ProxyFinding{{ID: "served", Level: FindingFail, Detail: detail,
 		Fix: look + "; a proxy from build 394 on refuses such a request: aimux upgrade model-proxy"}}

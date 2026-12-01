@@ -52,7 +52,11 @@ func (a App) View() string {
 	case viewPlugin:
 		a.headerView.SetHint("j/k:scroll  d/u:page  r:refresh  Esc:back")
 	case viewSystem:
-		a.headerView.SetHint("j/k:scroll  d/u:page  r:refresh  Esc:back")
+		if a.systemView.Page() == "" {
+			a.headerView.SetHint("j/k:move  Enter:open  1-6:page  r:refresh  Esc:back")
+		} else {
+			a.headerView.SetHint("j/k:scroll  d/u:page  1-6:page  r:refresh  Esc:overview")
+		}
 	case viewProfiles:
 		a.headerView.SetHint("j/k:move  r:refresh  Esc:back")
 	case viewWaterfall:

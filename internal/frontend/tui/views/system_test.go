@@ -48,7 +48,7 @@ func TestSystemView_ShowsTheMachine(t *testing.T) {
 	v.SetSize(140, 200)
 	v.SetNow(func() time.Time { return now })
 	v.SetSnapshot(systemSnapshot(now))
-	out := v.View()
+	out := everyPage(v)
 	for _, want := range []string{
 		// Services, as aimux status shows them, and the fix for the one that is down.
 		"SERVICES", "model proxy", "ok", "326", "40m", "127.0.0.1:7385", "turn 10s ago",
@@ -87,7 +87,7 @@ func TestSystemView_ReadingAndErrors(t *testing.T) {
 	snap.EnginesErr, snap.Engines, snap.Roles, snap.Subagents = "config.yaml: line 3: not a mapping", nil, nil, nil
 	snap.MeterErr, snap.Meter = "read the ledger: permission denied", controller.MeterReport{}
 	v.SetSnapshot(snap)
-	out := v.View()
+	out := everyPage(v)
 	for _, want := range []string{"model proxy", "Could not be read: read the model proxy key: the secret store is locked",
 		"Could not be read: config.yaml: line 3: not a mapping", "Could not be read: read the ledger: permission denied"} {
 		if !strings.Contains(out, want) {
@@ -99,12 +99,12 @@ func TestSystemView_ReadingAndErrors(t *testing.T) {
 	snap = systemSnapshot(now)
 	snap.Meter = controller.MeterReport{}
 	v.SetSnapshot(snap)
-	if out := v.View(); !strings.Contains(out, "No ledger has been written on this machine yet.") {
+	if out := everyPage(v); !strings.Contains(out, "No ledger has been written on this machine yet.") {
 		t.Errorf("no ledger:\n%s", out)
 	}
 	snap.Meter = controller.MeterReport{Files: 1}
 	v.SetSnapshot(snap)
-	if out := v.View(); !strings.Contains(out, "No model calls passed the proxy in the last day.") {
+	if out := everyPage(v); !strings.Contains(out, "No model calls passed the proxy in the last day.") {
 		t.Errorf("no calls:\n%s", out)
 	}
 }
@@ -151,7 +151,7 @@ func TestSystemView_ControlCharactersAreNotWritten(t *testing.T) {
 	v.SetSize(140, 200)
 	v.SetNow(func() time.Time { return now })
 	v.SetSnapshot(snap)
-	out := v.View()
+	out := everyPage(v)
 	for _, bad := range []string{"\x1b", "\a", "\r"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("%q reached the screen:\n%q", bad, out)
@@ -174,7 +174,7 @@ func TestSystemView_FitsANarrowTerminal(t *testing.T) {
 	v.SetSize(60, 400)
 	v.SetNow(func() time.Time { return now })
 	v.SetSnapshot(snap)
-	out := v.View()
+	out := everyPage(v)
 	for _, line := range strings.Split(out, "\n") {
 		if w := lipgloss.Width(line); w > 60 {
 			t.Errorf("%d columns wide: %q", w, line)
@@ -196,7 +196,7 @@ func TestSystemView_UncountedCallsAreNotNoCalls(t *testing.T) {
 	v.SetSize(140, 200)
 	v.SetNow(func() time.Time { return now })
 	v.SetSnapshot(snap)
-	out := v.View()
+	out := everyPage(v)
 	if strings.Contains(out, "No model calls passed the proxy") || !strings.Contains(out, "Not in the table: 4 with no session.") {
 		t.Errorf("four calls with no session:\n%s", out)
 	}
@@ -220,7 +220,7 @@ func TestSystemView_FindingsFirstAndHealthFoldedIn(t *testing.T) {
 	v.SetHealth(provider.SystemHealth{Providers: []provider.ProviderHealth{
 		{Name: "claude", Kind: "local", BinaryOK: true, BinaryPath: "/Users/me/.local/bin/claude", Version: "2.1.332", Agents: 39},
 	}})
-	view := v.View()
+	view := everyPage(v)
 	for _, want := range []string{
 		"WORTH A LOOK", "aimux findings",
 		"! 1 tool fails often", "8 of 20 failed (40%)", "do: aimux timeline 0b61f1d5-full",
@@ -244,12 +244,105 @@ func TestSystemView_FindingsFirstAndHealthFoldedIn(t *testing.T) {
 	// Nothing found is said in a line; a read that failed says why.
 	snap.Findings = controller.FindingsReport{Findings: []controller.UsageFinding{}}
 	v.SetSnapshot(snap)
-	if !strings.Contains(v.View(), "Nothing worth a look in the last 7 days.") {
-		t.Errorf("no findings:\n%s", v.View())
+	if !strings.Contains(everyPage(v), "Nothing worth a look in the last 7 days.") {
+		t.Errorf("no findings:\n%s", everyPage(v))
 	}
 	snap.FindingsErr = "the ledger is locked"
 	v.SetSnapshot(snap)
-	if !strings.Contains(v.View(), "Could not be read: the ledger is locked") {
-		t.Errorf("findings unread:\n%s", v.View())
+	if !strings.Contains(everyPage(v), "Could not be read: the ledger is locked") {
+		t.Errorf("findings unread:\n%s", everyPage(v))
+	}
+}
+
+// everyPage is what the six pages show, one after another: the whole machine, as the screen was before it
+// opened on an overview.
+func everyPage(v *SystemView) string {
+	var b strings.Builder
+	for _, key := range []string{"1", "2", "3", "4", "5", "6"} {
+		v.OpenPage(key)
+		b.WriteString(v.View() + "\n")
+	}
+	v.Back()
+	return b.String()
+}
+
+// The screen opens on an overview that fits a terminal: the verdict, what needs the owner, and a line per page
+// with its key and window. No table is drawn until a page is opened.
+func TestSystemView_OpensOnTheOverview(t *testing.T) {
+	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	v := NewSystemView()
+	v.SetSize(140, 24)
+	v.SetNow(func() time.Time { return now })
+	v.SetSnapshot(systemSnapshot(now))
+	out := v.View()
+	for _, want := range []string{
+		"1 of 2 services down", "Claude allowance: 53% of the week used",
+		"NEEDS YOU", "collector: it does not answer", "2 calls hit anthropic's rate limit",
+		"1 Worth a look", "2 Services", "3 Model proxy", "4 Engines", "5 Model calls", "6 Machine", "last 24h",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in the overview:\n%s", want, out)
+		}
+	}
+	for _, page := range []string{"SUBAGENT", "ROLE  ", "SERVICE  "} {
+		if strings.Contains(out, page) {
+			t.Errorf("the overview draws a page's table (%q):\n%s", page, out)
+		}
+	}
+	if lines := strings.Split(strings.TrimRight(out, "\n"), "\n"); len(lines) > 24 {
+		t.Errorf("the overview needs %d lines on a 24-line screen", len(lines))
+	}
+}
+
+// A key opens one page; Esc goes back to the overview, and from the overview leaves the screen.
+func TestSystemView_PagesAndBack(t *testing.T) {
+	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	v := NewSystemView()
+	v.SetSize(140, 200)
+	v.SetNow(func() time.Time { return now })
+	v.SetSnapshot(systemSnapshot(now))
+	if !v.OpenPage("4") {
+		t.Fatal("key 4 opened nothing")
+	}
+	if out := v.View(); !strings.Contains(out, "ENGINES") || strings.Contains(out, "SERVICES") || !strings.Contains(out, "now") {
+		t.Errorf("page 4:\n%s", out)
+	}
+	if v.OpenPage("9") || v.Page() != controller.PageEngines {
+		t.Errorf("an unknown key moved the screen: %q", v.Page())
+	}
+	if !v.Back() || v.Page() != "" {
+		t.Errorf("Esc on a page did not return to the overview: %q", v.Page())
+	}
+	if v.Back() {
+		t.Error("Esc on the overview stayed on the screen")
+	}
+}
+
+// j and k move between what needs the owner and the pages; Enter opens the page an item lives on, or hands back
+// the session it names.
+func TestSystemView_SelectAndOpen(t *testing.T) {
+	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	snap := systemSnapshot(now)
+	snap.Findings = controller.FindingsReport{Since: now.Add(-7 * 24 * time.Hour), Findings: []controller.UsageFinding{
+		{ID: "failing-tools", Level: controller.FindingWarn, Title: "1 tool fails often", Session: "0fd19e22-3d75-4a7e-9c1f-111111111111"},
+	}}
+	v := NewSystemView()
+	v.SetSize(140, 40)
+	v.SetNow(func() time.Time { return now })
+	v.SetSnapshot(snap)
+	// First: the service that is down. Enter opens its page.
+	if session := v.Open(); session != "" || v.Page() != controller.PageServices {
+		t.Fatalf("enter on the first item: session %q, page %q", session, v.Page())
+	}
+	v.Back()
+	// The failing tool names a session: Enter hands it back and stays on the overview.
+	v.Move(2)
+	if session := v.Open(); session != "0fd19e22-3d75-4a7e-9c1f-111111111111" || v.Page() != "" {
+		t.Errorf("enter on a finding with a session: %q, page %q", session, v.Page())
+	}
+	// Past the items are the pages; moving far stops at the last one.
+	v.Move(100)
+	if session := v.Open(); session != "" || v.Page() != controller.PageMachine {
+		t.Errorf("enter on the last page line: %q, page %q", session, v.Page())
 	}
 }

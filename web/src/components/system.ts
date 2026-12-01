@@ -192,3 +192,14 @@ export function toolNotes(doc: ToolDoc): string[] {
   if (doc.incomplete) notes.push('The ledger has lines that could not be counted, so these figures are low.');
   return notes;
 }
+
+// The System tab's first screen, as GET /api/system/overview serves controller.SystemOverview.
+export interface OverviewItem { text: string; level: string; page: string; session?: string; fix?: string; }
+export interface OverviewPage { id: string; key: string; name: string; line: string; level: string; window: string; }
+export interface OverviewDoc { verdict: string[]; level: string; needs_you: OverviewItem[]; pages: OverviewPage[]; }
+
+// pageForKey is the page a pressed key opens ("1" to "6"), or null; keys typed into a field never count.
+export function pageForKey(doc: OverviewDoc | null, key: string, typing: boolean): string | null {
+  if (typing || !doc) return null;
+  return doc.pages.find(p => p.key === key)?.id ?? null;
+}

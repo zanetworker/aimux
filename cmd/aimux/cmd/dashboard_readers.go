@@ -111,6 +111,7 @@ func SystemReader(home, version, cwd string) func(context.Context) controller.Sy
 			}
 			done := make(chan metered, 1)
 			at := snap.At
+			snap.MeterSince = at.Add(-24 * time.Hour)
 			go func() {
 				opts, err := controller.ParseMeterOptions("24h", string(controller.MeterByRole), "", at)
 				var report controller.MeterReport
