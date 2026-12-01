@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/harnessconfig"
@@ -193,5 +194,63 @@ func TestHarnessCmds_OnlyForAHarnessAimuxPrepares(t *testing.T) {
 		if reads != slices.Contains(names, host.Provider()) {
 			t.Errorf("%s reads its arguments = %v, has a wrapper = %v", host.Name(), reads, slices.Contains(names, host.Provider()))
 		}
+	}
+}
+
+// Each launch hands its harness a file no later launch can replace: the file is named after its contents, so
+// two launches that reach different listeners keep different files, and the same lineup shares one. Files a
+// week old are cleared on the next write; the one just written never is.
+func TestWriteLaunchLineup_EachLaunchKeepsItsOwnFile(t *testing.T) {
+	home := t.TempDir()
+	lineup := func(model string) controller.Lineup {
+		return controller.Lineup{
+			Options: []controller.PickerEntry{{Model: model, Label: model}},
+			Window:  900000, WindowModel: model,
+		}
+	}
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path) // #nosec G304 G703 -- a file the test wrote
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	first, err := writeLaunchLineup(home, lineup("codex:gpt-6.2-sol"), time.Now())
+	if err != nil || first == "" {
+		t.Fatalf("first launch: %q %v", first, err)
+	}
+	second, err := writeLaunchLineup(home, lineup("codex:gpt-6.2-astra"), time.Now())
+	if err != nil || second == "" || second == first {
+		t.Fatalf("a different lineup shares the first launch's file: %q %q %v", first, second, err)
+	}
+	if !strings.Contains(read(first), "gpt-6.2-sol") || strings.Contains(read(first), "gpt-6.2-astra") {
+		t.Errorf("the first launch's file was replaced: %s", read(first))
+	}
+	again, _ := writeLaunchLineup(home, lineup("codex:gpt-6.2-sol"), time.Now())
+	if again != first {
+		t.Errorf("the same lineup got a new file: %q, want %q", again, first)
+	}
+	if info, err := os.Stat(second); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v %v", info, err)
+	}
+	// A week later, the next launch clears the old files but keeps its own.
+	later := time.Now().Add(8 * 24 * time.Hour)
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	if err := os.Chtimes(second, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(first, old, old); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := writeLaunchLineup(home, lineup("codex:gpt-6.2-sol"), later)
+	if _, err := os.Stat(second); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a week-old file was kept: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("the file just handed to a launch was removed: %v", err)
+	}
+	if path, err := writeLaunchLineup(home, controller.Lineup{}, time.Now()); err != nil || path != "" {
+		t.Errorf("an empty lineup: %q %v", path, err)
 	}
 }

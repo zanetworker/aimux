@@ -19,6 +19,7 @@ import (
 // Zero values for new fields default to safe values:
 // Runtime="local", Execution="local", Shell=$SHELL, SessionManager="tmux".
 type LaunchOpts struct {
+	HarnessWrapper string // absolute aimux executable for a host launch prepared in the destination shell
 	Provider       string        // which agent: claude, codex
 	Dir            string        // working directory
 	Model          string        // model override

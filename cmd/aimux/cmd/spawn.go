@@ -229,14 +229,15 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				Profile:        fromProfile.Profile,
 				ExtraArgs:      fromProfile.Args,
 			}
-			// The same /model picker a wrapper gives, so a session started either way offers the same models.
-			// A profile that starts clean does not get it: the file is the owner's, and the profile said no
-			// to the owner's setup.
+			// Let the destination shell's route choose the picker, after its startup files run.
 			ownerSetup := fromProfile.Profile == "" || fromProfile.OwnerDefaults
-			if host, known := harnessconfig.HostForProvider(provider); known && ownerSetup {
-				if home, herr := os.UserHomeDir(); herr == nil {
-					onThisMachine := runtime == "" || runtime == controller.RuntimeLocal
-					opts.ExtraArgs = append(opts.ExtraArgs, pickerArgs(cmd.Context(), host, home, onThisMachine, cmd.ErrOrStderr())...)
+			if host, known := harnessconfig.HostForProvider(provider); known && ownerSetup && (runtime == "" || runtime == controller.RuntimeLocal) {
+				if _, prepares := host.(harnessconfig.PickerWriter); prepares {
+					wrapper, err := os.Executable()
+					if err != nil {
+						return fmt.Errorf("locate aimux for the destination shell: %w", err)
+					}
+					opts.HarnessWrapper = wrapper
 				}
 			}
 			record := func() {

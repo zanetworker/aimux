@@ -33,18 +33,18 @@ func TestPickerLineup(t *testing.T) {
 		t.Errorf("rows %q, want %q", names, want)
 	}
 	first := got.Options[0]
-	if first.Label != "Codex gpt-6.2-sol" || !strings.Contains(first.Description, "475k") || !strings.Contains(first.Description, "default") {
+	if first.Label != "Codex gpt-6.2-sol" || !strings.Contains(first.Description, "900k") || !strings.Contains(first.Description, "default") {
 		t.Errorf("first row %+v", first)
 	}
-	if !strings.Contains(got.Options[1].Description, "258k") {
+	if !strings.Contains(got.Options[1].Description, "900k") {
 		t.Errorf("astra's row %+v", got.Options[1])
 	}
 	// The window the session is told is the largest of the rows, so the biggest model is not crippled; each
 	// row's own window is carried beside it, for a per-model auto-compact window.
-	if got.Window != 475000 || got.WindowModel != "codex:gpt-6.2-sol" {
-		t.Errorf("window %d from %q, want 475000 from sol", got.Window, got.WindowModel)
+	if got.Window != 900000 || got.WindowModel != "codex:gpt-6.2-sol" {
+		t.Errorf("window %d from %q, want 900000 from sol", got.Window, got.WindowModel)
 	}
-	if got.Windows["codex:gpt-6.2-astra"] != 258400 || got.Windows["codex:gpt-6.2-sol"] != 475000 {
+	if got.Windows["codex:gpt-6.2-astra"] != 900000 || got.Windows["codex:gpt-6.2-sol"] != 900000 || got.Windows["codex:gpt-5.6-luna"] != 258400 {
 		t.Errorf("per-model windows %v", got.Windows)
 	}
 }
@@ -76,7 +76,7 @@ func TestPickerLineup_LeavesOutWhatCannotAnswer(t *testing.T) {
 		EnginesOn:    []string{"codex"},
 		Priced:       func(string) bool { return true },
 	}), true)
-	if len(noWindow.Options) != 1 || noWindow.Options[0].Model != "codex:gpt-6.2-sol" || noWindow.Window != 475000 {
+	if len(noWindow.Options) != 1 || noWindow.Options[0].Model != "codex:gpt-6.2-sol" || noWindow.Window != 900000 {
 		t.Errorf("with a model of unknown window: %+v", noWindow)
 	}
 	if !strings.Contains(strings.Join(noWindow.LeftOut, " | "), "gpt-new: how much conversation it holds is not known") {
@@ -117,16 +117,15 @@ func TestPickerSettings(t *testing.T) {
 	// The session is told the largest window, so the biggest model keeps its room; each model that holds less
 	// gets its own auto-compact window, so it compacts at its own limit in the same session.
 	env, _ := doc["env"].(map[string]string)
-	if env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] != "475000" {
+	if env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] != "900000" {
 		t.Errorf("env %v", env)
 	}
 	per, _ := doc["modelSettings"].(map[string]any)
-	astra, _ := per["codex:gpt-6.2-astra"].(map[string]any)
-	if astra["autoCompactWindow"] != 258400 {
-		t.Errorf("per-model settings %v", per)
-	}
-	if _, hasSol := per["codex:gpt-6.2-sol"]; hasSol {
-		t.Errorf("the largest model needs no window of its own: %v", per)
+	for model, window := range map[string]int{"codex:gpt-6.2-astra": 900000, "codex:gpt-6.2-sol": 900000, "codex:gpt-5.6-luna": 258400} {
+		entry, _ := per[model].(map[string]any)
+		if entry["autoCompactWindow"] != window {
+			t.Errorf("%s: got %v, want autoCompactWindow %d", model, entry, window)
+		}
 	}
 	if _, ok := PickerSettings(Lineup{}); ok {
 		t.Error("a document for an empty lineup")
@@ -157,7 +156,7 @@ func TestPickerLineup_NarrowByDefault(t *testing.T) {
 	}
 	// A model kept out of the picker is still reachable by name, so its own window is still recorded and it
 	// still compacts at its own limit.
-	if narrow.Window != 475000 || narrow.Windows["codex:gpt-6.2-astra"] != 258400 || narrow.Windows["codex:gpt-5.6-luna"] != 258400 {
+	if narrow.Window != 900000 || narrow.Windows["codex:gpt-6.2-astra"] != 900000 || narrow.Windows["codex:gpt-5.6-luna"] != 258400 {
 		t.Errorf("window %d, per-model %v", narrow.Window, narrow.Windows)
 	}
 	doc, _ := PickerSettings(narrow)

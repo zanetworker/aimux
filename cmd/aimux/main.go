@@ -260,7 +260,7 @@ func buildSpawnFn(disco *discovery.Orchestrator, cfg config.Config) func(opts sp
 			Shell: opts.Shell, SessionManager: opts.SessionManager,
 			OTELEnabled: opts.OTELEnabled, OTELEndpoint: opts.OTELEndpoint,
 			Runtime: opts.Runtime, ContainerOpts: opts.ContainerOpts,
-			ExtraArgs: opts.ExtraArgs,
+			ExtraArgs: opts.ExtraArgs, HarnessWrapper: opts.HarnessWrapper,
 		})
 		if err != nil {
 			return 0, "", err

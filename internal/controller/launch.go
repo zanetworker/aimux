@@ -23,6 +23,7 @@ type Harness interface {
 // LaunchRequest captures all user-specified launch parameters.
 // Frontends (TUI, Web, CLI) build this; the controller resolves it.
 type LaunchRequest struct {
+	HarnessWrapper string // the host launcher executable, if the destination shell should prepare this harness
 	Dir            string
 	Model          string
 	Mode           string
@@ -79,6 +80,12 @@ func BuildLaunchSpec(h Harness, req LaunchRequest) LaunchSpec {
 		default:
 			cmd.Args = append(cmd.Args, req.Prompt)
 		}
+	}
+
+	if cmd != nil && req.HarnessWrapper != "" && (req.Runtime == "" || req.Runtime == RuntimeLocal) {
+		// The shell resolves its commands by name. Pass the exact build as an argument to env so
+		// a pane with a different PATH cannot silently run a different aimux.
+		cmd = exec.Command("env", append([]string{req.HarnessWrapper, h.Name()}, cmd.Args[1:]...)...) // #nosec G204 -- this aimux's own executable and the harness's arguments
 	}
 
 	envPrefix := ""
