@@ -359,7 +359,7 @@ func emptyIfNil(plan []controller.JobChange) []controller.JobChange {
 }
 
 func writePartsPlan(out io.Writer, configPath string, s parts.Settings, plan []controller.JobChange, pending, applying bool) {
-	if !s.Stated {
+	if !s.Stated && len(plan) == 0 {
 		_, _ = fmt.Fprintf(out, "%s has no parts section, so aimux manages no service: each runs as it was installed.\n", configPath)
 		return
 	}

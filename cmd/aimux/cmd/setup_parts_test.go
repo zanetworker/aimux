@@ -304,6 +304,10 @@ func TestSetupParts_MovesAJobUnderItsFormerName(t *testing.T) {
 	services := []controller.PartService{{Service: parts.MustService("collector"), Dir: filepath.Join(dir, "services", "collector"),
 		Job: job, Probe: probe, Former: []controller.FormerJob{{Label: "com.azaalouk.aimux-collect", Job: former}}}}
 
+	// A config file with no parts section still has the job moved: a rename is not a setting.
+	if err := os.WriteFile(config, []byte("shell: /bin/zsh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	if err := runSetupParts(context.Background(), config, services, setupPartsOpts{}, &out); !errors.Is(err, errPartsWouldChange) {
 		t.Fatalf("check: %v\n%s", err, out.String())
