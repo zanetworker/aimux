@@ -422,6 +422,7 @@ function Overview({ doc, error, page, open }: { doc: OverviewDoc | null; error: 
   }
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {error && <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--accent)' }}>The last reading failed ({error}); showing the one before.</p>}
       <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
         <span aria-hidden style={{ width: 9, height: 9, borderRadius: '50%', background: levelColor[doc.level] ?? 'var(--fg-3)' }} />
         {doc.verdict.join(' · ')}

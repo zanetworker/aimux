@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/provider"
@@ -23,6 +24,7 @@ type SystemView struct {
 	offset        int    // lines scrolled past, on a page
 	page          string // the open page's id; "" is the overview
 	cursor        int    // the selected line of the overview: the items that need the owner, then the pages
+	cursorLine    int    // where the selected line was drawn, so View can keep it on screen
 	now           func() time.Time
 }
 
@@ -33,6 +35,21 @@ func NewSystemView() *SystemView { return &SystemView{now: time.Now} }
 func (v *SystemView) SetSnapshot(s controller.SystemSnapshot) {
 	s = plainSnapshot(s)
 	v.snap = &s
+	// A new reading may hold fewer items: the selection stays on a line that exists.
+	v.cursor = max(0, min(v.cursor, v.selectable()-1))
+}
+
+// overviewItems is how many of the items that need the owner the overview lists; the rest are counted, so the
+// overview fits a terminal however many there are.
+const overviewItems = 5
+
+// shown is how many items the overview lists.
+func shown(o controller.Overview) int { return min(len(o.NeedsYou), overviewItems) }
+
+// selectable is how many lines of the overview can be selected: the items listed, then the pages.
+func (v *SystemView) selectable() int {
+	o := v.overview()
+	return shown(o) + len(o.Pages)
 }
 
 // SetHealth gives the screen the harnesses installed and the state of the sandboxes' gateway, what the Health
@@ -84,8 +101,7 @@ func (v *SystemView) Move(lines int) {
 		v.Scroll(lines)
 		return
 	}
-	o := v.overview()
-	v.cursor = max(0, min(v.cursor+lines, len(o.NeedsYou)+len(o.Pages)-1))
+	v.cursor = max(0, min(v.cursor+lines, v.selectable()-1))
 }
 
 // Open acts on the selected line of the overview: an item that names a session hands it back for the caller to
@@ -96,14 +112,14 @@ func (v *SystemView) Open() (session string) {
 	}
 	o := v.overview()
 	switch {
-	case v.cursor < len(o.NeedsYou):
+	case v.cursor < shown(o):
 		item := o.NeedsYou[v.cursor]
 		if item.Session != "" {
 			return item.Session
 		}
 		v.page, v.offset = item.Page, 0
-	case v.cursor-len(o.NeedsYou) < len(o.Pages):
-		v.page, v.offset = o.Pages[v.cursor-len(o.NeedsYou)].ID, 0
+	case v.cursor-shown(o) < len(o.Pages):
+		v.page, v.offset = o.Pages[v.cursor-shown(o)].ID, 0
 	}
 	return ""
 }
@@ -134,6 +150,10 @@ func (v *SystemView) View() string {
 			}
 		}
 	}
+	if v.page == "" && v.height > 0 {
+		// The overview scrolls only as far as it must to keep the selected line on screen.
+		v.offset = max(min(v.offset, v.cursorLine), v.cursorLine-v.height+1)
+	}
 	if v.height > 0 && len(lines) > v.height {
 		v.offset = max(0, min(v.offset, len(lines)-v.height))
 		lines = lines[v.offset : v.offset+v.height]
@@ -153,9 +173,10 @@ func (v *SystemView) overviewBody() string {
 		controller.FindingOK: healthOKStyle.Render,
 	}
 	b.WriteString(healthTitleStyle.Render("SYSTEM") + "   " + render[o.Level](strings.Join(o.Verdict, " · ")) + "\n\n")
+	// fit cuts text to room terminal cells, whole characters at a time.
 	fit := func(text string, room int) string {
 		if room > 3 && lipgloss.Width(text) > room {
-			return truncate(text, room-1) + "…"
+			return ansi.Truncate(text, room, "…")
 		}
 		return text
 	}
@@ -163,6 +184,7 @@ func (v *SystemView) overviewBody() string {
 	marker := func() string {
 		defer func() { line++ }()
 		if line == v.cursor {
+			v.cursorLine = strings.Count(b.String(), "\n")
 			return "❯ "
 		}
 		return "  "
@@ -171,7 +193,7 @@ func (v *SystemView) overviewBody() string {
 	if len(o.NeedsYou) == 0 {
 		b.WriteString(healthDimStyle.Render("  Nothing needs you.") + "\n")
 	}
-	for _, n := range o.NeedsYou {
+	for _, n := range o.NeedsYou[:shown(o)] {
 		where := "page " + pageKey(o, n.Page)
 		if n.Session != "" {
 			where = "opens the session"
@@ -181,6 +203,9 @@ func (v *SystemView) overviewBody() string {
 			room = 0
 		}
 		b.WriteString(marker() + render[n.Level]("! ") + fit(n.Text, room) + "  " + healthDimStyle.Render("↵ "+where) + "\n")
+	}
+	if rest := len(o.NeedsYou) - shown(o); rest > 0 {
+		b.WriteString(healthDimStyle.Render(fmt.Sprintf("    and %d more on the pages below", rest)) + "\n")
 	}
 	b.WriteString("\n" + healthTitleStyle.Render("PAGES") + healthDimStyle.Render("   1-6 or Enter opens one") + "\n")
 	for _, p := range o.Pages {

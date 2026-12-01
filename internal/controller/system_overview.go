@@ -156,10 +156,10 @@ func SystemOverview(s SystemSnapshot) Overview {
 	}
 
 	// Model calls.
-	callsLine := "none"
+	callsLine, callsLevel := "none", FindingOK
 	switch {
 	case s.MeterErr != "":
-		callsLine = "could not be read: " + s.MeterErr
+		callsLine, callsLevel = "could not be read: "+s.MeterErr, FindingWarn
 	case s.Meter.Files == 0:
 		callsLine = "no ledger has been written here yet"
 	case len(s.Meter.Rows) > 0:
@@ -205,7 +205,7 @@ func SystemOverview(s SystemSnapshot) Overview {
 		{ID: PageServices, Name: "Services", Line: servicesLine, Level: servicesLevel, Window: "now"},
 		{ID: PageProxy, Name: "Model proxy", Line: proxyLine, Level: proxyLevel, Window: "now"},
 		{ID: PageEngines, Name: "Engines", Line: enginesLine, Level: enginesLevel, Window: "now"},
-		{ID: PageCalls, Name: "Model calls", Line: callsLine, Level: FindingOK, Window: window(s.At, s.MeterSince, "last 24h")},
+		{ID: PageCalls, Name: "Model calls", Line: callsLine, Level: callsLevel, Window: window(s.At, s.MeterSince, "last 24h")},
 		{ID: PageMachine, Name: "Machine", Line: machineLine, Level: machineLevel, Window: "now"},
 	}
 	for i := range o.Pages {

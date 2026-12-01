@@ -1,9 +1,11 @@
 package views
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -344,5 +346,58 @@ func TestSystemView_SelectAndOpen(t *testing.T) {
 	v.Move(100)
 	if session := v.Open(); session != "" || v.Page() != controller.PageMachine {
 		t.Errorf("enter on the last page line: %q, page %q", session, v.Page())
+	}
+}
+
+// many is a snapshot with n findings that need the owner, each named with characters wider than one byte.
+func many(now time.Time, n int) controller.SystemSnapshot {
+	s := systemSnapshot(now)
+	var found []controller.UsageFinding
+	for i := 0; i < n; i++ {
+		found = append(found, controller.UsageFinding{ID: fmt.Sprintf("f%d", i), Level: controller.FindingWarn,
+			Title: fmt.Sprintf("finding %d 界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界", i)})
+	}
+	s.Findings = controller.FindingsReport{Since: now.Add(-7 * 24 * time.Hour), Findings: found}
+	return s
+}
+
+// However many things need the owner, the overview fits a 24-line screen: a few are listed and the rest
+// counted, the six pages always shown, and a long title is cut whole characters at a time.
+func TestSystemView_ManyItemsStillFit(t *testing.T) {
+	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	v := NewSystemView()
+	v.SetSize(49, 24)
+	v.SetNow(func() time.Time { return now })
+	v.SetSnapshot(many(now, 14))
+	out := v.View()
+	if lines := strings.Split(strings.TrimRight(out, "\n"), "\n"); len(lines) > 24 {
+		t.Errorf("%d lines on a 24-line screen", len(lines))
+	}
+	if !strings.Contains(out, "6 Machine") || !strings.Contains(out, "more") {
+		t.Errorf("the pages or the count of the rest are missing:\n%s", out)
+	}
+	if !utf8.ValidString(out) {
+		t.Error("a title was cut inside a character")
+	}
+}
+
+// The selected line stays on screen on a short view, and a new reading with fewer items keeps the selection on
+// a line that exists.
+func TestSystemView_SelectionStaysVisibleAndValid(t *testing.T) {
+	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	v := NewSystemView()
+	v.SetSize(140, 10)
+	v.SetNow(func() time.Time { return now })
+	v.SetSnapshot(systemSnapshot(now))
+	v.Move(100)
+	if out := v.View(); !strings.Contains(out, "❯ 6 Machine") {
+		t.Errorf("the selected last page is off a 10-line screen:\n%s", out)
+	}
+	quiet := systemSnapshot(now)
+	quiet.Services.Services = quiet.Services.Services[:1]
+	quiet.Doctor.Findings = quiet.Doctor.Findings[:1]
+	v.SetSnapshot(quiet)
+	if session := v.Open(); session != "" || v.Page() == "" {
+		t.Errorf("after a reading with fewer items, Enter opened nothing (page %q)", v.Page())
 	}
 }

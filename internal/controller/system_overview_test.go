@@ -131,3 +131,16 @@ func TestSystemOverview_UnreadAndQuiet(t *testing.T) {
 		}
 	}
 }
+
+// A Model calls page that could not be read warns, as every other unread page does.
+func TestSystemOverview_UnreadCallsWarn(t *testing.T) {
+	o := SystemOverview(SystemSnapshot{At: time.Now(), MeterErr: "the ledger could not be opened"})
+	for _, p := range o.Pages {
+		if p.ID == PageCalls && p.Level != FindingWarn {
+			t.Errorf("unread calls page level %q, want warn", p.Level)
+		}
+	}
+	if o := SystemOverview(SystemSnapshot{At: time.Now()}); o.Pages[4].Level != FindingOK {
+		t.Errorf("an empty ledger is not a warning: %+v", o.Pages[4])
+	}
+}
