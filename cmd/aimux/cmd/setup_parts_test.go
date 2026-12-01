@@ -27,6 +27,12 @@ type plainJob struct {
 
 func (j *plainJob) Read() ([]byte, error)   { return os.ReadFile(j.path) } // #nosec G304 -- the test's own file
 func (j *plainJob) Write(data []byte) error { return os.WriteFile(j.path, data, 0o600) }
+func (j *plainJob) Remove() error {
+	if err := os.Remove(j.path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
 func (j *plainJob) Reload() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -266,5 +272,55 @@ func TestSetupParts_OnlyThePartTheCommandIsAbout(t *testing.T) {
 	err := runSetupParts(context.Background(), path, services, setupPartsOpts{apply: true, yes: true, onlyPart: "mcp-proxy"}, &out)
 	if loaded, _ := job.Loaded(); err != nil || !loaded || strings.Contains(out.String(), "model proxy") {
 		t.Fatalf("err = %v, the model proxy still loaded: %v\n%s", err, loaded, out.String())
+	}
+}
+
+// A collector whose job is still under its old name: --check says it will be moved, with both names, and
+// --apply moves it, after asking, as for any restart.
+func TestSetupParts_MovesAJobUnderItsFormerName(t *testing.T) {
+	dir := t.TempDir()
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "..", "internal", "parts", "testdata", "com.azaalouk.aimux-collect.plist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	former := &plainJob{path: filepath.Join(dir, "com.azaalouk.aimux-collect.plist"), at: time.Now().Add(-time.Hour)}
+	if err := os.WriteFile(former.path, fixture, 0o600); err != nil { //nolint:gosec // G703: the test's own temp folder
+		t.Fatal(err)
+	}
+	job := &plainJob{path: filepath.Join(dir, "com.aimux.collector.plist"), stopped: true}
+	probe := controller.StatusProbe{Name: "collector", Run: func(context.Context) controller.ServiceStatus {
+		job.mu.Lock()
+		defer job.mu.Unlock()
+		if job.stopped || job.n == 0 {
+			return controller.ServiceStatus{Name: "collector", State: controller.ServiceDown}
+		}
+		at := job.at
+		return controller.ServiceStatus{Name: "collector", State: controller.ServiceOK, StartedAt: &at}
+	}}
+	config := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(config, []byte("parts:\n  collector:\n    enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	services := []controller.PartService{{Service: parts.MustService("collector"), Dir: filepath.Join(dir, "services", "collector"),
+		Job: job, Probe: probe, Former: []controller.FormerJob{{Label: "com.azaalouk.aimux-collect", Job: former}}}}
+
+	var out bytes.Buffer
+	if err := runSetupParts(context.Background(), config, services, setupPartsOpts{}, &out); !errors.Is(err, errPartsWouldChange) {
+		t.Fatalf("check: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{"collector", "move", "com.azaalouk.aimux-collect", "com.aimux.collector"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("check output lacks %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	if err := runSetupParts(context.Background(), config, services, setupPartsOpts{apply: true, yes: true}, &out); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out.String())
+	}
+	if data, err := os.ReadFile(job.path); err != nil || !strings.Contains(string(data), "<string>com.aimux.collector</string>") {
+		t.Fatalf("no job under the new name after apply: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(former.path); !os.IsNotExist(err) {
+		t.Errorf("the job under the old name is still there: %v", err)
 	}
 }

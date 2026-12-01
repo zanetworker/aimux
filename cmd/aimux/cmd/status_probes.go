@@ -59,8 +59,29 @@ func defaultStatusProbes(env statusEnv) []controller.StatusProbe {
 		env.probe(mcp.Name, env.mcpAddr, mcp.Label, mcp.Update, env.readMCPStatus),
 		// Its update command rewrites the worker's launchd job and restarts it, waiting until it answers.
 		env.probe(gateway.Name, env.gatewayAddr, gateway.Label, gateway.Update, env.readGatewayStatus),
-		env.probe(collector.Name, env.collectorAddr, collector.Label, collector.Update, env.readCollectorStatus),
+		env.formerNamed(collector, env.probe(collector.Name, env.collectorAddr, env.label(collector), collector.Update, env.readCollectorStatus)),
 	}
+}
+
+// label is the label a service's job has on this machine: its own, or a name it had before and still has.
+func (env statusEnv) label(s parts.Service) string {
+	label, _ := jobLabel(env.plistDir, s)
+	return label
+}
+
+// formerNamed adds to a service's row, when its job is still under a name it had before, that it will be moved
+// and how.
+func (env statusEnv) formerNamed(s parts.Service, probe controller.StatusProbe) controller.StatusProbe {
+	run := probe.Run
+	probe.Run = func(ctx context.Context) controller.ServiceStatus {
+		row := run(ctx)
+		if label, former := jobLabel(env.plistDir, s); former {
+			row.Attention = append(row.Attention, controller.Attention{
+				Problem: "its job is still named " + label + "; it is moved to " + s.Label, Fix: "aimux setup --apply"})
+		}
+		return row
+	}
+	return probe
 }
 
 func (env statusEnv) probe(name, addr, label, restartFix string, read func(context.Context, *controller.ServiceStatus) error) controller.StatusProbe {

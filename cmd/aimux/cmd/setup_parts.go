@@ -109,6 +109,37 @@ func (j launchdPartJob) Stop() error {
 
 func (j launchdPartJob) Loaded() (bool, error) { return j.job.agent.Loaded() }
 
+// Remove deletes the job file; one that is not there is no error.
+func (j launchdPartJob) Remove() error {
+	if err := os.Remove(j.job.agent.PlistPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// launchdJobAt is the launchd job a label names under home.
+func launchdJobAt(home, label string) launchdPartJob {
+	return launchdPartJob{job: launchdJob{agent: mcpproxy.Agent{
+		Label:     label,
+		PlistPath: filepath.Join(home, "Library", "LaunchAgents", label+".plist"),
+		Run:       runLaunchctl, UID: os.Getuid(),
+	}}}
+}
+
+// jobLabel is the label a service's launchd job has on this machine: its own, or a name it had before when its
+// job was installed under that name and not moved yet (former is then true).
+func jobLabel(plistDir string, s parts.Service) (label string, former bool) {
+	if _, err := os.Stat(filepath.Join(plistDir, s.Label+".plist")); err == nil {
+		return s.Label, false
+	}
+	for _, f := range s.FormerLabels {
+		if _, err := os.Stat(filepath.Join(plistDir, f+".plist")); err == nil {
+			return f, true
+		}
+	}
+	return s.Label, false
+}
+
 // partServices are the services aimux manages, with their launchd jobs and status probes.
 func partServices(home, version string, cfg config.Config) []controller.PartService {
 	env := defaultStatusEnv(home, version, cfg)
@@ -133,14 +164,20 @@ func partServices(home, version string, cfg config.Config) []controller.PartServ
 		services = append(services, controller.PartService{
 			Service: service, Dir: filepath.Join(home, ".aimux", "services", service.ID), Probe: probes[at], ProbeFor: probeFor, Hold: hold,
 			CLIBuild: version,
-			Job: launchdPartJob{job: launchdJob{agent: mcpproxy.Agent{
-				Label:     service.Label,
-				PlistPath: filepath.Join(home, "Library", "LaunchAgents", service.Label+".plist"),
-				Run:       runLaunchctl, UID: os.Getuid(),
-			}}},
+			Job:      launchdJobAt(home, service.Label),
+			Former:   formerJobs(home, service),
 		})
 	}
 	return services
+}
+
+// formerJobs are a service's launchd jobs under the names it had before.
+func formerJobs(home string, service parts.Service) []controller.FormerJob {
+	var former []controller.FormerJob
+	for _, label := range service.FormerLabels {
+		former = append(former, controller.FormerJob{Label: label, Job: launchdJobAt(home, label)})
+	}
+	return former
 }
 
 // setupPartsOpts is how `aimux setup --check` or `--apply` was asked for.
@@ -193,7 +230,8 @@ func runSetupParts(ctx context.Context, configPath string, services []controller
 	}
 	plan := planFor(s)
 	pending := slices.ContainsFunc(plan, func(c controller.JobChange) bool {
-		return c.Action == controller.ActionAdopt || c.Action == controller.ActionChange || c.Action == controller.ActionStart || c.Action == controller.ActionStop
+		return c.Action == controller.ActionAdopt || c.Action == controller.ActionChange || c.Action == controller.ActionStart ||
+			c.Action == controller.ActionStop || c.Action == controller.ActionMove
 	})
 	if !o.apply || !pending {
 		switch {
@@ -340,6 +378,8 @@ func writePartsPlan(out io.Writer, configPath string, s parts.Settings, plan []c
 			will, detail = "start", "its job is as the settings state, and it is not running"
 		case controller.ActionStop:
 			will, detail = "stop", "the settings turn this part off; it stays off until turned on again"
+		case controller.ActionMove:
+			will = "move and restart"
 		case controller.ActionSkip:
 			will = "be left alone"
 		}

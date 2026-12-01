@@ -22,6 +22,9 @@ type Service struct {
 	Managed bool
 	// Update is the command that brings it to the current build, and the one status names when it needs a restart.
 	Update string
+	// FormerLabels are the names its job had before Label. A job still under one is moved to Label by
+	// `aimux setup --apply`; until then it is the service's job all the same.
+	FormerLabels []string
 }
 
 // Part is something an owner turns on or off: a name on the setup menu, and the services behind it.
@@ -42,8 +45,9 @@ var services = []Service{
 		Serve: []string{"model", "proxy", "serve"}, Managed: true, Update: "aimux upgrade model-proxy"},
 	{ID: "mcp-proxy", Name: "mcp proxy", Label: "com.aimux.mcp-proxy", Port: 7381,
 		Serve: []string{"mcp", "proxy", "serve"}, Managed: true, Update: "aimux upgrade mcp-proxy"},
-	{ID: "collector", Name: "collector", Label: "com.azaalouk.aimux-collect", Port: 4318,
-		Serve: []string{"collect"}, Managed: true, Update: "aimux upgrade collector"},
+	{ID: "collector", Name: "collector", Label: "com.aimux.collector", Port: 4318,
+		Serve: []string{"collect"}, Managed: true, Update: "aimux upgrade collector",
+		FormerLabels: []string{"com.azaalouk.aimux-collect"}},
 	{ID: "tool-gateway", Name: "tool gateway", Label: "com.aimux.tool-gateway", Port: 7390,
 		Serve: []string{"mcp", "proxy", "gateway", "serve"}, Update: "aimux mcp proxy gateway install"},
 }
@@ -69,6 +73,7 @@ func Services() []Service {
 	out := make([]Service, len(services))
 	for i, s := range services {
 		s.Serve = slices.Clone(s.Serve)
+		s.FormerLabels = slices.Clone(s.FormerLabels)
 		out[i] = s
 	}
 	return out

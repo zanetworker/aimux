@@ -363,3 +363,24 @@ func SameArgs(service Service, a, b []string) bool {
 	}
 	return slices.Equal(first, second)
 }
+
+// labelEntry is the job's Label key and its value, as a job file writes them.
+var labelEntry = regexp.MustCompile(`(<key>Label</key>\s*<string>)([^<]*)(</string>)`)
+
+// validLabel is a label as launchd takes one: letters, digits, dots, hyphens and underscores.
+var validLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// SetJobLabel is plist with its Label set to label and every other byte as it was. A file aimux does not edit,
+// one with no Label or more than one, and a label launchd would refuse are errors.
+func SetJobLabel(plist []byte, label string) ([]byte, error) {
+	if !validLabel.MatchString(label) {
+		return nil, fmt.Errorf("%q is not a label launchd takes", label)
+	}
+	if _, err := topKeys(plist); err != nil {
+		return nil, err
+	}
+	if n := len(labelEntry.FindAllIndex(plist, -1)); n != 1 {
+		return nil, fmt.Errorf("the job file has %d Label entries; aimux changes one", n)
+	}
+	return labelEntry.ReplaceAll(plist, []byte("${1}"+label+"${3}")), nil
+}

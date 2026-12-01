@@ -230,3 +230,27 @@ func TestInstalledProxyPort(t *testing.T) {
 		t.Errorf("a file that is not a job: %d", got)
 	}
 }
+
+// A job moved to a new name has that name in its file and every other byte as it was; a file aimux cannot
+// read that way, or one with no name, is refused rather than rewritten.
+func TestSetJobLabel(t *testing.T) {
+	file := []byte("<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>com.azaalouk.aimux-collect</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/x/aimux</string>\n\t\t<string>collect</string>\n\t</array>\n\t<key>StandardOutPath</key>\n\t<string>/Users/me/.claude/logs/aimux-collect.log</string>\n</dict>\n</plist>\n")
+	got, err := SetJobLabel(file, "com.aimux.collector")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(string(file), "<string>com.azaalouk.aimux-collect</string>", "<string>com.aimux.collector</string>", 1)
+	if string(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	// The log path that holds the old name is the owner's and stays.
+	if !strings.Contains(string(got), "aimux-collect.log") {
+		t.Error("the log path was changed")
+	}
+	if _, err := SetJobLabel([]byte("<plist><dict><key>ProgramArguments</key><array><string>x</string></array></dict></plist>"), "a.b"); err == nil {
+		t.Error("a job with no label was given one")
+	}
+	if _, err := SetJobLabel(file, "bad label!"); err == nil {
+		t.Error("a label launchd would refuse was written")
+	}
+}
