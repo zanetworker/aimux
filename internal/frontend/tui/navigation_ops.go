@@ -203,8 +203,8 @@ func (a App) openWaterfall(ag *agent.Agent) (tea.Model, tea.Cmd) {
 	if ag == nil {
 		return a, nil
 	}
-	if !controller.UUIDValid(ag.SessionID) {
-		a.statusHint = "This row has no session id yet, so there is nothing to look up in the ledger"
+	if note := controller.TimelineUnavailable(ag.SessionID, ag.SandboxName); note != "" {
+		a.statusHint = note
 		return a, nil
 	}
 	a.waterfallView = views.NewWaterfallView()

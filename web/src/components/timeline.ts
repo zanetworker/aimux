@@ -106,3 +106,11 @@ export function stepTurn(page: Pick<TimelinePage, 'turns' | 'window'>, by: numbe
 export function shownAgents(n: number): number {
   return n <= 7 ? n : 6;
 }
+
+// unavailableNote says why a row's Timeline cannot be opened, or '' when it can: the words of
+// controller.TimelineUnavailable, which the TUI shows.
+export function unavailableNote(sessionId: string, sandbox: string): string {
+  if (sessionId) return '';
+  if (sandbox) return `This session runs in sandbox ${sandbox}, whose model calls do not go through the model proxy yet, so the ledger has no record of it.`;
+  return 'This row has no session id yet, so there is nothing to look up in the ledger.';
+}

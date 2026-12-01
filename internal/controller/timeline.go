@@ -556,3 +556,16 @@ func profileOf(tl TimelineReport) Profile {
 	}
 	return profile
 }
+
+// TimelineUnavailable says why a row's Timeline cannot be opened, or "" when it can. sandbox is the row's
+// OpenShell sandbox, "" for a session on this machine.
+func TimelineUnavailable(sessionID, sandbox string) string {
+	switch {
+	case UUIDValid(sessionID):
+		return ""
+	case sandbox != "":
+		return "This session runs in sandbox " + sandbox + ", whose model calls do not go through the model proxy yet, so the ledger has no record of it"
+	default:
+		return "This row has no session id yet, so there is nothing to look up in the ledger"
+	}
+}

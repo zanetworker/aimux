@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { shortTokens } from './system';
-import { barStyle, failed, reasonedText, shownAgents, spanName, spanTook, stepTurn, toolTimeText, windowTitle } from './timeline';
+import { barStyle, failed, reasonedText, unavailableNote, shownAgents, spanName, spanTook, stepTurn, toolTimeText, windowTitle } from './timeline';
 import type { Span, TimelinePage } from './timeline';
 
 // The Timeline tab: one session's model calls and tool calls on a clock, read from the ledger. It draws what
@@ -10,7 +10,7 @@ const colors = { model: '#5F87FF', tool: '#5FAF87', fail: '#EF4444', dim: '#666'
 const refreshMs = 2000;
 const cell: React.CSSProperties = { padding: '2px 10px 2px 0', whiteSpace: 'nowrap', textAlign: 'right' };
 
-export function TimelineView({ sessionId, active }: { sessionId: string; active: boolean }) {
+export function TimelineView({ sessionId, sandbox = '', active }: { sessionId: string; sandbox?: string; active: boolean }) {
   const [page, setPage] = useState<TimelinePage | null>(null);
   const [error, setError] = useState('');
   const [turn, setTurn] = useState('latest'); // 'latest' follows; a turn's name stays on it; 'all' is the session
@@ -44,7 +44,8 @@ export function TimelineView({ sessionId, active }: { sessionId: string; active:
     return () => { stopped = true; clearInterval(timer); };
   }, [sessionId, turn, active]);
 
-  if (!sessionId) return <Note text="This session has no id yet, so there is nothing to look up in the ledger." />;
+  const unavailable = unavailableNote(sessionId, sandbox);
+  if (unavailable) return <Note text={unavailable} />;
   if (error) return <Note text={error} />;
   if (!page) return <Note text="Reading the ledger..." />;
 
