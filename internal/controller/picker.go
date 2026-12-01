@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+var pickerBudgets = map[string]int{
+	"codex:gpt-6.2-astra": 900_000,
+	"codex:gpt-6.2-sol":   900_000,
+}
+
 // PickerEntry is one row of Claude Code's /model picker, as its modelPicker setting takes it.
 type PickerEntry struct {
 	Model       string `json:"model"`
@@ -72,6 +77,10 @@ func PickerLineup(report ModelsReport, all bool) Lineup {
 			// choose, and nothing here can protect it.
 			lineup.LeftOut = append(lineup.LeftOut, fmt.Sprintf("%s: holds %s, less than the smallest auto-compact window Claude Code takes", r.Name, shortTokenCount(r.Window)))
 			continue
+		}
+		// Picker budgets for these two proxy routes, not advertised Codex backend limits.
+		if w := pickerBudgets[r.Name]; w != 0 {
+			r.Window = w
 		}
 		// Every model the proxy can answer gets its window recorded, offered or not: one left out of the
 		// picker is still reachable with /model, and must compact at its own limit just the same.
@@ -146,7 +155,7 @@ func PickerSettings(l Lineup) (map[string]any, bool) {
 	// own limit rather than at the largest model's. Claude Code takes a window of 100k or more here.
 	per := map[string]any{}
 	for model, window := range l.Windows {
-		if window < l.Window && window >= perModelWindowFloor {
+		if (window < l.Window || pickerBudgets[model] != 0) && window >= perModelWindowFloor {
 			per[model] = map[string]any{"autoCompactWindow": window}
 		}
 	}

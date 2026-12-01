@@ -240,12 +240,9 @@ harness is the one that knows what its own flags mean, and until it says so, aim
 than guessing with another harness's vocabulary. The picker file is the same: it is Claude Code's settings
 document, and a harness that reads no such file is started without one.
 
-`aimux spawn` writes the same lineup, so a session started either way offers the same models.
+For a local launch that uses your settings, `aimux spawn` prepares the same picker as `aimux claude`, after the destination shell starts. This applies in the current terminal (`--session here`), an iTerm2 pane (`iterm`) and a tmux session (`tmux`). If that shell goes direct, it gets no aimux picker, even if the shell you launched from uses the proxy.
 
-The session is told the **largest** window among the rows, so the model that holds most keeps its room, and a
-model that holds less gets its own auto-compact window (`modelSettings`), so it compacts at its own limit in the
-same session. With `gpt-6.2-sol` (475k) and `gpt-6.2-astra` (258k) offered, the session is told 475k and Astra
-compacts at 258k.
+The session gets the **largest** eligible window. Smaller models keep their own auto-compact windows. For `codex:gpt-6.2-astra` and `codex:gpt-6.2-sol`, aimux sets an explicit **900,000-token picker budget**. That is a client setting, not a guarantee about the Codex backend. Other models keep their existing budgets.
 
 This never touches your Claude sessions: `CLAUDE_CODE_MAX_CONTEXT_TOKENS` applies only to model IDs Claude Code
 does not recognise, so `claude-fable-5-2` and the rest keep their real windows.

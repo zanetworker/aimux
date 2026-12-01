@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -34,10 +36,14 @@ func pickerPath(home string) string { return filepath.Join(home, ".aimux", picke
 // through the proxy gets no lineup at all: its sessions would be offered models nothing there can answer, and
 // its own picker rows, which aimux's would replace, are the ones that work. why says so when it is empty.
 func readLineup(ctx context.Context, home string, getenv func(string) string, all bool) (lineup controller.Lineup, why string, err error) {
-	if route := modelproxy.RouteOf(getenv, ""); !route.Through {
+	route := modelproxy.RouteOf(getenv, "")
+	if !route.Through {
 		return controller.Lineup{}, "this shell's sessions do not go through the model proxy (" + route.Mode + "), so Claude Code keeps its own picker", nil
 	}
-	report, err := readModels(ctx, home, getenv, proxyEngines, time.Now())
+	// A pane can use a different listener than the installed service. Offer only its engines.
+	report, err := readModels(ctx, home, getenv, func(ctx context.Context, _ int) []string {
+		return proxyEngines(ctx, route.Port)
+	}, time.Now())
 	if err != nil {
 		return controller.Lineup{}, "", err
 	}
@@ -114,8 +120,7 @@ func newModelPickerCmd() *cobra.Command {
 		Short: "The models to offer Claude Code's /model picker, from what the proxy can answer now",
 		Long: "The rows for Claude Code's /model picker, built from what aimux can reach at this moment: the\n" +
 			"engines the running proxy answers with and the models Codex lists. Claude's own models are left out,\n" +
-			"since the picker lists them already. The context window is the smallest among the rows, so a session\n" +
-			"that switches between them compacts before its engine refuses the conversation.\n\n" +
+			"since the picker lists them already. Each model gets its own compaction budget; the session window is the largest.\n\n" +
 			"aimux claude writes this file and hands it to Claude Code; --write puts it there without starting one.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -230,7 +235,16 @@ func newHarnessCmd(host harnessconfig.Host, defaultMode string) *cobra.Command {
 			}
 			// The caller's own arguments come last, so a file or a flag of theirs is the later one and wins.
 			argv := append([]string{bin}, append(picker, append(run.Args, args...)...)...)
-			return execReplace(bin, argv, os.Environ())
+			env := os.Environ()
+			// The generated settings replace aimux's shell-wide window for this child only.
+			// Leave an owner's explicit environment and launches with no picker alone.
+			if marker := os.Getenv(modelproxy.ContextWindowMarker); len(picker) > 0 && marker != "" && marker == os.Getenv(modelproxy.ContextWindowVar) {
+				env = slices.DeleteFunc(env, func(entry string) bool {
+					key, _, _ := strings.Cut(entry, "=")
+					return key == modelproxy.ContextWindowVar || key == modelproxy.ContextWindowMarker
+				})
+			}
+			return execReplace(bin, argv, env)
 		},
 	}
 }
