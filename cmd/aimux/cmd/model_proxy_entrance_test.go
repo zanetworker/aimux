@@ -1,0 +1,94 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// shortHome is a home folder whose socket path fits a Unix socket's 104 bytes on macOS, which t.TempDir's does not.
+func shortHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("/tmp", "mp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	return home
+}
+
+// The entrance opens a listener and a control socket: a launcher puts a lease on the socket, and a request with
+// that lease reaches the proxy's handler through the listener, with the owner's login and without the lease.
+func TestStartSandboxEntrance(t *testing.T) {
+	home := shortHome(t)
+	var seen http.Header
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen = r.Header.Clone(); w.WriteHeader(http.StatusOK) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	entrance, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", next, "proxy-key", func(context.Context) (string, error) { return "owner-login", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer entrance.Close()
+	socket := filepath.Join(home, ".aimux", "model-proxy.sock")
+	if entrance.Socket != socket {
+		t.Fatalf("socket %q, want %q", entrance.Socket, socket)
+	}
+	viaSocket := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}}
+	req, _ := http.NewRequest(http.MethodPut, "http://model-proxy/v1/leases", strings.NewReader(`{"session":"0fd19e22-3d75-4a7e-9c1f-111111111111","sandbox":"eng-coding"}`))
+	res, err := viaSocket.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var put struct{ Token string }
+	_ = json.NewDecoder(res.Body).Decode(&put)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || len(put.Token) != 64 {
+		t.Fatalf("put a lease: HTTP %d", res.StatusCode)
+	}
+	call := func(token string) int {
+		body := `{"model":"claude-sonnet-5-5","messages":[]}`
+		r, _ := http.NewRequest(http.MethodPost, "http://"+entrance.Addr+"/v1/messages", bytes.NewBufferString(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if code := call(strings.Repeat("0", 64)); code != http.StatusUnauthorized || seen != nil {
+		t.Fatalf("a wrong lease: HTTP %d, reached the proxy %v", code, seen != nil)
+	}
+	if code := call(put.Token); code != http.StatusOK || seen.Get("Authorization") != "Bearer owner-login" {
+		t.Fatalf("the lease: HTTP %d, Authorization %q", code, seen.Get("Authorization"))
+	}
+}
+
+// A second proxy on the same home is refused the control socket rather than taking it over.
+func TestStartSandboxEntrance_OneAtATime(t *testing.T) {
+	home := shortHome(t)
+	ctx := context.Background()
+	login := func(context.Context) (string, error) { return "owner-login", nil }
+	first, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", http.NotFoundHandler(), "proxy-key", login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if second, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", http.NotFoundHandler(), "proxy-key", login); err == nil {
+		second.Close()
+		t.Fatal("a second entrance took the control socket")
+	} else if !strings.Contains(err.Error(), "another model proxy is running") {
+		t.Fatalf("error %v", err)
+	}
+}
