@@ -77,3 +77,16 @@ func TestLeases_RenewDeleteAndReplace(t *testing.T) {
 		t.Errorf("renewing a deleted lease: %v", err)
 	}
 }
+
+// An expired lease cannot be renewed back to life, and is dropped.
+func TestLeases_ExpiredIsNotRenewed(t *testing.T) {
+	l := NewLeases()
+	at := time.Now()
+	token := newLease(t, l, at)
+	if err := l.Renew(testSession, at.Add(LeaseTTL)); !errors.Is(err, ErrUnknownLease) {
+		t.Fatalf("renewing an expired lease: %v", err)
+	}
+	if _, ok := l.Lookup(token, at); ok {
+		t.Error("an expired lease came back")
+	}
+}

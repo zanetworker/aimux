@@ -38,32 +38,60 @@ func NewEntrance(next http.Handler, leases *Leases, key string, login func() (st
 		return nil, errors.New("the sandbox entrance needs the owner's login")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lease, ok := leases.Lookup(presentedToken(r), time.Now())
-		if !ok {
+		token := presentedToken(r)
+		if _, ok := leases.Lookup(token, time.Now()); !ok {
 			refuse(w, http.StatusUnauthorized, "authentication_error", "this entrance takes a session's lease, and this request carries none that is live")
 			return
 		}
+		// Only the model routes: a lease is for metered model calls, not for whatever else the proxy passes on.
+		if r.Method != http.MethodPost || (r.URL.Path != "/v1/messages" && r.URL.Path != "/v1/messages/count_tokens") {
+			writeError(w, http.StatusNotFound, "not_found_error", "the sandbox entrance serves model calls only")
+			return
+		}
+		// A slow upload cannot hold the lease's place: the body has bodyDeadline to arrive.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyDeadline))
 		body, ok := readBody(w, r)
 		if !ok {
 			return
 		}
-		if named := namedSession(r, body); named != "" && named != lease.Session {
-			refuse(w, http.StatusForbidden, "permission_error", "a lease speaks for its own session only")
+		// The lease may have ended while the body arrived.
+		lease, ok := leases.Lookup(token, time.Now())
+		if !ok {
+			refuse(w, http.StatusUnauthorized, "authentication_error", "the lease ended before the request arrived")
 			return
 		}
-		token, err := login()
-		if err != nil || token == "" {
-			writeError(w, http.StatusServiceUnavailable, "api_error", "the owner's login could not be read on the host")
+		model, named := requestIdentity(body)
+		for _, id := range []string{named, r.Header.Get(sessionHeader)} {
+			if id != "" && id != lease.Session {
+				refuse(w, http.StatusForbidden, "permission_error", "a lease speaks for its own session only")
+				return
+			}
+		}
+		codex := strings.HasPrefix(model, "codex:")
+		if prefix, _, found := strings.Cut(model, ":"); found && !codex {
+			refuse(w, http.StatusForbidden, "permission_error", "a sandbox may use Claude models and codex: models, not "+prefix)
 			return
 		}
 		out := r.Clone(context.WithValue(r.Context(), leaseKey{}, lease))
 		out.Body, out.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-		out.Header.Set("Authorization", "Bearer "+token)
+		out.Header.Del("Authorization")
 		out.Header.Set("x-api-key", key)
-		out.Header.Set("anthropic-beta", withBeta(r.Header.Values("anthropic-beta"), oauthBeta))
+		if !codex {
+			// The owner's login is read only for a call that goes to Anthropic.
+			login, err := login()
+			if err != nil || login == "" {
+				writeError(w, http.StatusServiceUnavailable, "api_error", "the owner's login could not be read on the host")
+				return
+			}
+			out.Header.Set("Authorization", "Bearer "+login)
+			out.Header.Set("anthropic-beta", withBeta(r.Header.Values("anthropic-beta"), oauthBeta))
+		}
 		next.ServeHTTP(w, out)
 	}), nil
 }
+
+// bodyDeadline is how long a request's body may take to arrive through the entrance.
+const bodyDeadline = time.Minute
 
 // presentedToken is the lease token a request carries, as a Bearer token or as x-api-key.
 func presentedToken(r *http.Request) string {
@@ -73,17 +101,19 @@ func presentedToken(r *http.Request) string {
 	return r.Header.Get("x-api-key")
 }
 
-// namedSession is the session a request names, in its metadata or its session header; "" when it names none.
-func namedSession(r *http.Request, body []byte) string {
+// requestIdentity is the model a request names and the session its metadata names ("" for either it lacks).
+func requestIdentity(body []byte) (model, session string) {
 	var request struct {
+		Model    string          `json:"model"`
 		Metadata json.RawMessage `json:"metadata"`
 	}
-	if json.Unmarshal(body, &request) == nil && len(request.Metadata) > 0 {
-		if id := metadataSessionID(request.Metadata); id != "" {
-			return id
-		}
+	if json.Unmarshal(body, &request) != nil {
+		return "", ""
 	}
-	return r.Header.Get(sessionHeader)
+	if len(request.Metadata) > 0 {
+		session = metadataSessionID(request.Metadata)
+	}
+	return request.Model, session
 }
 
 // withBeta is the anthropic-beta values as one list, with beta added once.

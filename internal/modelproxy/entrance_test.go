@@ -1,6 +1,8 @@
 package modelproxy
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -135,5 +137,103 @@ func TestEntrance_NeedsAKeyAndALogin(t *testing.T) {
 	}
 	if _, err := NewEntrance(http.NotFoundHandler(), NewLeases(), testKey, nil); err == nil {
 		t.Error("an entrance with no login was built")
+	}
+}
+
+// Only the model routes are open, and only plain Claude models and codex: models: a lease never reaches another
+// route of the proxy, nor a named upstream the launcher did not grant.
+func TestEntrance_OnlyModelRoutesAndEngines(t *testing.T) {
+	p := newEntranceProxy(t)
+	for _, target := range []string{"/v1/models", "/api/oauth/profile", "/v1/complete"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+p.token)
+		res := httptest.NewRecorder()
+		p.entrance.ServeHTTP(res, req)
+		if res.Code != http.StatusNotFound {
+			t.Errorf("%s: HTTP %d, want 404", target, res.Code)
+		}
+	}
+	res := p.through(t, "enmaas:some-model", testSession, map[string]string{"Authorization": "Bearer " + p.token})
+	if res.Code != http.StatusForbidden {
+		t.Errorf("a named upstream's model: HTTP %d, want 403", res.Code)
+	}
+	if len(p.anthropic()) != 0 || p.codexStarted() || len(p.allLines(t)) != 0 {
+		t.Error("a refused route or engine went on")
+	}
+}
+
+// A session header that names another session is refused, even when the body names the lease's.
+func TestEntrance_RefusesAConflictingSessionHeader(t *testing.T) {
+	p := newEntranceProxy(t)
+	res := p.through(t, "claude-sonnet-5-5", testSession, map[string]string{"Authorization": "Bearer " + p.token, sessionHeader: "11111111-2222-4333-8444-555555555555"})
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("HTTP %d", res.Code)
+	}
+}
+
+// A Codex model needs no Claude login: an unreadable login stops only the calls that need it.
+func TestEntrance_CodexWithoutALogin(t *testing.T) {
+	p := newTwoEngines(t)
+	leases := NewLeases()
+	token, _ := leases.Put(Lease{Session: testSession, Sandbox: "eng-coding"}, time.Now())
+	entrance, err := NewEntrance(p.handler, leases, testKey, func() (string, error) { return "", errors.New("locked") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.handler = entrance
+	if res := p.send(t, "/v1/messages", "codex:gpt-6.2-sol", testSession, "hello", map[string]string{"Authorization": "Bearer " + token}); res.Code != http.StatusOK {
+		t.Errorf("codex with no login: HTTP %d %s", res.Code, res.Body)
+	}
+	if res := p.send(t, "/v1/messages", "claude-sonnet-5-5", testSession, "hello", map[string]string{"Authorization": "Bearer " + token}); res.Code != http.StatusServiceUnavailable {
+		t.Errorf("claude with no login: HTTP %d", res.Code)
+	}
+}
+
+// A lease that ends while its request's body is still arriving does not start the call.
+func TestEntrance_RechecksTheLeaseAfterTheBody(t *testing.T) {
+	p := newTwoEngines(t)
+	leases := NewLeases()
+	token, _ := leases.Put(Lease{Session: testSession, Sandbox: "eng-coding"}, time.Now())
+	entrance, _ := NewEntrance(p.handler, leases, testKey, func() (string, error) { return ownerLogin, nil })
+	body := `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hello"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", &endsLeaseWhileRead{r: strings.NewReader(body), end: func() { leases.Delete(testSession) }})
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	entrance.ServeHTTP(res, req)
+	if res.Code != http.StatusUnauthorized || len(p.anthropic()) != 0 {
+		t.Fatalf("HTTP %d, Anthropic %d", res.Code, len(p.anthropic()))
+	}
+}
+
+// endsLeaseWhileRead runs end once the body has been read to its end.
+type endsLeaseWhileRead struct {
+	r   io.Reader
+	end func()
+}
+
+func (e *endsLeaseWhileRead) Read(b []byte) (int, error) {
+	n, err := e.r.Read(b)
+	if err == io.EOF && e.end != nil {
+		e.end()
+		e.end = nil
+	}
+	return n, err
+}
+
+// A caller that names no session in its body (the harness's side work) still has its sandbox and profile
+// recorded, from the lease.
+func TestEntrance_SideWorkIsRecordedAsTheSandbox(t *testing.T) {
+	p := newEntranceProxy(t)
+	if res := p.through(t, "claude-sonnet-5-5", "", map[string]string{"Authorization": "Bearer " + p.token}); res.Code != http.StatusOK {
+		t.Fatalf("HTTP %d %s", res.Code, res.Body)
+	}
+	var session *ledger.Line
+	for _, l := range p.allLines(t) {
+		if l.Kind == ledger.KindSession {
+			session = &l
+		}
+	}
+	if session == nil || session.Session != testSession || session.Place != ledger.PlaceSandbox || session.Sandbox != "eng-coding" || session.Profile != "coding" {
+		t.Fatalf("session line %+v", session)
 	}
 }

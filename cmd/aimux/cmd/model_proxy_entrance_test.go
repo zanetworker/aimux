@@ -28,8 +28,8 @@ func shortHome(t *testing.T) string {
 // that lease reaches the proxy's handler through the listener, with the owner's login and without the lease.
 func TestStartSandboxEntrance(t *testing.T) {
 	home := shortHome(t)
-	var seen http.Header
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen = r.Header.Clone(); w.WriteHeader(http.StatusOK) })
+	seenCh := make(chan http.Header, 2)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seenCh <- r.Header.Clone(); w.WriteHeader(http.StatusOK) })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	entrance, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", next, "proxy-key", func(context.Context) (string, error) { return "owner-login", nil })
@@ -67,11 +67,14 @@ func TestStartSandboxEntrance(t *testing.T) {
 		_ = res.Body.Close()
 		return res.StatusCode
 	}
-	if code := call(strings.Repeat("0", 64)); code != http.StatusUnauthorized || seen != nil {
-		t.Fatalf("a wrong lease: HTTP %d, reached the proxy %v", code, seen != nil)
+	if code := call(strings.Repeat("0", 64)); code != http.StatusUnauthorized || len(seenCh) != 0 {
+		t.Fatalf("a wrong lease: HTTP %d, reached the proxy %v", code, len(seenCh) != 0)
 	}
-	if code := call(put.Token); code != http.StatusOK || seen.Get("Authorization") != "Bearer owner-login" {
-		t.Fatalf("the lease: HTTP %d, Authorization %q", code, seen.Get("Authorization"))
+	if code := call(put.Token); code != http.StatusOK {
+		t.Fatalf("the lease: HTTP %d", code)
+	}
+	if seen := <-seenCh; seen.Get("Authorization") != "Bearer owner-login" {
+		t.Fatalf("the lease: Authorization %q", seen.Get("Authorization"))
 	}
 }
 
@@ -90,5 +93,17 @@ func TestStartSandboxEntrance_OneAtATime(t *testing.T) {
 		t.Fatal("a second entrance took the control socket")
 	} else if !strings.Contains(err.Error(), "another model proxy is running") {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// The entrance answers Claude models through the Anthropic engine, so it is refused without it, before anything
+// is opened, rather than sending a sandbox's Claude conversation to Codex.
+func TestModelProxyServe_EntranceNeedsAnthropic(t *testing.T) {
+	cmd := newModelProxyServeCmd()
+	cmd.SetArgs([]string{"--sandbox-entrance", "--port", "0"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--anthropic") {
+		t.Fatalf("serve --sandbox-entrance without --anthropic: %v", err)
 	}
 }

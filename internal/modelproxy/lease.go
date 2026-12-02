@@ -65,6 +65,11 @@ func (t *Leases) Put(l Lease, at time.Time) (string, error) {
 	token := hex.EncodeToString(raw)
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	for session, h := range t.bySession {
+		if !at.Before(h.expires) {
+			delete(t.bySession, session) // launchers that exited without ending their lease
+		}
+	}
 	t.bySession[l.Session] = &held{lease: l, digest: sha256.Sum256([]byte(token)), expires: at.Add(LeaseTTL)}
 	return token, nil
 }
@@ -94,6 +99,11 @@ func (t *Leases) Renew(session string, at time.Time) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	h, ok := t.bySession[session]
+	if ok && !at.Before(h.expires) {
+		// An expired lease stays ended: its launcher must put a new one.
+		delete(t.bySession, session)
+		ok = false
+	}
 	if !ok {
 		return fmt.Errorf("%w: session %s", ErrUnknownLease, session)
 	}

@@ -210,6 +210,10 @@ func newModelProxyServeCmd() *cobra.Command {
 				return fmt.Errorf("unknown --service-tier %q: choose %s or %s",
 					serviceTier, modelproxy.ServiceTierPriority, modelproxy.ServiceTierStandard)
 			}
+			if entranceOn && !anthropic {
+				cmd.SilenceUsage = true
+				return errors.New("--sandbox-entrance needs --anthropic: a sandbox's Claude models are answered by the Anthropic engine with the owner's login")
+			}
 			if onLimit != "" && onLimit != modelproxy.OnLimitReport {
 				cmd.SilenceUsage = true
 				return fmt.Errorf("unknown --on-limit %q: the one value in this build is %s", onLimit, modelproxy.OnLimitReport)
