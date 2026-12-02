@@ -75,8 +75,8 @@ func NewEntrance(next http.Handler, leases *Leases, key string) (http.Handler, e
 			refuse(w, http.StatusForbidden, "permission_error", "a sandbox may use Claude models and codex: models, not "+prefix)
 			return
 		}
-		own, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !codex && strings.TrimSpace(own) == "" {
+		own, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !codex && (!bearer || strings.TrimSpace(own) == "") {
 			// The entrance never adds a login: Claude Code brings its own.
 			refuse(w, http.StatusUnauthorized, "authentication_error", "a Claude model needs Claude Code's own login on the request")
 			return
@@ -102,14 +102,6 @@ func leaseInPath(r *http.Request) (token, path string) {
 
 // bodyDeadline is how long a request's body may take to arrive through the entrance.
 const bodyDeadline = time.Minute
-
-// presentedToken is the lease token a request carries, as a Bearer token or as x-api-key.
-func presentedToken(r *http.Request) string {
-	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		return bearer
-	}
-	return r.Header.Get("x-api-key")
-}
 
 // requestIdentity is the model a request names and the session its metadata names ("" for either it lacks);
 // decoded is false for a body that is not a JSON object with a string model.
