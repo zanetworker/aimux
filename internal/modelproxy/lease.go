@@ -17,7 +17,7 @@ import (
 // their SHA-256, compared in constant time, and live LeaseTTL unless renewed.
 
 // EntrancePort is the sandbox entrance's port on 127.0.0.1, beside StablePort.
-const EntrancePort = 7386
+const EntrancePort = 7387
 
 const (
 	// LeaseTTL is how long a lease lives unless renewed; LeaseRenewEvery is how often its holder renews it.
