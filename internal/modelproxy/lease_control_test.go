@@ -21,17 +21,19 @@ func control(t *testing.T, h http.Handler, method, target, body string) *httptes
 func TestLeaseControl_PutRenewDelete(t *testing.T) {
 	leases := NewLeases()
 	h := LeaseControl(leases)
-	res := control(t, h, http.MethodPut, "/v1/leases", `{"session":"`+testSession+`","sandbox":"eng-coding","profile":"coding"}`)
+	token, _ := NewLeaseToken()
+	res := control(t, h, http.MethodPut, "/v1/leases", `{"session":"`+testSession+`","sandbox":"eng-coding","profile":"coding","token":"`+token+`"}`)
 	if res.Code != http.StatusOK {
 		t.Fatalf("put: HTTP %d %s", res.Code, res.Body)
 	}
 	var put struct {
-		Token   string    `json:"token"`
+		Token   string
 		Expires time.Time `json:"expires"`
 	}
-	if err := json.Unmarshal(res.Body.Bytes(), &put); err != nil || len(put.Token) != 64 || put.Expires.IsZero() {
+	if err := json.Unmarshal(res.Body.Bytes(), &put); err != nil || put.Expires.IsZero() || strings.Contains(res.Body.String(), token) {
 		t.Fatalf("put answer %s: %v", res.Body, err)
 	}
+	put.Token = token
 	if l, ok := leases.Lookup(put.Token, time.Now()); !ok || l.Sandbox != "eng-coding" {
 		t.Fatalf("the table does not hold the lease: %+v %v", l, ok)
 	}
@@ -53,7 +55,7 @@ func TestLeaseControl_PutRenewDelete(t *testing.T) {
 func TestLeaseControl_RefusesABadLease(t *testing.T) {
 	leases := NewLeases()
 	h := LeaseControl(leases)
-	for _, body := range []string{`{}`, `{"session":"not-an-id"}`, `not json`, `{"session":"` + testSession + `","extra":1}`} {
+	for _, body := range []string{`{}`, `{"session":"not-an-id"}`, `not json`, `{"session":"` + testSession + `","sandbox":"s","extra":1}`, `{"session":"` + testSession + `","sandbox":"s"}`} {
 		if res := control(t, h, http.MethodPut, "/v1/leases", body); res.Code != http.StatusBadRequest {
 			t.Errorf("%s: HTTP %d", body, res.Code)
 		}

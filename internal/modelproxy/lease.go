@@ -52,17 +52,29 @@ type Leases struct {
 // NewLeases is an empty table.
 func NewLeases() *Leases { return &Leases{bySession: map[string]*held{}} }
 
-// Put stores a lease for l.Session, expiring LeaseTTL after at, and returns its token: 32 random bytes in hex.
-// A session already holding a lease gets a new token; the old one stops working.
-func (t *Leases) Put(l Lease, at time.Time) (string, error) {
-	if !sessionID.MatchString(l.Session) {
-		return "", fmt.Errorf("a lease needs a session id, not %q", l.Session)
-	}
+// NewLeaseToken is a fresh lease token: 32 random bytes in hex. The launcher makes it and keeps it, so that it
+// can put the same lease again after the proxy restarted; the sandbox holds only the token.
+func NewLeaseToken() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
-	token := hex.EncodeToString(raw)
+	return hex.EncodeToString(raw), nil
+}
+
+var leaseToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Put stores l under token (from NewLeaseToken), expiring LeaseTTL after at. A session already holding a lease
+// gets the new token; the old one stops working.
+func (t *Leases) Put(l Lease, token string, at time.Time) error {
+	switch {
+	case !sessionID.MatchString(l.Session):
+		return fmt.Errorf("a lease needs a session id, not %q", l.Session)
+	case l.Sandbox == "":
+		return errors.New("a lease names the sandbox its session runs in")
+	case !leaseToken.MatchString(token):
+		return errors.New("a lease token is 64 lowercase hex characters")
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for session, h := range t.bySession {
@@ -71,7 +83,7 @@ func (t *Leases) Put(l Lease, at time.Time) (string, error) {
 		}
 	}
 	t.bySession[l.Session] = &held{lease: l, digest: sha256.Sum256([]byte(token)), expires: at.Add(LeaseTTL)}
-	return token, nil
+	return nil
 }
 
 // Lookup is the lease a token holds at time at. Anything but a live lease's exact token finds nothing.

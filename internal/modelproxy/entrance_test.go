@@ -25,10 +25,7 @@ func newEntranceProxy(t *testing.T) entranceProxy {
 	t.Helper()
 	p := newTwoEngines(t)
 	leases := NewLeases()
-	token, err := leases.Put(Lease{Session: testSession, Sandbox: "eng-coding", Profile: "coding"}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := newLease(t, leases, time.Now())
 	entrance, err := NewEntrance(p.handler, leases, testKey, func() (string, error) { return ownerLogin, nil })
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +172,7 @@ func TestEntrance_RefusesAConflictingSessionHeader(t *testing.T) {
 func TestEntrance_CodexWithoutALogin(t *testing.T) {
 	p := newTwoEngines(t)
 	leases := NewLeases()
-	token, _ := leases.Put(Lease{Session: testSession, Sandbox: "eng-coding"}, time.Now())
+	token := newLease(t, leases, time.Now())
 	entrance, err := NewEntrance(p.handler, leases, testKey, func() (string, error) { return "", errors.New("locked") })
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +190,7 @@ func TestEntrance_CodexWithoutALogin(t *testing.T) {
 func TestEntrance_RechecksTheLeaseAfterTheBody(t *testing.T) {
 	p := newTwoEngines(t)
 	leases := NewLeases()
-	token, _ := leases.Put(Lease{Session: testSession, Sandbox: "eng-coding"}, time.Now())
+	token := newLease(t, leases, time.Now())
 	entrance, _ := NewEntrance(p.handler, leases, testKey, func() (string, error) { return ownerLogin, nil })
 	body := `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hello"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/messages", &endsLeaseWhileRead{r: strings.NewReader(body), end: func() { leases.Delete(testSession) }})
@@ -235,5 +232,18 @@ func TestEntrance_SideWorkIsRecordedAsTheSandbox(t *testing.T) {
 	}
 	if session == nil || session.Session != testSession || session.Place != ledger.PlaceSandbox || session.Sandbox != "eng-coding" || session.Profile != "coding" {
 		t.Fatalf("session line %+v", session)
+	}
+}
+
+// A body that is not a request is refused before anything is added to it: what a later reader of it might take
+// for a model must not decide which credential it carries.
+func TestEntrance_RefusesABodyThatIsNotARequest(t *testing.T) {
+	p := newEntranceProxy(t)
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"enmaas:x","messages":[`))
+	req.Header.Set("Authorization", "Bearer "+p.token)
+	res := httptest.NewRecorder()
+	p.entrance.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest || len(p.anthropic()) != 0 || p.codexStarted() {
+		t.Fatalf("HTTP %d, Anthropic %d, Codex %v", res.Code, len(p.anthropic()), p.codexStarted())
 	}
 }

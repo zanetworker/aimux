@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -44,15 +43,15 @@ func TestStartSandboxEntrance(t *testing.T) {
 	viaSocket := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}}
-	req, _ := http.NewRequest(http.MethodPut, "http://model-proxy/v1/leases", strings.NewReader(`{"session":"0fd19e22-3d75-4a7e-9c1f-111111111111","sandbox":"eng-coding"}`))
+	token := strings.Repeat("ab", 32)
+	req, _ := http.NewRequest(http.MethodPut, "http://model-proxy/v1/leases", strings.NewReader(`{"session":"0fd19e22-3d75-4a7e-9c1f-111111111111","sandbox":"eng-coding","token":"`+token+`"}`))
 	res, err := viaSocket.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var put struct{ Token string }
-	_ = json.NewDecoder(res.Body).Decode(&put)
+	put := struct{ Token string }{token}
 	_ = res.Body.Close()
-	if res.StatusCode != http.StatusOK || len(put.Token) != 64 {
+	if res.StatusCode != http.StatusOK {
 		t.Fatalf("put a lease: HTTP %d", res.StatusCode)
 	}
 	call := func(token string) int {

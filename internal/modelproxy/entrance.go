@@ -60,7 +60,12 @@ func NewEntrance(next http.Handler, leases *Leases, key string, login func() (st
 			refuse(w, http.StatusUnauthorized, "authentication_error", "the lease ended before the request arrived")
 			return
 		}
-		model, named := requestIdentity(body)
+		model, named, decoded := requestIdentity(body)
+		if !decoded {
+			// Nothing is added to a body that is not a request: a later reader must not choose its credential.
+			writeError(w, http.StatusBadRequest, "invalid_request_error", "the body is not a Messages request")
+			return
+		}
 		for _, id := range []string{named, r.Header.Get(sessionHeader)} {
 			if id != "" && id != lease.Session {
 				refuse(w, http.StatusForbidden, "permission_error", "a lease speaks for its own session only")
@@ -101,19 +106,20 @@ func presentedToken(r *http.Request) string {
 	return r.Header.Get("x-api-key")
 }
 
-// requestIdentity is the model a request names and the session its metadata names ("" for either it lacks).
-func requestIdentity(body []byte) (model, session string) {
+// requestIdentity is the model a request names and the session its metadata names ("" for either it lacks);
+// decoded is false for a body that is not a JSON object with a string model.
+func requestIdentity(body []byte) (model, session string, decoded bool) {
 	var request struct {
 		Model    string          `json:"model"`
 		Metadata json.RawMessage `json:"metadata"`
 	}
 	if json.Unmarshal(body, &request) != nil {
-		return "", ""
+		return "", "", false
 	}
 	if len(request.Metadata) > 0 {
 		session = metadataSessionID(request.Metadata)
 	}
-	return request.Model, session
+	return request.Model, session, true
 }
 
 // withBeta is the anthropic-beta values as one list, with beta added once.

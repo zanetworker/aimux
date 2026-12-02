@@ -11,8 +11,11 @@ const testSession = "0fd19e22-3d75-4a7e-9c1f-111111111111"
 
 func newLease(t *testing.T, l *Leases, at time.Time) string {
 	t.Helper()
-	token, err := l.Put(Lease{Session: testSession, Sandbox: "eng-coding", Profile: "coding"}, at)
+	token, err := NewLeaseToken()
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Put(Lease{Session: testSession, Sandbox: "eng-coding", Profile: "coding"}, token, at); err != nil {
 		t.Fatal(err)
 	}
 	return token
@@ -45,11 +48,21 @@ func TestLeases_NothingMatchesAnEmptyOrUnknownToken(t *testing.T) {
 			t.Errorf("token %q matched", bad)
 		}
 	}
-	if _, err := l.Put(Lease{}, at); err == nil {
-		t.Error("a lease with no session was stored")
-	}
-	if _, err := l.Put(Lease{Session: "not-a-uuid"}, at); err == nil {
-		t.Error("a lease with a session that is not an id was stored")
+	good, _ := NewLeaseToken()
+	for name, bad := range map[string]struct {
+		l     Lease
+		token string
+	}{
+		"no session":      {Lease{Sandbox: "s"}, good},
+		"not an id":       {Lease{Session: "not-a-uuid", Sandbox: "s"}, good},
+		"no sandbox":      {Lease{Session: testSession}, good},
+		"empty token":     {Lease{Session: testSession, Sandbox: "s"}, ""},
+		"short token":     {Lease{Session: testSession, Sandbox: "s"}, good[:63]},
+		"not a hex token": {Lease{Session: testSession, Sandbox: "s"}, strings.Repeat("z", 64)},
+	} {
+		if err := l.Put(bad.l, bad.token, at); err == nil {
+			t.Errorf("%s: stored", name)
+		}
 	}
 }
 
@@ -88,5 +101,19 @@ func TestLeases_ExpiredIsNotRenewed(t *testing.T) {
 	}
 	if _, ok := l.Lookup(token, at); ok {
 		t.Error("an expired lease came back")
+	}
+}
+
+// A launcher puts the same token again after the proxy restarted (an empty table), and the sandbox, which holds
+// only that token, goes on.
+func TestLeases_TheSameTokenAfterARestart(t *testing.T) {
+	at := time.Now()
+	token := newLease(t, NewLeases(), at)
+	restarted := NewLeases()
+	if err := restarted.Put(Lease{Session: testSession, Sandbox: "eng-coding"}, token, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := restarted.Lookup(token, at); !ok {
+		t.Error("the token put again does not work")
 	}
 }
