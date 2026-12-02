@@ -126,6 +126,7 @@ func TestEntrance_AClaudeModelNeedsItsOwnLogin(t *testing.T) {
 		"x-api-key":    {"x-api-key": "something"},
 		"empty bearer": {"Authorization": "Bearer "},
 		"basic auth":   {"Authorization": "Basic dXNlcjpwYXNz"},
+		"proxy key":    {"Authorization": "Bearer " + testKey},
 	} {
 		if res := p.through(t, "claude-sonnet-5-5", testSession, headers); res.Code != http.StatusUnauthorized {
 			t.Errorf("%s: HTTP %d, want 401", name, res.Code)

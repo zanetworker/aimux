@@ -76,7 +76,7 @@ func NewEntrance(next http.Handler, leases *Leases, key string) (http.Handler, e
 			return
 		}
 		own, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !codex && (!bearer || strings.TrimSpace(own) == "") {
+		if !codex && (!bearer || strings.TrimSpace(own) == "" || sameKey(own, key)) {
 			// The entrance never adds a login: Claude Code brings its own.
 			refuse(w, http.StatusUnauthorized, "authentication_error", "a Claude model needs Claude Code's own login on the request")
 			return
