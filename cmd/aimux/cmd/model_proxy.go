@@ -198,7 +198,6 @@ func newModelProxyServeCmd() *cobra.Command {
 	var command, serviceTier, onLimit string
 	var anthropic, entranceOn bool
 	var entrancePort int
-	var entranceLogin string
 	var messagesUpstreams, messagesUpstreamKeys []string
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -212,7 +211,7 @@ func newModelProxyServeCmd() *cobra.Command {
 			}
 			if entranceOn && !anthropic {
 				cmd.SilenceUsage = true
-				return errors.New("--sandbox-entrance needs --anthropic: a sandbox's Claude models are answered by the Anthropic engine with the owner's login")
+				return errors.New("--sandbox-entrance needs --anthropic: a sandbox's Claude models are answered by the Anthropic engine")
 			}
 			if onLimit != "" && onLimit != modelproxy.OnLimitReport {
 				cmd.SilenceUsage = true
@@ -327,8 +326,7 @@ func newModelProxyServeCmd() *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("find home folder for the sandbox entrance: %w", err)
 				}
-				login := func(ctx context.Context) (string, error) { return keyring.System(entranceLogin).Lookup(ctx) }
-				entrance, err := startSandboxEntrance(ctx, home, fmt.Sprintf("127.0.0.1:%d", entrancePort), handler, key, login)
+				entrance, err := startSandboxEntrance(ctx, home, fmt.Sprintf("127.0.0.1:%d", entrancePort), handler, key)
 				if err != nil {
 					return err
 				}
@@ -358,9 +356,8 @@ func newModelProxyServeCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&messagesUpstreamKeys, "messages-upstream-key", nil,
 		`Where a --messages-upstream's key is kept, as name=reference, when it is not the secret-store entry <name>-key. The reference is the JSON form the config file's key takes, such as enmaas={"env":{"name":"ENMAAS_KEY"}}; it is never the key itself`)
 	cmd.Flags().BoolVar(&entranceOn, "sandbox-entrance", false,
-		"Also open the sandbox entrance: a listener sandboxed sessions reach instead of a provider, taking only a session's lease (put by its launcher on ~/.aimux/model-proxy.sock), answered with the owner's login added on this machine and recorded in the ledger as that session, in its sandbox")
+		"Also open the sandbox entrance: a listener sandboxed sessions reach instead of a provider, at http://host.containers.internal:<port>/l/<lease>, taking only a session's lease (put by its launcher on ~/.aimux/model-proxy.sock). It adds no login: Claude models go to Anthropic with the login Claude Code itself sends, codex: models to the Codex here. Each call is recorded in the ledger as that session, in its sandbox")
 	cmd.Flags().IntVar(&entrancePort, "sandbox-port", modelproxy.EntrancePort, "Port on 127.0.0.1 of the sandbox entrance, which a sandbox reaches as host.containers.internal")
-	cmd.Flags().StringVar(&entranceLogin, "sandbox-login", wingmanKeychainItem, "Secret-store entry holding the Claude login the sandbox entrance adds; never sent to a sandbox")
 	cmd.Flags().StringVar(&onLimit, "on-limit", "", "What to do when a plan limit comes back from an engine: report writes, on the call's ledger line, what a fallback to another engine would have done, and changes nothing. Empty: nothing")
 	cmd.Flags().StringVar(&serviceTier, "service-tier", modelproxy.ServiceTierPriority,
 		"OpenAI service tier: priority is Codex's Fast tier (about twice the tokens a second, spending the plan's allowance faster); standard leaves Codex's own default")

@@ -31,7 +31,7 @@ func TestStartSandboxEntrance(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seenCh <- r.Header.Clone(); w.WriteHeader(http.StatusOK) })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	entrance, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", next, "proxy-key", func(context.Context) (string, error) { return "owner-login", nil })
+	entrance, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", next, "proxy-key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,8 +56,8 @@ func TestStartSandboxEntrance(t *testing.T) {
 	}
 	call := func(token string) int {
 		body := `{"model":"claude-sonnet-5-5","messages":[]}`
-		r, _ := http.NewRequest(http.MethodPost, "http://"+entrance.Addr+"/v1/messages", bytes.NewBufferString(body))
-		r.Header.Set("Authorization", "Bearer "+token)
+		r, _ := http.NewRequest(http.MethodPost, "http://"+entrance.Addr+"/l/"+token+"/v1/messages", bytes.NewBufferString(body))
+		r.Header.Set("Authorization", "Bearer claude-codes-own-login")
 		res, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)
@@ -72,7 +72,7 @@ func TestStartSandboxEntrance(t *testing.T) {
 	if code := call(put.Token); code != http.StatusOK {
 		t.Fatalf("the lease: HTTP %d", code)
 	}
-	if seen := <-seenCh; seen.Get("Authorization") != "Bearer owner-login" {
+	if seen := <-seenCh; seen.Get("Authorization") != "Bearer claude-codes-own-login" {
 		t.Fatalf("the lease: Authorization %q", seen.Get("Authorization"))
 	}
 }
@@ -81,13 +81,12 @@ func TestStartSandboxEntrance(t *testing.T) {
 func TestStartSandboxEntrance_OneAtATime(t *testing.T) {
 	home := shortHome(t)
 	ctx := context.Background()
-	login := func(context.Context) (string, error) { return "owner-login", nil }
-	first, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", http.NotFoundHandler(), "proxy-key", login)
+	first, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", http.NotFoundHandler(), "proxy-key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Close()
-	if second, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", http.NotFoundHandler(), "proxy-key", login); err == nil {
+	if second, err := startSandboxEntrance(ctx, home, "127.0.0.1:0", http.NotFoundHandler(), "proxy-key"); err == nil {
 		second.Close()
 		t.Fatal("a second entrance took the control socket")
 	} else if !strings.Contains(err.Error(), "another model proxy is running") {

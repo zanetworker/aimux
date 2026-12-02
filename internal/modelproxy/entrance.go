@@ -11,12 +11,13 @@ import (
 	"time"
 )
 
-// The sandbox entrance: what a sandboxed session reaches instead of a provider. It takes only a lease's token,
-// checked before any of the body is read, and puts in what the session must never hold: the owner's login for
-// Anthropic and the proxy key for Codex. Who the caller is comes from the lease (leaseOf), so a sandbox cannot
-// write ledger lines for another session or another place.
+// The sandbox entrance: what a sandboxed session reaches instead of a provider. It takes only a session's lease,
+// carried in the address (/l/<token>/...), checked before any of the body is read. It adds no login and swaps none:
+// a Claude model is answered with the login Claude Code itself sends, as on this machine, and a codex: model by the
+// Codex here, with the proxy key the entrance carries inside. Who the caller is comes from the lease (leaseOf), so a
+// sandbox cannot write ledger lines for another session or another place.
 
-const oauthBeta = "oauth-2025-04-20"
+const leasePathPrefix = "/l/"
 
 type leaseKey struct{}
 
@@ -26,25 +27,23 @@ func leaseOf(r *http.Request) (Lease, bool) {
 	return l, ok
 }
 
-// NewEntrance is next (the proxy's handler) behind the sandbox entrance. key is the proxy key and login gives
-// the owner's login; neither may be missing, or the entrance would run open or forward with nothing.
-func NewEntrance(next http.Handler, leases *Leases, key string, login func() (string, error)) (http.Handler, error) {
+// NewEntrance is next (the proxy's handler) behind the sandbox entrance. key is the proxy key, used only for
+// codex: models and never sent on; without it, or without a lease table, the entrance would run open.
+func NewEntrance(next http.Handler, leases *Leases, key string) (http.Handler, error) {
 	switch {
 	case key == "":
 		return nil, errors.New("the sandbox entrance needs the proxy key")
 	case leases == nil:
 		return nil, errors.New("the sandbox entrance needs a lease table")
-	case login == nil:
-		return nil, errors.New("the sandbox entrance needs the owner's login")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := presentedToken(r)
+		token, path := leaseInPath(r)
 		if _, ok := leases.Lookup(token, time.Now()); !ok {
-			refuse(w, http.StatusUnauthorized, "authentication_error", "this entrance takes a session's lease, and this request carries none that is live")
+			refuse(w, http.StatusUnauthorized, "authentication_error", "this entrance takes a session's lease in its address, and this request carries none that is live")
 			return
 		}
 		// Only the model routes: a lease is for metered model calls, not for whatever else the proxy passes on.
-		if r.Method != http.MethodPost || (r.URL.Path != "/v1/messages" && r.URL.Path != "/v1/messages/count_tokens") {
+		if r.Method != http.MethodPost || (path != "/v1/messages" && path != "/v1/messages/count_tokens") {
 			writeError(w, http.StatusNotFound, "not_found_error", "the sandbox entrance serves model calls only")
 			return
 		}
@@ -62,7 +61,6 @@ func NewEntrance(next http.Handler, leases *Leases, key string, login func() (st
 		}
 		model, named, decoded := requestIdentity(body)
 		if !decoded {
-			// Nothing is added to a body that is not a request: a later reader must not choose its credential.
 			writeError(w, http.StatusBadRequest, "invalid_request_error", "the body is not a Messages request")
 			return
 		}
@@ -77,22 +75,29 @@ func NewEntrance(next http.Handler, leases *Leases, key string, login func() (st
 			refuse(w, http.StatusForbidden, "permission_error", "a sandbox may use Claude models and codex: models, not "+prefix)
 			return
 		}
-		out := r.Clone(context.WithValue(r.Context(), leaseKey{}, lease))
-		out.Body, out.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-		out.Header.Del("Authorization")
-		out.Header.Set("x-api-key", key)
-		if !codex {
-			// The owner's login is read only for a call that goes to Anthropic.
-			login, err := login()
-			if err != nil || login == "" {
-				writeError(w, http.StatusServiceUnavailable, "api_error", "the owner's login could not be read on the host")
-				return
-			}
-			out.Header.Set("Authorization", "Bearer "+login)
-			out.Header.Set("anthropic-beta", withBeta(r.Header.Values("anthropic-beta"), oauthBeta))
+		own, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !codex && strings.TrimSpace(own) == "" {
+			// The entrance never adds a login: Claude Code brings its own.
+			refuse(w, http.StatusUnauthorized, "authentication_error", "a Claude model needs Claude Code's own login on the request")
+			return
 		}
+		out := withoutKeyPrefix(r.Clone(context.WithValue(r.Context(), leaseKey{}, lease)), path)
+		out.Body, out.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		out.Header.Set("x-api-key", key) // for codex: routing only; the Anthropic engine drops it before sending
 		next.ServeHTTP(w, out)
 	}), nil
+}
+
+// leaseInPath is the lease token in r's address and the path after it, or "" and the path as it is when the
+// address does not start with the plain /l/<token>/ prefix.
+func leaseInPath(r *http.Request) (token, path string) {
+	escaped := r.URL.EscapedPath()
+	rest, ok := strings.CutPrefix(escaped, leasePathPrefix)
+	if !ok {
+		return "", r.URL.Path
+	}
+	token, after, _ := strings.Cut(rest, "/")
+	return token, "/" + after
 }
 
 // bodyDeadline is how long a request's body may take to arrive through the entrance.
@@ -120,19 +125,6 @@ func requestIdentity(body []byte) (model, session string, decoded bool) {
 		session = metadataSessionID(request.Metadata)
 	}
 	return request.Model, session, true
-}
-
-// withBeta is the anthropic-beta values as one list, with beta added once.
-func withBeta(values []string, beta string) string {
-	var list []string
-	for _, v := range values {
-		for _, b := range strings.Split(v, ",") {
-			if b = strings.TrimSpace(b); b != "" && b != beta {
-				list = append(list, b)
-			}
-		}
-	}
-	return strings.Join(append(list, beta), ",")
 }
 
 // refuse answers and closes the connection, so a caller without a lease cannot keep it open.

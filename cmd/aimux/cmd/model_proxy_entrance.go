@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -24,15 +23,11 @@ type sandboxEntrance struct {
 // Close stops both listeners.
 func (e *sandboxEntrance) Close() { e.close() }
 
-// loginCacheFor is how long the owner's login is kept in memory before it is read again.
-const loginCacheFor = 5 * time.Minute
-
 // startSandboxEntrance opens the sandbox entrance on addr in front of next, and the lease control socket
-// ~/.aimux/model-proxy.sock under home, only this user's. login reads the owner's login; it is read when first
-// needed and kept for loginCacheFor. Both close when ctx ends or Close is called.
-func startSandboxEntrance(ctx context.Context, home, addr string, next http.Handler, key string, login func(context.Context) (string, error)) (*sandboxEntrance, error) {
+// ~/.aimux/model-proxy.sock under home, only this user's. Both close when ctx ends or Close is called.
+func startSandboxEntrance(ctx context.Context, home, addr string, next http.Handler, key string) (*sandboxEntrance, error) {
 	leases := modelproxy.NewLeases()
-	entrance, err := modelproxy.NewEntrance(next, leases, key, cachedLogin(ctx, login))
+	entrance, err := modelproxy.NewEntrance(next, leases, key)
 	if err != nil {
 		return nil, err
 	}
@@ -63,27 +58,4 @@ func startSandboxEntrance(ctx context.Context, home, addr string, next http.Hand
 	}
 	context.AfterFunc(ctx, stop)
 	return &sandboxEntrance{Addr: ln.Addr().String(), Socket: socket, close: stop}, nil
-}
-
-// cachedLogin is login read once and kept for loginCacheFor; a failed read is not kept.
-func cachedLogin(ctx context.Context, login func(context.Context) (string, error)) func() (string, error) {
-	var mu sync.Mutex
-	var value string
-	var at time.Time
-	return func() (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if value != "" && time.Since(at) < loginCacheFor {
-			return value, nil
-		}
-		read, err := login(ctx)
-		if err != nil {
-			return "", err
-		}
-		if read == "" {
-			return "", errors.New("the owner's login is empty")
-		}
-		value, at = read, time.Now()
-		return value, nil
-	}
 }
