@@ -94,7 +94,7 @@ type known struct {
 	used    uint64
 }
 
-type sessionFact struct{ harness, version, place string }
+type sessionFact struct{ harness, version, place, sandbox string }
 
 func (t *identity) of(session string) *known {
 	if t.sessions == nil {
@@ -143,11 +143,11 @@ func (t *identity) lines(facts CallFacts, turn string, now time.Time) []ledger.L
 	k := t.of(facts.Session)
 	var out []ledger.Line
 	// The harness's side work runs under a session of its own and says nothing of the session it serves.
-	if fact := (sessionFact{facts.Harness, facts.HarnessVersion, facts.Place}); RoleOf(facts) != RoleBackground && (!k.said || k.session != fact) {
+	if fact := (sessionFact{facts.Harness, facts.HarnessVersion, facts.Place, facts.Sandbox}); RoleOf(facts) != RoleBackground && (!k.said || k.session != fact) {
 		k.session, k.said = fact, true
 		out = append(out, ledger.Line{
 			At: now, Kind: ledger.KindSession, Session: facts.Session, Harness: facts.Harness, HarnessVersion: facts.HarnessVersion,
-			Place: facts.Place, Learned: ledger.LearnedSeen,
+			Place: facts.Place, Sandbox: facts.Sandbox, Learned: ledger.LearnedSeen,
 		})
 	}
 	if facts.Agent != "" {
@@ -198,7 +198,7 @@ func (t *identity) seed(lines []ledger.Line) {
 		switch l.Kind {
 		case ledger.KindSession:
 			k := t.of(l.Session)
-			k.session, k.said = sessionFact{l.Harness, l.HarnessVersion, l.Place}, true
+			k.session, k.said = sessionFact{l.Harness, l.HarnessVersion, l.Place, l.Sandbox}, true
 		case ledger.KindAgent:
 			if l.Agent != "" && l.Learned == ledger.LearnedSeen {
 				t.of(l.Session).agents[l.Agent] = l.AgentParent

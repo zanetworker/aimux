@@ -1,0 +1,139 @@
+package modelproxy
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/ledger"
+)
+
+const ownerLogin = "owner-login-on-the-host"
+
+// entranceProxy is the proxy behind a sandbox entrance, with one live lease for testSession.
+type entranceProxy struct {
+	twoEngines
+	entrance http.Handler
+	token    string
+}
+
+func newEntranceProxy(t *testing.T) entranceProxy {
+	t.Helper()
+	p := newTwoEngines(t)
+	leases := NewLeases()
+	token, err := leases.Put(Lease{Session: testSession, Sandbox: "eng-coding", Profile: "coding"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entrance, err := NewEntrance(p.handler, leases, testKey, func() (string, error) { return ownerLogin, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entranceProxy{p, entrance, token}
+}
+
+func (p entranceProxy) through(t *testing.T, model, session string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	inner := p.twoEngines
+	inner.handler = p.entrance
+	return inner.send(t, "/v1/messages?beta=true", model, session, "hello", headers)
+}
+
+// A sandbox's call with its lease reaches Anthropic with the owner's login, never the lease, and the ledger
+// records it as the lease's session, in the lease's sandbox.
+func TestEntrance_LeaseCallIsAnsweredWithTheOwnersLogin(t *testing.T) {
+	p := newEntranceProxy(t)
+	res := p.through(t, "claude-sonnet-5-5", testSession, map[string]string{"Authorization": "Bearer " + p.token, "anthropic-beta": "claude-code-20250219"})
+	if res.Code != http.StatusOK {
+		t.Fatalf("HTTP %d: %s", res.Code, res.Body)
+	}
+	seen := p.anthropic()
+	if len(seen) != 1 {
+		t.Fatalf("Anthropic got %d requests", len(seen))
+	}
+	if got := seen[0].Header.Get("Authorization"); got != "Bearer "+ownerLogin {
+		t.Errorf("upstream Authorization %q, want the owner's login", got)
+	}
+	if beta := seen[0].Header.Get("anthropic-beta"); !strings.Contains(beta, "oauth-2025-04-20") || !strings.Contains(beta, "claude-code-20250219") {
+		t.Errorf("upstream anthropic-beta %q, want the caller's betas and oauth", beta)
+	}
+	for name, values := range seen[0].Header {
+		for _, v := range values {
+			if strings.Contains(v, p.token) || strings.Contains(v, testKey) {
+				t.Errorf("upstream header %s carries the lease or the proxy key", name)
+			}
+		}
+	}
+	var call, session *ledger.Line
+	for _, l := range p.allLines(t) {
+		switch l.Kind {
+		case ledger.KindModelCall:
+			call = &l
+		case ledger.KindSession:
+			session = &l
+		}
+	}
+	if call == nil || call.Session != testSession {
+		t.Fatalf("model call line %+v", call)
+	}
+	if session == nil || session.Place != ledger.PlaceSandbox || session.Sandbox != "eng-coding" {
+		t.Fatalf("session line %+v, want place sandbox in eng-coding", session)
+	}
+}
+
+// Without a live lease nothing is forwarded or recorded, and the connection is closed: not the proxy key, not a
+// login of the caller's own, not a wrong or empty token.
+func TestEntrance_RefusesWithoutALease(t *testing.T) {
+	p := newEntranceProxy(t)
+	for name, headers := range map[string]map[string]string{
+		"nothing":      {},
+		"proxy key":    {"x-api-key": testKey},
+		"own login":    {"Authorization": "Bearer the-callers-login"},
+		"wrong lease":  {"Authorization": "Bearer " + strings.Repeat("0", 64)},
+		"empty bearer": {"Authorization": "Bearer "},
+	} {
+		res := p.through(t, "claude-sonnet-5-5", testSession, headers)
+		if res.Code != http.StatusUnauthorized || res.Header().Get("Connection") != "close" {
+			t.Errorf("%s: HTTP %d, Connection %q", name, res.Code, res.Header().Get("Connection"))
+		}
+	}
+	if len(p.anthropic()) != 0 || p.codexStarted() || len(p.allLines(t)) != 0 {
+		t.Errorf("a refused call went on: Anthropic %d, Codex %v, lines %d", len(p.anthropic()), p.codexStarted(), len(p.allLines(t)))
+	}
+}
+
+// A lease speaks for its own session only: a request naming another session is refused.
+func TestEntrance_RefusesAnotherSession(t *testing.T) {
+	p := newEntranceProxy(t)
+	res := p.through(t, "claude-sonnet-5-5", "11111111-2222-4333-8444-555555555555", map[string]string{"Authorization": "Bearer " + p.token})
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("HTTP %d: %s", res.Code, res.Body)
+	}
+	if len(p.anthropic()) != 0 || len(p.allLines(t)) != 0 {
+		t.Error("a call for another session went on")
+	}
+}
+
+// A Codex model is answered by Codex: the entrance carries the proxy key inside, the sandbox never holds it.
+func TestEntrance_CodexModel(t *testing.T) {
+	p := newEntranceProxy(t)
+	res := p.through(t, "codex:gpt-6.2-sol", testSession, map[string]string{"x-api-key": p.token})
+	if res.Code != http.StatusOK || !p.codexStarted() || len(p.anthropic()) != 0 {
+		t.Fatalf("HTTP %d, Codex %v, Anthropic %d: %s", res.Code, p.codexStarted(), len(p.anthropic()), res.Body)
+	}
+}
+
+// An entrance cannot be built without a proxy key or a login: it would run open or forward with nothing.
+func TestEntrance_NeedsAKeyAndALogin(t *testing.T) {
+	if _, err := NewEntrance(http.NotFoundHandler(), NewLeases(), "", func() (string, error) { return ownerLogin, nil }); err == nil {
+		t.Error("an entrance with no proxy key was built")
+	}
+	if _, err := NewEntrance(http.NotFoundHandler(), nil, testKey, func() (string, error) { return ownerLogin, nil }); err == nil {
+		t.Error("an entrance with no leases was built")
+	}
+	if _, err := NewEntrance(http.NotFoundHandler(), NewLeases(), testKey, nil); err == nil {
+		t.Error("an entrance with no login was built")
+	}
+}

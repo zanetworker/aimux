@@ -35,6 +35,8 @@ type CallFacts struct {
 	Harness        string
 	HarnessVersion string
 	Place          string
+	// Sandbox is the sandbox the session runs in, when it came through the sandbox entrance.
+	Sandbox string
 	// ToolsReturned is the tool calls whose results this request brought back.
 	ToolsReturned []ToolReturn
 	// StartsTurn: the call opens a new turn (its last user message is a prompt, not a tool's result). Prompts is
@@ -84,6 +86,10 @@ func callFactsOfMessages(r *http.Request, request messageRequest, effort string)
 	}
 	if fromLoopback(r) {
 		facts.Place = ledger.PlaceHost
+	}
+	// Through the sandbox entrance who the caller is comes from its lease, whatever the request says.
+	if lease, ok := leaseOf(r); ok {
+		facts.Session, facts.Place, facts.Sandbox = lease.Session, ledger.PlaceSandbox, lease.Sandbox
 	}
 
 	facts.StartsTurn, facts.Prompts, facts.LastFingerprint, facts.ToolsReturned = requestFacts(request.Messages)
