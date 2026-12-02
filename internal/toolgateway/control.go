@@ -80,7 +80,10 @@ func toObservedWire(o Observed) observedWire {
 // is not the current user's, is refused; a socket that answers belongs to
 // another running gateway and is refused; one that does not answer is left
 // over from a crash and replaced.
-func ListenControl(path string) (net.Listener, error) {
+func ListenControl(path string) (net.Listener, error) { return ListenOwnSocket(path, "tool gateway") }
+
+// ListenOwnSocket is ListenControl for any service's control socket; owner names the service in its errors.
+func ListenOwnSocket(path, owner string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("control socket directory: %w", err)
 	}
@@ -91,11 +94,11 @@ func ListenControl(path string) (net.Listener, error) {
 	}
 	// The lock serializes the probe, the removal of a stale socket and the
 	// bind across starting gateways; it is held as long as the listener.
-	lock, err := lockControl(path + ".lock")
+	lock, err := lockControl(path+".lock", owner)
 	if err != nil {
 		return nil, err
 	}
-	ln, err := listenLocked(path)
+	ln, err := listenLocked(path, owner)
 	if err != nil {
 		_ = lock.Close()
 		return nil, err
@@ -103,7 +106,7 @@ func ListenControl(path string) (net.Listener, error) {
 	return &peerListener{Listener: ln, lock: lock}, nil
 }
 
-func listenLocked(path string) (net.Listener, error) {
+func listenLocked(path, owner string) (net.Listener, error) {
 	if fi, err := os.Lstat(path); err == nil {
 		if fi.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("%s exists and is not a socket; move it away", path)
@@ -113,7 +116,7 @@ func listenLocked(path string) (net.Listener, error) {
 		}
 		if c, err := net.DialTimeout("unix", path, 500*time.Millisecond); err == nil {
 			_ = c.Close()
-			return nil, fmt.Errorf("another tool gateway is running (%s answers)", path)
+			return nil, fmt.Errorf("another %s is running (%s answers)", owner, path)
 		}
 		if err := os.Remove(path); err != nil {
 			return nil, fmt.Errorf("remove the stale control socket: %w", err)

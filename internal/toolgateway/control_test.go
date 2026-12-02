@@ -179,6 +179,10 @@ func TestListenControl_RefusesLiveSocket(t *testing.T) {
 	if _, err := ListenControl(path); err == nil || !strings.Contains(err.Error(), "another tool gateway is running") {
 		t.Fatalf("ListenControl on a live socket = %v", err)
 	}
+	// Another service on the same kind of socket names itself.
+	if _, err := ListenOwnSocket(path, "model proxy"); err == nil || !strings.Contains(err.Error(), "another model proxy is running") {
+		t.Fatalf("ListenOwnSocket on a live socket = %v", err)
+	}
 }
 
 func TestListenControl_RefusesRegularFile(t *testing.T) {

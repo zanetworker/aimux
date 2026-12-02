@@ -7,6 +7,6 @@ import (
 	"os"
 )
 
-func lockControl(string) (*os.File, error) {
-	return nil, errors.New("the tool gateway's control socket needs a Unix system")
+func lockControl(_, owner string) (*os.File, error) {
+	return nil, errors.New("the " + owner + "'s control socket needs a Unix system")
 }
