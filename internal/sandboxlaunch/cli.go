@@ -325,24 +325,33 @@ func (b *cliBackend) Ensure(ctx context.Context, c profile.Compiled) error {
 		if recorded, err := os.ReadFile(digestFile); err == nil && string(recorded) == c.PolicyDigest { //nolint:gosec // G304: digestFile is under the backend's policyDir, named from a validated sandbox name
 			return nil
 		}
-		// New providers first, since the policy may bind one and OpenShell refuses a binding to a provider that
-		// is not attached; dropped ones last, once the policy no longer needs them.
-		if err := b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers, attachOnly); err != nil {
-			return err
-		}
 		set := func() error {
 			_, err := b.output(ctx, nil, "policy", "set", "--policy", policy, "--yes", "--wait", c.Sandbox)
-			return err
+			if isConflict(err) { // another writer won the race; one retry on the new version
+				_, err = b.output(ctx, nil, "policy", "set", "--policy", policy, "--yes", "--wait", c.Sandbox)
+			}
+			if err != nil {
+				return fmt.Errorf("update policy of %s: %w", c.Sandbox, err)
+			}
+			return nil
 		}
-		err := set()
-		if isConflict(err) { // another writer won the race; one retry on the new version
-			err = set()
+		// Dropped providers go before added ones: OpenShell will not attach two that carry the same credential
+		// key. It also will not detach a provider the policy binds, nor bind one that is not attached, so a policy
+		// that binds a provider (the sandbox entrance's) is set after the swap, and any other before it.
+		swap := func() error {
+			if err := b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers, detachOnly); err != nil {
+				return err
+			}
+			return b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers, attachOnly)
 		}
-		if err != nil {
-			return fmt.Errorf("update policy of %s: %w", c.Sandbox, err)
+		steps := []func() error{set, swap}
+		if slices.Contains(c.Providers, profile.EntranceProvider) {
+			steps = []func() error{swap, set}
 		}
-		if err := b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers, detachOnly); err != nil {
-			return err
+		for _, step := range steps {
+			if err := step(); err != nil {
+				return err
+			}
 		}
 	}
 	return writeFile0600(digestFile, []byte(c.PolicyDigest))
@@ -376,7 +385,13 @@ func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, wa
 		if slices.Contains(have, p) {
 			continue
 		}
-		if _, err := b.output(ctx, nil, "sandbox", "provider", "attach", "--wait", sandbox, p); err != nil {
+		attach := []string{"sandbox", "provider", "attach", "--wait", sandbox, p}
+		if p == profile.EntranceProvider {
+			// Its credential is withheld until a policy binds it, which a waited attach reports as a failure;
+			// the policy that binds it is set, and waited for, right after.
+			attach = []string{"sandbox", "provider", "attach", sandbox, p}
+		}
+		if _, err := b.output(ctx, nil, attach...); err != nil {
 			return fmt.Errorf("attach provider %s to %s: %w", p, sandbox, err)
 		}
 		have = append(have, p)
