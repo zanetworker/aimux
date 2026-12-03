@@ -17,6 +17,7 @@ import (
 	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/toolgateway"
 	"github.com/zanetworker/aimux/internal/toolreg"
+	aimuxentrance "github.com/zanetworker/aimux/sandbox/aimux-entrance"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,6 +41,9 @@ var (
 const (
 	SandboxImage    = "localhost/wingman-sandbox:2.1.319"
 	SandboxProvider = "wingman-claude"
+	// EntranceProvider is the provider a profile uses through the sandbox entrance: Claude Code's setup-token
+	// under a profile with no endpoints, made by aimux sandbox setup.
+	EntranceProvider = aimuxentrance.ClaudeLoginProfileID
 	// maxSandboxName is OpenShell's limit (MAX_ROUTABLE_NAME_LEN in
 	// crates/openshell-server/src/grpc/mod.rs).
 	maxSandboxName = 19
@@ -48,11 +52,16 @@ const (
 // ToolSets resolves a reviewed tool set ("jira:readonly") to its server and tools.
 type ToolSets func(set string) (server string, tools []string, err error)
 
-// GatewayAddr is where the sandbox reaches the aimux tool gateway.
+// GatewayAddr is where the sandbox reaches aimux on the host: the tool gateway, and the model proxy's sandbox
+// entrance when EntrancePort is set.
 type GatewayAddr struct {
 	Host       string
 	Port       int
 	AllowedIPs []string
+	// EntrancePort, when set, routes the profile's model egress through the model proxy's sandbox entrance on
+	// that port, with Claude Code's own login (EntranceProvider) bound to it, instead of SandboxProvider's
+	// direct egress. 0 leaves the profile as it was.
+	EntrancePort int
 }
 
 // Compiled is everything needed to create and run the sandbox for a profile.
@@ -210,6 +219,10 @@ func Compile(m Manifest, sets ToolSets, gw GatewayAddr) (Compiled, error) {
 		return Compiled{}, err
 	}
 	sum := sha256.Sum256(policy)
+	provider := SandboxProvider
+	if gw.EntrancePort > 0 {
+		provider = EntranceProvider
+	}
 	return Compiled{
 		PolicyYAML:   policy,
 		PolicyDigest: "sha256:" + hex.EncodeToString(sum[:]),
@@ -217,8 +230,8 @@ func Compile(m Manifest, sets ToolSets, gw GatewayAddr) (Compiled, error) {
 		Digest:       m.Digest(),
 		Sandbox:      sandbox,
 		Image:        SandboxImage,
-		Provider:     SandboxProvider,
-		Providers:    []string{SandboxProvider},
+		Provider:     provider,
+		Providers:    []string{provider},
 		Harness:      m.Harness,
 		Grant:        grant,
 		Web:          web,
@@ -293,6 +306,13 @@ type endpoint struct {
 	MCP         *mcpOpts `yaml:"mcp,omitempty"`
 	AllowedIPs  []string `yaml:"allowed_ips,omitempty"`
 	Rules       []rule   `yaml:"rules,omitempty"`
+	// CredentialBinding names the attached provider whose credential OpenShell puts on requests to this endpoint;
+	// the provider's profile must declare no endpoints of its own.
+	CredentialBinding *credentialBinding `yaml:"credential_binding,omitempty"`
+}
+
+type credentialBinding struct {
+	Provider string `yaml:"provider"`
 }
 
 type mcpOpts struct {
@@ -354,8 +374,15 @@ func buildPolicy(m Manifest, grant ToolGrant, gw GatewayAddr, web bool) policyFi
 	for _, b := range sandboxBinaries {
 		bins = append(bins, binary{Path: b})
 	}
-	if len(eps) > 0 || web {
+	if len(eps) > 0 || web || gw.EntrancePort > 0 {
 		p.NetworkPolicies = map[string]networkPolicy{}
+	}
+	if gw.EntrancePort > 0 {
+		// The model egress: the entrance alone, with Claude Code's own login bound to it.
+		p.NetworkPolicies["aimux_model_entrance"] = networkPolicy{Name: "aimux_model_entrance", Binaries: bins, Endpoints: []endpoint{{
+			Host: gw.Host, Port: gw.EntrancePort, Protocol: "rest", Enforcement: "enforce", Access: "read-write",
+			AllowedIPs: gw.AllowedIPs, CredentialBinding: &credentialBinding{Provider: EntranceProvider},
+		}}}
 	}
 	if len(eps) > 0 {
 		p.NetworkPolicies["aimux_tool_gateway"] = networkPolicy{Name: "aimux_tool_gateway", Endpoints: eps, Binaries: bins}
