@@ -35,12 +35,23 @@ Three things hold on the way there:
 
 ## Now
 
-| | |
-|---|---|
-| In progress | Stage 3: a second engine, by choice (plan: `2026-11-25-stage-3-second-engine.md`). All six tasks are built and merged; everything is off until the proxy is started with `--anthropic` or `--messages-upstream`, and the stable proxy has neither. On spare ports, with real sessions: a tool call on Anthropic continued on Codex and back; a session on each engine from a shell set by `aimux model proxy env`; a tool call answered by a hosted model on the internal gateway. The proxy's own added time is 0.09 ms a request (`../specs/2026-11-25-second-engine-evidence.md`). The stage closes with the owner's checks below. Seen on 2026-11-26 in the owner's own interactive session on a test proxy: 39 calls on his Claude login recorded per session, then `/model` to Codex, a `switch anthropic -> codex` line and a Codex call that answered, with `aimux cost` showing both engines for the session. The switch back followed (`codex -> anthropic`, 18:40 UTC), and the same evening the owner upgraded the services to build 301, turned the Anthropic engine on for the stable proxy (`aimux engine list`: on in the file and running) and ran sessions through it on both engines, with a switch recorded there too. Stage 3 is done on the owner's machine |
-| Also open | Stage 5 waits only on the owner's close. Stages 0 and 1 closed on 2026-12-01 |
-| Done | Stage 2, on 2026-11-26: see its row below. Built after its close, from the owner's first real runs: `aimux tools review` (setup only reports tools that need review), `aimux model proxy route` (the signal a status line reads) and the owner's HUD reading it, `aimux model proxy doctor`, the status a failed call was given in the ledger line, Codex in the `/model` picker of a proxied shell, the engines a starting proxy answers with, and calls passed on to other engines in `aimux model proxy status` |
-| Next | Stage 4, the right model per task: its plan is to be written for the owner's review. After it, agreed with the owner on 2026-11-26: profiles in `aimux spawn`, overlays on a profile (his session-to-policy analysis of 3,042 sessions: 75% need only a base policy, 11% need two or more add-ons), and the proxy inside sandboxed sessions. No separate launcher is built: sessions go through the proxy by one line in the shell's start file, which every way he starts Claude Code inherits |
+The whole list, in order. Each line points at its stage row below for the detail.
+
+| | Stages | |
+|---|---|---|
+| Done | 0, 1, 2, 3 | Land what is waiting; one record; one way in; a second engine by choice |
+| Ready to close | 5 | Tool calls in the ledger, the timeline and the System view: waits only on the owner's close |
+| Ready to close? | 4 | The right model per task: every piece is built (`on_limit: report` is in the proxy) and the services run current builds; the owner decided not to set the subagent role. To check with the owner |
+| In progress | 4d phase 2 | Sandboxed sessions through the model proxy. Done: the design, step 0, the entrance (#251) and its login provider (#252). Next: slice 3, the profile engine puts a lease per turn and its policy points `model` at the entrance, behind a setting; then slice 4, the TUI's sandbox launch; then cut direct egress when the owner turns it on |
+| In progress | 5b | See it in one place. Left: the Timeline-to-Trace jump on the dashboard; the harnesses and sandboxes on the dashboard's System tab; a Timeline for sandbox sessions (comes with 4d) |
+| In progress | 4c | A first page outside the terminal. Left: the dashboard header and the TUI cost view move to the meter, which needs prices (6) |
+| Waiting on the owner | 5c | From findings to actions: draft design #250, two questions (is the first set right; the digest as a notification or a page) |
+| Housekeeping | | The `internal/mcpproxy` test that times out in CI (three PRs in a row) |
+| Designed, parked | | Engine budgets and the Vertex engine: specs written, Codex-reviewed (sound with changes); the review is to be folded into the specs |
+| Next | 6 | Numbers and "auto": prices, per-call routing, the eval engine |
+| Next | 5d | One MCP proxy with trust as its feature |
+| Later | 4b, 7, 8 | A limit continues on another engine (waits on a captured limit and the owner's decision); every session covered; the managed-sessions design (left alone by the owner's decision) |
+| Beside this list | | Idle time and doze, designed in its own session; it will propose ledger line kinds and reuse a permission-wait line if one is added. "Sign in with ChatGPT" for Codex, once it is open beyond launch partners |
 
 ## Stages
 
