@@ -352,7 +352,7 @@ func (s *Settings) part(id string, key, node *yaml.Node) PartSettings {
 			}
 		case name == "sandbox_entrance" && proxyOnly:
 			var on bool
-			if value.Kind != yaml.ScalarNode || value.Decode(&on) != nil {
+			if value.Kind != yaml.ScalarNode || value.Tag == "!!null" || value.Decode(&on) != nil {
 				s.problem(field, value, "sandbox_entrance is true or false: whether profile sandboxes reach a model only through the proxy's sandbox entrance")
 			} else {
 				out.SandboxEntrance, entranceNode = &on, value

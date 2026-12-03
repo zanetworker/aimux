@@ -3,6 +3,7 @@ package remoteapp
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -15,6 +16,9 @@ import (
 // readEntrance is the sandbox entrance's port as the config file at path states it (0: off), and ok false when
 // the file cannot be read or has a problem, so it says nothing either way.
 func readEntrance(path string) (port int, ok bool) {
+	if _, err := os.Stat(path); err != nil {
+		return 0, false // a missing file says nothing either way; EntranceSetting decides what that means
+	}
 	s, err := parts.Load(path)
 	if err != nil || len(s.Validate()) > 0 {
 		return 0, false
@@ -56,6 +60,10 @@ func (s *EntranceSetting) Port() (int, error) {
 	defer s.mu.Unlock()
 	if port, ok := readEntrance(s.path); ok {
 		s.port, s.known = port, true
+	} else if _, err := os.Stat(s.path); errors.Is(err, os.ErrNotExist) && !s.known {
+		// No config file and nothing known before: no parts section, so the entrance is off. Once a file has
+		// been read, one that disappears for a moment (replaced, rolled back) keeps that answer.
+		s.port, s.known = 0, true
 	}
 	if !s.known {
 		return 0, ErrEntranceSettingUnknown
@@ -63,11 +71,11 @@ func (s *EntranceSetting) Port() (int, error) {
 	return s.port, nil
 }
 
-// GatewayAddr is how a profile compiles now: with the entrance's port when it is on. With nothing known it is
-// off, which a turn then refuses when the engine's ModelEntrance cannot say either.
-func (s *EntranceSetting) GatewayAddr() profile.GatewayAddr {
-	port, _ := s.Port()
-	return profile.GatewayAddr{EntrancePort: port}
+// CompileAddr is how a profile compiles now: with the entrance's port when it is on. With nothing known it is an
+// error, so no policy is compiled that Ensure would then apply.
+func (s *EntranceSetting) CompileAddr() (profile.GatewayAddr, error) {
+	port, err := s.Port()
+	return profile.GatewayAddr{EntrancePort: port}, err
 }
 
 // ModelEntrance is the profile engine's ModelEntrance: the entrance as a sandbox reaches it and the proxy's lease

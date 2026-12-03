@@ -68,7 +68,45 @@ func TestEntranceSetting_KeepsTheLastGoodAnswer(t *testing.T) {
 	if port, err := s.Port(); err != nil || port != 0 {
 		t.Errorf("stated off: %d %v", port, err)
 	}
-	if gw := s.GatewayAddr(); gw.EntrancePort != 0 {
-		t.Errorf("gateway addr %+v", gw)
+	if gw, err := s.CompileAddr(); err != nil || gw.EntrancePort != 0 {
+		t.Errorf("compile addr %+v %v", gw, err)
+	}
+}
+
+// A file that disappears for a moment (replaced, rolled back) keeps the last answer once one is known; with none
+// known, no file is simply off.
+func TestEntranceSetting_MissingFile(t *testing.T) {
+	home := t.TempDir()
+	s := NewEntranceSetting(home)
+	if port, err := s.Port(); err != nil || port != 0 {
+		t.Errorf("no file, nothing known: %d %v", port, err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".aimux", "config.yaml")
+	if err := os.WriteFile(path, []byte("parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if port, _ := s.Port(); port != 7387 {
+		t.Fatalf("on: %d", port)
+	}
+	_ = os.Remove(path)
+	if port, err := s.Port(); err != nil || port != 7387 {
+		t.Errorf("file gone after on: %d %v, want the entrance kept", port, err)
+	}
+}
+
+// With nothing known, compiling fails rather than compiling a direct route that Ensure would apply.
+func TestEntranceSetting_CompileAddrRefusesWhenUnknown(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".aimux", "config.yaml"), []byte("parts:\n  collector:\n    enabled: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewEntranceSetting(home).CompileAddr(); err == nil {
+		t.Error("compiled with nothing known")
 	}
 }

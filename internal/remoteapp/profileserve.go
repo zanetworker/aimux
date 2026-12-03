@@ -164,7 +164,11 @@ func (p *profileWiring) buildEngines(home, dir string, errOut io.Writer) (func()
 	compile := func(name string) (profile.Compiled, error) {
 		// The sandbox entrance is read on every turn, as the engine's ModelEntrance reads it, so turning it on
 		// or off takes effect at the next turn.
-		c, err := compileProfileAt(snaps.turn(), dir, name, entrance.GatewayAddr())
+		gw, err := entrance.CompileAddr()
+		if err != nil {
+			return profile.Compiled{}, err
+		}
+		c, err := compileProfileAt(snaps.turn(), dir, name, gw)
 		if err == nil {
 			gwLog.Printf("profile %s compiled at tool snapshot %s", name, c.Snapshot.Short())
 		}

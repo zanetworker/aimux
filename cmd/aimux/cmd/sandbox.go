@@ -851,6 +851,5 @@ func sandboxVerify(ctx context.Context, env browserEnv, out io.Writer) error {
 // profileGateway is how profiles compile on this machine now: with the sandbox entrance when the settings turn it
 // on, as remote serve compiles them. An error is a config file that says nothing either way.
 func profileGateway(home string) (profile.GatewayAddr, error) {
-	port, err := remoteapp.NewEntranceSetting(home).Port()
-	return profile.GatewayAddr{EntrancePort: port}, err
+	return remoteapp.NewEntranceSetting(home).CompileAddr()
 }
