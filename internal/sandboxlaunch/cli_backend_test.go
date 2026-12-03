@@ -585,7 +585,7 @@ func TestCLIEnsure_SyncsProvidersOnChange(t *testing.T) {
 	if err := b.Ensure(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"attach --wait aimux-work-readonly aimux-jira", "detach --wait aimux-work-readonly aimux-github"}
+	want := []string{"detach --wait aimux-work-readonly aimux-github", "attach --wait aimux-work-readonly aimux-jira"}
 	if got := providerCalls(f); !slices.Equal(got, want) {
 		t.Fatalf("provider calls = %q, want %q", got, want)
 	}
@@ -954,6 +954,57 @@ func TestRunnerProbe_ListingWhenGoneCreatesNothing(t *testing.T) {
 	for _, v := range f.verbs() {
 		if v != "sandbox list" && v != "sandbox exec" {
 			t.Errorf("probe ran %s", v)
+		}
+	}
+}
+
+// Switching a sandbox to or from the entrance swaps providers that carry the same credential key, which OpenShell
+// will not attach side by side, and it will not detach a provider the sandbox's policy still binds (both checked
+// against OpenShell 0.1.7). So the dropped provider goes first, and the policy is set last when it binds the new
+// provider, first when the old policy bound the one dropped.
+func TestCLIEnsure_ProviderSwapOrder(t *testing.T) {
+	for name, c := range map[string]struct {
+		have, want string
+		order      []string
+	}{
+		"to the entrance":   {"wingman-claude", "aimux-claude-login", []string{"detach", "attach", "policy"}},
+		"from the entrance": {"aimux-claude-login", "wingman-claude", []string{"policy", "detach", "attach"}},
+	} {
+		dir := t.TempDir()
+		f := readyRunner(func() error { return nil })
+		b := newTestCLI(f, dir)
+		cc := compiled("sha256:new")
+		cc.Providers = []string{c.want}
+		if err := os.WriteFile(filepath.Join(dir, "aimux-work-readonly.providers"), []byte(c.have+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "aimux-work-readonly.digest"), []byte("sha256:before"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Ensure(context.Background(), cc); err != nil {
+			t.Fatal(err)
+		}
+		var order []string
+		for _, call := range f.calls {
+			s := strings.Join(call, " ")
+			switch {
+			case strings.Contains(s, "provider attach"):
+				order = append(order, "attach")
+			case strings.Contains(s, "policy set"):
+				order = append(order, "policy")
+			case strings.Contains(s, "provider detach"):
+				order = append(order, "detach")
+			}
+		}
+		if !slices.Equal(order, c.order) {
+			t.Errorf("%s: order %v, want %v", name, order, c.order)
+		}
+		// The entrance's provider reports its credential withheld until the policy binds it, which fails a waited
+		// attach; it is attached without waiting, and the waited policy set follows.
+		for _, call := range f.calls {
+			if s := strings.Join(call, " "); strings.Contains(s, "provider attach") && strings.Contains(s, "aimux-claude-login") && slices.Contains(call, "--wait") {
+				t.Errorf("%s: %s waits for a credential the policy has not bound yet", name, s)
+			}
 		}
 	}
 }

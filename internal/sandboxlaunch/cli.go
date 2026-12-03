@@ -327,27 +327,49 @@ func (b *cliBackend) Ensure(ctx context.Context, c profile.Compiled) error {
 		}
 		set := func() error {
 			_, err := b.output(ctx, nil, "policy", "set", "--policy", policy, "--yes", "--wait", c.Sandbox)
-			return err
+			if isConflict(err) { // another writer won the race; one retry on the new version
+				_, err = b.output(ctx, nil, "policy", "set", "--policy", policy, "--yes", "--wait", c.Sandbox)
+			}
+			if err != nil {
+				return fmt.Errorf("update policy of %s: %w", c.Sandbox, err)
+			}
+			return nil
 		}
-		err := set()
-		if isConflict(err) { // another writer won the race; one retry on the new version
-			err = set()
+		// Dropped providers go before added ones: OpenShell will not attach two that carry the same credential
+		// key. It also will not detach a provider the policy binds, nor bind one that is not attached, so a policy
+		// that binds a provider (the sandbox entrance's) is set after the swap, and any other before it.
+		swap := func() error {
+			if err := b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers, detachOnly); err != nil {
+				return err
+			}
+			return b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers, attachOnly)
 		}
-		if err != nil {
-			return fmt.Errorf("update policy of %s: %w", c.Sandbox, err)
+		steps := []func() error{set, swap}
+		if slices.Contains(c.Providers, profile.EntranceProvider) {
+			steps = []func() error{swap, set}
 		}
-		if err := b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers); err != nil {
-			return err
+		for _, step := range steps {
+			if err := step(); err != nil {
+				return err
+			}
 		}
 	}
 	return writeFile0600(digestFile, []byte(c.PolicyDigest))
 }
 
+// syncStep is which half of a provider sync to run.
+type syncStep int
+
+const (
+	attachOnly syncStep = iota // attach what want adds
+	detachOnly                 // detach what want drops
+)
+
 // syncProviders attaches the providers want adds to the ones recorded in
-// file and detaches the ones it drops, recording the list after each
-// change. With no recorded list the sandbox is taken to have want (what
-// Ensure created it with before lists were recorded).
-func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, want []string) error {
+// file (attachOnly) or detaches the ones it drops (detachOnly), recording
+// the list after each change. With no recorded list the sandbox is taken to
+// have want (what Ensure created it with before lists were recorded).
+func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, want []string, step syncStep) error {
 	data, err := os.ReadFile(file) //nolint:gosec // G304: file is under the backend's policyDir, named from a validated sandbox name
 	if errors.Is(err, os.ErrNotExist) {
 		return writeProviders(file, want)
@@ -356,11 +378,20 @@ func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, wa
 		return err
 	}
 	have := strings.Fields(string(data))
+	if step == detachOnly {
+		return b.detachDropped(ctx, sandbox, file, have, want)
+	}
 	for _, p := range want {
 		if slices.Contains(have, p) {
 			continue
 		}
-		if _, err := b.output(ctx, nil, "sandbox", "provider", "attach", "--wait", sandbox, p); err != nil {
+		attach := []string{"sandbox", "provider", "attach", "--wait", sandbox, p}
+		if p == profile.EntranceProvider {
+			// Its credential is withheld until a policy binds it, which a waited attach reports as a failure;
+			// the policy that binds it is set, and waited for, right after.
+			attach = []string{"sandbox", "provider", "attach", sandbox, p}
+		}
+		if _, err := b.output(ctx, nil, attach...); err != nil {
 			return fmt.Errorf("attach provider %s to %s: %w", p, sandbox, err)
 		}
 		have = append(have, p)
@@ -368,6 +399,11 @@ func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, wa
 			return err
 		}
 	}
+	return nil
+}
+
+// detachDropped detaches the providers in have that want lacks, recording the list after each.
+func (b *cliBackend) detachDropped(ctx context.Context, sandbox, file string, have, want []string) error {
 	for _, p := range slices.Clone(have) {
 		if slices.Contains(want, p) {
 			continue
