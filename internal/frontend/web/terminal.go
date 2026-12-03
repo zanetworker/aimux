@@ -140,7 +140,7 @@ func (s *Server) handleTerminalResume(w http.ResponseWriter, r *http.Request) {
 			if skipPerms {
 				args = append(args, "--dangerously-skip-permissions")
 			}
-			cmd = exec.Command(bin, args...) // #nosec G204 #nosec G702
+			cmd = controller.ThroughHarnessWrapper(exec.Command(bin, args...), "claude", controller.ThisExecutable()) // #nosec G204 #nosec G702
 		case "codex":
 			bin, _ := exec.LookPath("codex")
 			if bin == "" {

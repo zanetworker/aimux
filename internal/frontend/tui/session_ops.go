@@ -246,7 +246,7 @@ func (a App) handleEnter() (tea.Model, tea.Cmd) {
 		sessionFile = p.FindSessionFile(*selected)
 	}
 
-	cmd := p.ResumeCommand(*selected)
+	cmd := controller.ThroughHarnessWrapper(p.ResumeCommand(*selected), p.Name(), controller.ThisExecutable())
 	if cmd == nil {
 		// No resume possible — fall back to trace-only view
 		if sessionFile == "" {
@@ -582,17 +582,14 @@ func (a App) jumpToSession() (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
-	cmd := p.ResumeCommand(*selected)
+	cmd := controller.ThroughHarnessWrapper(p.ResumeCommand(*selected), p.Name(), controller.ThisExecutable())
 	if cmd == nil {
 		a.statusHint = "Cannot resume this session"
 		return a, nil
 	}
 
-	// Build the command string for the external terminal
-	cmdStr := strings.Join(cmd.Args, " ")
-	if cmd.Dir != "" {
-		cmdStr = fmt.Sprintf("cd %q && %s", cmd.Dir, cmdStr)
-	}
+	// The command as one line for the external terminal, each argument quoted as a shell needs.
+	cmdStr := controller.ShellLine(cmd)
 
 	if jump.IsITerm2() {
 		if err := jump.ITerm2SplitPane(cmdStr); err != nil {
@@ -636,7 +633,7 @@ func (a App) resumeSession(sessionID, workingDir, sessionFilePath, mode string) 
 			return a, nil
 		}
 	}
-	cmd := controller.ResumeCommand(claudeBin, sessionID, workingDir, mode)
+	cmd := controller.ThroughHarnessWrapper(controller.ResumeCommand(claudeBin, sessionID, workingDir, mode), "claude", controller.ThisExecutable())
 
 	// Size the session view for the right half
 	rightW := a.width * 60 / 100

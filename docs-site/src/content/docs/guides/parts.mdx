@@ -248,6 +248,8 @@ document, and a harness that reads no such file is started without one.
 
 For a local launch that uses your settings, `aimux spawn` prepares the same picker as `aimux claude`, after the destination shell starts. This applies in the current terminal (`--session here`), an iTerm2 pane (`iterm`) and a tmux session (`tmux`). If that shell goes direct, it gets no aimux picker, even if the shell you launched from uses the proxy.
 
+A session aimux resumes is prepared the same way: resuming from `aimux sessions`, from the TUI (the Sessions view and the embedded terminal) or from the dashboard's terminal runs `aimux claude --resume <id>`, so the resumed session offers the same `/model` picker. The arguments you chose, such as `--dangerously-skip-permissions`, are passed as they are, and a resume gets no new session id.
+
 The session gets the **largest** eligible window. Smaller models keep their own auto-compact windows. For `codex:gpt-6.2-astra` and `codex:gpt-6.2-sol`, aimux sets an explicit **900,000-token picker budget**. That is a client setting, not a guarantee about the Codex backend. Other models keep their existing budgets.
 
 This never touches your Claude sessions: `CLAUDE_CODE_MAX_CONTEXT_TOKENS` applies only to model IDs Claude Code
