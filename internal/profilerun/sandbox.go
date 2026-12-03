@@ -47,6 +47,8 @@ type SandboxEngine struct {
 	// lease in it on stdin's private line. A profile compiled for the entrance with no ModelEntrance, or the
 	// other way round, is refused.
 	ModelEntrance func() (baseURL string, leases ModelLeases, err error)
+	// ModelRenewEvery is how often a running turn renews its model lease (0: modelLeaseRenewEvery).
+	ModelRenewEvery time.Duration
 	// RenewEvery is how often a running turn renews its lease (0:
 	// toolgateway.LeaseRenewEvery).
 	RenewEvery time.Duration
@@ -730,6 +732,11 @@ type leaseStatuser interface {
 	Status(ctx context.Context) (toolgateway.ControlStatus, error)
 }
 
+// modelLeaseRenewEvery is how often a turn renews its model lease. Far more often than the lease needs (it lives
+// modelproxy.LeaseTTL): a restarted proxy has lost it, and claude's calls are refused until it is back, so the
+// renewal that puts it back must come within claude's retries. A renewal is one call on a local socket.
+const modelLeaseRenewEvery = 10 * time.Second
+
 // ModelLeases is the model proxy's lease API, as modelproxy.LeaseClient serves it.
 type ModelLeases interface {
 	Put(ctx context.Context, l modelproxy.Lease, token string) error
@@ -744,9 +751,9 @@ func (e *SandboxEngine) modelLease(ctx context.Context, ml ModelLeases, l modelp
 	if err := ml.Put(ctx, l, token); err != nil {
 		return nil, err
 	}
-	every := e.RenewEvery
+	every := e.ModelRenewEvery
 	if every == 0 {
-		every = modelproxy.LeaseRenewEvery
+		every = modelLeaseRenewEvery
 	}
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() { //nolint:gosec // G118: detached from the turn's context on purpose, as the tool lease's

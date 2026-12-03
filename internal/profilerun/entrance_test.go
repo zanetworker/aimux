@@ -124,3 +124,50 @@ func TestSandboxEngine_EntranceAndPolicyMustAgree(t *testing.T) {
 		t.Errorf("entrance on, direct policy: err %v, %d execs", err, len(b2.execs))
 	}
 }
+
+// A proxy restart empties its lease table; the running turn puts its lease back at the next renewal, which comes
+// often enough that claude's retries ride it out (the address the sandbox holds stays good: same token).
+func TestSandboxEngine_LeaseIsBackSoonAfterAProxyRestart(t *testing.T) {
+	e, b, leases, _ := entranceSandbox(t)
+	e.ModelRenewEvery = 20 * time.Millisecond
+	release := make(chan struct{})
+	b.block = release
+	back := make(chan bool, 1)
+	b.onExec = func(addr string) {
+		m := leaseAddr.FindStringSubmatch(addr)
+		go func() {
+			leases.Delete(sessionOf(leases, m[1])) // the restart
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, ok := leases.Lookup(m[1], time.Now()); ok {
+					back <- true
+					close(release)
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			back <- false
+			close(release)
+		}()
+	}
+	session, _ := e.New(context.Background(), Meta{Profile: "work-readonly"}, "")
+	if _, _, err := sendCollect(t, e, session, "q"); err != nil {
+		t.Fatal(err)
+	}
+	if !<-back {
+		t.Fatal("the lease was not put back after the proxy lost it")
+	}
+}
+
+// sessionOf is the session a live token's lease is for.
+func sessionOf(leases *modelproxy.Leases, token string) string {
+	l, _ := leases.Lookup(token, time.Now())
+	return l.Session
+}
+
+// The default renewal of a model lease is short: a lost lease must come back within Claude Code's retries.
+func TestModelLeaseRenewsOften(t *testing.T) {
+	if modelLeaseRenewEvery > 15*time.Second {
+		t.Fatalf("model leases renew every %s", modelLeaseRenewEvery)
+	}
+}

@@ -72,7 +72,9 @@ func TestLeaseClient_Errors(t *testing.T) {
 	}
 }
 
-func containsToken(err error, token string) bool { return err != nil && len(token) > 0 && contains(err.Error(), token) }
+func containsToken(err error, token string) bool {
+	return err != nil && len(token) > 0 && contains(err.Error(), token)
+}
 
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {

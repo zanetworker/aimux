@@ -23,7 +23,10 @@ type LeaseClient struct {
 }
 
 func (c LeaseClient) client() *http.Client {
+	// One request per connection: each call makes its own client, so a kept-alive connection would never be
+	// reused, only left open.
 	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", c.Socket)
 		},
