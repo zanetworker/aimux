@@ -343,9 +343,9 @@ func TestBrowserSetupSkipsExistingAndLeavesSandboxesAlone(t *testing.T) {
 		s := strings.Join(argv, " ")
 		switch {
 		case strings.HasPrefix(s, "openshell -g local provider list-profiles"):
-			return "NAME               TYPE      CATEGORY\nclaude-code-oauth  provider  AGENT\n", nil
+			return "NAME               TYPE      CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-claude-login  provider  AGENT\n", nil
 		case strings.HasPrefix(s, "openshell -g local provider list"):
-			return "NAME            TYPE               CREDENTIAL_KEYS\nwingman-claude  claude-code-oauth  1\naimux-github    github             1\n", nil
+			return "NAME            TYPE               CREDENTIAL_KEYS\nwingman-claude  claude-code-oauth  1\naimux-claude-login  aimux-claude-login  1\naimux-github    github             1\n", nil
 		case strings.HasPrefix(s, "openshell -g local sandbox list"):
 			return "NAME  CREATED  PHASE\nwingman-work  2026-11-09 10:00:00  Ready\n", nil
 		}

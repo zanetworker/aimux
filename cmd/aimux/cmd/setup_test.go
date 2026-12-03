@@ -49,7 +49,7 @@ func (m *frontMachine) answer(argv []string) (string, error) {
 		return "Status: Connected\n", nil
 	case strings.HasPrefix(s, "openshell -g local provider list-profiles"):
 		if m.providerPresent {
-			return "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\n", nil
+			return "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-claude-login  provider  AGENT\n", nil
 		}
 		return "NAME  TYPE  CATEGORY\n", nil
 	case s == "openshell -g local provider list":

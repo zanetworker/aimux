@@ -26,6 +26,7 @@ import (
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/profilerun"
 	"github.com/zanetworker/aimux/internal/toolgateway"
+	aimuxentrance "github.com/zanetworker/aimux/sandbox/aimux-entrance"
 	aimuxtools "github.com/zanetworker/aimux/sandbox/aimux-tools"
 )
 
@@ -115,7 +116,7 @@ func newSandboxCmdWith(env browserEnv) *cobra.Command {
 				return err
 			}
 			if !did {
-				say("Nothing to do: %s, %s and providers %s, %s are present.", wingmanImage, profile.RunnerImage, wingmanProvider, runnerProvider)
+				say("Nothing to do: %s, %s and providers %s, %s, %s are present.", wingmanImage, profile.RunnerImage, wingmanProvider, aimuxentrance.ClaudeLoginProfileID, runnerProvider)
 			}
 			say("aimux remote serve creates each profile's sandbox on first use (aimux sandbox status shows them).")
 			return nil
@@ -197,6 +198,15 @@ func sandboxSetupFor(ctx context.Context, env browserEnv, sandboxDir, rerun stri
 			return did, err
 		}
 	}
+	// The sandbox entrance's login: the same setup-token under a profile with no endpoints, which a sandbox
+	// policy binds to the entrance alone. Optional: without the item setup says how to add it and goes on.
+	if !hasTableName(providers, aimuxentrance.ClaudeLoginProfileID) {
+		created, err := loginSetup(ctx, env, profiles, rerun, say)
+		did = did || created
+		if err != nil {
+			return did, err
+		}
+	}
 	if runner && !hasTableName(providers, runnerProvider) {
 		did = true
 		if err := runnerSetup(ctx, env, profiles, rerun, say); err != nil {
@@ -206,8 +216,76 @@ func sandboxSetupFor(ctx context.Context, env browserEnv, sandboxDir, rerun stri
 	return did, nil
 }
 
+// loginSetup creates the sandbox entrance's login provider, aimux-claude-login, from Claude Code's setup-token in
+// the platform's secret store (item wingmanKeychainItem), importing aimux's endpointless profile first when
+// profiles lacks it. The token goes to openshell in the environment only. Without the item, or without a secret
+// store on this platform, or with a store that cannot be read, it says so and succeeds. The bool is whether it did
+// or said anything.
+func loginSetup(ctx context.Context, env browserEnv, profiles, rerun string, say func(string, ...any)) (bool, error) {
+	st, name := env.RunnerKey, aimuxentrance.ClaudeLoginProfileID
+	// The provider is optional, so a store that cannot be read (locked, timed out) is said and skipped, not fatal.
+	// It counts as something done, so setup does not go on to say every provider is present.
+	unreadable := func(err error) {
+		say("The %s item %s could not be read (%v), so provider %s is not created; run `%s` again once it can be.", storeName(st.GOOS), wingmanKeychainItem, err, name, rerun)
+	}
+	present := false
+	if st.Probe != nil && st.Lookup != nil {
+		var err error
+		if present, err = st.Probe(wingmanKeychainItem); err != nil {
+			unreadable(err)
+			return true, nil
+		}
+	}
+	var tok string
+	if present {
+		var err error
+		tok, err = st.Lookup(ctx, wingmanKeychainItem)
+		if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			unreadable(err)
+			return true, nil
+		}
+		present = err == nil && strings.TrimSpace(tok) != ""
+	}
+	if !present {
+		switch st.GOOS {
+		case "darwin":
+			say("Claude Code's setup-token is not in the Keychain (item %s), so provider %s is not created. Run:", wingmanKeychainItem, name)
+			say("  claude setup-token")
+			say("  security add-generic-password -U -a \"$USER\" -s %s -w", wingmanKeychainItem)
+		case "linux":
+			say("Claude Code's setup-token is not in the Secret Service (service %s), so provider %s is not created. Run:", wingmanKeychainItem, name)
+			say("  claude setup-token")
+			say("  secret-tool store --label %s service %s", wingmanKeychainItem, wingmanKeychainItem)
+		default:
+			say("This platform has no supported secret store for Claude Code's setup-token, so provider %s is not created.", name)
+			return true, nil
+		}
+		say("and run `%s` again. It is needed only for sandboxes that reach a model through the sandbox entrance.", rerun)
+		return true, nil // said, so setup does not also say the provider is present
+	}
+	tok = strings.TrimSpace(tok)
+	if !hasTableName(profiles, name) {
+		say("Importing provider profile %s", name)
+		if err := withFile("claude-login-profile.yaml", aimuxentrance.ClaudeLoginProfile, func(path string) error {
+			if _, err := env.Run(ctx, nil, openshell("profile", "lint", "-f", path)...); err != nil {
+				return fmt.Errorf("lint: %w", err)
+			}
+			_, err := env.Run(ctx, nil, openshell("profile", "import", "-f", path)...)
+			return err
+		}); err != nil {
+			return true, fmt.Errorf("import provider profile %s: %w", name, err)
+		}
+	}
+	say("Creating provider %s", name)
+	if _, err := env.Run(ctx, []string{tokenEnv + "=" + tok}, openshell("provider", "create", "--name", name, "--type", name, "--credential", tokenEnv)...); err != nil {
+		return true, fmt.Errorf("create provider %s: %s", name, redact(err.Error(), tok))
+	}
+	return true, nil
+}
+
 // createWingmanProvider creates wingman-claude from its Keychain item.
 func createWingmanProvider(ctx context.Context, env browserEnv, rerun string, say func(string, ...any)) error {
+	name, typ := wingmanProvider, wingmanProfile
 	tok, err := env.Run(ctx, nil, "security", "find-generic-password", "-s", wingmanKeychainItem, "-w")
 	tok = strings.TrimSpace(tok)
 	var ec interface{ ExitCode() int }
@@ -221,10 +299,10 @@ func createWingmanProvider(ctx context.Context, env browserEnv, rerun string, sa
 		say("then run `%s` again.", rerun)
 		return errors.New("missing Keychain item " + wingmanKeychainItem)
 	}
-	say("Creating provider %s", wingmanProvider)
-	if _, err := env.Run(ctx, []string{tokenEnv + "=" + tok}, openshell("provider", "create", "--name", wingmanProvider, "--type", wingmanProfile, "--credential", tokenEnv)...); err != nil {
+	say("Creating provider %s", name)
+	if _, err := env.Run(ctx, []string{tokenEnv + "=" + tok}, openshell("provider", "create", "--name", name, "--type", typ, "--credential", tokenEnv)...); err != nil {
 		// The child's stderr may echo the credential: redact it.
-		return fmt.Errorf("create provider %s: %s", wingmanProvider, redact(err.Error(), tok))
+		return fmt.Errorf("create provider %s: %s", name, redact(err.Error(), tok))
 	}
 	return nil
 }

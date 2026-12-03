@@ -1,0 +1,23 @@
+# OpenShell provider profile for Claude Code's own login, used through the aimux model proxy's sandbox entrance.
+#
+# It declares no endpoints on purpose. A sandbox gets only a placeholder for the token; OpenShell puts the real
+# token on a request only at an endpoint the credential is bound to. A profile with endpoints of its own cannot be
+# bound anywhere else, so this one has none, and the sandbox policy aimux writes binds it to the entrance alone
+# (credential_binding.provider). The token is Claude Code's, sent by Claude Code; aimux never adds or swaps it.
+id: aimux-claude-login
+display_name: Claude Code login (aimux sandbox entrance)
+description: Claude Code's setup-token, bound by the sandbox policy to the aimux model proxy's sandbox entrance
+category: agent
+inference_capable: true
+credentials:
+  - name: oauth_token
+    description: Long-lived OAuth token from `claude setup-token`
+    env_vars: [CLAUDE_CODE_OAUTH_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+binaries:
+  - /usr/bin/node
+  - /usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe
+  - /usr/bin/claude
+  - /usr/local/bin/claude
