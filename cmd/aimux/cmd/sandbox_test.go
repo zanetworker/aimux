@@ -586,7 +586,7 @@ func TestSandboxSetup_Fresh(t *testing.T) {
 	const token = "sk-ant-oat01-SETUPSECRET" //nolint:gosec // G101: fake token
 	f := &fakeRun{answer: setupMachine(false, false, token)}
 	env := testEnv(t, f)
-	env.RunnerKey = fakeStore("darwin", true, "github_pat_FRESH", nil)
+	env.RunnerKey = fakeStores("darwin", map[string]string{"aimux-github": "github_pat_FRESH", wingmanKeychainItem: token})
 	dir := filepath.Join(t.TempDir(), "sandbox")
 	out, _, err := runSandboxCmd(t, env, "setup", "--sandbox-dir", dir)
 	if err != nil {
@@ -643,6 +643,50 @@ func TestSandboxSetup_Idempotent(t *testing.T) {
 // records the Containerfile and profile on disk when build and import run.
 func runnerSetupMachine(seen map[string]string) func(argv []string) (string, error) {
 	return runnerSetupMachineProfiles(seen, "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-claude-login  provider  AGENT\n")
+}
+
+// fakeStores is a secret store for goos holding items by service name.
+func fakeStores(goos string, items map[string]string) secretStore {
+	return secretStore{
+		GOOS:  goos,
+		Probe: func(service string) (bool, error) { _, ok := items[service]; return ok, nil },
+		Lookup: func(_ context.Context, service string) (string, error) {
+			if v, ok := items[service]; ok {
+				return v, nil
+			}
+			return "", keyring.ErrNotFound
+		},
+	}
+}
+
+// The entrance's login provider is optional and read through the platform's secret store, so a machine without
+// the Keychain (Linux, wingman-claude made by hand) still sets up: it is told how to add the item, and nothing
+// fails.
+func TestSandboxSetup_LoginProviderWithoutTheItem(t *testing.T) {
+	f := &fakeRun{answer: func(argv []string) (string, error) {
+		s := strings.Join(argv, " ")
+		switch {
+		case strings.HasPrefix(s, "openshell -g local provider list-profiles"):
+			return "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-github  provider  SOURCE_CONTROL\n", nil
+		case strings.HasPrefix(s, "openshell -g local provider list"):
+			return "NAME  TYPE  CREDENTIAL_KEYS\nwingman-claude  claude-code-oauth  1\naimux-github  aimux-github  1\n", nil
+		case strings.HasPrefix(s, "security"):
+			return "", errors.New("no security command on this platform")
+		}
+		return "", nil
+	}}
+	env := testEnv(t, f)
+	env.RunnerKey = fakeStores("linux", nil)
+	out, _, err := runSandboxCmd(t, env, "setup")
+	if err != nil {
+		t.Fatalf("setup failed without the login item: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "aimux-claude-login is not created") || !strings.Contains(out, "secret-tool store") {
+		t.Errorf("out does not say how to add the item:\n%s", out)
+	}
+	if len(f.find("openshell", "-g", "local", "provider", "create")) != 0 || len(f.find("security")) != 0 {
+		t.Fatalf("calls = %v", f.calls)
+	}
 }
 
 // fakeStore is a secret store for goos where the aimux-github item exists

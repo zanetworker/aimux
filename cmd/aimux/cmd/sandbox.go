@@ -199,23 +199,11 @@ func sandboxSetupFor(ctx context.Context, env browserEnv, sandboxDir, rerun stri
 		}
 	}
 	// The sandbox entrance's login: the same setup-token under a profile with no endpoints, which a sandbox
-	// policy binds to the entrance alone.
-	if !hasTableName(profiles, aimuxentrance.ClaudeLoginProfileID) {
-		did = true
-		say("Importing provider profile %s", aimuxentrance.ClaudeLoginProfileID)
-		if err := withFile("claude-login-profile.yaml", aimuxentrance.ClaudeLoginProfile, func(path string) error {
-			if _, err := env.Run(ctx, nil, openshell("profile", "lint", "-f", path)...); err != nil {
-				return fmt.Errorf("lint: %w", err)
-			}
-			_, err := env.Run(ctx, nil, openshell("profile", "import", "-f", path)...)
-			return err
-		}); err != nil {
-			return did, fmt.Errorf("import provider profile %s: %w", aimuxentrance.ClaudeLoginProfileID, err)
-		}
-	}
+	// policy binds to the entrance alone. Optional: without the item setup says how to add it and goes on.
 	if !hasTableName(providers, aimuxentrance.ClaudeLoginProfileID) {
-		did = true
-		if err := createClaudeLoginProvider(ctx, env, rerun, say, aimuxentrance.ClaudeLoginProfileID, aimuxentrance.ClaudeLoginProfileID); err != nil {
+		created, err := loginSetup(ctx, env, profiles, rerun, say)
+		did = did || created
+		if err != nil {
 			return did, err
 		}
 	}
@@ -228,14 +216,68 @@ func sandboxSetupFor(ctx context.Context, env browserEnv, sandboxDir, rerun stri
 	return did, nil
 }
 
-// createWingmanProvider creates wingman-claude from its Keychain item.
-func createWingmanProvider(ctx context.Context, env browserEnv, rerun string, say func(string, ...any)) error {
-	return createClaudeLoginProvider(ctx, env, rerun, say, wingmanProvider, wingmanProfile)
+// loginSetup creates the sandbox entrance's login provider, aimux-claude-login, from Claude Code's setup-token in
+// the platform's secret store (item wingmanKeychainItem), importing aimux's endpointless profile first when
+// profiles lacks it. The token goes to openshell in the environment only. Without the item, or without a secret
+// store on this platform, it says how to add one and succeeds; a probe or read that fails otherwise fails setup.
+func loginSetup(ctx context.Context, env browserEnv, profiles, rerun string, say func(string, ...any)) (bool, error) {
+	st, name := env.RunnerKey, aimuxentrance.ClaudeLoginProfileID
+	present := false
+	if st.Probe != nil && st.Lookup != nil {
+		var err error
+		if present, err = st.Probe(wingmanKeychainItem); err != nil {
+			return false, fmt.Errorf("check %s item %s: %w", storeName(st.GOOS), wingmanKeychainItem, err)
+		}
+	}
+	var tok string
+	if present {
+		var err error
+		tok, err = st.Lookup(ctx, wingmanKeychainItem)
+		if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			return false, fmt.Errorf("read %s item %s: %w", storeName(st.GOOS), wingmanKeychainItem, err)
+		}
+		present = err == nil && strings.TrimSpace(tok) != ""
+	}
+	if !present {
+		switch st.GOOS {
+		case "darwin":
+			say("Claude Code's setup-token is not in the Keychain (item %s), so provider %s is not created. Run:", wingmanKeychainItem, name)
+			say("  claude setup-token")
+			say("  security add-generic-password -U -a \"$USER\" -s %s -w", wingmanKeychainItem)
+		case "linux":
+			say("Claude Code's setup-token is not in the Secret Service (service %s), so provider %s is not created. Run:", wingmanKeychainItem, name)
+			say("  claude setup-token")
+			say("  secret-tool store --label %s service %s", wingmanKeychainItem, wingmanKeychainItem)
+		default:
+			say("This platform has no supported secret store for Claude Code's setup-token, so provider %s is not created.", name)
+			return false, nil
+		}
+		say("and run `%s` again. It is needed only for sandboxes that reach a model through the sandbox entrance.", rerun)
+		return false, nil
+	}
+	tok = strings.TrimSpace(tok)
+	if !hasTableName(profiles, name) {
+		say("Importing provider profile %s", name)
+		if err := withFile("claude-login-profile.yaml", aimuxentrance.ClaudeLoginProfile, func(path string) error {
+			if _, err := env.Run(ctx, nil, openshell("profile", "lint", "-f", path)...); err != nil {
+				return fmt.Errorf("lint: %w", err)
+			}
+			_, err := env.Run(ctx, nil, openshell("profile", "import", "-f", path)...)
+			return err
+		}); err != nil {
+			return true, fmt.Errorf("import provider profile %s: %w", name, err)
+		}
+	}
+	say("Creating provider %s", name)
+	if _, err := env.Run(ctx, []string{tokenEnv + "=" + tok}, openshell("provider", "create", "--name", name, "--type", name, "--credential", tokenEnv)...); err != nil {
+		return true, fmt.Errorf("create provider %s: %s", name, redact(err.Error(), tok))
+	}
+	return true, nil
 }
 
-// createClaudeLoginProvider creates provider name, of profile type typ, from Claude Code's setup-token in the
-// Keychain item wingmanKeychainItem. The token goes to openshell in the environment only.
-func createClaudeLoginProvider(ctx context.Context, env browserEnv, rerun string, say func(string, ...any), name, typ string) error {
+// createWingmanProvider creates wingman-claude from its Keychain item.
+func createWingmanProvider(ctx context.Context, env browserEnv, rerun string, say func(string, ...any)) error {
+	name, typ := wingmanProvider, wingmanProfile
 	tok, err := env.Run(ctx, nil, "security", "find-generic-password", "-s", wingmanKeychainItem, "-w")
 	tok = strings.TrimSpace(tok)
 	var ec interface{ ExitCode() int }
