@@ -154,7 +154,18 @@ A sandboxed session should reach a model only through the proxy, so that its cal
 - **Model calls only.** `POST /v1/messages` and `POST /v1/messages/count_tokens`; any other route is 404. A body that is not a Messages request is refused (400). A model is a Claude model or a `codex:` one; a named upstream (`<name>:<model>`) is refused with 403, so a lease never spends an upstream's key. The body has a minute to arrive, and the lease is checked again once it has.
 - **Leases** live 15 minutes unless renewed (`POST /v1/leases/{session}/renew`, every 2 minutes while the session runs) and end with `DELETE /v1/leases/{session}`; an expired lease cannot be renewed, and is dropped.
 
-No launcher puts leases yet: the profile engine and the TUI's sandbox launch use the entrance in the next steps, and until then a sandboxed session still reaches its provider directly. Design: `docs/superpowers/specs/2026-12-01-sandbox-entrance.md`.
+**Turning it on for profile sandboxes (Wingman).** In `~/.aimux/config.yaml`:
+
+```yaml
+parts:
+  inference-proxy:
+    enabled: true
+    engines:
+      anthropic: {}
+    sandbox_entrance: true
+```
+
+then `aimux setup --apply` (it restarts the proxy with `--sandbox-entrance`, after asking) and `aimux sandbox setup` (it makes the `aimux-claude-login` provider if it is missing; `aimux sandbox status` says so). From the next turn each profile sandbox is compiled for the entrance: its only model endpoint is the entrance, `aimux-claude-login` replaces `wingman-claude`, and each turn puts a lease of its own, passed to Claude Code on a private stdin line, never on a command line. With the proxy down the turn is refused, saying so, instead of going around it. `sandbox_entrance: false` switches back at the next turn. The TUI's own sandbox launch does not use the entrance yet. Design: `docs/superpowers/specs/2026-12-01-sandbox-entrance.md`.
 
 ## A named upstream: another address that speaks the Messages API
 

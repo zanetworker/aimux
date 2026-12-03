@@ -260,6 +260,9 @@ func mergeSorted(a, b []string) []string {
 
 // Defaults for the aimux tool gateway as seen from inside the sandbox
 // (podman machine host alias, verified on OpenShell 0.1.7).
+// SandboxHost is how a sandbox names the machine aimux runs on (the Podman host alias).
+const SandboxHost = defaultGatewayHost
+
 const (
 	defaultGatewayHost = "host.containers.internal"
 	defaultGatewayPort = 7390

@@ -171,3 +171,18 @@ func TestModelLeaseRenewsOften(t *testing.T) {
 		t.Fatalf("model leases renew every %s", modelLeaseRenewEvery)
 	}
 }
+
+// The entrance can be switched off while the engine runs: ModelEntrance answering an empty address means off,
+// so a profile compiled for direct access runs, and one compiled for the entrance is refused.
+func TestSandboxEngine_EntranceSwitchedOff(t *testing.T) {
+	e, b, _, _ := entranceSandbox(t)
+	e.ModelEntrance = func() (string, ModelLeases, error) { return "", nil, nil }
+	session, _ := e.New(context.Background(), Meta{Profile: "work-readonly"}, "")
+	if _, _, err := sendCollect(t, e, session, "q"); err == nil || len(b.execs) != 0 {
+		t.Errorf("compiled for the entrance, entrance off: err %v, %d execs", err, len(b.execs))
+	}
+	e.Compile = func(p string) (profile.Compiled, error) { return compiledFor(p), nil }
+	if _, _, err := sendCollect(t, e, session, "q"); err != nil || len(b.execs) != 1 || b.execs[0].modelAddr != "" {
+		t.Errorf("direct, entrance off: err %v, execs %+v", err, b.execs)
+	}
+}

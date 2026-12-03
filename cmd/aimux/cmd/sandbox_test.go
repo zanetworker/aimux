@@ -1200,3 +1200,27 @@ func TestSandboxStatus_RunnerProvider(t *testing.T) {
 		t.Fatalf("runner provider = %+v, next = %q", d.RunnerProvider, d.Next)
 	}
 }
+
+// The sandbox entrance's login provider is listed; missing, it is a next step only while the entrance is on.
+func TestSandboxStatus_LoginProvider(t *testing.T) {
+	env, _ := statusRig(t, statusMachine{gatewayUp: true, providers: providersWithWingman})
+	if out, _ := runSandboxStatus(t, env, false); !strings.Contains(out, "Provider:  aimux-claude-login  present") {
+		t.Errorf("present:\n%s", out)
+	}
+	without := "NAME            TYPE               CREDENTIAL_KEYS\nwingman-claude  claude-code-oauth  1\naimux-github  aimux-github  1\n"
+	env, _ = statusRig(t, statusMachine{gatewayUp: true, providers: without})
+	out, errOut := runSandboxStatus(t, env, false)
+	if !strings.Contains(out, "Provider:  aimux-claude-login  missing") || strings.Contains(errOut, "Next: aimux sandbox setup") {
+		t.Errorf("missing, entrance off: out\n%s\nerr %q", out, errOut)
+	}
+	config := "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: true\n"
+	if err := os.MkdirAll(filepath.Join(env.Home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env.Home, ".aimux", "config.yaml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut := runSandboxStatus(t, env, false); !strings.Contains(errOut, "Next: aimux sandbox setup") {
+		t.Errorf("missing, entrance on: err %q", errOut)
+	}
+}

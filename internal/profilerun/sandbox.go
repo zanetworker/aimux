@@ -42,7 +42,8 @@ type SandboxEngine struct {
 	Compile func(profile string) (profile.Compiled, error)
 	Gateway func() (baseURL string, leases Leases, err error)
 	// ModelEntrance, if set, is the model proxy's sandbox entrance as a sandbox reaches it (its base address,
-	// http://host.containers.internal:<port>) and its lease API. Each turn of a profile compiled for the entrance
+	// http://host.containers.internal:<port>) and its lease API, asked on every turn; an empty address means
+	// the entrance is off now. Each turn of a profile compiled for the entrance
 	// gets a lease of its own, put before claude starts and ended after it; claude gets the address with the
 	// lease in it on stdin's private line. A profile compiled for the entrance with no ModelEntrance, or the
 	// other way round, is refused.
@@ -421,16 +422,19 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 	// policy and the route must agree, or the turn would have no way to a model or two.
 	modelAddr, modelToken := "", ""
 	viaEntrance := c.Provider == profile.EntranceProvider
-	switch {
-	case viaEntrance && e.ModelEntrance == nil:
-		return "", errors.New("the profile was compiled for the sandbox entrance, which is not configured here")
-	case !viaEntrance && e.ModelEntrance != nil:
-		return "", errors.New("the sandbox entrance is on but the profile was compiled for direct model access; compile it again")
-	case viaEntrance:
-		entrance, ml, err := e.ModelEntrance()
-		if err != nil {
+	var entrance string
+	var ml ModelLeases
+	if e.ModelEntrance != nil {
+		if entrance, ml, err = e.ModelEntrance(); err != nil {
 			return "", fmt.Errorf("sandbox entrance: %w", err)
 		}
+	}
+	switch {
+	case viaEntrance && entrance == "":
+		return "", errors.New("the profile was compiled for the sandbox entrance, which is not on here")
+	case !viaEntrance && entrance != "":
+		return "", errors.New("the sandbox entrance is on but the profile was compiled for direct model access; compile it again")
+	case viaEntrance:
 		if modelToken, err = modelproxy.NewLeaseToken(); err != nil {
 			return "", fmt.Errorf("sandbox entrance lease token: %w", err)
 		}
