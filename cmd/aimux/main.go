@@ -225,7 +225,7 @@ func resumeSession(sessionID string, danger bool) {
 		cmdArgs = append(cmdArgs, "--dangerously-skip-permissions")
 	}
 
-	c := exec.Command(claudeBin, cmdArgs...) // #nosec G204
+	c := controller.ThroughHarnessWrapper(exec.Command(claudeBin, cmdArgs...), "claude", controller.ThisExecutable()) // #nosec G204
 	if workDir != "" {
 		if info, err := os.Stat(workDir); err == nil && info.IsDir() {
 			c.Dir = workDir
