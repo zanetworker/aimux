@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"os"
 	"os/exec"
 	"slices"
 	"testing"
@@ -28,5 +29,35 @@ func TestThroughHarnessWrapper(t *testing.T) {
 	}
 	if ThroughHarnessWrapper(nil, "claude", "/opt/aimux") != nil {
 		t.Error("no command became one")
+	}
+}
+
+// A wrapper whose file is gone (an upgrade replaced the running binary) is not used: the command runs unwrapped
+// rather than failing.
+func TestUsableExecutable(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/aimux"
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := usableExecutable(path); got != path {
+		t.Errorf("present: %q", got)
+	}
+	_ = os.Remove(path)
+	if got := usableExecutable(path); got != "" {
+		t.Errorf("removed: %q, want none", got)
+	}
+}
+
+// ShellLine is a command as one line a shell runs as is: arguments with spaces or quotes stay one argument.
+func TestShellLine(t *testing.T) {
+	cmd := exec.Command("/Applications/My Tools/aimux", "claude", "--resume", "abc", "it's")
+	cmd.Dir = "/work/my repo"
+	want := `cd '/work/my repo' && '/Applications/My Tools/aimux' claude --resume abc 'it'\''s'`
+	if got := ShellLine(cmd); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if got := ShellLine(exec.Command("claude", "--resume", "abc")); got != "claude --resume abc" {
+		t.Errorf("plain: %s", got)
 	}
 }

@@ -3,6 +3,7 @@ package controller
 import (
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/zanetworker/aimux/internal/harnessconfig"
 )
@@ -35,5 +36,36 @@ func ThisExecutable() string {
 	if err != nil {
 		return ""
 	}
+	return usableExecutable(path)
+}
+
+// usableExecutable is path when a file is there, else "": an upgrade can replace the running binary, and
+// os.Executable still names the old path.
+func usableExecutable(path string) string {
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		return ""
+	}
 	return path
+}
+
+// ShellLine is cmd as one line a shell runs as is (for a terminal pane): its folder first, then each argument
+// quoted when it holds anything a shell would read.
+func ShellLine(cmd *exec.Cmd) string {
+	words := make([]string, len(cmd.Args))
+	for i, a := range cmd.Args {
+		words[i] = shellWord(a)
+	}
+	line := strings.Join(words, " ")
+	if cmd.Dir != "" {
+		line = "cd " + shellWord(cmd.Dir) + " && " + line
+	}
+	return line
+}
+
+// shellWord is s as one shell word: as it is when it holds only safe characters, else single-quoted.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=@%+,") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

@@ -588,11 +588,8 @@ func (a App) jumpToSession() (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
-	// Build the command string for the external terminal
-	cmdStr := strings.Join(cmd.Args, " ")
-	if cmd.Dir != "" {
-		cmdStr = fmt.Sprintf("cd %q && %s", cmd.Dir, cmdStr)
-	}
+	// The command as one line for the external terminal, each argument quoted as a shell needs.
+	cmdStr := controller.ShellLine(cmd)
 
 	if jump.IsITerm2() {
 		if err := jump.ITerm2SplitPane(cmdStr); err != nil {
