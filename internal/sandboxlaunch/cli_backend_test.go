@@ -339,7 +339,7 @@ func TestCLIExec_UploadsConfigAndRemovesIt(t *testing.T) {
 	cfg := `{"mcpServers":{"jira":{"type":"http","url":"http://h:7390/mcp/jira","headers":{"Authorization":"Bearer SECRET-TOKEN"}}}}`
 	args := []string{"claude", "-p", "--mcp-config", harnessconfig.MCPConfigPlaceholder}
 	prompt := "say ok\nsecond line"
-	rc, err := b.Exec(context.Background(), compiled("sha256:one"), cfg, prompt, nil, args)
+	rc, err := b.Exec(context.Background(), compiled("sha256:one"), cfg, "", prompt, nil, args)
 	if err != nil {
 		t.Fatalf("Exec: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestCLIExec_UploadsConfigAndRemovesIt(t *testing.T) {
 			t.Fatal("the prompt is on the command line")
 		}
 	}
-	if f.stdins[0] != cfg+"\n"+prompt {
+	if f.stdins[0] != cfg+"\n\n"+prompt {
 		t.Fatalf("stdin = %q, want the config as line 1, then the prompt", f.stdins[0])
 	}
 }
@@ -370,13 +370,13 @@ func TestCLIExec_LargePromptOnStdinUntruncated(t *testing.T) {
 	f := &fakeRunner{respond: func([]string) (string, error) { return "", nil }}
 	b := newTestCLI(f, t.TempDir())
 	prompt := "Question about this page:\n" + strings.Repeat("page text ", 30<<10) // 300 KiB
-	rc, err := b.Exec(context.Background(), compiled("d"), "{}", prompt, nil, []string{"claude", "-p", "--mcp-config", harnessconfig.MCPConfigPlaceholder})
+	rc, err := b.Exec(context.Background(), compiled("d"), "{}", "", prompt, nil, []string{"claude", "-p", "--mcp-config", harnessconfig.MCPConfigPlaceholder})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = rc.Close()
-	if f.stdins[0] != "{}\n"+prompt {
-		t.Fatalf("stdin is %d bytes, want %d", len(f.stdins[0]), len("{}\n"+prompt))
+	if f.stdins[0] != "{}\n\n"+prompt {
+		t.Fatalf("stdin is %d bytes, want %d", len(f.stdins[0]), len("{}\n\n"+prompt))
 	}
 	for _, a := range f.calls[0] {
 		if strings.Contains(a, "page text") {
@@ -398,7 +398,7 @@ func TestCLIExec_RefusesUnsafeInput(t *testing.T) {
 		"flag-like sandbox": {profile.Compiled{Sandbox: "-g"}, "{}", ph},
 		"empty args":        {compiled("d"), "{}", nil},
 	} {
-		if _, err := b.Exec(context.Background(), tc.c, tc.cfg, "q", nil, tc.args); err == nil {
+		if _, err := b.Exec(context.Background(), tc.c, tc.cfg, "", "q", nil, tc.args); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
