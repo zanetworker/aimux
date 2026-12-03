@@ -575,11 +575,16 @@ func collectSandboxStatus(ctx context.Context, env browserEnv, profileDir string
 		}
 	}
 	slices.Sort(names)
-	statusGW, _ := profileGateway(env.Home) // with nothing known, compared as compiled without the entrance
+	statusGW, routeErr := profileGateway(env.Home)
 	for _, name := range names {
 		m, err := profile.Resolve(name, user)
 		if err != nil || m.Runs != "sandbox" || !m.Available { // a run profile has no sandbox of its own
 			continue // not sandboxed (page runs over acp) or not offered
+		}
+		if routeErr != nil {
+			// The route is not known, so there is no policy to compare the sandbox with.
+			r.Profiles = append(r.Profiles, sandboxState(name, "aimux-"+name, "", routeErr, "aimux setup --check (the config file has a problem, so the sandbox's model route is not known)"))
+			continue
 		}
 		c, err := profile.CompileAt(m, snap, statusGW)
 		if err == nil && snapErr != nil {

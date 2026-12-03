@@ -1250,3 +1250,19 @@ func TestProfileGateway(t *testing.T) {
 		t.Error("a broken file gave an answer")
 	}
 }
+
+// With a config file that says nothing either way, status does not compare sandboxes against a policy remote
+// serve would not compile: their rows say the file needs fixing.
+func TestSandboxStatus_ConfigProblemNamesTheFile(t *testing.T) {
+	env, _ := statusRig(t, statusMachine{gatewayUp: true, providers: providersWithWingman, sandboxes: []string{"aimux-work-readonly"}})
+	if err := os.MkdirAll(filepath.Join(env.Home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env.Home, ".aimux", "config.yaml"), []byte("parts:\n  collector:\n    enabled: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := runSandboxStatus(t, env, false)
+	if strings.Contains(out, "stale") || !strings.Contains(errOut, "aimux setup --check") {
+		t.Errorf("out:\n%s\nerr %q", out, errOut)
+	}
+}

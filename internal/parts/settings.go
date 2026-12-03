@@ -351,11 +351,10 @@ func (s *Settings) part(id string, key, node *yaml.Node) PartSettings {
 				out.OnLimit = OnLimitReport
 			}
 		case name == "sandbox_entrance" && proxyOnly:
-			var on bool
-			if value.Kind != yaml.ScalarNode || value.Tag == "!!null" || value.Decode(&on) != nil {
-				s.problem(field, value, "sandbox_entrance is true or false: whether profile sandboxes reach a model only through the proxy's sandbox entrance")
-			} else {
-				out.SandboxEntrance, entranceNode = &on, value
+			// A YAML boolean only: yaml.v3 would also read "off" or "yes" into a bool, and an unfinished edit must
+			// not switch the route.
+			if on := s.boolean(field, value); on != nil {
+				out.SandboxEntrance, entranceNode = on, value
 			}
 		case name == "port" || name == "serves" || name == "engines" || name == "models" || name == "roles" || name == "on_limit" || name == "sandbox_entrance":
 			s.problem(field, node.Content[i], "%s is not a setting of this part", name)

@@ -110,3 +110,10 @@ func TestEntranceSetting_CompileAddrRefusesWhenUnknown(t *testing.T) {
 		t.Error("compiled with nothing known")
 	}
 }
+
+// readEntrance reads the bytes itself: a file that is gone when read says nothing, never "off".
+func TestReadEntrance_MissingIsUnknown(t *testing.T) {
+	if port, ok := readEntrance(filepath.Join(t.TempDir(), "gone.yaml")); ok || port != 0 {
+		t.Errorf("missing: %d %v", port, ok)
+	}
+}

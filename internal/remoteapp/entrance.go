@@ -16,10 +16,13 @@ import (
 // readEntrance is the sandbox entrance's port as the config file at path states it (0: off), and ok false when
 // the file cannot be read or has a problem, so it says nothing either way.
 func readEntrance(path string) (port int, ok bool) {
-	if _, err := os.Stat(path); err != nil {
-		return 0, false // a missing file says nothing either way; EntranceSetting decides what that means
+	// The bytes are read once, here: a file that is gone when read says nothing either way (EntranceSetting
+	// decides what that means), never "off", as an empty parts.Load would.
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the owner's own config file
+	if err != nil {
+		return 0, false
 	}
-	s, err := parts.Load(path)
+	s, err := parts.Parse(data)
 	if err != nil || len(s.Validate()) > 0 {
 		return 0, false
 	}

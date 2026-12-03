@@ -96,11 +96,13 @@ func TestSandboxEntranceOn(t *testing.T) {
 
 // sandbox_entrance with no value is an unfinished edit, not false.
 func TestSettings_SandboxEntranceEmpty(t *testing.T) {
-	s, err := Parse([]byte(strings.Replace(entranceOn, "sandbox_entrance: true", "sandbox_entrance:", 1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if problems := s.Validate(); len(problems) != 1 || !strings.Contains(problems[0].String(), "sandbox_entrance") {
-		t.Errorf("problems %v", problems)
+	for _, value := range []string{"", ` "off"`, " off", " yes", ` "true"`} {
+		s, err := Parse([]byte(strings.Replace(entranceOn, "sandbox_entrance: true", "sandbox_entrance:"+value, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if problems := s.Validate(); len(problems) != 1 || !strings.Contains(problems[0].String(), "sandbox_entrance") {
+			t.Errorf("sandbox_entrance:%s: problems %v", value, problems)
+		}
 	}
 }
