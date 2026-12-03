@@ -58,7 +58,7 @@ func (m statusMachine) answer(argv []string) (string, error) {
 	return "", errors.New("unexpected command " + s)
 }
 
-const providersWithWingman = "NAME            TYPE               CREDENTIAL_KEYS   CONFIG_KEYS\nwingman-claude  claude-code-oauth  1  0\n"
+const providersWithWingman = "NAME            TYPE               CREDENTIAL_KEYS   CONFIG_KEYS\nwingman-claude  claude-code-oauth  1  0\naimux-claude-login  aimux-claude-login  1  0\n"
 
 // statusRig is a home whose work-readonly compiles (pins and registry as in
 // verify), an empty profile dir, and a fake machine.
@@ -554,7 +554,7 @@ func setupMachine(imagePresent, providerPresent bool, token string) func(argv []
 			return "", exitCodeErr{1, ""}
 		case strings.HasPrefix(s, "openshell -g local provider list-profiles"):
 			if providerPresent {
-				return "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-github  provider  SOURCE_CONTROL\n", nil
+				return "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-github  provider  SOURCE_CONTROL\naimux-claude-login  provider  AGENT\n", nil
 			}
 			return "NAME  TYPE  CATEGORY\n", nil
 		case strings.HasPrefix(s, "openshell -g local provider list"):
@@ -592,7 +592,8 @@ func TestSandboxSetup_Fresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"Building " + wingmanImage + " from " + dir, "Importing provider profile claude-code-oauth", "Creating provider wingman-claude", "aimux remote serve creates"} {
+	for _, want := range []string{"Building " + wingmanImage + " from " + dir, "Importing provider profile claude-code-oauth", "Creating provider wingman-claude",
+		"Importing provider profile aimux-claude-login", "Creating provider aimux-claude-login", "aimux remote serve creates"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("out lacks %q:\n%s", want, out)
 		}
@@ -603,6 +604,12 @@ func TestSandboxSetup_Fresh(t *testing.T) {
 	}
 	if len(f.find("openshell", "-g", "local", "sandbox")) != 0 {
 		t.Fatal("setup touched a sandbox")
+	}
+	// The entrance's login provider: Claude Code's token, from the environment only, never in an argument.
+	login := f.find("openshell", "-g", "local", "provider", "create", "--name", "aimux-claude-login")
+	if len(login) != 1 || !strings.Contains(strings.Join(login[0].argv, " "), "--type aimux-claude-login --credential CLAUDE_CODE_OAUTH_TOKEN") ||
+		!slices.Contains(login[0].env, "CLAUDE_CODE_OAUTH_TOKEN="+token) || strings.Contains(strings.Join(login[0].argv, " "), token) {
+		t.Fatalf("login provider create = %+v", login)
 	}
 	if strings.Contains(out, token) {
 		t.Fatal("token printed")
@@ -620,7 +627,7 @@ func TestSandboxSetup_Idempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "Nothing to do: "+wingmanImage+", "+profile.RunnerImage+" and providers wingman-claude, aimux-github are present") {
+	if !strings.Contains(out, "Nothing to do: "+wingmanImage+", "+profile.RunnerImage+" and providers wingman-claude, aimux-claude-login, aimux-github are present") {
 		t.Fatalf("out:\n%s", out)
 	}
 	if len(f.find("podman", "build")) != 0 || len(f.find("openshell", "-g", "local", "provider", "create")) != 0 ||
@@ -635,7 +642,7 @@ func TestSandboxSetup_Idempotent(t *testing.T) {
 // from security, so the machine refuses that call; seen
 // records the Containerfile and profile on disk when build and import run.
 func runnerSetupMachine(seen map[string]string) func(argv []string) (string, error) {
-	return runnerSetupMachineProfiles(seen, "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\n")
+	return runnerSetupMachineProfiles(seen, "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-claude-login  provider  AGENT\n")
 }
 
 // fakeStore is a secret store for goos where the aimux-github item exists
@@ -763,7 +770,7 @@ func TestSandboxSetup_RunnerImageAndProvider(t *testing.T) {
 // with the stock profile (which opens github.com git transport).
 func TestSandboxSetup_RunnerIgnoresStockGitHubProfile(t *testing.T) {
 	seen := map[string]string{}
-	stock := "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\ngithub  provider  SOURCE_CONTROL\n"
+	stock := "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-claude-login  provider  AGENT\ngithub  provider  SOURCE_CONTROL\n"
 	f := &fakeRun{answer: runnerSetupMachineProfiles(seen, stock)}
 	env := testEnv(t, f)
 	env.RunnerKey = fakeStore("darwin", true, "github_pat_X", nil)

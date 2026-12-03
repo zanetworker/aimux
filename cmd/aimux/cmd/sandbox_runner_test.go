@@ -143,7 +143,7 @@ func TestSandboxSetupFor_ImageOnlyLeavesTheRunnerProvider(t *testing.T) {
 		case s == "podman image exists "+profile.RunnerImage:
 			return "", exitCodeErr{1, ""}
 		case strings.HasPrefix(s, "openshell -g local provider list-profiles"):
-			return "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\n", nil
+			return "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-claude-login  provider  AGENT\n", nil
 		case strings.HasPrefix(s, "openshell -g local provider list"):
 			return providersWithWingman, nil
 		}

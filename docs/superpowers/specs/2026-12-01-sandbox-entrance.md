@@ -55,8 +55,10 @@ Anthropic, so a policy cannot bind them elsewhere ("profile endpoints remain the
 can bind an **endpointless** profile's credential to a chosen endpoint (`credential_binding.provider`). So option A
 under OpenShell is: a provider for Claude Code's setup-token whose profile declares no endpoints, bound in the
 policy to the entrance's endpoint only. The sandbox then holds only a placeholder, OpenShell puts Claude Code's own
-login on its requests to the entrance, and the entrance passes it on untouched. Not yet run: it needs that second
-provider made from the setup-token.
+login on its requests to the entrance, and the entrance passes it on untouched. Run on 2026-12-03: `aimux sandbox setup` imported the
+embedded profile `aimux-claude-login` and created the provider; a sandbox with only that provider, bound to the
+entrance, could not reach Anthropic directly (`curl` exit 7), held only a placeholder, and Claude Code answered
+through the entrance with its own login, recorded as `sandbox test-entrance · profile spike`.
 
 ## Step 0
 

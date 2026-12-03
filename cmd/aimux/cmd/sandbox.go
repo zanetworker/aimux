@@ -26,6 +26,7 @@ import (
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/profilerun"
 	"github.com/zanetworker/aimux/internal/toolgateway"
+	aimuxentrance "github.com/zanetworker/aimux/sandbox/aimux-entrance"
 	aimuxtools "github.com/zanetworker/aimux/sandbox/aimux-tools"
 )
 
@@ -115,7 +116,7 @@ func newSandboxCmdWith(env browserEnv) *cobra.Command {
 				return err
 			}
 			if !did {
-				say("Nothing to do: %s, %s and providers %s, %s are present.", wingmanImage, profile.RunnerImage, wingmanProvider, runnerProvider)
+				say("Nothing to do: %s, %s and providers %s, %s, %s are present.", wingmanImage, profile.RunnerImage, wingmanProvider, aimuxentrance.ClaudeLoginProfileID, runnerProvider)
 			}
 			say("aimux remote serve creates each profile's sandbox on first use (aimux sandbox status shows them).")
 			return nil
@@ -197,6 +198,27 @@ func sandboxSetupFor(ctx context.Context, env browserEnv, sandboxDir, rerun stri
 			return did, err
 		}
 	}
+	// The sandbox entrance's login: the same setup-token under a profile with no endpoints, which a sandbox
+	// policy binds to the entrance alone.
+	if !hasTableName(profiles, aimuxentrance.ClaudeLoginProfileID) {
+		did = true
+		say("Importing provider profile %s", aimuxentrance.ClaudeLoginProfileID)
+		if err := withFile("claude-login-profile.yaml", aimuxentrance.ClaudeLoginProfile, func(path string) error {
+			if _, err := env.Run(ctx, nil, openshell("profile", "lint", "-f", path)...); err != nil {
+				return fmt.Errorf("lint: %w", err)
+			}
+			_, err := env.Run(ctx, nil, openshell("profile", "import", "-f", path)...)
+			return err
+		}); err != nil {
+			return did, fmt.Errorf("import provider profile %s: %w", aimuxentrance.ClaudeLoginProfileID, err)
+		}
+	}
+	if !hasTableName(providers, aimuxentrance.ClaudeLoginProfileID) {
+		did = true
+		if err := createClaudeLoginProvider(ctx, env, rerun, say, aimuxentrance.ClaudeLoginProfileID, aimuxentrance.ClaudeLoginProfileID); err != nil {
+			return did, err
+		}
+	}
 	if runner && !hasTableName(providers, runnerProvider) {
 		did = true
 		if err := runnerSetup(ctx, env, profiles, rerun, say); err != nil {
@@ -208,6 +230,12 @@ func sandboxSetupFor(ctx context.Context, env browserEnv, sandboxDir, rerun stri
 
 // createWingmanProvider creates wingman-claude from its Keychain item.
 func createWingmanProvider(ctx context.Context, env browserEnv, rerun string, say func(string, ...any)) error {
+	return createClaudeLoginProvider(ctx, env, rerun, say, wingmanProvider, wingmanProfile)
+}
+
+// createClaudeLoginProvider creates provider name, of profile type typ, from Claude Code's setup-token in the
+// Keychain item wingmanKeychainItem. The token goes to openshell in the environment only.
+func createClaudeLoginProvider(ctx context.Context, env browserEnv, rerun string, say func(string, ...any), name, typ string) error {
 	tok, err := env.Run(ctx, nil, "security", "find-generic-password", "-s", wingmanKeychainItem, "-w")
 	tok = strings.TrimSpace(tok)
 	var ec interface{ ExitCode() int }
@@ -221,10 +249,10 @@ func createWingmanProvider(ctx context.Context, env browserEnv, rerun string, sa
 		say("then run `%s` again.", rerun)
 		return errors.New("missing Keychain item " + wingmanKeychainItem)
 	}
-	say("Creating provider %s", wingmanProvider)
-	if _, err := env.Run(ctx, []string{tokenEnv + "=" + tok}, openshell("provider", "create", "--name", wingmanProvider, "--type", wingmanProfile, "--credential", tokenEnv)...); err != nil {
+	say("Creating provider %s", name)
+	if _, err := env.Run(ctx, []string{tokenEnv + "=" + tok}, openshell("provider", "create", "--name", name, "--type", typ, "--credential", tokenEnv)...); err != nil {
 		// The child's stderr may echo the credential: redact it.
-		return fmt.Errorf("create provider %s: %s", wingmanProvider, redact(err.Error(), tok))
+		return fmt.Errorf("create provider %s: %s", name, redact(err.Error(), tok))
 	}
 	return nil
 }
