@@ -160,11 +160,11 @@ func (p *profileWiring) buildEngines(home, dir string, errOut io.Writer) (func()
 	}
 
 	launcher := &sandboxlaunch.Launcher{Backend: sandboxlaunch.NewCLIBackend(sandboxlaunch.ExecRunner(), filepath.Join(home, ".aimux", "sandboxes"))}
-	config := filepath.Join(home, ".aimux", "config.yaml")
+	entrance := NewEntranceSetting(home)
 	compile := func(name string) (profile.Compiled, error) {
 		// The sandbox entrance is read on every turn, as the engine's ModelEntrance reads it, so turning it on
 		// or off takes effect at the next turn.
-		c, err := compileProfileAt(snaps.turn(), dir, name, profile.GatewayAddr{EntrancePort: sandboxEntrancePort(config)})
+		c, err := compileProfileAt(snaps.turn(), dir, name, entrance.GatewayAddr())
 		if err == nil {
 			gwLog.Printf("profile %s compiled at tool snapshot %s", name, c.Snapshot.Short())
 		}
@@ -175,7 +175,7 @@ func (p *profileWiring) buildEngines(home, dir string, errOut io.Writer) (func()
 	p.sandbox.OnStarted = p.store.MarkStarted
 	p.sandbox.Review = tg.review(dir)
 	p.sandbox.GatewayCheck = openshellGatewayCheck
-	p.sandbox.ModelEntrance = modelEntrance(home)
+	p.sandbox.ModelEntrance = entrance.ModelEntrance
 	p.sandbox.Log = logger
 	// research-with-work ("runs: run"): planner and reader in sandboxes,
 	// the writer on the page engine; Resolve checks roles as the catalog does.

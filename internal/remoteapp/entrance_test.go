@@ -34,3 +34,41 @@ func TestSandboxEntrancePort(t *testing.T) {
 		t.Errorf("no file: %d", got)
 	}
 }
+
+// A file that breaks while the entrance is on keeps it on: a typo in another part, or a read that fails, must not
+// put sandboxes back on the direct route. A good file decides again; with no good answer yet, Port says so.
+func TestEntranceSetting_KeepsTheLastGoodAnswer(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".aimux", "config.yaml")
+	write := func(s string) {
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	on := "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: true\n"
+	broken := on + "  collector:\n    enabled: maybe\n"
+	s := NewEntranceSetting(home)
+
+	write(broken)
+	if _, err := s.Port(); err == nil {
+		t.Error("a broken file with no good answer before gave an answer")
+	}
+	write(on)
+	if port, err := s.Port(); err != nil || port != 7387 {
+		t.Fatalf("on: %d %v", port, err)
+	}
+	write(broken)
+	if port, err := s.Port(); err != nil || port != 7387 {
+		t.Errorf("broken after on: %d %v, want the entrance kept", port, err)
+	}
+	write("parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: false\n")
+	if port, err := s.Port(); err != nil || port != 0 {
+		t.Errorf("stated off: %d %v", port, err)
+	}
+	if gw := s.GatewayAddr(); gw.EntrancePort != 0 {
+		t.Errorf("gateway addr %+v", gw)
+	}
+}

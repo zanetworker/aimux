@@ -1224,3 +1224,29 @@ func TestSandboxStatus_LoginProvider(t *testing.T) {
 		t.Errorf("missing, entrance on: err %q", errOut)
 	}
 }
+
+// verify and status compile profiles as remote serve does: with the sandbox entrance when it is on, so verify
+// never switches a sandbox back to the direct route and status does not call it stale; a config file that says
+// nothing either way is an error verify refuses on.
+func TestProfileGateway(t *testing.T) {
+	home := t.TempDir()
+	if gw, err := profileGateway(home); err != nil || gw.EntrancePort != 0 {
+		t.Errorf("no config: %+v %v", gw, err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(home, ".aimux", "config.yaml")
+	if err := os.WriteFile(config, []byte("parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if gw, err := profileGateway(home); err != nil || gw.EntrancePort != 7387 {
+		t.Errorf("on: %+v %v", gw, err)
+	}
+	if err := os.WriteFile(config, []byte("parts:\n  collector:\n    enabled: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := profileGateway(home); err == nil {
+		t.Error("a broken file gave an answer")
+	}
+}

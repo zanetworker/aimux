@@ -26,6 +26,7 @@ import (
 	"github.com/zanetworker/aimux/internal/parts"
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/profilerun"
+	"github.com/zanetworker/aimux/internal/remoteapp"
 	"github.com/zanetworker/aimux/internal/toolgateway"
 	aimuxentrance "github.com/zanetworker/aimux/sandbox/aimux-entrance"
 	aimuxtools "github.com/zanetworker/aimux/sandbox/aimux-tools"
@@ -574,12 +575,13 @@ func collectSandboxStatus(ctx context.Context, env browserEnv, profileDir string
 		}
 	}
 	slices.Sort(names)
+	statusGW, _ := profileGateway(env.Home) // with nothing known, compared as compiled without the entrance
 	for _, name := range names {
 		m, err := profile.Resolve(name, user)
 		if err != nil || m.Runs != "sandbox" || !m.Available { // a run profile has no sandbox of its own
 			continue // not sandboxed (page runs over acp) or not offered
 		}
-		c, err := profile.CompileAt(m, snap, profile.GatewayAddr{})
+		c, err := profile.CompileAt(m, snap, statusGW)
 		if err == nil && snapErr != nil {
 			err = snapErr
 		}
@@ -740,7 +742,12 @@ func sandboxVerify(ctx context.Context, env browserEnv, out io.Writer) error {
 	if err := snap.Err(); err != nil {
 		return err
 	}
-	c, err := profile.CompileAt(m, snap, profile.GatewayAddr{})
+	// Compiled as remote serve compiles it, so Ensure keeps the sandbox on the model route the settings give.
+	gw, err := profileGateway(env.Home)
+	if err != nil {
+		return err
+	}
+	c, err := profile.CompileAt(m, snap, gw)
 	if err != nil {
 		return fmt.Errorf("compile %s: %w; run aimux tools status, then aimux tools approve", workProfile, err)
 	}
@@ -839,4 +846,11 @@ func sandboxVerify(ctx context.Context, env browserEnv, out io.Writer) error {
 		return fmt.Errorf("%d of %d egress checks failed", failed, len(checks))
 	}
 	return nil
+}
+
+// profileGateway is how profiles compile on this machine now: with the sandbox entrance when the settings turn it
+// on, as remote serve compiles them. An error is a config file that says nothing either way.
+func profileGateway(home string) (profile.GatewayAddr, error) {
+	port, err := remoteapp.NewEntranceSetting(home).Port()
+	return profile.GatewayAddr{EntrancePort: port}, err
 }

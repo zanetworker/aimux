@@ -1,8 +1,10 @@
 package remoteapp
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/parts"
@@ -10,27 +12,70 @@ import (
 	"github.com/zanetworker/aimux/internal/profilerun"
 )
 
-// sandboxEntrancePort is the sandbox entrance's port when the config file at path turns it on for an enabled
-// inference proxy, and 0 otherwise. A file that is missing, cannot be read or has a problem leaves it off: profile
-// sandboxes then keep the provider's own route, which needs nothing from the proxy.
-func sandboxEntrancePort(path string) int {
+// readEntrance is the sandbox entrance's port as the config file at path states it (0: off), and ok false when
+// the file cannot be read or has a problem, so it says nothing either way.
+func readEntrance(path string) (port int, ok bool) {
 	s, err := parts.Load(path)
-	if err != nil || !parts.SandboxEntranceOn(s) {
-		return 0
+	if err != nil || len(s.Validate()) > 0 {
+		return 0, false
 	}
-	return modelproxy.EntrancePort
+	if parts.SandboxEntranceOn(s) {
+		return modelproxy.EntrancePort, true
+	}
+	return 0, true
 }
 
-// modelEntrance is the profile engine's ModelEntrance for home: the entrance as a sandbox reaches it and the
-// proxy's lease socket, read from the config file on every turn; an empty address while it is off.
-func modelEntrance(home string) func() (string, profilerun.ModelLeases, error) {
-	config := filepath.Join(home, ".aimux", "config.yaml")
-	socket := filepath.Join(home, ".aimux", "model-proxy.sock")
-	return func() (string, profilerun.ModelLeases, error) {
-		port := sandboxEntrancePort(config)
-		if port == 0 {
-			return "", nil, nil
-		}
-		return fmt.Sprintf("http://%s:%d", profile.SandboxHost, port), modelproxy.LeaseClient{Socket: socket}, nil
+// sandboxEntrancePort is readEntrance's port, 0 when the file says nothing.
+func sandboxEntrancePort(path string) int {
+	port, _ := readEntrance(path)
+	return port
+}
+
+// EntranceSetting is whether profile sandboxes reach a model through the sandbox entrance, read from home's config
+// file each time it is asked. A file that cannot be read or has a problem keeps the last good answer: a typo in
+// another part must not put sandboxes back on the direct route, or onto the entrance.
+type EntranceSetting struct {
+	path   string
+	mu     sync.Mutex
+	port   int
+	known  bool
+	socket string
+}
+
+// NewEntranceSetting reads the setting from home/.aimux/config.yaml.
+func NewEntranceSetting(home string) *EntranceSetting {
+	return &EntranceSetting{path: filepath.Join(home, ".aimux", "config.yaml"), socket: filepath.Join(home, ".aimux", "model-proxy.sock")}
+}
+
+// ErrEntranceSettingUnknown is a config file that cannot be read or has a problem, with no good answer before it.
+var ErrEntranceSettingUnknown = errors.New("the config file cannot be read or has a problem, so whether sandboxes use the sandbox entrance is not known; aimux setup --check names the problem")
+
+// Port is the entrance's port (0: off): what the file says now, else the last good answer, else an error.
+func (s *EntranceSetting) Port() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if port, ok := readEntrance(s.path); ok {
+		s.port, s.known = port, true
 	}
+	if !s.known {
+		return 0, ErrEntranceSettingUnknown
+	}
+	return s.port, nil
+}
+
+// GatewayAddr is how a profile compiles now: with the entrance's port when it is on. With nothing known it is
+// off, which a turn then refuses when the engine's ModelEntrance cannot say either.
+func (s *EntranceSetting) GatewayAddr() profile.GatewayAddr {
+	port, _ := s.Port()
+	return profile.GatewayAddr{EntrancePort: port}
+}
+
+// ModelEntrance is the profile engine's ModelEntrance: the entrance as a sandbox reaches it and the proxy's lease
+// socket while it is on, an empty address while it is off, and an error while nothing is known.
+func (s *EntranceSetting) ModelEntrance() (string, profilerun.ModelLeases, error) {
+	port, err := s.Port()
+	if err != nil || port == 0 {
+		return "", nil, err
+	}
+	return fmt.Sprintf("http://%s:%d", profile.SandboxHost, port), modelproxy.LeaseClient{Socket: s.socket}, nil
 }
