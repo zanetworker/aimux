@@ -184,6 +184,9 @@ func Compile(m Manifest, sets ToolSets, gw GatewayAddr) (Compiled, error) {
 	if err := CheckSandboxName(m); err != nil {
 		return Compiled{}, err
 	}
+	if gw.EntrancePort < 0 || gw.EntrancePort > 65535 {
+		return Compiled{}, fmt.Errorf("%w: sandbox entrance port %d is not a port", ErrUnsupported, gw.EntrancePort)
+	}
 	sandbox := "aimux-" + m.Name
 	web := slices.Contains(m.Network.Allow, "web")
 	servers := map[string][]string{}

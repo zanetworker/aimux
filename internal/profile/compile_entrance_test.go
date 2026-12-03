@@ -76,3 +76,14 @@ func binaryPaths(bs []binary) []string {
 	}
 	return out
 }
+
+// A port outside 1 to 65535 (0 is off) is a mistake, not a silent fallback to direct egress.
+func TestCompile_EntrancePortOutOfRange(t *testing.T) {
+	for _, port := range []int{-1, 65536} {
+		gw := testGW
+		gw.EntrancePort = port
+		if _, err := Compile(workReadonly(t), testSets(), gw); err == nil {
+			t.Errorf("port %d compiled", port)
+		}
+	}
+}

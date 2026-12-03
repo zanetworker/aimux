@@ -957,3 +957,38 @@ func TestRunnerProbe_ListingWhenGoneCreatesNothing(t *testing.T) {
 		}
 	}
 }
+
+// Switching a sandbox to the entrance swaps its provider, and the new policy binds the new one: OpenShell refuses
+// a binding to a provider that is not attached, and the sandbox must not lose the old one before its policy
+// stops needing it. So the new provider is attached first, then the policy set, then the old one detached.
+func TestCLIEnsure_AttachesBeforeThePolicyAndDetachesAfter(t *testing.T) {
+	dir := t.TempDir()
+	f := readyRunner(func() error { return nil })
+	b := newTestCLI(f, dir)
+	c := compiled("sha256:entrance")
+	c.Providers = []string{"aimux-claude-login"}
+	if err := os.WriteFile(filepath.Join(dir, "aimux-work-readonly.providers"), []byte("wingman-claude\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "aimux-work-readonly.digest"), []byte("sha256:before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Ensure(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, call := range f.calls {
+		s := strings.Join(call, " ")
+		switch {
+		case strings.Contains(s, "provider attach"):
+			order = append(order, "attach")
+		case strings.Contains(s, "policy set"):
+			order = append(order, "policy")
+		case strings.Contains(s, "provider detach"):
+			order = append(order, "detach")
+		}
+	}
+	if want := []string{"attach", "policy", "detach"}; !slices.Equal(order, want) {
+		t.Fatalf("order %v, want %v", order, want)
+	}
+}

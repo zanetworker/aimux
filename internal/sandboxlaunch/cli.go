@@ -325,6 +325,11 @@ func (b *cliBackend) Ensure(ctx context.Context, c profile.Compiled) error {
 		if recorded, err := os.ReadFile(digestFile); err == nil && string(recorded) == c.PolicyDigest { //nolint:gosec // G304: digestFile is under the backend's policyDir, named from a validated sandbox name
 			return nil
 		}
+		// New providers first, since the policy may bind one and OpenShell refuses a binding to a provider that
+		// is not attached; dropped ones last, once the policy no longer needs them.
+		if err := b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers, attachOnly); err != nil {
+			return err
+		}
 		set := func() error {
 			_, err := b.output(ctx, nil, "policy", "set", "--policy", policy, "--yes", "--wait", c.Sandbox)
 			return err
@@ -336,18 +341,26 @@ func (b *cliBackend) Ensure(ctx context.Context, c profile.Compiled) error {
 		if err != nil {
 			return fmt.Errorf("update policy of %s: %w", c.Sandbox, err)
 		}
-		if err := b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers); err != nil {
+		if err := b.syncProviders(ctx, c.Sandbox, providersFile, c.Providers, detachOnly); err != nil {
 			return err
 		}
 	}
 	return writeFile0600(digestFile, []byte(c.PolicyDigest))
 }
 
+// syncStep is which half of a provider sync to run.
+type syncStep int
+
+const (
+	attachOnly syncStep = iota // attach what want adds
+	detachOnly                 // detach what want drops
+)
+
 // syncProviders attaches the providers want adds to the ones recorded in
-// file and detaches the ones it drops, recording the list after each
-// change. With no recorded list the sandbox is taken to have want (what
-// Ensure created it with before lists were recorded).
-func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, want []string) error {
+// file (attachOnly) or detaches the ones it drops (detachOnly), recording
+// the list after each change. With no recorded list the sandbox is taken to
+// have want (what Ensure created it with before lists were recorded).
+func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, want []string, step syncStep) error {
 	data, err := os.ReadFile(file) //nolint:gosec // G304: file is under the backend's policyDir, named from a validated sandbox name
 	if errors.Is(err, os.ErrNotExist) {
 		return writeProviders(file, want)
@@ -356,6 +369,9 @@ func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, wa
 		return err
 	}
 	have := strings.Fields(string(data))
+	if step == detachOnly {
+		return b.detachDropped(ctx, sandbox, file, have, want)
+	}
 	for _, p := range want {
 		if slices.Contains(have, p) {
 			continue
@@ -368,6 +384,11 @@ func (b *cliBackend) syncProviders(ctx context.Context, sandbox, file string, wa
 			return err
 		}
 	}
+	return nil
+}
+
+// detachDropped detaches the providers in have that want lacks, recording the list after each.
+func (b *cliBackend) detachDropped(ctx context.Context, sandbox, file string, have, want []string) error {
 	for _, p := range slices.Clone(have) {
 		if slices.Contains(want, p) {
 			continue
