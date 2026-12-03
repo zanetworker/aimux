@@ -219,14 +219,21 @@ func sandboxSetupFor(ctx context.Context, env browserEnv, sandboxDir, rerun stri
 // loginSetup creates the sandbox entrance's login provider, aimux-claude-login, from Claude Code's setup-token in
 // the platform's secret store (item wingmanKeychainItem), importing aimux's endpointless profile first when
 // profiles lacks it. The token goes to openshell in the environment only. Without the item, or without a secret
-// store on this platform, it says how to add one and succeeds; a probe or read that fails otherwise fails setup.
+// store on this platform, or with a store that cannot be read, it says so and succeeds. The bool is whether it did
+// or said anything.
 func loginSetup(ctx context.Context, env browserEnv, profiles, rerun string, say func(string, ...any)) (bool, error) {
 	st, name := env.RunnerKey, aimuxentrance.ClaudeLoginProfileID
+	// The provider is optional, so a store that cannot be read (locked, timed out) is said and skipped, not fatal.
+	// It counts as something done, so setup does not go on to say every provider is present.
+	unreadable := func(err error) {
+		say("The %s item %s could not be read (%v), so provider %s is not created; run `%s` again once it can be.", storeName(st.GOOS), wingmanKeychainItem, err, name, rerun)
+	}
 	present := false
 	if st.Probe != nil && st.Lookup != nil {
 		var err error
 		if present, err = st.Probe(wingmanKeychainItem); err != nil {
-			return false, fmt.Errorf("check %s item %s: %w", storeName(st.GOOS), wingmanKeychainItem, err)
+			unreadable(err)
+			return true, nil
 		}
 	}
 	var tok string
@@ -234,7 +241,8 @@ func loginSetup(ctx context.Context, env browserEnv, profiles, rerun string, say
 		var err error
 		tok, err = st.Lookup(ctx, wingmanKeychainItem)
 		if err != nil && !errors.Is(err, keyring.ErrNotFound) {
-			return false, fmt.Errorf("read %s item %s: %w", storeName(st.GOOS), wingmanKeychainItem, err)
+			unreadable(err)
+			return true, nil
 		}
 		present = err == nil && strings.TrimSpace(tok) != ""
 	}
@@ -250,10 +258,10 @@ func loginSetup(ctx context.Context, env browserEnv, profiles, rerun string, say
 			say("  secret-tool store --label %s service %s", wingmanKeychainItem, wingmanKeychainItem)
 		default:
 			say("This platform has no supported secret store for Claude Code's setup-token, so provider %s is not created.", name)
-			return false, nil
+			return true, nil
 		}
 		say("and run `%s` again. It is needed only for sandboxes that reach a model through the sandbox entrance.", rerun)
-		return false, nil
+		return true, nil // said, so setup does not also say the provider is present
 	}
 	tok = strings.TrimSpace(tok)
 	if !hasTableName(profiles, name) {

@@ -689,6 +689,32 @@ func TestSandboxSetup_LoginProviderWithoutTheItem(t *testing.T) {
 	}
 }
 
+// A secret store that cannot be read (locked, timed out) does not fail setup either: the login provider is
+// optional, so setup warns, and never says the provider is present.
+func TestSandboxSetup_LoginProviderStoreUnreadable(t *testing.T) {
+	f := &fakeRun{answer: func(argv []string) (string, error) {
+		s := strings.Join(argv, " ")
+		switch {
+		case strings.HasPrefix(s, "openshell -g local provider list-profiles"):
+			return "NAME  TYPE  CATEGORY\nclaude-code-oauth  provider  AGENT\naimux-github  provider  SOURCE_CONTROL\n", nil
+		case strings.HasPrefix(s, "openshell -g local provider list"):
+			return "NAME  TYPE  CREDENTIAL_KEYS\nwingman-claude  claude-code-oauth  1\naimux-github  aimux-github  1\n", nil
+		}
+		return "", nil
+	}}
+	env := testEnv(t, f)
+	env.RunnerKey = secretStore{GOOS: "darwin",
+		Probe:  func(string) (bool, error) { return false, errors.New("keychain locked") },
+		Lookup: func(context.Context, string) (string, error) { return "", errors.New("keychain locked") }}
+	out, _, err := runSandboxCmd(t, env, "setup")
+	if err != nil {
+		t.Fatalf("setup failed on an unreadable store: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "could not be read") || strings.Contains(out, "aimux-claude-login, aimux-github are present") {
+		t.Errorf("out:\n%s", out)
+	}
+}
+
 // fakeStore is a secret store for goos where the aimux-github item exists
 // or not and holds token; reads counts value reads (nil: not counted).
 func fakeStore(goos string, exists bool, token string, reads *int) secretStore {
