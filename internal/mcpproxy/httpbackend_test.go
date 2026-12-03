@@ -128,8 +128,10 @@ func TestHTTPStarterUnknownServer(t *testing.T) {
 func TestHTTPBackendServerDown(t *testing.T) {
 	ts := newHTTPMCPServer(t)
 	b := startHTTPBackend(t, ts.URL, nil)
-	ts.CloseClientConnections() // as a server that dies drops them, listening stream included
-	ts.Close()
+	// As a server that dies: it stops accepting first, so the backend's listening stream cannot reconnect between
+	// the two steps (a reconnect that landed kept ts.Close waiting forever on its handler), then drops what is open.
+	_ = ts.Listener.Close()
+	ts.CloseClientConnections()
 	done := make(chan error, 1)
 	go func() {
 		_, err := b.ListToolsRaw(context.Background())
