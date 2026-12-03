@@ -1200,3 +1200,69 @@ func TestSandboxStatus_RunnerProvider(t *testing.T) {
 		t.Fatalf("runner provider = %+v, next = %q", d.RunnerProvider, d.Next)
 	}
 }
+
+// The sandbox entrance's login provider is listed; missing, it is a next step only while the entrance is on.
+func TestSandboxStatus_LoginProvider(t *testing.T) {
+	env, _ := statusRig(t, statusMachine{gatewayUp: true, providers: providersWithWingman})
+	if out, _ := runSandboxStatus(t, env, false); !strings.Contains(out, "Provider:  aimux-claude-login  present") {
+		t.Errorf("present:\n%s", out)
+	}
+	without := "NAME            TYPE               CREDENTIAL_KEYS\nwingman-claude  claude-code-oauth  1\naimux-github  aimux-github  1\n"
+	env, _ = statusRig(t, statusMachine{gatewayUp: true, providers: without})
+	out, errOut := runSandboxStatus(t, env, false)
+	if !strings.Contains(out, "Provider:  aimux-claude-login  missing") || strings.Contains(errOut, "Next: aimux sandbox setup") {
+		t.Errorf("missing, entrance off: out\n%s\nerr %q", out, errOut)
+	}
+	config := "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: true\n"
+	if err := os.MkdirAll(filepath.Join(env.Home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env.Home, ".aimux", "config.yaml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut := runSandboxStatus(t, env, false); !strings.Contains(errOut, "Next: aimux sandbox setup") {
+		t.Errorf("missing, entrance on: err %q", errOut)
+	}
+}
+
+// verify and status compile profiles as remote serve does: with the sandbox entrance when it is on, so verify
+// never switches a sandbox back to the direct route and status does not call it stale; a config file that says
+// nothing either way is an error verify refuses on.
+func TestProfileGateway(t *testing.T) {
+	home := t.TempDir()
+	if gw, err := profileGateway(home); err != nil || gw.EntrancePort != 0 {
+		t.Errorf("no config: %+v %v", gw, err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(home, ".aimux", "config.yaml")
+	if err := os.WriteFile(config, []byte("parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if gw, err := profileGateway(home); err != nil || gw.EntrancePort != 7387 {
+		t.Errorf("on: %+v %v", gw, err)
+	}
+	if err := os.WriteFile(config, []byte("parts:\n  collector:\n    enabled: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := profileGateway(home); err == nil {
+		t.Error("a broken file gave an answer")
+	}
+}
+
+// With a config file that says nothing either way, status does not compare sandboxes against a policy remote
+// serve would not compile: their rows say the file needs fixing.
+func TestSandboxStatus_ConfigProblemNamesTheFile(t *testing.T) {
+	env, _ := statusRig(t, statusMachine{gatewayUp: true, providers: providersWithWingman, sandboxes: []string{"aimux-work-readonly"}})
+	if err := os.MkdirAll(filepath.Join(env.Home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env.Home, ".aimux", "config.yaml"), []byte("parts:\n  collector:\n    enabled: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := runSandboxStatus(t, env, false)
+	if strings.Contains(out, "stale") || !strings.Contains(errOut, "aimux setup --check") {
+		t.Errorf("out:\n%s\nerr %q", out, errOut)
+	}
+}

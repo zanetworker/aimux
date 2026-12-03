@@ -62,6 +62,9 @@ type PartSettings struct {
 	Roles map[string]string
 	// OnLimit is what the proxy does when a plan limit comes back: empty, or OnLimitReport.
 	OnLimit string
+	// SandboxEntrance, when stated, opens the proxy's sandbox entrance (true) or keeps it closed (false), and
+	// with it whether profile sandboxes reach a model through it. nil: as installed.
+	SandboxEntrance *bool
 }
 
 // The one role a setting can be given, and what on_limit can say in this build.
@@ -192,6 +195,9 @@ func (p PartSettings) ProxyArgs() []string {
 	if p.OnLimit != "" {
 		args = append(args, "--on-limit", p.OnLimit)
 	}
+	if p.SandboxEntrance != nil && *p.SandboxEntrance {
+		args = append(args, "--sandbox-entrance")
+	}
 	return args
 }
 
@@ -310,6 +316,7 @@ func (s *Settings) part(id string, key, node *yaml.Node) PartSettings {
 	}
 	s.twice(path, node)
 	var modelNodes, roleNodes map[string]*yaml.Node
+	var entranceNode *yaml.Node
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		name, value := node.Content[i].Value, node.Content[i+1]
 		field := path + "." + name
@@ -343,7 +350,13 @@ func (s *Settings) part(id string, key, node *yaml.Node) PartSettings {
 			} else {
 				out.OnLimit = OnLimitReport
 			}
-		case name == "port" || name == "serves" || name == "engines" || name == "models" || name == "roles" || name == "on_limit":
+		case name == "sandbox_entrance" && proxyOnly:
+			// A YAML boolean only: yaml.v3 would also read "off" or "yes" into a bool, and an unfinished edit must
+			// not switch the route.
+			if on := s.boolean(field, value); on != nil {
+				out.SandboxEntrance, entranceNode = on, value
+			}
+		case name == "port" || name == "serves" || name == "engines" || name == "models" || name == "roles" || name == "on_limit" || name == "sandbox_entrance":
 			s.problem(field, node.Content[i], "%s is not a setting of this part", name)
 		default:
 			s.problem(field, node.Content[i], "%q is not a setting of a part", plain(name))
@@ -352,6 +365,9 @@ func (s *Settings) part(id string, key, node *yaml.Node) PartSettings {
 	// Models and roles are checked once everything is read: an entry is judged against the engines the file
 	// states, wherever in the part they are written.
 	s.modelsAndRoles(path, &out, modelNodes, roleNodes)
+	if out.SandboxEntrance != nil && *out.SandboxEntrance && !out.Engine(EngineAnthropic).On {
+		s.problem(path+".sandbox_entrance", entranceNode, "the sandbox entrance answers a sandbox's Claude models through the anthropic engine; turn it on under engines (anthropic: {})")
+	}
 	switch {
 	case out.Enabled == nil:
 		s.problem(path+".enabled", key, "a part that is listed says enabled: true or enabled: false; to leave it as it is, take it out of the file")
@@ -622,4 +638,15 @@ func partIDs() []string {
 		}
 	}
 	return ids
+}
+
+// SandboxEntranceOn reports whether profile sandboxes reach a model through the proxy's sandbox entrance: the
+// inference proxy is enabled and states sandbox_entrance: true, in a file with no problem. Anything else keeps
+// the provider's own route, which needs nothing from the proxy.
+func SandboxEntranceOn(s Settings) bool {
+	if len(s.Validate()) > 0 {
+		return false
+	}
+	p, ok := s.Parts["inference-proxy"]
+	return ok && p.Enabled != nil && *p.Enabled && p.SandboxEntrance != nil && *p.SandboxEntrance
 }

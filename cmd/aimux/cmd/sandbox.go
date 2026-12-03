@@ -23,8 +23,10 @@ import (
 	"github.com/zanetworker/aimux/internal/clipack"
 	"github.com/zanetworker/aimux/internal/httpsource"
 	"github.com/zanetworker/aimux/internal/keyring"
+	"github.com/zanetworker/aimux/internal/parts"
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/profilerun"
+	"github.com/zanetworker/aimux/internal/remoteapp"
 	"github.com/zanetworker/aimux/internal/toolgateway"
 	aimuxentrance "github.com/zanetworker/aimux/sandbox/aimux-entrance"
 	aimuxtools "github.com/zanetworker/aimux/sandbox/aimux-tools"
@@ -442,10 +444,13 @@ type sandboxReport struct {
 	Provider    component `json:"provider"`
 	// RunnerProvider is aimux-github, the gh pack's provider in the tool
 	// runner; missing is only a Next step when an approved source needs it.
-	RunnerProvider component        `json:"runner_provider"`
-	Gateway        component        `json:"gateway"`
-	Profiles       []profileSandbox `json:"profiles"`
-	Runner         profileSandbox   `json:"runner"` // aimux-tools; profile is empty
+	RunnerProvider component `json:"runner_provider"`
+	// LoginProvider is aimux-claude-login, Claude Code's login for the sandbox entrance; missing is a Next step
+	// only while the entrance is on (Needed).
+	LoginProvider component        `json:"login_provider"`
+	Gateway       component        `json:"gateway"`
+	Profiles      []profileSandbox `json:"profiles"`
+	Runner        profileSandbox   `json:"runner"` // aimux-tools; profile is empty
 	// RunnerDropped is each source left out of the runner (a missing
 	// provider, a spec that fails, a refused base URL), sorted by source.
 	RunnerDropped []droppedSource `json:"runner_dropped"`
@@ -459,7 +464,10 @@ type sandboxReport struct {
 func collectSandboxStatus(ctx context.Context, env browserEnv, profileDir string) sandboxReport {
 	r := sandboxReport{SchemaVersion: sandboxSchemaVersion, Next: []string{}, RunnerDropped: []droppedSource{},
 		Image: component{Name: wingmanImage}, RunnerImage: component{Name: profile.RunnerImage}, Provider: component{Name: wingmanProvider},
-		RunnerProvider: component{Name: runnerProvider}, Gateway: component{Name: "local"}}
+		RunnerProvider: component{Name: runnerProvider}, LoginProvider: component{Name: aimuxentrance.ClaudeLoginProfileID}, Gateway: component{Name: "local"}}
+	if s, err := parts.Load(filepath.Join(env.Home, ".aimux", "config.yaml")); err == nil {
+		r.LoginProvider.Needed = parts.SandboxEntranceOn(s)
+	}
 	next := func(s string) {
 		if !slices.Contains(r.Next, s) {
 			r.Next = append(r.Next, s)
@@ -488,7 +496,7 @@ func collectSandboxStatus(ctx context.Context, env browserEnv, profileDir string
 	gwErr := func() error { _, err := env.Run(ctx, nil, openshell("status")...); return err }()
 	if gwErr != nil {
 		r.Gateway.Status, r.Gateway.Error = "unreachable", clipText(gwErr.Error(), 300)
-		r.Provider.Status, r.RunnerProvider.Status = "unknown", "unknown"
+		r.Provider.Status, r.RunnerProvider.Status, r.LoginProvider.Status = "unknown", "unknown", "unknown"
 		next("start the OpenShell gateway (openshell-gateway --config ~/.config/openshell/gateway-podman.toml; aimux sandbox setup and remote serve start it too), then aimux sandbox status")
 	} else {
 		r.Gateway.Status = "reachable"
@@ -501,6 +509,7 @@ func collectSandboxStatus(ctx context.Context, env browserEnv, profileDir string
 		case err != nil:
 			r.Provider.Status, r.Provider.Error = "unknown", clipText(err.Error(), 300)
 			r.RunnerProvider.Status, r.RunnerProvider.Error = "unknown", r.Provider.Error
+			r.LoginProvider.Status, r.LoginProvider.Error = "unknown", r.Provider.Error
 		default:
 			r.Provider.Status, r.RunnerProvider.Status = "present", "present"
 			if !hasTableName(out, wingmanProvider) {
@@ -509,6 +518,13 @@ func collectSandboxStatus(ctx context.Context, env browserEnv, profileDir string
 			}
 			if !hasTableName(out, runnerProvider) {
 				r.RunnerProvider.Status = "missing"
+			}
+			r.LoginProvider.Status = "present"
+			if !hasTableName(out, aimuxentrance.ClaudeLoginProfileID) {
+				r.LoginProvider.Status = "missing"
+				if r.LoginProvider.Needed {
+					next("aimux sandbox setup")
+				}
 			}
 		}
 		out, err = env.Run(ctx, nil, openshell("sandbox", "list")...)
@@ -559,12 +575,18 @@ func collectSandboxStatus(ctx context.Context, env browserEnv, profileDir string
 		}
 	}
 	slices.Sort(names)
+	statusGW, routeErr := profileGateway(env.Home)
 	for _, name := range names {
 		m, err := profile.Resolve(name, user)
 		if err != nil || m.Runs != "sandbox" || !m.Available { // a run profile has no sandbox of its own
 			continue // not sandboxed (page runs over acp) or not offered
 		}
-		c, err := profile.CompileAt(m, snap, profile.GatewayAddr{})
+		if routeErr != nil {
+			// The route is not known, so there is no policy to compare the sandbox with.
+			r.Profiles = append(r.Profiles, sandboxState(name, "aimux-"+name, "", routeErr, "aimux setup --check (the config file has a problem, so the sandbox's model route is not known)"))
+			continue
+		}
+		c, err := profile.CompileAt(m, snap, statusGW)
 		if err == nil && snapErr != nil {
 			err = snapErr
 		}
@@ -629,6 +651,7 @@ func sandboxStatus(ctx context.Context, env browserEnv, profileDir string, out, 
 		line("Image", r.RunnerImage)
 		line("Provider", r.Provider)
 		line("Provider", r.RunnerProvider)
+		line("Provider", r.LoginProvider)
 		line("Gateway", r.Gateway)
 		_, _ = fmt.Fprintln(out)
 		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
@@ -724,7 +747,12 @@ func sandboxVerify(ctx context.Context, env browserEnv, out io.Writer) error {
 	if err := snap.Err(); err != nil {
 		return err
 	}
-	c, err := profile.CompileAt(m, snap, profile.GatewayAddr{})
+	// Compiled as remote serve compiles it, so Ensure keeps the sandbox on the model route the settings give.
+	gw, err := profileGateway(env.Home)
+	if err != nil {
+		return err
+	}
+	c, err := profile.CompileAt(m, snap, gw)
 	if err != nil {
 		return fmt.Errorf("compile %s: %w; run aimux tools status, then aimux tools approve", workProfile, err)
 	}
@@ -823,4 +851,10 @@ func sandboxVerify(ctx context.Context, env browserEnv, out io.Writer) error {
 		return fmt.Errorf("%d of %d egress checks failed", failed, len(checks))
 	}
 	return nil
+}
+
+// profileGateway is how profiles compile on this machine now: with the sandbox entrance when the settings turn it
+// on, as remote serve compiles them. An error is a config file that says nothing either way.
+func profileGateway(home string) (profile.GatewayAddr, error) {
+	return remoteapp.NewEntranceSetting(home).CompileAddr()
 }

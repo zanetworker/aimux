@@ -160,8 +160,15 @@ func (p *profileWiring) buildEngines(home, dir string, errOut io.Writer) (func()
 	}
 
 	launcher := &sandboxlaunch.Launcher{Backend: sandboxlaunch.NewCLIBackend(sandboxlaunch.ExecRunner(), filepath.Join(home, ".aimux", "sandboxes"))}
+	entrance := NewEntranceSetting(home)
 	compile := func(name string) (profile.Compiled, error) {
-		c, err := compileProfile(snaps.turn(), dir, name)
+		// The sandbox entrance is read on every turn, as the engine's ModelEntrance reads it, so turning it on
+		// or off takes effect at the next turn.
+		gw, err := entrance.CompileAddr()
+		if err != nil {
+			return profile.Compiled{}, err
+		}
+		c, err := compileProfileAt(snaps.turn(), dir, name, gw)
 		if err == nil {
 			gwLog.Printf("profile %s compiled at tool snapshot %s", name, c.Snapshot.Short())
 		}
@@ -172,6 +179,7 @@ func (p *profileWiring) buildEngines(home, dir string, errOut io.Writer) (func()
 	p.sandbox.OnStarted = p.store.MarkStarted
 	p.sandbox.Review = tg.review(dir)
 	p.sandbox.GatewayCheck = openshellGatewayCheck
+	p.sandbox.ModelEntrance = entrance.ModelEntrance
 	p.sandbox.Log = logger
 	// research-with-work ("runs: run"): planner and reader in sandboxes,
 	// the writer on the page engine; Resolve checks roles as the catalog does.
@@ -353,12 +361,18 @@ func resolveChecked(dir, name string) (profile.Manifest, error) {
 // built-ins) against snap. A registry that did not load leaves every set
 // unavailable and its error is added to the compile error.
 func compileProfile(snap toolreg.Snapshot, dir, name string) (profile.Compiled, error) {
+	return compileProfileAt(snap, dir, name, profile.GatewayAddr{})
+}
+
+// compileProfileAt is compileProfile with the sandbox reaching aimux on the host as gw says (the sandbox entrance
+// when gw.EntrancePort is set).
+func compileProfileAt(snap toolreg.Snapshot, dir, name string, gw profile.GatewayAddr) (profile.Compiled, error) {
 	user, _ := profile.LoadDir(dir) // a bad file is skipped; the catalog logs it
 	m, err := profile.Resolve(name, user)
 	if err != nil {
 		return profile.Compiled{}, err
 	}
-	c, err := profile.CompileAt(m, snap, profile.GatewayAddr{})
+	c, err := profile.CompileAt(m, snap, gw)
 	if err != nil && snap.Err() != nil {
 		return profile.Compiled{}, fmt.Errorf("%w (%v)", err, snap.Err())
 	}

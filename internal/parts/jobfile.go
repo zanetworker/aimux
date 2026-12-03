@@ -171,6 +171,7 @@ type proxyFlags struct {
 	port, tier, binary string
 	onLimit            string
 	anthropic          bool
+	entrance           bool
 	upstreams          map[string]string // name -> address
 	keys               map[string]string // name -> key reference, as JSON
 }
@@ -200,6 +201,14 @@ func split(service Service, args []string) (program string, owned proxyFlags, ot
 			if joined {
 				if owned.anthropic, err = strconv.ParseBool(value); err != nil {
 					return "", owned, nil, errors.New("the job's --anthropic has a value that is neither true nor false")
+				}
+			}
+			continue
+		case flag == "--sandbox-entrance":
+			owned.entrance = true
+			if joined {
+				if owned.entrance, err = strconv.ParseBool(value); err != nil {
+					return "", owned, nil, errors.New("the job's --sandbox-entrance has a value that is neither true nor false")
 				}
 			}
 			continue
@@ -277,6 +286,9 @@ func (f proxyFlags) args() []string {
 	if f.onLimit != "" {
 		out = append(out, "--on-limit", f.onLimit)
 	}
+	if f.entrance {
+		out = append(out, "--sandbox-entrance")
+	}
 	return out
 }
 
@@ -332,6 +344,9 @@ func WantedArgs(service Service, current []string, settings PartSettings) ([]str
 		}
 		if stated.onLimit != "" {
 			flags.onLimit = stated.onLimit
+		}
+		if settings.SandboxEntrance != nil {
+			flags.entrance = *settings.SandboxEntrance
 		}
 		if settings.Engines != nil {
 			flags.anthropic, flags.upstreams, flags.keys = stated.anthropic, stated.upstreams, stated.keys
