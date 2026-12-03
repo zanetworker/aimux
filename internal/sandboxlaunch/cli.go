@@ -37,7 +37,9 @@ var closeGrace = 3 * time.Second
 // closeGrace + 2*closeDrain.
 var closeDrain = time.Second
 
-// WorkWrapper runs inside the sandbox. Stdin line 1 is the MCP config JSON
+// WorkWrapper runs inside the sandbox. Stdin line 1 is the MCP config JSON; line 2 is the model address
+// (the sandbox entrance with the session's lease, or empty), which the command alone gets as ANTHROPIC_BASE_URL;
+// what follows is the prompt. Line 1
 // (it holds the bearer token), the rest is the prompt. The config goes to a
 // 0600 temp file that replaces the placeholder argument, so the token is on no
 // command line, and the file is removed when claude exits.
@@ -49,17 +51,20 @@ trap 'kill $p 2>/dev/null; rm -f "$f"; exit 129' HUP
 trap 'kill $p 2>/dev/null; rm -f "$f"; exit 130' INT
 trap 'kill $p 2>/dev/null; rm -f "$f"; exit 143' TERM
 IFS= read -r c || exit 1
+IFS= read -r m || exit 1
 printf '%s' "$c" > "$f"
 for a; do shift; [ "$a" = ` + harnessconfig.MCPConfigPlaceholder + ` ] && a=$f; set -- "$@" "$a"; done
 exec 3<&0
-"$@" <&3 3<&- &
+if [ -n "$m" ]; then ANTHROPIC_BASE_URL=$m "$@" <&3 3<&- & else "$@" <&3 3<&- & fi
 p=$!
 wait $p
 exit $?`
 
 var (
-	envNameRE  = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
-	envValueRE = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
+	// entranceAddr is the one model address a turn may pass: the entrance on the host, with a lease token.
+	entranceAddr = regexp.MustCompile(`^http://[a-z0-9.-]+:[0-9]{1,5}/l/[0-9a-f]{64}$`)
+	envNameRE    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	envValueRE   = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
 )
 
 // envArgs is the `env NAME=VALUE...` prefix (sorted by name) that sets env
@@ -514,7 +519,10 @@ func writeFile0600(path string, data []byte) error {
 // a turn with an image one stream-json user message line), which the
 // wrapper hands to the command as its stdin unchanged. env goes to the command alone, through
 // an `env` prefix (envArgs).
-func (b *cliBackend) Exec(ctx context.Context, c profile.Compiled, mcpConfig, prompt string, env map[string]string, args []string) (io.ReadCloser, error) {
+func (b *cliBackend) Exec(ctx context.Context, c profile.Compiled, mcpConfig, modelAddr, prompt string, env map[string]string, args []string) (io.ReadCloser, error) {
+	if modelAddr != "" && !entranceAddr.MatchString(modelAddr) {
+		return nil, errors.New("the model address is not a sandbox entrance address")
+	}
 	if !profile.ValidSandboxName(c.Sandbox) {
 		return nil, fmt.Errorf("invalid sandbox name %q", c.Sandbox)
 	}
@@ -530,7 +538,7 @@ func (b *cliBackend) Exec(ctx context.Context, c profile.Compiled, mcpConfig, pr
 	}
 	argv := b.openshell("sandbox", "exec", "--no-login-shell", "--no-tty", c.Sandbox, "--", "sh", "-c", WorkWrapper, "sh")
 	argv = append(append(argv, pre...), args...)
-	return b.run(ctx, strings.NewReader(mcpConfig+"\n"+prompt), argv...)
+	return b.run(ctx, strings.NewReader(mcpConfig+"\n"+modelAddr+"\n"+prompt), argv...)
 }
 
 const (

@@ -19,6 +19,7 @@ import (
 	"github.com/zanetworker/aimux/internal/acprun"
 	"github.com/zanetworker/aimux/internal/errcode"
 	"github.com/zanetworker/aimux/internal/harnessconfig"
+	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/sandboxlaunch"
 	"github.com/zanetworker/aimux/internal/toolgateway"
@@ -40,6 +41,12 @@ type SandboxEngine struct {
 	L       *sandboxlaunch.Launcher
 	Compile func(profile string) (profile.Compiled, error)
 	Gateway func() (baseURL string, leases Leases, err error)
+	// ModelEntrance, if set, is the model proxy's sandbox entrance as a sandbox reaches it (its base address,
+	// http://host.containers.internal:<port>) and its lease API. Each turn of a profile compiled for the entrance
+	// gets a lease of its own, put before claude starts and ended after it; claude gets the address with the
+	// lease in it on stdin's private line. A profile compiled for the entrance with no ModelEntrance, or the
+	// other way round, is refused.
+	ModelEntrance func() (baseURL string, leases ModelLeases, err error)
 	// RenewEvery is how often a running turn renews its lease (0:
 	// toolgateway.LeaseRenewEvery).
 	RenewEvery time.Duration
@@ -393,7 +400,6 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 		// reader ends the process group that opened them.
 		defer end()
 	}
-	redact := func(err error) error { return redactToken(err, token) }
 	toClient := acpEmitter(onEvent)
 	collect := toolResultsFrom(ctx)
 	emit := func(ev LaneEvent) {
@@ -409,8 +415,34 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 		emit(LaneEvent{Type: "notice", Text: review.Notice, Sets: review.Sets})
 	}
 
+	// The model route: the sandbox entrance with a lease of this turn's own, or the provider's own route. The
+	// policy and the route must agree, or the turn would have no way to a model or two.
+	modelAddr, modelToken := "", ""
+	viaEntrance := c.Provider == profile.EntranceProvider
+	switch {
+	case viaEntrance && e.ModelEntrance == nil:
+		return "", errors.New("the profile was compiled for the sandbox entrance, which is not configured here")
+	case !viaEntrance && e.ModelEntrance != nil:
+		return "", errors.New("the sandbox entrance is on but the profile was compiled for direct model access; compile it again")
+	case viaEntrance:
+		entrance, ml, err := e.ModelEntrance()
+		if err != nil {
+			return "", fmt.Errorf("sandbox entrance: %w", err)
+		}
+		if modelToken, err = modelproxy.NewLeaseToken(); err != nil {
+			return "", fmt.Errorf("sandbox entrance lease token: %w", err)
+		}
+		end, err := e.modelLease(ctx, ml, modelproxy.Lease{Session: session, Sandbox: c.Sandbox, Profile: c.Profile}, modelToken)
+		if err != nil {
+			return "", fmt.Errorf("sandbox entrance: %w", err)
+		}
+		// Deferred before rc.Close, so it runs after it: the lease ends once claude is gone.
+		defer end()
+		modelAddr = entrance + "/l/" + modelToken
+	}
+	redact := func(err error) error { return redactToken(redactToken(err, token), modelToken) }
 	// The prompt goes on stdin after the config line, never on a command line.
-	rc, err := e.L.Exec(ctx, c, spec.MCPConfig(base, token), prompt, spec.Env, spec.Argv)
+	rc, err := e.L.Exec(ctx, c, spec.MCPConfig(base, token), modelAddr, prompt, spec.Env, spec.Argv)
 	if err != nil {
 		e.forgetEnsured(c.Sandbox)
 		return "", e.sandboxFailure(ctx, redact(fmt.Errorf("start claude in %s: %w", c.Sandbox, err)))
@@ -696,6 +728,53 @@ const (
 // has it; in-process leases do not need it).
 type leaseStatuser interface {
 	Status(ctx context.Context) (toolgateway.ControlStatus, error)
+}
+
+// ModelLeases is the model proxy's lease API, as modelproxy.LeaseClient serves it.
+type ModelLeases interface {
+	Put(ctx context.Context, l modelproxy.Lease, token string) error
+	Renew(ctx context.Context, session string) error
+	Delete(ctx context.Context, session string) error
+}
+
+// modelLease puts the turn's lease on the sandbox entrance and renews it until end is called, putting it again
+// when the proxy lost it (a restart: the token is this turn's, so the sandbox's address stays good). end stops
+// renewing and deletes it.
+func (e *SandboxEngine) modelLease(ctx context.Context, ml ModelLeases, l modelproxy.Lease, token string) (end func(), err error) {
+	if err := ml.Put(ctx, l, token); err != nil {
+		return nil, err
+	}
+	every := e.RenewEvery
+	if every == 0 {
+		every = modelproxy.LeaseRenewEvery
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() { //nolint:gosec // G118: detached from the turn's context on purpose, as the tool lease's
+		defer close(done)
+		renew := time.NewTicker(every)
+		defer renew.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-renew.C:
+				cctx, cancel := context.WithTimeout(context.Background(), leaseCallTimeout)
+				if err := ml.Renew(cctx, l.Session); errors.Is(err, modelproxy.ErrUnknownLease) {
+					_ = ml.Put(cctx, l, token)
+				}
+				cancel()
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+		dctx, cancel := context.WithTimeout(context.Background(), leaseCallTimeout)
+		defer cancel()
+		if err := ml.Delete(dctx, l.Session); err != nil && e.Log != nil {
+			e.Log.Warn("sandbox entrance: lease not ended; it expires on its own", "session", l.Session, "err", err)
+		}
+	}, nil
 }
 
 // lease puts the turn's lease (token, the grant, its snapshot and pins)

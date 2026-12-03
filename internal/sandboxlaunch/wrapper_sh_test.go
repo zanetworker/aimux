@@ -35,7 +35,7 @@ func testWorkWrapperRuns(t *testing.T, shell string) {
 	cmd := exec.Command(shell, "-c", WorkWrapper, "sh", "sh", "-c", //nolint:gosec // G204: shell is a fixed sh/bash from the test table
 		`m=$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"); echo "mode=$m"; echo "cfg=$(cat "$1")"; echo "prompt=$(cat)"; echo "$1"`,
 		"x", harnessconfig.MCPConfigPlaceholder)
-	cmd.Stdin = strings.NewReader("{\"tok\":1}\nthe prompt\n")
+	cmd.Stdin = strings.NewReader("{\"tok\":1}\n\nthe prompt\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -56,7 +56,7 @@ func TestWorkWrapperSignalCleanup(t *testing.T) {
 func testWrapperSignals(t *testing.T, shell string) {
 	for sig, code := range map[syscall.Signal]int{syscall.SIGTERM: 143, syscall.SIGINT: 130, syscall.SIGHUP: 129} {
 		cmd := exec.Command(shell, "-c", WorkWrapper, "sh", "sh", "-c", `echo "$1"; exec sleep 30`, "x", harnessconfig.MCPConfigPlaceholder) //nolint:gosec // G204: shell is a fixed sh/bash from the test table
-		cmd.Stdin = strings.NewReader("{}\nprompt\n")
+		cmd.Stdin = strings.NewReader("{}\n\nprompt\n")
 		out, _ := cmd.StdoutPipe()
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -89,7 +89,7 @@ func TestWorkWrapperInSandboxImage(t *testing.T) {
 	}
 	inner := `sh -c "$W" sh sh -c 'cat; echo "$1" > /tmp/p' x ` + harnessconfig.MCPConfigPlaceholder + `; test ! -e "$(cat /tmp/p)" && echo FILE_GONE`
 	cmd := exec.Command("podman", "run", "--rm", "-i", "-e", "W="+WorkWrapper, "--entrypoint", "sh", image, "-c", inner) //nolint:gosec // G204: image is a fixed test image name
-	cmd.Stdin = strings.NewReader("{\"tok\":1}\nthe prompt\n")
+	cmd.Stdin = strings.NewReader("{\"tok\":1}\n\nthe prompt\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -119,7 +119,7 @@ func envRun(t *testing.T, shell string, env map[string]string, stdin string, cmd
 func TestWrapper_ExportsEnv(t *testing.T) {
 	eachShell(t, func(t *testing.T, shell string) {
 		out, err := envRun(t, shell, map[string]string{"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "AIMUX_X": "a.b_c-9"},
-			"{\"mcpServers\":{}}\nthe prompt\n",
+			"{\"mcpServers\":{}}\n\nthe prompt\n",
 			"sh", "-c", `echo "t=$DISABLE_TELEMETRY e=$DISABLE_ERROR_REPORTING x=$AIMUX_X"; echo "cfg=$(cat "$1")"; echo "prompt=$(cat)"`,
 			"x", harnessconfig.MCPConfigPlaceholder)
 		if err != nil {
@@ -136,7 +136,7 @@ func TestWrapper_ExportsEnv(t *testing.T) {
 // status would be lost), but here the status and config come through.
 func TestWrapper_EnvDoesNotReachWrapperShell(t *testing.T) {
 	eachShell(t, func(t *testing.T, shell string) {
-		out, err := envRun(t, shell, map[string]string{"IFS": "0123456789", "AIMUX_X": "v"}, "{\"tok\":10}\nq\n",
+		out, err := envRun(t, shell, map[string]string{"IFS": "0123456789", "AIMUX_X": "v"}, "{\"tok\":10}\n\nq\n",
 			"sh", "-c", `echo "x=$AIMUX_X cfg=$(cat "$1")"; exit 3`, "x", harnessconfig.MCPConfigPlaceholder)
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) || ee.ExitCode() != 3 {
@@ -175,7 +175,7 @@ func TestWrapper_RejectsBadEnv(t *testing.T) {
 		}
 		f := &fakeRunner{respond: func([]string) (string, error) { return "", nil }}
 		b := newTestCLI(f, t.TempDir())
-		if _, err := b.Exec(context.Background(), compiled("d"), "{}", "q", env, []string{"claude", "--mcp-config", harnessconfig.MCPConfigPlaceholder}); err == nil {
+		if _, err := b.Exec(context.Background(), compiled("d"), "{}", "", "q", env, []string{"claude", "--mcp-config", harnessconfig.MCPConfigPlaceholder}); err == nil {
 			t.Errorf("%s: Exec accepted", name)
 		}
 		if len(f.calls) != 0 {
@@ -190,7 +190,7 @@ func TestCLIExec_EnvInWrapper(t *testing.T) {
 	f := &fakeRunner{respond: func([]string) (string, error) { return "", nil }}
 	b := newTestCLI(f, t.TempDir())
 	args := []string{"claude", "--mcp-config", harnessconfig.MCPConfigPlaceholder}
-	rc, err := b.Exec(context.Background(), compiled("d"), "{}", "q", map[string]string{"DISABLE_TELEMETRY": "1", "A": "2"}, args)
+	rc, err := b.Exec(context.Background(), compiled("d"), "{}", "", "q", map[string]string{"DISABLE_TELEMETRY": "1", "A": "2"}, args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,64 @@ func TestCLIExec_EnvInWrapper(t *testing.T) {
 	if !slices.Equal(f.calls[0], want) {
 		t.Fatalf("argv = %q\nwant   %q", f.calls[0], want)
 	}
-	if f.stdins[0] != "{}\nq" {
+	if f.stdins[0] != "{}\n\nq" {
 		t.Fatalf("stdin = %q", f.stdins[0])
+	}
+}
+
+// Line 2 is the model address (the sandbox entrance, with the session's lease in it): it reaches the command as
+// ANTHROPIC_BASE_URL in its environment only, never as an argument; an empty line 2 sets nothing.
+func TestWrapper_ModelAddressOnLine2(t *testing.T) {
+	// The test's own environment may point at a model proxy: the command gets none of it.
+	var clean []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "ANTHROPIC_") {
+			clean = append(clean, kv)
+		}
+	}
+	const addr = "http://host.containers.internal:7387/l/" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	eachShell(t, func(t *testing.T, shell string) {
+		script := `echo "base=${ANTHROPIC_BASE_URL-unset}"; echo "args=$*"; echo "cfg=$(cat "$1")"; echo "prompt=$(cat)"`
+		cmd := exec.Command(shell, "-c", WorkWrapper, "sh", "sh", "-c", script, "x", harnessconfig.MCPConfigPlaceholder) //nolint:gosec // G204: fixed shells from the test table
+		cmd.Env = clean
+		cmd.Stdin = strings.NewReader("{\"tok\":1}\n" + addr + "\nthe prompt\n")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if lines[0] != "base="+addr || strings.Contains(lines[1], addr) || lines[2] != `cfg={"tok":1}` || lines[3] != "prompt=the prompt" {
+			t.Fatalf("out = %q", lines)
+		}
+		cmd = exec.Command(shell, "-c", WorkWrapper, "sh", "sh", "-c", script, "x", harnessconfig.MCPConfigPlaceholder) //nolint:gosec // G204: as above
+		cmd.Env = clean
+		cmd.Stdin = strings.NewReader("{}\n\nq\n")
+		out, err = cmd.CombinedOutput()
+		if err != nil || !strings.HasPrefix(string(out), "base=unset\n") || !strings.Contains(string(out), "prompt=q") {
+			t.Fatalf("empty line 2: %v %q", err, out)
+		}
+	})
+}
+
+// Exec passes only a sandbox entrance address on line 2; anything else (another host's path, a second line, a
+// token that is not a lease) is refused before anything runs.
+func TestCLIExec_ModelAddress(t *testing.T) {
+	args := []string{"claude", "--mcp-config", harnessconfig.MCPConfigPlaceholder}
+	good := "http://host.containers.internal:7387/l/" + strings.Repeat("ab", 32)
+	f := readyRunner(func() error { return nil })
+	b := newTestCLI(f, t.TempDir())
+	rc, err := b.Exec(context.Background(), compiled("d"), "{}", good, "q", nil, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rc.Close()
+	if f.stdins[0] != "{}\n"+good+"\nq" {
+		t.Fatalf("stdin = %q", f.stdins[0])
+	}
+	for _, bad := range []string{"http://evil.example/x", good + "\nprompt", "http://host.containers.internal:7387/k/" + strings.Repeat("ab", 32), "http://host.containers.internal:7387/l/short"} {
+		f := readyRunner(func() error { return nil })
+		if _, err := newTestCLI(f, t.TempDir()).Exec(context.Background(), compiled("d"), "{}", bad, "q", nil, args); err == nil || len(f.stdins) != 0 {
+			t.Errorf("%q: err %v, stdins %d", bad, err, len(f.stdins))
+		}
 	}
 }
