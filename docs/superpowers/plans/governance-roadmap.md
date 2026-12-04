@@ -35,22 +35,25 @@ Three things hold on the way there:
 
 ## Now
 
-The whole list, in order. Each line points at its stage row below for the detail.
+The whole list, in order. Two sessions share it, each holding its own lines (agreed 2026-12-04): **this session**
+(the programme driver) and **fork-aimux-upgrade**. Each edits only the stage rows it holds; this table is kept by
+the driver, with the other session's lines as it reports them.
 
-| | Stages | |
-|---|---|---|
-| Done | 0, 1, 2, 3, 5 | Land what is waiting; one record; one way in; a second engine by choice; see everything (closed by the owner on 2026-12-03) |
-| Ready to close? | 4 | The right model per task (not 4d, profiles, which is in progress below): every piece is built (`on_limit: report` is in the proxy) and the services run current builds; the owner decided not to set the subagent role. To check with the owner |
-| In progress | 4d | Profiles. Phase 1 (host profiles) is done; phase 3 (add-ons under a ceiling) waits until phases 1 and 2 are in use. Phase 2, sandboxed sessions through the model proxy. Done: the design, step 0, the entrance (#251) and its login provider (#252). Next: slice 3, the profile engine puts a lease per turn and its policy points `model` at the entrance, behind a setting; then slice 4, the TUI's sandbox launch; then cut direct egress when the owner turns it on |
-| In progress | 5b | See it in one place. Left: the Timeline-to-Trace jump on the dashboard; the harnesses and sandboxes on the dashboard's System tab; a Timeline for sandbox sessions (comes with 4d) |
-| In progress | 4c | A first page outside the terminal. Left: the dashboard header and the TUI cost view move to the meter, which needs prices (6) |
-| Waiting on the owner | 5c | From findings to actions: draft design #250, two questions (is the first set right; the digest as a notification or a page) |
-| Housekeeping | | The `internal/mcpproxy` test that times out in CI (three PRs in a row) |
-| Designed, parked | | Engine budgets and the Vertex engine: specs written, Codex-reviewed (sound with changes); the review is to be folded into the specs |
-| Next | 6 | Numbers and "auto": prices, per-call routing, the eval engine |
-| Next | 5d | One MCP proxy with trust as its feature |
-| Later | 4b, 7, 8 | A limit continues on another engine (waits on a captured limit and the owner's decision); every session covered; the managed-sessions design (left alone by the owner's decision) |
-| Beside this list | | Idle time and doze, designed in its own session; it will propose ledger line kinds and reuse a permission-wait line if one is added. "Sign in with ChatGPT" for Codex, once it is open beyond launch partners |
+| | Stages | Held by | |
+|---|---|---|---|
+| Done | 0, 1, 2, 3, 5 | | Land what is waiting; one record; one way in; a second engine by choice; see everything (closed 2026-12-03) |
+| Ready to close? | 4 | driver | The right model per task: every piece is built and the services run current builds; the owner decided not to set the subagent role. To check with the owner |
+| In progress | 4d phase 2, slice 3 | driver | Done: the entrance (#251), its login provider (#252), the compiler (#255), the profile engine (#256), the setting `sandbox_entrance` (#257). Left: the live check, one Wingman turn with the entrance on (waits on the owner); the lease API by token (renew and delete bound to the lease, not the session) |
+| In progress | 4d phase 2, slices 4 and on | fork-aimux-upgrade | Interactive sandboxes (spec: `2026-12-03-interactive-sandboxes.md`, on its branch): step 0 (OpenShell rewriting a placeholder in the URL path), a fresh session from the TUI and `aimux claude --profile research`, the folder copy, `aimux sandbox diff/apply` |
+| In progress | host profiles | fork-aimux-upgrade | `aimux claude --profile` for host profiles; `aimux profile list` saying what each profile means |
+| In progress | Vertex engine | fork-aimux-upgrade | Approved by the owner on 2026-12-03: the Codex review folded into the spec, shown to the owner once, then built; `claude-vertex` and `claude-sub` then go away |
+| In progress | 5b | driver | See it in one place. Left: the Timeline-to-Trace jump on the dashboard; the harnesses and sandboxes on the dashboard's System tab |
+| In progress | 4c | driver | A first page outside the terminal. Left: the dashboard header and the TUI cost view move to the meter, which needs prices (6) |
+| Waiting on the owner | 5c | driver | From findings to actions: draft design #250, two questions (is the first set right; the digest as a notification or a page) |
+| Designed, parked | budgets | | Engine budgets: spec written, Codex-reviewed (sound with changes); the review is to be folded into the spec |
+| Next, whoever is free first | 6, then 5d | | Numbers and "auto": prices, per-call routing, the eval engine; then one MCP proxy with trust as its feature |
+| Later | 4b, 7, 8 | | A limit continues on another engine; every session covered; the managed-sessions design (left alone by the owner's decision) |
+| Beside this list | | | Idle time and doze, designed in its own session (it will propose ledger line kinds). "Sign in with ChatGPT" for Codex, once it is open beyond launch partners |
 
 ## Stages
 
