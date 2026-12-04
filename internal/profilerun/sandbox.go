@@ -744,8 +744,8 @@ const modelLeaseRenewEvery = 10 * time.Second
 // ModelLeases is the model proxy's lease API, as modelproxy.LeaseClient serves it.
 type ModelLeases interface {
 	Put(ctx context.Context, l modelproxy.Lease, token string) error
-	Renew(ctx context.Context, session string) error
-	Delete(ctx context.Context, session string) error
+	Renew(ctx context.Context, token string) error
+	Delete(ctx context.Context, token string) error
 }
 
 // modelLease puts the turn's lease on the sandbox entrance and renews it until end is called, putting it again
@@ -770,7 +770,7 @@ func (e *SandboxEngine) modelLease(ctx context.Context, ml ModelLeases, l modelp
 				return
 			case <-renew.C:
 				cctx, cancel := context.WithTimeout(context.Background(), leaseCallTimeout)
-				if err := ml.Renew(cctx, l.Session); errors.Is(err, modelproxy.ErrUnknownLease) {
+				if err := ml.Renew(cctx, token); errors.Is(err, modelproxy.ErrUnknownLease) {
 					_ = ml.Put(cctx, l, token)
 				}
 				cancel()
@@ -782,7 +782,7 @@ func (e *SandboxEngine) modelLease(ctx context.Context, ml ModelLeases, l modelp
 		<-done
 		dctx, cancel := context.WithTimeout(context.Background(), leaseCallTimeout)
 		defer cancel()
-		if err := ml.Delete(dctx, l.Session); err != nil && e.Log != nil {
+		if err := ml.Delete(dctx, token); err != nil && e.Log != nil {
 			e.Log.Warn("sandbox entrance: lease not ended; it expires on its own", "session", l.Session, "err", err)
 		}
 	}, nil

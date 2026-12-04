@@ -12,7 +12,8 @@ import (
 const maxLeaseBody = 4 << 10
 
 // LeaseControl is the API a launcher uses on the proxy's control socket: put a session's lease with the token it
-// made (NewLeaseToken), and put it again after the proxy restarted; renew it while the session runs; end it. It is served only on a socket only this user can reach; answers and
+// made (NewLeaseToken), and put it again after the proxy restarted; renew it and end it by its token, so a stale
+// holder cannot touch the lease that replaced its own. It is served only on a socket only this user can reach; answers and
 // errors never carry another session's token.
 func LeaseControl(leases *Leases) http.Handler {
 	mux := http.NewServeMux()
@@ -34,15 +35,36 @@ func LeaseControl(leases *Leases) http.Handler {
 		}
 		_ = writeJSON(w, http.StatusOK, map[string]any{"expires": at.Add(LeaseTTL).UTC()})
 	})
-	mux.HandleFunc("POST /v1/leases/{session}/renew", func(w http.ResponseWriter, r *http.Request) {
-		if err := leases.Renew(r.PathValue("session"), time.Now()); errors.Is(err, ErrUnknownLease) {
-			writeError(w, http.StatusNotFound, "not_found_error", "no lease for this session")
+	// The token is named in the body, never in the path, where a log could keep it.
+	tokenOf := func(w http.ResponseWriter, r *http.Request) (string, bool) {
+		var body struct {
+			Token string `json:"token"`
+		}
+		decoder := json.NewDecoder(io.LimitReader(r.Body, maxLeaseBody))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&body); err != nil || body.Token == "" {
+			writeError(w, http.StatusBadRequest, "invalid_request_error", "the body names no lease token")
+			return "", false
+		}
+		return body.Token, true
+	}
+	mux.HandleFunc("POST /v1/leases/renew", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := tokenOf(w, r)
+		if !ok {
+			return
+		}
+		if err := leases.RenewToken(token, time.Now()); errors.Is(err, ErrUnknownLease) {
+			writeError(w, http.StatusNotFound, "not_found_error", "no live lease holds this token")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("DELETE /v1/leases/{session}", func(w http.ResponseWriter, r *http.Request) {
-		leases.Delete(r.PathValue("session"))
+	mux.HandleFunc("POST /v1/leases/end", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := tokenOf(w, r)
+		if !ok {
+			return
+		}
+		leases.DeleteToken(token)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	return mux

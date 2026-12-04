@@ -37,16 +37,16 @@ func TestLeaseControl_PutRenewDelete(t *testing.T) {
 	if l, ok := leases.Lookup(put.Token, time.Now()); !ok || l.Sandbox != "eng-coding" {
 		t.Fatalf("the table does not hold the lease: %+v %v", l, ok)
 	}
-	if res := control(t, h, http.MethodPost, "/v1/leases/"+testSession+"/renew", ""); res.Code != http.StatusNoContent {
+	if res := control(t, h, http.MethodPost, "/v1/leases/renew", `{"token":"`+put.Token+`"}`); res.Code != http.StatusNoContent {
 		t.Errorf("renew: HTTP %d %s", res.Code, res.Body)
 	}
-	if res := control(t, h, http.MethodDelete, "/v1/leases/"+testSession, ""); res.Code != http.StatusNoContent {
+	if res := control(t, h, http.MethodPost, "/v1/leases/end", `{"token":"`+put.Token+`"}`); res.Code != http.StatusNoContent {
 		t.Errorf("delete: HTTP %d", res.Code)
 	}
 	if _, ok := leases.Lookup(put.Token, time.Now()); ok {
 		t.Error("a deleted lease still works")
 	}
-	if res := control(t, h, http.MethodPost, "/v1/leases/"+testSession+"/renew", ""); res.Code != http.StatusNotFound || strings.Contains(res.Body.String(), put.Token) {
+	if res := control(t, h, http.MethodPost, "/v1/leases/renew", `{"token":"`+put.Token+`"}`); res.Code != http.StatusNotFound || strings.Contains(res.Body.String(), put.Token) {
 		t.Errorf("renewing a deleted lease: HTTP %d %s", res.Code, res.Body)
 	}
 }

@@ -44,16 +44,16 @@ func TestLeaseClient_PutRenewDelete(t *testing.T) {
 	if l, ok := leases.Lookup(token, time.Now()); !ok || l.Sandbox != "eng-coding" {
 		t.Fatalf("lease not in the table: %+v %v", l, ok)
 	}
-	if err := c.Renew(ctx, testSession); err != nil {
+	if err := c.Renew(ctx, token); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Delete(ctx, testSession); err != nil {
+	if err := c.Delete(ctx, token); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := leases.Lookup(token, time.Now()); ok {
 		t.Error("a deleted lease still works")
 	}
-	if err := c.Renew(ctx, testSession); !errors.Is(err, ErrUnknownLease) {
+	if err := c.Renew(ctx, token); !errors.Is(err, ErrUnknownLease) {
 		t.Errorf("renewing an ended lease: %v, want ErrUnknownLease (the launcher puts it again)", err)
 	}
 }

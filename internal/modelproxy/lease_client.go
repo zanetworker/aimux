@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"time"
 )
 
@@ -65,27 +64,32 @@ func (c LeaseClient) Put(ctx context.Context, l Lease, token string) error {
 	return answer(res, "put the lease")
 }
 
-// Renew keeps a session's lease alive for another LeaseTTL. ErrUnknownLease means the proxy no longer holds it
-// (it restarted): put it again.
-func (c LeaseClient) Renew(ctx context.Context, session string) error {
-	res, err := c.do(ctx, http.MethodPost, "/v1/leases/"+url.PathEscape(session)+"/renew", nil)
+// Renew keeps token's lease alive for another LeaseTTL. ErrUnknownLease means the proxy holds no live lease for it
+// (it restarted, or the lease expired or was replaced): put it again.
+func (c LeaseClient) Renew(ctx context.Context, token string) error {
+	res, err := c.do(ctx, http.MethodPost, "/v1/leases/renew", tokenBody(token))
 	if err != nil {
 		return err
 	}
 	if res.StatusCode == http.StatusNotFound {
 		_ = res.Body.Close()
-		return fmt.Errorf("%w: session %s", ErrUnknownLease, session)
+		return ErrUnknownLease
 	}
 	return answer(res, "renew the lease")
 }
 
-// Delete ends a session's lease.
-func (c LeaseClient) Delete(ctx context.Context, session string) error {
-	res, err := c.do(ctx, http.MethodDelete, "/v1/leases/"+url.PathEscape(session), nil)
+// Delete ends token's lease.
+func (c LeaseClient) Delete(ctx context.Context, token string) error {
+	res, err := c.do(ctx, http.MethodPost, "/v1/leases/end", tokenBody(token))
 	if err != nil {
 		return err
 	}
 	return answer(res, "end the lease")
+}
+
+func tokenBody(token string) []byte {
+	body, _ := json.Marshal(map[string]string{"token": token})
+	return body
 }
 
 // answer is nil for a 2xx, otherwise the proxy's error message (which never carries a token).

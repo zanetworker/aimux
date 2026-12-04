@@ -136,7 +136,7 @@ func TestSandboxEngine_LeaseIsBackSoonAfterAProxyRestart(t *testing.T) {
 	b.onExec = func(addr string) {
 		m := leaseAddr.FindStringSubmatch(addr)
 		go func() {
-			leases.Delete(sessionOf(leases, m[1])) // the restart
+			leases.DeleteToken(m[1]) // the restart: the proxy no longer holds this turn's lease
 			deadline := time.Now().Add(2 * time.Second)
 			for time.Now().Before(deadline) {
 				if _, ok := leases.Lookup(m[1], time.Now()); ok {
@@ -157,12 +157,6 @@ func TestSandboxEngine_LeaseIsBackSoonAfterAProxyRestart(t *testing.T) {
 	if !<-back {
 		t.Fatal("the lease was not put back after the proxy lost it")
 	}
-}
-
-// sessionOf is the session a live token's lease is for.
-func sessionOf(leases *modelproxy.Leases, token string) string {
-	l, _ := leases.Lookup(token, time.Now())
-	return l.Session
 }
 
 // The default renewal of a model lease is short: a lost lease must come back within Claude Code's retries.

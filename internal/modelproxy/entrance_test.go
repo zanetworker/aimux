@@ -208,7 +208,7 @@ func TestEntrance_OnlyModelRoutesAndEngines(t *testing.T) {
 func TestEntrance_RechecksTheLeaseAfterTheBody(t *testing.T) {
 	p := newEntranceProxy(t)
 	req := httptest.NewRequest(http.MethodPost, "/l/"+p.token+"/v1/messages",
-		&endsLeaseWhileRead{r: strings.NewReader(message("claude-sonnet-5-5", testSession)), end: func() { p.leases.Delete(testSession) }})
+		&endsLeaseWhileRead{r: strings.NewReader(message("claude-sonnet-5-5", testSession)), end: func() { p.leases.deleteSession(testSession) }})
 	req.Header.Set("Authorization", claudeCodesLogin)
 	res := httptest.NewRecorder()
 	p.entrance.ServeHTTP(res, req)
