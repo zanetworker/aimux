@@ -744,6 +744,7 @@ const modelLeaseRenewEvery = 10 * time.Second
 // ModelLeases is the model proxy's lease API, as modelproxy.LeaseClient serves it.
 type ModelLeases interface {
 	Put(ctx context.Context, l modelproxy.Lease, token string) error
+	PutAgain(ctx context.Context, l modelproxy.Lease, token string) error
 	Renew(ctx context.Context, token string) error
 	Delete(ctx context.Context, token string) error
 }
@@ -770,10 +771,15 @@ func (e *SandboxEngine) modelLease(ctx context.Context, ml ModelLeases, l modelp
 				return
 			case <-renew.C:
 				cctx, cancel := context.WithTimeout(context.Background(), leaseCallTimeout)
-				if err := ml.Renew(cctx, token); errors.Is(err, modelproxy.ErrUnknownLease) {
-					_ = ml.Put(cctx, l, token)
+				err := ml.Renew(cctx, token)
+				if errors.Is(err, modelproxy.ErrUnknownLease) {
+					// Lost by a restart: put back, unless a newer lease replaced this one.
+					err = ml.PutAgain(cctx, l, token)
 				}
 				cancel()
+				if errors.Is(err, modelproxy.ErrLeaseReplaced) {
+					return // replaced: this turn's lease is not to be kept alive
+				}
 			}
 		}
 	}()

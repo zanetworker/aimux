@@ -48,18 +48,32 @@ func (c LeaseClient) do(ctx context.Context, method, path string, body []byte) (
 	return res, nil
 }
 
-// Put stores l under token (from NewLeaseToken). Call it again after the proxy restarted.
+// Put stores l under token (from NewLeaseToken), replacing any lease its session held.
 func (c LeaseClient) Put(ctx context.Context, l Lease, token string) error {
+	return c.put(ctx, l, token, false)
+}
+
+// PutAgain puts a lease back after the proxy lost it; ErrLeaseReplaced while its session holds a newer one.
+func (c LeaseClient) PutAgain(ctx context.Context, l Lease, token string) error {
+	return c.put(ctx, l, token, true)
+}
+
+func (c LeaseClient) put(ctx context.Context, l Lease, token string, again bool) error {
 	body, err := json.Marshal(struct {
 		Lease
 		Token string `json:"token"`
-	}{l, token})
+		Again bool   `json:"again,omitempty"`
+	}{l, token, again})
 	if err != nil {
 		return err
 	}
 	res, err := c.do(ctx, http.MethodPut, "/v1/leases", body)
 	if err != nil {
 		return err
+	}
+	if res.StatusCode == http.StatusConflict {
+		_ = res.Body.Close()
+		return ErrLeaseReplaced
 	}
 	return answer(res, "put the lease")
 }
@@ -72,8 +86,7 @@ func (c LeaseClient) Renew(ctx context.Context, token string) error {
 		return err
 	}
 	if res.StatusCode == http.StatusNotFound {
-		_ = res.Body.Close()
-		return ErrUnknownLease
+		return notFound(res)
 	}
 	return answer(res, "renew the lease")
 }
@@ -83,6 +96,9 @@ func (c LeaseClient) Delete(ctx context.Context, token string) error {
 	res, err := c.do(ctx, http.MethodPost, "/v1/leases/end", tokenBody(token))
 	if err != nil {
 		return err
+	}
+	if res.StatusCode == http.StatusNotFound {
+		return notFound(res)
 	}
 	return answer(res, "end the lease")
 }
@@ -106,4 +122,22 @@ func answer(res *http.Response, what string) error {
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
 	_ = json.Unmarshal(raw, &e)
 	return fmt.Errorf("%s: HTTP %d: %s", what, res.StatusCode, e.Error.Message)
+}
+
+// ErrOlderProxy is a model proxy that does not serve this lease API: it is a build behind the caller.
+var ErrOlderProxy = errors.New("the model proxy does not serve this lease API; upgrade it (aimux upgrade model-proxy)")
+
+// notFound tells the proxy's own "no live lease holds this token" (ErrUnknownLease) from a route it does not have.
+func notFound(res *http.Response) error {
+	defer func() { _ = res.Body.Close() }()
+	var e struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
+	if json.Unmarshal(raw, &e) == nil && e.Error.Type == "not_found_error" {
+		return ErrUnknownLease
+	}
+	return ErrOlderProxy
 }

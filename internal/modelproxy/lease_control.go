@@ -21,6 +21,8 @@ func LeaseControl(leases *Leases) http.Handler {
 		var put struct {
 			Lease
 			Token string `json:"token"`
+			// Again: the holder puts its lease back after the proxy lost it; refused over a newer lease.
+			Again bool `json:"again,omitempty"`
 		}
 		decoder := json.NewDecoder(io.LimitReader(r.Body, maxLeaseBody))
 		decoder.DisallowUnknownFields()
@@ -29,7 +31,15 @@ func LeaseControl(leases *Leases) http.Handler {
 			return
 		}
 		at := time.Now()
-		if err := leases.Put(put.Lease, put.Token, at); err != nil {
+		putLease := leases.Put
+		if put.Again {
+			putLease = leases.PutAgain
+		}
+		if err := putLease(put.Lease, put.Token, at); err != nil {
+			if errors.Is(err, ErrLeaseReplaced) {
+				writeError(w, http.StatusConflict, "lease_replaced", err.Error())
+				return
+			}
 			writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 			return
 		}

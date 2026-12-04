@@ -64,9 +64,21 @@ func NewLeaseToken() (string, error) {
 
 var leaseToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// ErrLeaseReplaced is a lease put again while its session holds a newer one: its holder's lease was replaced, and
+// putting it back would undo that.
+var ErrLeaseReplaced = errors.New("the session holds a newer lease; this one was replaced")
+
 // Put stores l under token (from NewLeaseToken), expiring LeaseTTL after at. A session already holding a lease
-// gets the new token; the old one stops working.
-func (t *Leases) Put(l Lease, token string, at time.Time) error {
+// gets the new token; the old one stops working. A token another session holds is refused.
+func (t *Leases) Put(l Lease, token string, at time.Time) error { return t.put(l, token, at, true) }
+
+// PutAgain is Put for a lease its holder already put, put back after the proxy lost it (a restart): it only
+// fills an empty slot, and is ErrLeaseReplaced while the session holds another live lease.
+func (t *Leases) PutAgain(l Lease, token string, at time.Time) error {
+	return t.put(l, token, at, false)
+}
+
+func (t *Leases) put(l Lease, token string, at time.Time, replace bool) error {
 	switch {
 	case !sessionID.MatchString(l.Session):
 		return fmt.Errorf("a lease needs a session id, not %q", l.Session)
@@ -75,6 +87,7 @@ func (t *Leases) Put(l Lease, token string, at time.Time) error {
 	case !leaseToken.MatchString(token):
 		return errors.New("a lease token is 64 lowercase hex characters")
 	}
+	digest := sha256.Sum256([]byte(token))
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for session, h := range t.bySession {
@@ -82,7 +95,15 @@ func (t *Leases) Put(l Lease, token string, at time.Time) error {
 			delete(t.bySession, session) // launchers that exited without ending their lease
 		}
 	}
-	t.bySession[l.Session] = &held{lease: l, digest: sha256.Sum256([]byte(token)), expires: at.Add(LeaseTTL)}
+	for session, h := range t.bySession {
+		if session != l.Session && subtle.ConstantTimeCompare(h.digest[:], digest[:]) == 1 {
+			return errors.New("this token holds another session's lease")
+		}
+	}
+	if h, held := t.bySession[l.Session]; held && !replace && subtle.ConstantTimeCompare(h.digest[:], digest[:]) != 1 {
+		return ErrLeaseReplaced
+	}
+	t.bySession[l.Session] = &held{lease: l, digest: digest, expires: at.Add(LeaseTTL)}
 	return nil
 }
 

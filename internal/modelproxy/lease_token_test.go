@@ -3,6 +3,11 @@ package modelproxy
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,4 +75,79 @@ func TestLeaseClient_ByToken(t *testing.T) {
 	if _, ok := leases.Lookup(successor, time.Now()); ok {
 		t.Error("an ended lease still works")
 	}
+}
+
+// Putting a lease again (after a restart) only fills an empty slot: a holder whose lease a newer one replaced
+// cannot put its own back over the successor. A fresh put replaces, as a new turn does.
+func TestLeases_PutAgainDoesNotReplace(t *testing.T) {
+	l := NewLeases()
+	at := time.Now()
+	old := newLease(t, l, at)
+	successor := newLease(t, l, at)
+	err := l.PutAgain(Lease{Session: testSession, Sandbox: "eng-coding"}, old, at)
+	if !errors.Is(err, ErrLeaseReplaced) {
+		t.Fatalf("putting a replaced lease back: %v", err)
+	}
+	if _, ok := l.Lookup(successor, at); !ok {
+		t.Fatal("the successor was replaced")
+	}
+	l.deleteSession(testSession) // the proxy restarted
+	if err := l.PutAgain(Lease{Session: testSession, Sandbox: "eng-coding"}, successor, at); err != nil {
+		t.Fatalf("putting back after a restart: %v", err)
+	}
+	if _, ok := l.Lookup(successor, at); !ok {
+		t.Error("the lease is not back")
+	}
+}
+
+// One token serves one session.
+func TestLeases_TokenOfAnotherSession(t *testing.T) {
+	l := NewLeases()
+	at := time.Now()
+	token := newLease(t, l, at)
+	if err := l.Put(Lease{Session: "11111111-2222-4333-8444-555555555555", Sandbox: "s"}, token, at); err == nil {
+		t.Error("a token already held by another session was taken")
+	}
+}
+
+// Through the socket: put-again is refused while another lease holds the session; a proxy that does not know the
+// token routes (an older build) is said as such, not taken for a lost lease.
+func TestLeaseClient_PutAgainAndOlderProxy(t *testing.T) {
+	path, _ := socketLeases(t)
+	c := LeaseClient{Socket: path}
+	ctx := context.Background()
+	old, _ := NewLeaseToken()
+	successor, _ := NewLeaseToken()
+	lease := Lease{Session: testSession, Sandbox: "eng-coding"}
+	_ = c.Put(ctx, lease, old)
+	_ = c.Put(ctx, lease, successor)
+	if err := c.PutAgain(ctx, lease, old); !errors.Is(err, ErrLeaseReplaced) {
+		t.Errorf("put again over a successor: %v", err)
+	}
+	older := olderProxySocket(t)
+	if err := (LeaseClient{Socket: older}).Renew(ctx, successor); err == nil || errors.Is(err, ErrUnknownLease) || !strings.Contains(err.Error(), "upgrade") {
+		t.Errorf("an older proxy: %v", err)
+	}
+}
+
+// olderProxySocket serves only the routes an older build had: PUT /v1/leases and the session-keyed ones.
+func olderProxySocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "model-proxy.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /v1/leases", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("POST /v1/leases/{session}/renew", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return path
 }
