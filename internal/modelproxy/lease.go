@@ -20,9 +20,10 @@ import (
 const EntrancePort = 7387
 
 const (
-	// LeaseTTL is how long a lease lives unless renewed; LeaseRenewEvery is how often its holder renews it.
-	LeaseTTL        = 15 * time.Minute
-	LeaseRenewEvery = 2 * time.Minute
+	// LeaseTTL is how long a lease lives unless renewed (on the wall clock); LeaseRenewEvery is how often its
+	// holder renews it.
+	LeaseTTL        = time.Minute
+	LeaseRenewEvery = 10 * time.Second
 )
 
 // ErrUnknownLease is a renewal for a token that holds no live lease.
@@ -64,6 +65,9 @@ func NewLeaseToken() (string, error) {
 
 var leaseToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// leaseValue is what a lease token looks like, for a caller that has not been looked up yet.
+var leaseValue = leaseToken
+
 // ErrLeaseReplaced is a lease put again while its session holds a newer one: its holder's lease was replaced, and
 // putting it back would undo that.
 var ErrLeaseReplaced = errors.New("the session holds a newer lease; this one was replaced")
@@ -79,6 +83,7 @@ func (t *Leases) PutAgain(l Lease, token string, at time.Time) error {
 }
 
 func (t *Leases) put(l Lease, token string, at time.Time, replace bool) error {
+	at = at.Round(0) // the wall clock: a monotonic reading stops while the Mac sleeps
 	switch {
 	case !sessionID.MatchString(l.Session):
 		return fmt.Errorf("a lease needs a session id, not %q", l.Session)
@@ -109,6 +114,7 @@ func (t *Leases) put(l Lease, token string, at time.Time, replace bool) error {
 
 // Lookup is the lease a token holds at time at. Anything but a live lease's exact token finds nothing.
 func (t *Leases) Lookup(token string, at time.Time) (Lease, bool) {
+	at = at.Round(0) // the wall clock, as expiries are
 	if len(token) != 64 {
 		return Lease{}, false
 	}
@@ -130,6 +136,7 @@ func (t *Leases) Lookup(token string, at time.Time) (Lease, bool) {
 // RenewToken makes token's lease live LeaseTTL after at. A token that is not a live lease's (expired, ended, or
 // retired by a newer lease for its session) is ErrUnknownLease: its holder puts a lease again.
 func (t *Leases) RenewToken(token string, at time.Time) error {
+	at = at.Round(0) // the wall clock, as expiries are
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	session, h := t.byToken(token)

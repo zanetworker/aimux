@@ -26,10 +26,10 @@ func TestLeases_RenewAndDeleteByToken(t *testing.T) {
 	if _, ok := l.Lookup(successor, at); !ok {
 		t.Fatal("ending a retired token ended its successor")
 	}
-	if err := l.RenewToken(successor, at.Add(10*time.Minute)); err != nil {
+	if err := l.RenewToken(successor, at.Add(30*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := l.Lookup(successor, at.Add(LeaseTTL+5*time.Minute)); !ok {
+	if _, ok := l.Lookup(successor, at.Add(LeaseTTL+20*time.Second)); !ok {
 		t.Error("the renewed lease expired at its first expiry")
 	}
 	l.DeleteToken(successor)

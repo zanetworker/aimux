@@ -37,8 +37,9 @@ var closeGrace = 3 * time.Second
 // closeGrace + 2*closeDrain.
 var closeDrain = time.Second
 
-// WorkWrapper runs inside the sandbox. Stdin line 1 is the MCP config JSON; line 2 is the model address
-// (the sandbox entrance with the session's lease, or empty), which the command alone gets as ANTHROPIC_BASE_URL;
+// WorkWrapper runs inside the sandbox. Stdin line 1 is the MCP config JSON; line 2 is the model route
+// ("<entrance address> <lease>", or empty): the command alone gets ANTHROPIC_BASE_URL and the lease as its own
+// header through ANTHROPIC_CUSTOM_HEADERS, so neither is ever an argument or in the address OpenShell logs;
 // what follows is the prompt. Line 1
 // (it holds the bearer token), the rest is the prompt. The config goes to a
 // 0600 temp file that replaces the placeholder argument, so the token is on no
@@ -55,14 +56,15 @@ IFS= read -r m || exit 1
 printf '%s' "$c" > "$f"
 for a; do shift; [ "$a" = ` + harnessconfig.MCPConfigPlaceholder + ` ] && a=$f; set -- "$@" "$a"; done
 exec 3<&0
-if [ -n "$m" ]; then ANTHROPIC_BASE_URL=$m "$@" <&3 3<&- & else "$@" <&3 3<&- & fi
+if [ -n "$m" ]; then ANTHROPIC_BASE_URL=${m%% *} ANTHROPIC_CUSTOM_HEADERS="X-Aimux-Lease: ${m#* }" "$@" <&3 3<&- & else "$@" <&3 3<&- & fi
 p=$!
 wait $p
 exit $?`
 
 var (
-	// entranceAddr is the one model address a turn may pass: the entrance on the host, with a lease token.
-	entranceAddr = regexp.MustCompile(`^http://[a-z0-9.-]+:[0-9]{1,5}/l/[0-9a-f]{64}$`)
+	// entranceAddr is the one model address a turn may pass: the entrance on the host, a plain address.
+	entranceAddr = regexp.MustCompile(`^http://[a-z0-9.-]+:[0-9]{1,5}$`)
+	leaseValue   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	envNameRE    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 	envValueRE   = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
 )
@@ -519,9 +521,10 @@ func writeFile0600(path string, data []byte) error {
 // a turn with an image one stream-json user message line), which the
 // wrapper hands to the command as its stdin unchanged. env goes to the command alone, through
 // an `env` prefix (envArgs).
-func (b *cliBackend) Exec(ctx context.Context, c profile.Compiled, mcpConfig, modelAddr, prompt string, env map[string]string, args []string) (io.ReadCloser, error) {
-	if modelAddr != "" && !entranceAddr.MatchString(modelAddr) {
-		return nil, errors.New("the model address is not a sandbox entrance address")
+func (b *cliBackend) Exec(ctx context.Context, c profile.Compiled, mcpConfig string, route ModelRoute, prompt string, env map[string]string, args []string) (io.ReadCloser, error) {
+	line, err := route.line()
+	if err != nil {
+		return nil, err
 	}
 	if !profile.ValidSandboxName(c.Sandbox) {
 		return nil, fmt.Errorf("invalid sandbox name %q", c.Sandbox)
@@ -538,7 +541,7 @@ func (b *cliBackend) Exec(ctx context.Context, c profile.Compiled, mcpConfig, mo
 	}
 	argv := b.openshell("sandbox", "exec", "--no-login-shell", "--no-tty", c.Sandbox, "--", "sh", "-c", WorkWrapper, "sh")
 	argv = append(append(argv, pre...), args...)
-	return b.run(ctx, strings.NewReader(mcpConfig+"\n"+modelAddr+"\n"+prompt), argv...)
+	return b.run(ctx, strings.NewReader(mcpConfig+"\n"+line+"\n"+prompt), argv...)
 }
 
 const (
@@ -626,4 +629,23 @@ func (b *cliBackend) Download(ctx context.Context, sandbox, remotePath, localPat
 		return err
 	}
 	return writeFile0600(localPath, []byte(out))
+}
+
+// ModelRoute is how a turn reaches its model through the sandbox entrance: its plain address and the session's
+// lease. The zero value is the provider's own route.
+type ModelRoute struct {
+	BaseURL, Lease string
+}
+
+// line is the route as the wrapper's stdin line 2, checked: both or neither, a plain host address and a lease.
+func (r ModelRoute) line() (string, error) {
+	switch {
+	case r.BaseURL == "" && r.Lease == "":
+		return "", nil
+	case !entranceAddr.MatchString(r.BaseURL):
+		return "", errors.New("the model route's address is not a sandbox entrance address")
+	case !leaseValue.MatchString(r.Lease):
+		return "", errors.New("the model route's lease is not a lease token")
+	}
+	return r.BaseURL + " " + r.Lease, nil
 }
