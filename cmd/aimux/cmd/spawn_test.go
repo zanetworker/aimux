@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,6 +180,9 @@ func runSpawn(t *testing.T, asJSON bool, args ...string) (launched *spawn.Launch
 	t.Helper()
 	profiles := t.TempDir()
 	t.Setenv("AIMUX_PROFILE_DIR", profiles)
+	if err := os.WriteFile(filepath.Join(profiles, "codex-box.yaml"), []byte("name: codex-box\nextends: builtin:research\nmodel:\n  provider: codex\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// The owner's own profile: coding, pinned to Claude Code.
 	if err := os.WriteFile(filepath.Join(profiles, "claude-only.yaml"), []byte("name: claude-only\nextends: builtin:coding\nharness: claude-code\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -246,7 +250,7 @@ func TestSpawnCmd_ProfileRefusals(t *testing.T) {
 		args []string
 		says string
 	}{
-		"a sandboxed profile":                        {[]string{"--profile", "research"}, "aimux remote serve"},
+		"a sandboxed profile, entrance off":          {[]string{"--profile", "research", "--dry-run"}, "sandbox_entrance"},
 		"a provider its pin does not run":            {[]string{"codex", "--profile", "claude-only"}, "runs claude"},
 		"a clean start under an agent that has none": {[]string{"codex", "--profile", "base"}, "codex"},
 		"a profile that is not there":                {[]string{"--profile", "nope"}, "nope"},
@@ -484,5 +488,94 @@ func TestSpawnCmd_RefusesARuntimeItCannotStart(t *testing.T) {
 	// A container runtime is still this command's to start.
 	if launched, _, err := run("claude", "--runtime", "container", "--dir", "/tmp"); err != nil || launched == nil {
 		t.Errorf("container: %+v %v", launched, err)
+	}
+}
+
+// entranceOn writes settings that turn the model proxy's sandbox entrance on, under home.
+func entranceOn(t *testing.T, home string) {
+	t.Helper()
+	dir := filepath.Join(home, ".aimux")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	on := "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: true\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(on), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A sandbox profile starts from the same command as a host one: aimux spawn --profile research. A dry run says
+// what would start (the sandbox, the harness and its flags, --mode as the harness's own permission flags) and
+// makes nothing.
+func TestSpawnCmd_SandboxProfileDryRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	entranceOn(t, home)
+	launched, stdout, stderr, err := runSpawn(t, true, "--profile", "research", "--mode", "plan", "--dry-run")
+	if err != nil || launched != nil {
+		t.Fatalf("launched %+v, stderr %q, err %v", launched, stderr, err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("%v: %s", err, stdout)
+	}
+	args, _ := json.Marshal(got["extra_args"])
+	if got["runs"] != "sandbox" || got["profile"] != "research" || got["dry_run"] != true || got["provider"] != "claude" || !strings.HasPrefix(fmt.Sprint(got["sandbox"]), "ax-") ||
+		got["session_id"] == "" || !strings.Contains(string(args), `"--permission-mode","plan"`) {
+		t.Errorf("dry run %s", stdout)
+	}
+}
+
+// What a sandbox session cannot honour yet is refused by name before anything is made; with the entrance off,
+// the start says how to turn it on.
+func TestSpawnCmd_SandboxProfileRefusals(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, c := range []struct {
+		args []string
+		says string
+	}{
+		{[]string{"--profile", "research", "--dry-run"}, "sandbox_entrance"},
+	} {
+		if _, _, _, err := runSpawn(t, false, c.args...); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%q: %v, want %q", c.args, err, c.says)
+		}
+	}
+	entranceOn(t, home)
+	for _, c := range []struct {
+		args []string
+		says string
+	}{
+		{[]string{"--profile", "research", "--model", "opus", "--dry-run"}, "--model"},
+		{[]string{"--profile", "research", "--session", "tmux", "--dry-run"}, "--session"},
+		{[]string{"--profile", "research", "--prompt", "hi", "--dry-run"}, "--prompt"},
+		{[]string{"codex", "--profile", "research", "--dry-run"}, "codex"},
+		{[]string{"--profile", "work-readonly", "--dry-run"}, "work-readonly"},
+		// A mode word another harness has (Codex's full-access) is not turned into a bypass for Claude Code.
+		{[]string{"--profile", "research", "--mode", "full-access", "--dry-run"}, "full-access"},
+		// The sandbox session is this terminal: not a scripted start, and not without a terminal.
+		{[]string{"--profile", "research"}, "terminal"},
+		// --in-sandbox (the TUI's pane) refuses a profile that runs anywhere else.
+		{[]string{"--profile", "coding", "--in-sandbox", "--dry-run"}, "does not run in a sandbox"},
+		{[]string{"claude", "--in-sandbox", "--dry-run"}, "needs --profile"},
+		// A profile named twice is refused: the last one must not choose where the session runs.
+		{[]string{"--profile", "research", "--profile", "coding", "--dry-run"}, "more than once"},
+		// A profile naming another provider is not run under Claude Code.
+		{[]string{"--profile", "codex-box", "--dry-run"}, "codex"},
+	} {
+		launched, _, _, err := runSpawn(t, false, c.args...)
+		if err == nil || !strings.Contains(err.Error(), c.says) || launched != nil {
+			t.Errorf("%q: launched %v, %v, want %q", c.args, launched != nil, err, c.says)
+		}
+	}
+}
+
+// A live sandbox start asked for JSON is refused before anything is made: it attaches a terminal, it prints no result.
+func TestSpawnCmd_SandboxProfileJSONRefused(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	entranceOn(t, home)
+	if _, _, _, err := runSpawn(t, true, "--profile", "research"); err == nil || !strings.Contains(err.Error(), "--json") {
+		t.Errorf("err %v", err)
 	}
 }

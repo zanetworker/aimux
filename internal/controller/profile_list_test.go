@@ -19,6 +19,7 @@ func TestListProfiles(t *testing.T) {
 	write("mine", "name: mine\nextends: builtin:coding\nharness: claude-code\n")
 	write("broken", "name: broken\nextends: builtin:nope\n")
 	write("codex-clean", "name: codex-clean\nextends: builtin:base\nharness: codex\n")
+	write("codex-box", "name: codex-box\nextends: builtin:research\nmodel:\n  provider: codex\n")
 	list := ListProfiles(dir)
 	names := make([]string, len(list))
 	byName := map[string]ProfileInfo{}
@@ -26,7 +27,7 @@ func TestListProfiles(t *testing.T) {
 		names[i] = p.Name
 		byName[p.Name] = p
 	}
-	if got := strings.Join(names, " "); got != "coding base mine broken codex-clean page research research-with-work work-readonly" {
+	if got := strings.Join(names, " "); got != "coding base mine broken codex-box codex-clean page research research-with-work work-readonly" {
 		t.Errorf("order: %s", got)
 	}
 	coding, mine, work, broken := byName["coding"], byName["mine"], byName["work-readonly"], byName["broken"]
@@ -53,7 +54,7 @@ func TestListProfiles(t *testing.T) {
 	if r := byName["research"]; !r.Attachable || r.Launchable {
 		t.Errorf("research: %+v", r)
 	}
-	if byName["work-readonly"].Attachable || byName["coding"].Attachable || byName["page"].Attachable {
+	if byName["work-readonly"].Attachable || byName["coding"].Attachable || byName["page"].Attachable || byName["codex-box"].Attachable {
 		t.Error("a profile that is not a tool-free sandbox profile is attachable")
 	}
 	// LaunchableProfiles is the list a launcher offers: only what starts on this machine, by name.

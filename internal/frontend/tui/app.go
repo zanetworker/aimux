@@ -164,7 +164,7 @@ type App struct {
 	// activity sets each agent's state service activity after discovery
 	activity *controller.LocalActivity
 	profiles *controller.SessionProfiles // the profile each session was started from
-	// sandboxCommand is the command that starts and owns a session of a sandbox profile (aimux claude --profile
+	// sandboxCommand is the command that starts and owns a session of a sandbox profile (aimux spawn --profile
 	// <name>); nil: such launches are refused.
 	sandboxCommand func(profile string) []string
 	// sandboxEntrance reports whether the model proxy's sandbox entrance is on; nil: off.

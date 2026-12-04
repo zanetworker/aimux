@@ -291,7 +291,7 @@ func (s *Server) handleTerminalSandbox(w http.ResponseWriter, r *http.Request) {
 	}
 	if sandboxattach.Made(sandboxName) {
 		// Its session runs on a pass only the process that made it holds; a shell here could not carry it on.
-		http.Error(w, "this sandbox holds a session started from a profile; start another with aimux claude --profile <name>", http.StatusConflict)
+		http.Error(w, "this sandbox holds a session started from a profile; start another with aimux spawn --profile <name>", http.StatusConflict)
 		return
 	}
 

@@ -31,6 +31,8 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 	var dryRun bool
 	var wait bool
 	var profileName string
+	var inSandbox bool
+	var profileTimes int
 	var deliverTarget string
 
 	var configs []config.AgentConfig
@@ -46,13 +48,23 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 			"that pins no agent (coding, base) runs under the provider you name, or Claude Code when you name none;\n"+
 			"one that pins an agent refuses another. An agent that cannot do what the profile asks is refused. The profile's\n"+
 			"settings become the agent's own flags. Limits only a sandbox can hold (network, files) are not enforced on\n"+
-			"the host, and the command says so. A profile that runs in a sandbox starts through aimux remote serve.",
+			"the host, and the command says so.\n\n"+
+			"A profile that runs in a sandbox (research) starts a session in a fresh sandbox of its own, with this terminal\n"+
+			"attached; aimux stays its parent and deletes the sandbox when the session ends. It needs the model proxy's\n"+
+			"sandbox entrance on and a terminal, takes --mode (else the profile's own mode) and --dry-run (--json only with\n"+
+			"--dry-run), and refuses the flags it cannot honour yet.",
 			strings.Join(validProviders, ", ")),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			provider := ""
 			if len(args) == 1 {
 				provider = args[0]
+			}
+			if profileTimes > 1 { // the last one must not choose where the session runs
+				return fmt.Errorf("--profile given more than once: name one profile")
+			}
+			if inSandbox && profileName == "" {
+				return fmt.Errorf("--in-sandbox needs --profile <a profile that runs in a sandbox>")
 			}
 			var fromProfile controller.HostLaunch
 			if profileName != "" {
@@ -63,6 +75,12 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 				m, err := profile.Resolve(profileName, user)
 				if err != nil {
 					return err
+				}
+				if inSandbox && m.Runs != "sandbox" { // the TUI's sandbox pane: never a session on this machine
+					return fmt.Errorf("profile %s does not run in a sandbox (it runs %s)", m.Name, m.Runs)
+				}
+				if m.Runs == "sandbox" { // the same command starts it, in a sandbox of its own
+					return spawnSandbox(cmd, m, provider, mode, dryRun)
 				}
 				if fromProfile, err = controller.HostProfileLaunch(m, provider, model); err != nil {
 					return err
@@ -327,7 +345,7 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 
 	cmd.Flags().StringVar(&dir, "dir", "", "Working directory (default: current)")
 	cmd.Flags().StringVar(&model, "model", "", "Model override")
-	cmd.Flags().StringVar(&profileName, "profile", "", "Start from a profile that runs on the host (aimux profile list)")
+	cmd.Flags().Var(&countedString{value: &profileName, times: &profileTimes}, "profile", "Start from a profile: on the host, or in a fresh sandbox of its own as the profile says (aimux profile list)")
 	cmd.Flags().StringVar(&mode, "mode", "", "Permission mode, the same words for every agent: plan, acceptEdits, dontAsk, bypass (default: default_mode in the config, else the agent's own)")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Initial prompt")
 	cmd.Flags().StringVar(&runtime, "runtime", "", "Runtime: local (default) or container")
@@ -336,6 +354,8 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 	cmd.Flags().StringVar(&shell, "shell", "", "Login shell (default: $SHELL)")
 	cmd.Flags().StringVar(&sessionMgr, "session", "", "Where it starts: here (this terminal, the default when typed at one), tmux (the default for scripts: --json, --wait, --deliver), or iterm (a new pane of this iTerm2 window)")
 	cmd.Flags().BoolVar(&otel, "otel", false, "Enable OTEL telemetry")
+	cmd.Flags().BoolVar(&inSandbox, "in-sandbox", false, "Refuse unless the profile runs in a sandbox (the TUI's sandbox pane)")
+	_ = cmd.Flags().MarkHidden("in-sandbox")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show spawn command without executing")
 	cmd.Flags().BoolVar(&wait, "wait", false, "Block until the spawned session exits")
 	cmd.Flags().StringVar(&deliverTarget, "deliver", "", "Delivery target: stdout (default), file:<path>, webhook:<url>")
@@ -346,3 +366,21 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 var spawnOnTerminal = func() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) // #nosec G115 -- file descriptors
 }
+
+// countedString is a string flag that counts how often it is given, so a command can refuse a repeat instead of
+// letting the last one win.
+type countedString struct {
+	value *string
+	times *int
+}
+
+func (c *countedString) String() string {
+	if c.value == nil {
+		return ""
+	}
+	return *c.value
+}
+
+func (c *countedString) Set(v string) error { *c.value = v; *c.times++; return nil }
+
+func (c *countedString) Type() string { return "string" }

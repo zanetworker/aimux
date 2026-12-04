@@ -171,7 +171,7 @@ func TestEntrance_RefusesWithoutALease(t *testing.T) {
 		if res.Code != http.StatusUnauthorized || res.Header().Get("Connection") != "close" {
 			t.Errorf("%s: HTTP %d, Connection %q", name, res.Code, res.Header().Get("Connection"))
 		}
-		if !strings.Contains(res.Body.String(), "reattach") {
+		if !strings.Contains(res.Body.String(), "aimux spawn --profile") {
 			t.Errorf("%s: the refusal does not say what to do: %s", name, res.Body)
 		}
 	}
