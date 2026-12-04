@@ -350,3 +350,20 @@ func TestMade(t *testing.T) {
 		}
 	}
 }
+
+// The caller's permission flags go on to the harness in the sandbox; any other argument is refused, by name.
+func TestPlan_PermissionArgs(t *testing.T) {
+	m := research(t)
+	c := compiledFor(t, m, modelproxy.EntrancePort)
+	session := "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+	a, err := Plan(m, c, modelproxy.EntrancePort, func() string { return session }, "--permission-mode", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(a.ClaudeArgs); n < 2 || a.ClaudeArgs[n-2] != "--permission-mode" || a.ClaudeArgs[n-1] != "default" {
+		t.Errorf("args %q", a.ClaudeArgs)
+	}
+	if _, err := Plan(m, c, modelproxy.EntrancePort, func() string { return session }, "--dangerously-skip-permissions", "-c"); err == nil || !strings.Contains(err.Error(), "-c") {
+		t.Errorf("err %v", err)
+	}
+}

@@ -60,7 +60,7 @@ type Attach struct {
 
 // Plan is a fresh attach for m, compiled as c with the entrance on entrancePort. It refuses a profile that does not
 // run in a sandbox, and the entrance off: a sandbox started otherwise would reach the model without the record.
-func Plan(m profile.Manifest, c profile.Compiled, entrancePort int, newSession func() string) (Attach, error) {
+func Plan(m profile.Manifest, c profile.Compiled, entrancePort int, newSession func() string, callerArgs ...string) (Attach, error) {
 	if m.Runs != "sandbox" {
 		return Attach{}, fmt.Errorf("%w: %s runs %q", ErrNotSandbox, m.Name, m.Runs)
 	}
@@ -81,10 +81,19 @@ func Plan(m profile.Manifest, c profile.Compiled, entrancePort int, newSession f
 	if err != nil || !ok {
 		return Attach{}, fmt.Errorf("%w: %s cannot start a terminal session in a sandbox", harnessconfig.ErrHarnessNotSupported, harness)
 	}
+	// The caller's permission flags go on to the harness; nothing else the caller gives is taken.
+	permission, other, err := starter.TerminalPermission(callerArgs)
+	if err != nil {
+		return Attach{}, err
+	}
+	if len(other) > 0 {
+		return Attach{}, RefuseArgs(harness, other)
+	}
 	args, err := starter.TerminalArgs(c.Capabilities(), session)
 	if err != nil {
 		return Attach{}, fmt.Errorf("profile %s: %w", m.Name, err)
 	}
+	args = append(args, permission...)
 	name, err := sandboxName(m.Name)
 	if err != nil {
 		return Attach{}, err
@@ -379,3 +388,32 @@ func launchScript(baseURL string, claudeArgs []string) string {
 
 // shellQuote is s as one word for sh: an empty one stays an argument.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// longFlag is the shape of a long option's name, the only part of a refused argument a refusal shows.
+var longFlag = regexp.MustCompile(`^--[a-z][a-z0-9-]*$`)
+
+// RefuseArgs is the refusal of arguments a sandbox session does not take, beside the harness's permission flags.
+// It names the flags only, never a value or a prompt: an inline settings document may hold secrets.
+func RefuseArgs(harness string, other []string) error {
+	var flags []string
+	unnamed := 0
+	for i, a := range other {
+		if a == "--" { // what follows is the harness's own (a prompt, perhaps): counted, never shown
+			unnamed += len(other) - i
+			break
+		}
+		if name, _, _ := strings.Cut(a, "="); longFlag.MatchString(name) {
+			flags = append(flags, name)
+		} else {
+			unnamed++ // a value, a prompt, or a short option that may carry one (-r<id>)
+		}
+	}
+	what := strings.Join(flags, " ")
+	if unnamed > 0 {
+		if what != "" {
+			what += " and "
+		}
+		what += fmt.Sprintf("%d other argument(s)", unnamed)
+	}
+	return fmt.Errorf("a sandbox session takes only permission flags for %s beside --profile, not %s", harness, what)
+}

@@ -51,9 +51,20 @@ func TestClaudeProfile_Refusals(t *testing.T) {
 	for args, says := range map[string]string{
 		"--profile research":         "sandbox_entrance",
 		"--profile coding":           "aimux spawn --profile coding",
-		"--profile research -c":      "takes no arguments for Claude Code",
+		"--profile research -c":      "takes only permission flags",
 		"--profile nope":             "nope",
-		"--profile work-readonly -p": "takes no arguments for Claude Code",
+		"--profile work-readonly -p": "takes only permission flags",
+		// What the claude and clauded shell functions add gets past the argument check, to the entrance.
+		"--permission-mode default --profile research":         "sandbox_entrance",
+		"--dangerously-skip-permissions --profile research":    "sandbox_entrance",
+		"--profile research --permission-mode -c":              "needs a mode",
+		"--profile research --dangerously-skip-permissions=no": "takes no value",
+		// A refused argument is named, never its value (inline settings may hold secrets).
+		`--profile research --settings={"env":{"K":"s3cret"}}`: "--settings",
+		"--profile research -- -s3cret":                        "other argument",
+		"--profile research -rs3cret":                          "other argument",
+		// A mode is read where the caller wrote it, before --profile is taken out.
+		"--permission-mode --profile research bypassPermissions": "needs a mode",
 	} {
 		var errOut bytes.Buffer
 		c := newHarnessCmd(claude, "")
@@ -63,6 +74,9 @@ func TestClaudeProfile_Refusals(t *testing.T) {
 		err := c.Execute()
 		if err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%s: %v, want an error mentioning %q", args, err, says)
+		}
+		if err != nil && strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: the error repeats a value: %v", args, err)
 		}
 	}
 	if ranHarness {

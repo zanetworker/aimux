@@ -28,6 +28,9 @@ type SessionStarter interface {
 // the harness's own command name.
 type TerminalStarter interface {
 	TerminalArgs(c Capabilities, sessionID string) ([]string, error)
+	// TerminalPermission splits the caller's arguments into the harness's permission flags, which a sandbox
+	// session passes on to the harness, and the rest, which it refuses. An error: a permission flag is malformed.
+	TerminalPermission(args []string) (permission, rest []string, err error)
 }
 
 // hosts is every harness a profile can start on the host. Adding one is a type in this package and a line here,
