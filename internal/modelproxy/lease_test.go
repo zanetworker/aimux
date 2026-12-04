@@ -72,7 +72,7 @@ func TestLeases_RenewDeleteAndReplace(t *testing.T) {
 	l := NewLeases()
 	at := time.Now()
 	first := newLease(t, l, at)
-	if err := l.Renew(testSession, at.Add(10*time.Minute)); err != nil {
+	if err := l.RenewToken(first, at.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := l.Lookup(first, at.Add(LeaseTTL+5*time.Minute)); !ok {
@@ -82,11 +82,11 @@ func TestLeases_RenewDeleteAndReplace(t *testing.T) {
 	if _, ok := l.Lookup(first, at); ok {
 		t.Error("the earlier token still works after a new lease for the same session")
 	}
-	l.Delete(testSession)
+	l.DeleteToken(second)
 	if _, ok := l.Lookup(second, at); ok {
 		t.Error("a deleted session's lease still works")
 	}
-	if err := l.Renew(testSession, at); !errors.Is(err, ErrUnknownLease) {
+	if err := l.RenewToken(second, at); !errors.Is(err, ErrUnknownLease) {
 		t.Errorf("renewing a deleted lease: %v", err)
 	}
 }
@@ -96,7 +96,7 @@ func TestLeases_ExpiredIsNotRenewed(t *testing.T) {
 	l := NewLeases()
 	at := time.Now()
 	token := newLease(t, l, at)
-	if err := l.Renew(testSession, at.Add(LeaseTTL)); !errors.Is(err, ErrUnknownLease) {
+	if err := l.RenewToken(token, at.Add(LeaseTTL)); !errors.Is(err, ErrUnknownLease) {
 		t.Fatalf("renewing an expired lease: %v", err)
 	}
 	if _, ok := l.Lookup(token, at); ok {

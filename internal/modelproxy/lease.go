@@ -25,7 +25,7 @@ const (
 	LeaseRenewEvery = 2 * time.Minute
 )
 
-// ErrUnknownLease is a renewal for a session that holds no lease.
+// ErrUnknownLease is a renewal for a token that holds no live lease.
 var ErrUnknownLease = errors.New("no lease for this session")
 
 var sessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -64,9 +64,21 @@ func NewLeaseToken() (string, error) {
 
 var leaseToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// ErrLeaseReplaced is a lease put again while its session holds a newer one: its holder's lease was replaced, and
+// putting it back would undo that.
+var ErrLeaseReplaced = errors.New("the session holds a newer lease; this one was replaced")
+
 // Put stores l under token (from NewLeaseToken), expiring LeaseTTL after at. A session already holding a lease
-// gets the new token; the old one stops working.
-func (t *Leases) Put(l Lease, token string, at time.Time) error {
+// gets the new token; the old one stops working. A token another session holds is refused.
+func (t *Leases) Put(l Lease, token string, at time.Time) error { return t.put(l, token, at, true) }
+
+// PutAgain is Put for a lease its holder already put, put back after the proxy lost it (a restart): it only
+// fills an empty slot, and is ErrLeaseReplaced while the session holds another live lease.
+func (t *Leases) PutAgain(l Lease, token string, at time.Time) error {
+	return t.put(l, token, at, false)
+}
+
+func (t *Leases) put(l Lease, token string, at time.Time, replace bool) error {
 	switch {
 	case !sessionID.MatchString(l.Session):
 		return fmt.Errorf("a lease needs a session id, not %q", l.Session)
@@ -75,6 +87,7 @@ func (t *Leases) Put(l Lease, token string, at time.Time) error {
 	case !leaseToken.MatchString(token):
 		return errors.New("a lease token is 64 lowercase hex characters")
 	}
+	digest := sha256.Sum256([]byte(token))
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for session, h := range t.bySession {
@@ -82,7 +95,15 @@ func (t *Leases) Put(l Lease, token string, at time.Time) error {
 			delete(t.bySession, session) // launchers that exited without ending their lease
 		}
 	}
-	t.bySession[l.Session] = &held{lease: l, digest: sha256.Sum256([]byte(token)), expires: at.Add(LeaseTTL)}
+	for session, h := range t.bySession {
+		if session != l.Session && subtle.ConstantTimeCompare(h.digest[:], digest[:]) == 1 {
+			return errors.New("this token holds another session's lease")
+		}
+	}
+	if h, held := t.bySession[l.Session]; held && !replace && subtle.ConstantTimeCompare(h.digest[:], digest[:]) != 1 {
+		return ErrLeaseReplaced
+	}
+	t.bySession[l.Session] = &held{lease: l, digest: digest, expires: at.Add(LeaseTTL)}
 	return nil
 }
 
@@ -106,25 +127,50 @@ func (t *Leases) Lookup(token string, at time.Time) (Lease, bool) {
 	return found.lease, true
 }
 
-// Renew makes a session's lease live LeaseTTL after at.
-func (t *Leases) Renew(session string, at time.Time) error {
+// RenewToken makes token's lease live LeaseTTL after at. A token that is not a live lease's (expired, ended, or
+// retired by a newer lease for its session) is ErrUnknownLease: its holder puts a lease again.
+func (t *Leases) RenewToken(token string, at time.Time) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	h, ok := t.bySession[session]
-	if ok && !at.Before(h.expires) {
-		// An expired lease stays ended: its launcher must put a new one.
-		delete(t.bySession, session)
-		ok = false
-	}
-	if !ok {
-		return fmt.Errorf("%w: session %s", ErrUnknownLease, session)
+	session, h := t.byToken(token)
+	if h == nil || !at.Before(h.expires) {
+		if h != nil {
+			delete(t.bySession, session) // an expired lease stays ended: its holder puts a new one
+		}
+		return ErrUnknownLease
 	}
 	h.expires = at.Add(LeaseTTL)
 	return nil
 }
 
-// Delete ends a session's lease.
-func (t *Leases) Delete(session string) {
+// DeleteToken ends token's lease. A token that is not a live lease's ends nothing: a stale holder cannot end the
+// lease that replaced its own.
+func (t *Leases) DeleteToken(token string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if session, h := t.byToken(token); h != nil {
+		delete(t.bySession, session)
+	}
+}
+
+// byToken is the session and lease token holds, compared in constant time; nil when none does.
+func (t *Leases) byToken(token string) (string, *held) {
+	if len(token) != 64 {
+		return "", nil
+	}
+	digest := sha256.Sum256([]byte(token))
+	var session string
+	var found *held
+	for s, h := range t.bySession {
+		if subtle.ConstantTimeCompare(h.digest[:], digest[:]) == 1 {
+			session, found = s, h
+		}
+	}
+	return session, found
+}
+
+// deleteSession ends a session's lease whatever its token: what a restarted proxy's empty table amounts to.
+func (t *Leases) deleteSession(session string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.bySession, session)

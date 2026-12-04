@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"time"
 )
 
@@ -49,12 +48,22 @@ func (c LeaseClient) do(ctx context.Context, method, path string, body []byte) (
 	return res, nil
 }
 
-// Put stores l under token (from NewLeaseToken). Call it again after the proxy restarted.
+// Put stores l under token (from NewLeaseToken), replacing any lease its session held.
 func (c LeaseClient) Put(ctx context.Context, l Lease, token string) error {
+	return c.put(ctx, l, token, false)
+}
+
+// PutAgain puts a lease back after the proxy lost it; ErrLeaseReplaced while its session holds a newer one.
+func (c LeaseClient) PutAgain(ctx context.Context, l Lease, token string) error {
+	return c.put(ctx, l, token, true)
+}
+
+func (c LeaseClient) put(ctx context.Context, l Lease, token string, again bool) error {
 	body, err := json.Marshal(struct {
 		Lease
 		Token string `json:"token"`
-	}{l, token})
+		Again bool   `json:"again,omitempty"`
+	}{l, token, again})
 	if err != nil {
 		return err
 	}
@@ -62,30 +71,52 @@ func (c LeaseClient) Put(ctx context.Context, l Lease, token string) error {
 	if err != nil {
 		return err
 	}
-	return answer(res, "put the lease")
+	if res.StatusCode == http.StatusConflict {
+		_ = res.Body.Close()
+		return ErrLeaseReplaced
+	}
+	if res.StatusCode/100 != 2 {
+		return answer(res, "put the lease")
+	}
+	defer func() { _ = res.Body.Close() }()
+	var ok struct {
+		API int `json:"api"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
+	if json.Unmarshal(raw, &ok) != nil || ok.API < LeaseAPI {
+		return ErrOlderProxy
+	}
+	return nil
 }
 
-// Renew keeps a session's lease alive for another LeaseTTL. ErrUnknownLease means the proxy no longer holds it
-// (it restarted): put it again.
-func (c LeaseClient) Renew(ctx context.Context, session string) error {
-	res, err := c.do(ctx, http.MethodPost, "/v1/leases/"+url.PathEscape(session)+"/renew", nil)
+// Renew keeps token's lease alive for another LeaseTTL. ErrUnknownLease means the proxy holds no live lease for it
+// (it restarted, or the lease expired or was replaced): put it again.
+func (c LeaseClient) Renew(ctx context.Context, token string) error {
+	res, err := c.do(ctx, http.MethodPost, "/v1/leases/renew", tokenBody(token))
 	if err != nil {
 		return err
 	}
 	if res.StatusCode == http.StatusNotFound {
-		_ = res.Body.Close()
-		return fmt.Errorf("%w: session %s", ErrUnknownLease, session)
+		return notFound(res)
 	}
 	return answer(res, "renew the lease")
 }
 
-// Delete ends a session's lease.
-func (c LeaseClient) Delete(ctx context.Context, session string) error {
-	res, err := c.do(ctx, http.MethodDelete, "/v1/leases/"+url.PathEscape(session), nil)
+// Delete ends token's lease.
+func (c LeaseClient) Delete(ctx context.Context, token string) error {
+	res, err := c.do(ctx, http.MethodPost, "/v1/leases/end", tokenBody(token))
 	if err != nil {
 		return err
 	}
+	if res.StatusCode == http.StatusNotFound {
+		return notFound(res)
+	}
 	return answer(res, "end the lease")
+}
+
+func tokenBody(token string) []byte {
+	body, _ := json.Marshal(map[string]string{"token": token})
+	return body
 }
 
 // answer is nil for a 2xx, otherwise the proxy's error message (which never carries a token).
@@ -102,4 +133,22 @@ func answer(res *http.Response, what string) error {
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
 	_ = json.Unmarshal(raw, &e)
 	return fmt.Errorf("%s: HTTP %d: %s", what, res.StatusCode, e.Error.Message)
+}
+
+// ErrOlderProxy is a model proxy that does not serve this lease API: it is a build behind the caller.
+var ErrOlderProxy = errors.New("the model proxy does not serve this lease API; upgrade it (aimux upgrade model-proxy)")
+
+// notFound tells the proxy's own "no live lease holds this token" (ErrUnknownLease) from a route it does not have.
+func notFound(res *http.Response) error {
+	defer func() { _ = res.Body.Close() }()
+	var e struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
+	if json.Unmarshal(raw, &e) == nil && e.Error.Type == "not_found_error" {
+		return ErrUnknownLease
+	}
+	return ErrOlderProxy
 }
