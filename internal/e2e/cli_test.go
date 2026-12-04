@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,10 +114,29 @@ func TestSpawnProfileDryRun(t *testing.T) {
 		t.Errorf("stderr does not say what the host does not hold: %q", stderr.String())
 	}
 
+	// A sandbox profile starts from the same command. With the entrance off it says how to turn it on; with it
+	// on, a dry run plans the sandbox session and makes nothing.
+	home := t.TempDir()
+	env := append(os.Environ(), "HOME="+home, "AIMUX_PROFILE_DIR="+t.TempDir())
 	cmd = exec.Command(binaryPath, "spawn", "--profile", "research", "--dry-run")
-	cmd.Env = append(os.Environ(), "AIMUX_PROFILE_DIR="+t.TempDir())
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "aimux remote serve") {
-		t.Errorf("a sandboxed profile: err %v, out %s", err, out)
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "sandbox_entrance") {
+		t.Errorf("a sandboxed profile, entrance off: err %v, out %s", err, out)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	on := "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    sandbox_entrance: true\n"
+	if err := os.WriteFile(filepath.Join(home, ".aimux", "config.yaml"), []byte(on), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command(binaryPath, "spawn", "--profile", "research", "--mode", "plan", "--dry-run", "--json")
+	cmd.Env = env
+	out, err = cmd.Output()
+	var plan map[string]interface{}
+	if err != nil || json.Unmarshal(out, &plan) != nil || plan["runs"] != "sandbox" || plan["profile"] != "research" ||
+		!strings.HasPrefix(fmt.Sprint(plan["sandbox"]), "ax-") || !strings.Contains(fmt.Sprint(plan["extra_args"]), "plan") {
+		t.Errorf("a sandboxed profile, entrance on: err %v, out %s", err, out)
 	}
 }
 

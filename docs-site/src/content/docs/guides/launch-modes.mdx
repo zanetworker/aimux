@@ -16,7 +16,7 @@ The launcher (`:new` in TUI, **+ Launch** in web dashboard, `aimux spawn` on CLI
 | **Execution** | `execution` | local, hybrid | local |
 | **Shell** | `shell` | /bin/zsh, /bin/bash, /bin/sh | $SHELL |
 | **Session** | `session_manager` | tmux in the launcher and dashboard; `aimux spawn --session` takes `here`, `tmux` and `iterm` | tmux; `here` for `aimux spawn` typed at a terminal |
-| **Profile** | none | none, or a [profile](/guides/profiles/) that starts on this machine; with a sandbox environment (`openshell`), a sandbox profile such as `research`, started through the model proxy's sandbox entrance | none |
+| **Profile** | none | none, or a [profile](/guides/profiles/) that starts on this machine; with an openshell environment, a sandbox profile such as `research`: its own sandbox, attached in the pane (`aimux spawn --profile research`, not the `--runtime remote` path), started through the model proxy's sandbox entrance | none |
 | **Tracing** | (per-launch) | ON, OFF | ON if OTEL receiver is running |
 
 `aimux spawn` starts the `local` and `container` runtimes. A `remote` one comes from the TUI launcher or the dashboard, which hold the connection to the gateway; `aimux spawn` refuses it and says so.
@@ -99,6 +99,8 @@ Codex's older words still work as the modes they meant: `read-only` is `plan`, `
 - **here** (command line only; the default when you type `aimux spawn` at a terminal): the session starts in the terminal you typed in, exactly as if you had typed the agent's own command. aimux hands the terminal over and is gone; a profile's ledger line is written first.
 - **tmux** (the default in the launcher and the dashboard, and for `aimux spawn` when a script is reading: `--json`, `--wait`, `--deliver`, or no terminal): Sessions persist after detach. You can close aimux and reattach later. Sessions appear with `tmux ls`.
 - **iterm**: A split pane in the iTerm2 window you are in, from the command line only: `aimux spawn claude --session iterm`, when aimux runs inside iTerm2 (not inside tmux in iTerm2). The launcher and the dashboard's launch dialog offer tmux alone, since they follow what they start by its tmux session. `--wait`, and a container or remote runtime, are refused with `--session iterm` before anything starts.
+
+These are for sessions on this machine. A session from a sandbox profile (`aimux spawn --profile research`) always attaches the terminal that typed it, takes no `--session`, needs a terminal, and does not read `default_mode` (pass `--mode`).
 
 `--session here` with `--json`, `--wait` or `--deliver` is refused: a session that takes over the terminal has no answer to print or wait on.
 

@@ -592,11 +592,11 @@ func localActivity(registry *provider.Registry, home string) *controller.LocalAc
 }
 
 // sandboxSessionCommand is the command the TUI runs in a pane for a session of a sandbox profile: this binary's
-// aimux claude --profile, which owns the sandbox and the session's pass.
+// aimux spawn --profile, which owns the sandbox and the session's pass.
 func sandboxSessionCommand(profile string) []string {
 	exe, err := os.Executable()
 	if err != nil {
 		exe = "aimux"
 	}
-	return []string{exe, "claude", "--profile", profile}
+	return []string{exe, "spawn", "--profile", profile, "--in-sandbox"}
 }

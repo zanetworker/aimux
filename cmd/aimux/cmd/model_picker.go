@@ -259,8 +259,8 @@ func newHarnessCmd(host harnessconfig.Host, defaultMode string) *cobra.Command {
 			"fits them, your default permission mode is applied when you name none, and the session is recorded as\n" +
 			"started by aimux. Carrying on a session (-c, --resume) adds none of that: the session already exists.\n\n" +
 			"Every argument is passed to " + name + " untouched, so a flag of your own always wins.\n\n" +
-			"--profile <name> is aimux's: with a sandbox profile (research) the session starts in a sandbox of its own,\n" +
-			"and only " + name + "'s permission flags beside it are passed on; anything else is refused.\n\n" +
+			"Profiles are aimux spawn's: aimux spawn --profile <name> starts a session from one, on this machine or\n" +
+			"in a sandbox of its own, as the profile says.\n\n" +
 			"Alias it to use it everywhere: alias " + name + "='aimux " + name + "'.",
 		DisableFlagParsing: true, // every flag belongs to the harness, not to aimux
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -268,21 +268,6 @@ func newHarnessCmd(host harnessconfig.Host, defaultMode string) *cobra.Command {
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
-			}
-			// --profile is aimux's: a sandbox profile starts the session in a sandbox of its own.
-			profileName, rest, err := takeProfileArg(args)
-			if err != nil {
-				return err
-			}
-			if profileName != "" {
-				// A permission flag is read whole where the caller wrote it, before --profile is taken out
-				// (so --permission-mode --profile x is a missing mode, not the mode x's neighbour).
-				if ts, ok := host.(harnessconfig.TerminalStarter); ok {
-					if _, _, err := ts.TerminalPermission(args); err != nil {
-						return err
-					}
-				}
-				return claudeInSandbox(cmd.Context(), home, host, profileName, rest, cmd.ErrOrStderr())
 			}
 			// What aimux adds. A mode the harness lacks is the one thing here worth stopping for.
 			run, err := controller.WrapHarnessRun(host, args, defaultMode, uuid.NewString)

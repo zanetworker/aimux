@@ -89,8 +89,10 @@ func newSandboxCmdWith(env browserEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sandbox",
 		Short: "The OpenShell sandboxes profiles and the tool runner run in: status, setup (images and providers) and verify",
-		Long: "Profiles that run in a sandbox (research, work-readonly) get one sandbox each, aimux-<profile>, which\n" +
-			"aimux remote serve creates on first use and updates when the compiled policy changes. These commands\n" +
+		Long: "For Wingman's turns, profiles that run in a sandbox (research, work-readonly) get one sandbox each,\n" +
+			"aimux-<profile>, which aimux remote serve creates on first use and updates when the compiled policy\n" +
+			"changes (a session started with aimux spawn --profile gets a fresh ax-... sandbox of its own, deleted when\n" +
+			"it ends). These commands\n" +
 			"check and prepare what those sandboxes need; none of them creates a sandbox, except verify, which\n" +
 			"ensures aimux-work-readonly as serve does.\n\n" +
 			"The tool runner, aimux-tools, is the sandbox cli and http-openapi tools run in.\n" +

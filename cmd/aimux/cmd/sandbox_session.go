@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,56 +10,26 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/debuglog"
 	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/profile"
+	"github.com/zanetworker/aimux/internal/provider"
 	"github.com/zanetworker/aimux/internal/remoteapp"
 	"github.com/zanetworker/aimux/internal/sandboxattach"
 	"github.com/zanetworker/aimux/internal/sandboxlaunch"
 	"github.com/zanetworker/aimux/internal/toolgateway"
 )
-
-// takeProfileArg takes aimux's --profile (or --profile=) out of a harness command line, leaving every other
-// argument as it was. Naming it twice, or with no name, is an error.
-func takeProfileArg(args []string) (name string, rest []string, err error) {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" { // what follows is the harness's own, --profile included
-			rest = append(rest, args[i:]...)
-			break
-		}
-		var value string
-		switch {
-		case a == "--profile":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return "", nil, errors.New("--profile needs a profile name (aimux profile list)")
-			}
-			value = args[i+1]
-			i++
-		case strings.HasPrefix(a, "--profile="):
-			value = strings.TrimPrefix(a, "--profile=")
-		default:
-			rest = append(rest, a)
-			continue
-		}
-		if value == "" {
-			return "", nil, errors.New("--profile needs a profile name (aimux profile list)")
-		}
-		if name != "" {
-			return "", nil, errors.New("--profile is given twice")
-		}
-		name = value
-	}
-	return name, rest, nil
-}
 
 // runAttach runs the command that attaches this terminal to a sandbox session until it ends, or until a signal on
 // stop asks it to; tests replace it.
@@ -94,48 +65,33 @@ func restoreTerminal() {
 // cleanupLimit bounds ending a session: the pass and the sandbox, after the session or a signal.
 const cleanupLimit = 30 * time.Second
 
-// claudeInSandbox starts Claude Code in a fresh sandbox of profile name, with this terminal attached, and stays
-// its parent while it runs: aimux renews the session's pass, and ends the pass and deletes the sandbox when the
-// session ends. Arguments for Claude Code beside the profile are not taken yet.
-func claudeInSandbox(ctx context.Context, home string, host harnessconfig.Host, name string, rest []string, errOut io.Writer) error {
-	user, loadErr := profile.LoadDir(profileDir()) // a bad file hides only itself
-	m, err := profile.Resolve(name, user)
-	if err != nil {
-		if loadErr != nil {
-			return fmt.Errorf("%w (some profile files did not load: %v)", err, loadErr)
-		}
-		return err
-	}
-	if m.Runs == "host" {
-		return fmt.Errorf("profile %s runs on this machine: start it with aimux spawn --profile %s", name, name)
-	}
-	// Before anything is made: only the harness's permission flags are taken (Plan passes them on).
-	if ts, ok := host.(harnessconfig.TerminalStarter); !ok {
-		return fmt.Errorf("%s cannot start a session in a sandbox", host.Name())
-	} else if _, other, err := ts.TerminalPermission(rest); err != nil {
-		return err
-	} else if len(other) > 0 {
-		return sandboxattach.RefuseArgs(host.Name(), other)
-	}
+// planSandboxSession plans a session of sandbox profile m: the entrance's address from the settings, the profile
+// compiled against the tool gateway's snapshot, a fresh sandbox name and session id, and the harness's flags
+// with harnessArgs (its permission flags; anything else is refused). Nothing is made.
+func planSandboxSession(home string, m profile.Manifest, harnessArgs []string) (sandboxattach.Attach, error) {
 	gw, err := remoteapp.NewEntranceSetting(home).CompileAddr()
 	if err != nil {
-		return err
+		return sandboxattach.Attach{}, err
 	}
 	if gw.EntrancePort == 0 {
-		return sandboxattach.ErrEntranceOff
+		return sandboxattach.Attach{}, sandboxattach.ErrEntranceOff
 	}
 	snap, _, err := toolgateway.NewStore(home).Reload()
 	if err != nil {
-		return err
+		return sandboxattach.Attach{}, err
 	}
 	c, err := profile.CompileAt(m, snap, gw)
 	if err != nil {
-		return fmt.Errorf("compile %s: %w", name, err)
+		return sandboxattach.Attach{}, fmt.Errorf("compile %s: %w", m.Name, err)
 	}
-	a, err := sandboxattach.Plan(m, c, gw.EntrancePort, uuid.NewString, rest...)
-	if err != nil {
-		return err
-	}
+	return sandboxattach.Plan(m, c, gw.EntrancePort, uuid.NewString, harnessArgs...)
+}
+
+// runSandboxSession starts the planned session in its sandbox, with this terminal attached, and stays its parent
+// while it runs: aimux renews the session's pass, and ends the pass and deletes the sandbox when the session
+// ends, when this terminal closes, on a stop, or when the process that started this one is gone.
+func runSandboxSession(ctx context.Context, home string, a sandboxattach.Attach, errOut io.Writer) error {
+	name := a.Profile
 	run := sandboxlaunch.ExecRunner()
 	policies := filepath.Join(home, ".aimux", "sandboxes")
 	_, _ = fmt.Fprintf(errOut, "aimux: starting a %s sandbox...\n", name)
@@ -223,4 +179,77 @@ func watchParent(ctx context.Context, ppid func() int, every time.Duration) <-ch
 func SandboxEntranceOn(home string) bool {
 	gw, err := remoteapp.NewEntranceSetting(home).CompileAddr()
 	return err == nil && gw.EntrancePort != 0
+}
+
+// sandboxSpawnFlags are the spawn flags a sandbox session cannot honour yet: the profile chooses the model, the
+// folder is not copied in yet, and the session starts in this terminal through the entrance.
+var sandboxSpawnFlags = []string{"model", "prompt", "dir", "session", "runtime", "environment", "execution", "shell",
+	"otel", "wait", "deliver"}
+
+// spawnSandbox starts a session of sandbox profile m from aimux spawn: what the flags ask that it cannot honour
+// is refused by name, a provider must be the one its harness runs as, and --mode becomes the harness's own
+// permission flags. With dryRun it says what would start and makes nothing.
+func spawnSandbox(cmd *cobra.Command, m profile.Manifest, providerName, mode string, dryRun bool) error {
+	for _, f := range sandboxSpawnFlags {
+		if cmd.Flags().Changed(f) {
+			return fmt.Errorf("profile %s runs in a sandbox, which does not take --%s yet", m.Name, f)
+		}
+	}
+	if !dryRun {
+		// The session is this terminal: it prints no result and cannot run without one. Refused before anything
+		// is made (a sandbox, a pass).
+		if jsonOutput {
+			return fmt.Errorf("profile %s starts a session attached to this terminal: --json works only with --dry-run", m.Name)
+		}
+		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) { // #nosec G115 -- a file descriptor
+			return fmt.Errorf("profile %s starts a session attached to a terminal, and this has none", m.Name)
+		}
+	}
+	harness := m.Harness
+	if harness == "" {
+		harness = harnessconfig.Hosts()[0].Name() // as sandboxattach.Plan picks it
+	}
+	host, ok := harnessconfig.HostFor(harness)
+	if !ok {
+		return fmt.Errorf("profile %s: no harness %s", m.Name, harness)
+	}
+	if providerName != "" && providerName != host.Provider() {
+		return fmt.Errorf("profile %s starts %s (provider %s), not %s", m.Name, harness, host.Provider(), providerName)
+	}
+	if !controller.SandboxProviderFits(m) {
+		return fmt.Errorf("profile %s names provider %s, and a sandbox session runs %s (provider %s)", m.Name, m.Model.Provider, harness, host.Provider())
+	}
+	var harnessArgs []string
+	if mode != "" {
+		args, err := provider.ModeArgsFor(host.Provider(), mode) // the harness's own words: no other's alias
+		if err != nil {
+			return err
+		}
+		harnessArgs = args
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("find the home directory: %w", err)
+	}
+	a, err := planSandboxSession(home, m, harnessArgs)
+	if err != nil {
+		return err
+	}
+	if dryRun {
+		if jsonOutput {
+			b, _ := json.MarshalIndent(map[string]any{"dry_run": true, "provider": host.Provider(), "runs": "sandbox", "profile": a.Profile,
+				"profile_digest": m.Digest(), "harness": harness, "sandbox": a.Sandbox,
+				"session_id": a.Session, "extra_args": a.ClaudeArgs}, "", "  ")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(b))
+			return nil
+		}
+		quoted := make([]string, len(a.ClaudeArgs))
+		for i, arg := range a.ClaudeArgs {
+			quoted[i] = strconv.Quote(arg) // an empty value stays visible
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "would start profile %s (%s) in sandbox %s, session %s, with arguments: %s\n",
+			a.Profile, harness, a.Sandbox, a.Session, strings.Join(quoted, " "))
+		return nil
+	}
+	return runSandboxSession(cmd.Context(), home, a, cmd.ErrOrStderr())
 }

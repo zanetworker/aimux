@@ -3,6 +3,7 @@ package controller
 import (
 	"sort"
 
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/profile"
 )
 
@@ -19,7 +20,7 @@ type ProfileInfo struct {
 	// Note is the profile in one line, Means in plain words a line each (ProfileNote, DescribeProfile).
 	Note  string   `json:"note,omitempty"`
 	Means []string `json:"means,omitempty"`
-	// Attachable: it runs in a sandbox and a terminal session can start in it (aimux claude --profile, the TUI's
+	// Attachable: it runs in a sandbox and a terminal session can start in it (aimux spawn --profile, the TUI's
 	// launcher with a sandbox environment). A profile with tool sets is not, yet: its tools need the gateway's token.
 	Attachable bool `json:"attachable"`
 	// CannotStart is why a profile that runs on this machine still cannot be started here (it lists tool sets,
@@ -62,7 +63,7 @@ func ListProfiles(profileDir string) []ProfileInfo {
 		}
 		info.Runs, info.Harness, info.Digest, info.Available = m.Runs, m.Harness, m.Digest(), m.Available
 		info.OwnerDefaults = m.Settings.InheritUser
-		info.Attachable = m.Runs == "sandbox" && m.Available && len(m.Tools) == 0
+		info.Attachable = m.Runs == "sandbox" && m.Available && len(m.Tools) == 0 && SandboxProviderFits(m)
 		if m.Runs == "host" && m.Available {
 			// Launchable is what the launch itself says: asked with no agent named, as a launcher first shows it.
 			if _, err := HostProfileLaunch(m, "", ""); err != nil {
@@ -103,4 +104,19 @@ func LaunchableProfiles(profileDir string) []string {
 		}
 	}
 	return names
+}
+
+// SandboxProviderFits reports whether a terminal session of sandbox profile m runs the provider the profile names,
+// if it names one: the session runs the profile's pinned harness, or the first registered one, as
+// sandboxattach.Plan picks it. aimux spawn refuses a profile that does not fit, and the launchers do not offer it.
+func SandboxProviderFits(m profile.Manifest) bool {
+	if m.Model.Provider == "" {
+		return true
+	}
+	harness := m.Harness
+	if harness == "" {
+		harness = harnessconfig.Hosts()[0].Name()
+	}
+	h, ok := harnessconfig.HostFor(harness)
+	return ok && h.Provider() == m.Model.Provider
 }

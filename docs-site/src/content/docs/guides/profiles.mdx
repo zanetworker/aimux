@@ -30,7 +30,7 @@ settings: { inherit_user: false }
 
 | Field | Meaning |
 |---|---|
-| `name` | Must equal the file name without `.yaml`. A profile that runs in a sandbox (`runs: sandbox`) gets the sandbox `aimux-<name>`, which must be lowercase ASCII letters and digits in dash-separated runs (no leading, trailing or doubled dash) and at most 19 characters (OpenShell's limit), so the name is at most 13 characters; `check`, policy compilation and every session refuse another. A `run` profile has no sandbox of its own: its stages run under its roles' profiles |
+| `name` | Must equal the file name without `.yaml`. A profile that runs in a sandbox (`runs: sandbox`) gets the sandbox `aimux-<name>` for Wingman's turns (a session started with `aimux spawn --profile` gets a fresh `ax-…` sandbox of its own instead), which must be lowercase ASCII letters and digits in dash-separated runs (no leading, trailing or doubled dash) and at most 19 characters (OpenShell's limit), so the name is at most 13 characters; `check`, policy compilation and every session refuse another. A `run` profile has no sandbox of its own: its stages run under its roles' profiles |
 | `extends` | The profile this one narrows: `builtin:<name>` or the name of another user profile |
 | `harness` | Optional. A pin on the agent that runs the profile: `claude-code` or `codex`. Left out, the profile is harness-neutral and the launch chooses the agent. A child may add a pin its parent lacks and cannot change one. A pin nothing can honour where the profile runs is refused when the profile is checked: only `claude-code` runs in `acp`, `sandbox` and `run` today |
 | `model` | `provider` and `name`; a child may set either. For `acp` sessions, `name` (`sonnet` or `opus`) is the default when a request names no model |
@@ -153,7 +153,7 @@ aimux spawn --profile base --dir ~/project   # a clean session: none of your set
 aimux spawn --profile base --dry-run --json  # what would start, and what the host does not enforce
 ```
 
-`aimux spawn --profile` starts profiles with `runs: host`. The profile becomes the agent's own launch options, and nothing else:
+`aimux spawn --profile` starts a profile that runs on the host, or one that runs in a sandbox with a terminal session (`research`, [below](#a-session-of-your-own-in-a-sandbox)); profiles that run as Wingman's turns (`page`, `research-with-work`) start through `aimux remote serve`. For `runs: host`, the profile becomes the agent's own launch options, and nothing else:
 
 | In the profile | On the host |
 |---|---|
@@ -175,24 +175,28 @@ The session is recorded as it starts. Claude Code is started under a session id 
 
 ### A session of your own in a sandbox
 
+The same command starts every profile; the profile says where the session runs.
+
 ```bash
-aimux claude --profile research     # or claude --profile research, through the claude shell function
+aimux spawn --profile coding              # on this machine, in this terminal
+aimux spawn --profile research            # in a fresh sandbox of its own, with this terminal attached
+aimux spawn --profile research --mode plan --dry-run   # what would start; nothing is made
 ```
 
-From the TUI: `:new`, choose a sandbox environment (`openshell`), and the Profile row offers the profiles a
-session can start in a sandbox (`research`); the right pane runs `aimux claude --profile research` for you. The
-session ends, with its pass and its sandbox, when Claude Code exits, when you leave the pane, or when you quit
-the TUI. It is not listed as a row to reopen, and its sandbox opens no plain shell: start a new session instead.
-The permission toggle (`Ctrl+B`) is refused there, since it restarts a session on this machine.
+`aimux claude` (and a `claude` shell function that calls it) takes no `--profile`: every argument there is Claude
+Code's. A short alias of your own (`alias sbx='aimux spawn --profile'`) keeps it quick to type.
 
-What the launcher holds to: sandbox profiles are offered for an openshell environment that names no gateway of
-its own (the session uses OpenShell's local gateway); the provider chosen must be the one the profile starts
-(Claude Code for `research`); and while the sandbox entrance is on, an openshell launch with no profile is
-refused, since that sandbox would carry credentials of its own. The dashboard opens no shell in a sandbox a
-session of this kind made either. Should the TUI end without a hangup reaching the session, the session notices
-within a second that its parent is gone and ends the same way.
+From the TUI: `:new`, choose an openshell environment, and the Profile row offers the profiles a session can start
+in a sandbox (`research`); the right pane runs `aimux spawn --profile research` for you. The session ends, with its
+pass and its sandbox, when Claude Code exits, when you leave the pane, or when you quit the TUI. It is not listed
+as a row to reopen, and its sandbox opens no plain shell (the dashboard refuses one too): start a new session
+instead. The permission toggle (`Ctrl+B`) is refused there, since it restarts a session on this machine. Sandbox
+profiles are offered for an openshell environment that names no gateway of its own (the session uses OpenShell's
+local gateway), the provider chosen must be the one the profile starts (Claude Code for `research`), and while
+the sandbox entrance is on, an openshell launch with no profile is refused, since that sandbox would carry
+credentials of its own.
 
-Starts Claude Code in a fresh sandbox of a `runs: sandbox` profile, with this terminal attached, through the model
+The session is Claude Code in a fresh sandbox of a `runs: sandbox` profile, reaching the model through the model
 proxy's sandbox entrance. Its model calls are in the ledger like any other session's, with `place: sandbox`, the
 sandbox and the profile. Nothing of yours goes in: Claude Code's login is an OpenShell placeholder that OpenShell
 swaps for the real one only on the way to the entrance.
@@ -201,22 +205,24 @@ swaps for the real one only on the way to the entrance.
   comes from), then the entrance on: `sandbox_entrance: true` in `~/.aimux/config.yaml`, with the Anthropic engine
   on for the inference proxy (see [Parts](/guides/parts/)), then `aimux setup --apply`. With the entrance off the
   command refuses and starts nothing.
-- **The model proxy must read the pass from the header.** That comes with the entrance change that moves the pass
-  out of the address (in progress); with an older proxy, the session starts and each model call is refused (401).
 - **The session's pass.** aimux puts a pass for the session before it starts and renews it every 10 seconds while
   you are attached. It reaches Claude Code in the `X-Aimux-Lease` header, never in an address, so OpenShell's
   request log does not keep it, and never on a command line: it is handed to the sandbox over stdin, into a file
-  only the sandbox's user can read, which is deleted before Claude Code starts. With the entrance change above, a pass
-  nobody renews stops working within a minute; with an older proxy, within 15 minutes. If the pass cannot be put (the proxy does not answer), nothing starts.
+  only the sandbox's user can read, which is deleted before Claude Code starts. A pass nobody renews stops working
+  within a minute. If the pass cannot be put (the proxy does not answer, or is older than lease API 3), nothing
+  starts.
 - **When you leave Claude Code**, aimux ends the pass and deletes the sandbox. Your folder is not copied in yet,
   and a session cannot be resumed after you leave; both come with the next change.
 - **What Claude Code gets** is what the profile allows: `research`'s web tools and no others, no MCP server from
   any configuration, none of your settings unless the profile loads them, and its model. A profile with tool sets
   (`work-readonly`) is refused for now: its tools need the gateway's token, which a terminal session does not get yet.
-- **Closing the terminal, or stopping aimux**, ends Claude Code and then the pass and the sandbox. Ctrl-C while the
-  sandbox is being made stops the start and removes what it made. A name already in use is never taken over.
-- **Arguments for Claude Code** beside `--profile`: only its permission flags (`--permission-mode <mode>`, `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`), passed on to Claude Code in the sandbox, so `claude --profile research` and `clauded --profile research` work through the shell functions that add them; anything else (`-c`, `--settings`) is refused, naming it; after `--`, `--profile` is Claude Code's own. A profile that runs on this machine is
-  pointed to `aimux spawn --profile` for now.
+- **Closing the terminal, or stopping aimux**, ends Claude Code and then the pass and the sandbox; so does the end
+  of whatever started it (a TUI), checked every second. Ctrl-C while the sandbox is being made stops the start and
+  removes what it made. A name already in use is never taken over.
+- **Spawn's flags with a sandbox profile**: `--mode` becomes Claude Code's own permission flags in the sandbox, and
+  `--dry-run` (with `--json`) shows the sandbox, the session id and Claude Code's flags without making anything. The
+  flags a sandbox session cannot honour yet (`--model`, `--prompt`, `--dir`, `--session`, `--runtime`,
+  `--environment` and the rest) are refused by name, as is a provider other than the profile's harness.
 
 ### Seeing which profile a session runs under
 

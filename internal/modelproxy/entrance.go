@@ -22,7 +22,7 @@ import (
 const LeaseHeader = "X-Aimux-Lease"
 
 // leaseRefused is what a caller without a live lease is told: what to do, not only what went wrong.
-const leaseRefused = "this session's lease expired or is unknown: reattach the session (aimux claude --profile <name> -c, or reopen it in the TUI), or ask Wingman again"
+const leaseRefused = "this session's lease expired or is unknown: start a new session (aimux spawn --profile <name>, or the TUI's launcher), or ask Wingman again"
 
 type leaseKey struct{}
 

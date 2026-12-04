@@ -472,7 +472,7 @@ func (a App) openRemoteSession(selected *agent.Agent) (tea.Model, tea.Cmd) {
 	}
 	if sandboxattach.Made(sandboxName) {
 		// Its session runs on a pass only the process that made it holds; a shell here could not carry it on.
-		a.statusHint = fmt.Sprintf("%s holds a session started from a profile: start another with aimux claude --profile <name>", sandboxName)
+		a.statusHint = fmt.Sprintf("%s holds a session started from a profile: start another with aimux spawn --profile <name>", sandboxName)
 		return a, nil
 	}
 
@@ -749,12 +749,12 @@ func (a App) focusSelectedPane() (tea.Model, tea.Cmd) {
 }
 
 // openProfileSession starts a session of a sandbox profile in a sandbox of its own. The pane runs the session's
-// own command (a.sandboxCommand: aimux claude --profile <name>), which makes the sandbox, holds the session's
+// own command (a.sandboxCommand: aimux spawn --profile <name>), which makes the sandbox, holds the session's
 // pass, and ends both when it ends: when the session exits, when the pane is closed (a SIGTERM), or when the TUI
 // ends (a hangup). The TUI holds neither, and adds no row: the session can only be carried on by that command.
 func (a App) openProfileSession(msg views.LaunchMsg) (tea.Model, tea.Cmd) {
 	if a.sandboxCommand == nil {
-		a.statusHint = "This build cannot start a sandbox session here; use aimux claude --profile " + msg.Profile
+		a.statusHint = "This build cannot start a sandbox session here; use aimux spawn --profile " + msg.Profile
 		return a, nil
 	}
 	if gw := a.cfg.Environments[msg.Environment].Gateway; gw != "" {

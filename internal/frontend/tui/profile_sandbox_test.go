@@ -49,7 +49,7 @@ func TestLaunch_SandboxProfileWithoutTheCommandIsRefused(t *testing.T) {
 	app.cfg.Environments = map[string]config.EnvironmentConfig{"openshell": {Type: "openshell"}}
 	model, _ := app.Update(views.LaunchMsg{Provider: "claude", Dir: t.TempDir(), Profile: "research", Environment: "openshell"})
 	a := model.(App)
-	if a.sessionView.Active() || !strings.Contains(a.statusHint, "aimux claude --profile research") {
+	if a.sessionView.Active() || !strings.Contains(a.statusHint, "aimux spawn --profile research") {
 		t.Errorf("pane open %v, hint %q", a.sessionView.Active(), a.statusHint)
 	}
 }
@@ -60,7 +60,7 @@ func TestOpenRemoteSession_RefusesAnAttachSandbox(t *testing.T) {
 	app := sandboxApp(t, &asked)
 	model, _ := app.openRemoteSession(&agent.Agent{Name: "ax-resear-0a1b2c3d", SandboxName: "ax-resear-0a1b2c3d", Location: "remote"})
 	a := model.(App)
-	if a.sessionView.Active() || !strings.Contains(a.statusHint, "aimux claude --profile") {
+	if a.sessionView.Active() || !strings.Contains(a.statusHint, "aimux spawn --profile") {
 		t.Errorf("pane open %v, hint %q", a.sessionView.Active(), a.statusHint)
 	}
 }
