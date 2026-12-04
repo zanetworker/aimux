@@ -175,7 +175,7 @@ func TestWrapper_RejectsBadEnv(t *testing.T) {
 		}
 		f := &fakeRunner{respond: func([]string) (string, error) { return "", nil }}
 		b := newTestCLI(f, t.TempDir())
-		if _, err := b.Exec(context.Background(), compiled("d"), "{}", "", "q", env, []string{"claude", "--mcp-config", harnessconfig.MCPConfigPlaceholder}); err == nil {
+		if _, err := b.Exec(context.Background(), compiled("d"), "{}", ModelRoute{}, "q", env, []string{"claude", "--mcp-config", harnessconfig.MCPConfigPlaceholder}); err == nil {
 			t.Errorf("%s: Exec accepted", name)
 		}
 		if len(f.calls) != 0 {
@@ -190,7 +190,7 @@ func TestCLIExec_EnvInWrapper(t *testing.T) {
 	f := &fakeRunner{respond: func([]string) (string, error) { return "", nil }}
 	b := newTestCLI(f, t.TempDir())
 	args := []string{"claude", "--mcp-config", harnessconfig.MCPConfigPlaceholder}
-	rc, err := b.Exec(context.Background(), compiled("d"), "{}", "", "q", map[string]string{"DISABLE_TELEMETRY": "1", "A": "2"}, args)
+	rc, err := b.Exec(context.Background(), compiled("d"), "{}", ModelRoute{}, "q", map[string]string{"DISABLE_TELEMETRY": "1", "A": "2"}, args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,9 +205,10 @@ func TestCLIExec_EnvInWrapper(t *testing.T) {
 	}
 }
 
-// Line 2 is the model address (the sandbox entrance, with the session's lease in it): it reaches the command as
-// ANTHROPIC_BASE_URL in its environment only, never as an argument; an empty line 2 sets nothing.
-func TestWrapper_ModelAddressOnLine2(t *testing.T) {
+// Line 2 is the model route: the sandbox entrance's plain address and the session's lease. The command alone gets
+// ANTHROPIC_BASE_URL and the lease as its own header through ANTHROPIC_CUSTOM_HEADERS, never as an argument; an
+// empty line 2 sets nothing.
+func TestWrapper_ModelRouteOnLine2(t *testing.T) {
 	// The test's own environment may point at a model proxy: the command gets none of it.
 	var clean []string
 	for _, kv := range os.Environ() {
@@ -215,35 +216,36 @@ func TestWrapper_ModelAddressOnLine2(t *testing.T) {
 			clean = append(clean, kv)
 		}
 	}
-	const addr = "http://host.containers.internal:7387/l/" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	const base = "http://host.containers.internal:7387"
+	lease := strings.Repeat("ab", 32)
 	eachShell(t, func(t *testing.T, shell string) {
-		script := `echo "base=${ANTHROPIC_BASE_URL-unset}"; echo "args=$*"; echo "cfg=$(cat "$1")"; echo "prompt=$(cat)"`
+		script := `echo "base=${ANTHROPIC_BASE_URL-unset}"; echo "headers=${ANTHROPIC_CUSTOM_HEADERS-unset}"; echo "args=$*"; echo "prompt=$(cat)"`
 		cmd := exec.Command(shell, "-c", WorkWrapper, "sh", "sh", "-c", script, "x", harnessconfig.MCPConfigPlaceholder) //nolint:gosec // G204: fixed shells from the test table
 		cmd.Env = clean
-		cmd.Stdin = strings.NewReader("{\"tok\":1}\n" + addr + "\nthe prompt\n")
+		cmd.Stdin = strings.NewReader("{}\n" + base + " " + lease + "\nthe prompt\n")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		if lines[0] != "base="+addr || strings.Contains(lines[1], addr) || lines[2] != `cfg={"tok":1}` || lines[3] != "prompt=the prompt" {
+		if lines[0] != "base="+base || lines[1] != "headers=X-Aimux-Lease: "+lease || strings.Contains(lines[2], lease) || lines[3] != "prompt=the prompt" {
 			t.Fatalf("out = %q", lines)
 		}
 		cmd = exec.Command(shell, "-c", WorkWrapper, "sh", "sh", "-c", script, "x", harnessconfig.MCPConfigPlaceholder) //nolint:gosec // G204: as above
 		cmd.Env = clean
 		cmd.Stdin = strings.NewReader("{}\n\nq\n")
 		out, err = cmd.CombinedOutput()
-		if err != nil || !strings.HasPrefix(string(out), "base=unset\n") || !strings.Contains(string(out), "prompt=q") {
+		if err != nil || !strings.HasPrefix(string(out), "base=unset\nheaders=unset\n") {
 			t.Fatalf("empty line 2: %v %q", err, out)
 		}
 	})
 }
 
-// Exec passes only a sandbox entrance address on line 2; anything else (another host's path, a second line, a
-// token that is not a lease) is refused before anything runs.
-func TestCLIExec_ModelAddress(t *testing.T) {
+// Exec passes only a well-formed route on line 2: a plain host address and a lease token; anything else is
+// refused before anything runs.
+func TestCLIExec_ModelRoute(t *testing.T) {
 	args := []string{"claude", "--mcp-config", harnessconfig.MCPConfigPlaceholder}
-	good := "http://host.containers.internal:7387/l/" + strings.Repeat("ab", 32)
+	good := ModelRoute{BaseURL: "http://host.containers.internal:7387", Lease: strings.Repeat("ab", 32)}
 	f := readyRunner(func() error { return nil })
 	b := newTestCLI(f, t.TempDir())
 	rc, err := b.Exec(context.Background(), compiled("d"), "{}", good, "q", nil, args)
@@ -251,13 +253,20 @@ func TestCLIExec_ModelAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = rc.Close()
-	if f.stdins[0] != "{}\n"+good+"\nq" {
+	if f.stdins[0] != "{}\n"+good.BaseURL+" "+good.Lease+"\nq" {
 		t.Fatalf("stdin = %q", f.stdins[0])
 	}
-	for _, bad := range []string{"http://evil.example/x", good + "\nprompt", "http://host.containers.internal:7387/k/" + strings.Repeat("ab", 32), "http://host.containers.internal:7387/l/short"} {
+	for name, bad := range map[string]ModelRoute{
+		"a path on the address": {BaseURL: good.BaseURL + "/l/x", Lease: good.Lease},
+		"https or another form": {BaseURL: "https://evil.example", Lease: good.Lease},
+		"a short lease":         {BaseURL: good.BaseURL, Lease: "short"},
+		"a newline":             {BaseURL: good.BaseURL, Lease: good.Lease + "\nprompt"},
+		"a lease, no address":   {Lease: good.Lease},
+		"an address, no lease":  {BaseURL: good.BaseURL},
+	} {
 		f := readyRunner(func() error { return nil })
 		if _, err := newTestCLI(f, t.TempDir()).Exec(context.Background(), compiled("d"), "{}", bad, "q", nil, args); err == nil || len(f.stdins) != 0 {
-			t.Errorf("%q: err %v, stdins %d", bad, err, len(f.stdins))
+			t.Errorf("%s: err %v, stdins %d", name, err, len(f.stdins))
 		}
 	}
 }

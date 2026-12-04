@@ -43,18 +43,18 @@ type sbBackend struct {
 	// valid then (it must be: the process goes before the token).
 	closes []bool
 	// onExec, if set, sees each exec's model address while the turn runs.
-	onExec func(modelAddr string)
+	onExec func(route sandboxlaunch.ModelRoute)
 }
 
 type sbExec struct {
-	modelAddr string
-	sandbox   string
-	args      []string
-	prompt    string
-	token     string
-	allow     map[string][]string // what the token allowed while the turn ran
-	cfg       string
-	env       map[string]string
+	route   sandboxlaunch.ModelRoute
+	sandbox string
+	args    []string
+	prompt  string
+	token   string
+	allow   map[string][]string // what the token allowed while the turn ran
+	cfg     string
+	env     map[string]string
 }
 
 func (b *sbBackend) Ensure(_ context.Context, c profile.Compiled) error {
@@ -76,7 +76,7 @@ func (b *sbBackend) Ensure(_ context.Context, c profile.Compiled) error {
 	return nil
 }
 
-func (b *sbBackend) Exec(ctx context.Context, c profile.Compiled, cfg, modelAddr, prompt string, env map[string]string, args []string) (io.ReadCloser, error) {
+func (b *sbBackend) Exec(ctx context.Context, c profile.Compiled, cfg string, route sandboxlaunch.ModelRoute, prompt string, env map[string]string, args []string) (io.ReadCloser, error) {
 	var parsed struct {
 		MCPServers map[string]struct {
 			Headers map[string]string `json:"headers"`
@@ -92,11 +92,11 @@ func (b *sbBackend) Exec(ctx context.Context, c profile.Compiled, cfg, modelAddr
 		session = argAfter(args, "--session-id") + argAfter(args, "--resume")
 	}
 	b.mu.Lock()
-	b.execs = append(b.execs, sbExec{modelAddr: modelAddr, sandbox: c.Sandbox, args: args, prompt: prompt, token: tok, allow: allow, cfg: cfg, env: env})
+	b.execs = append(b.execs, sbExec{route: route, sandbox: c.Sandbox, args: args, prompt: prompt, token: tok, allow: allow, cfg: cfg, env: env})
 	onExec := b.onExec
 	b.mu.Unlock()
 	if onExec != nil {
-		onExec(modelAddr)
+		onExec(route)
 	}
 	out, closeErr, execErr := b.script(session)
 	if execErr != nil {

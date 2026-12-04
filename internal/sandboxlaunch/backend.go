@@ -23,7 +23,7 @@ type Backend interface {
 	// so it holds no secrets, and a name or value outside the safe sets
 	// (envNameRE, envValueRE) fails the call before anything runs.
 	// The ReadCloser streams stdout; Close returns the exit error.
-	Exec(ctx context.Context, c profile.Compiled, mcpConfig, modelAddr, prompt string, env map[string]string, args []string) (io.ReadCloser, error)
+	Exec(ctx context.Context, c profile.Compiled, mcpConfig string, route ModelRoute, prompt string, env map[string]string, args []string) (io.ReadCloser, error)
 	// Download copies one file out of the sandbox to localPath (0600).
 	Download(ctx context.Context, sandbox, remotePath, localPath string) error
 }
@@ -37,6 +37,6 @@ func (l *Launcher) Ensure(ctx context.Context, c profile.Compiled) error {
 }
 
 // Exec delegates to the backend.
-func (l *Launcher) Exec(ctx context.Context, c profile.Compiled, mcpConfig, modelAddr, prompt string, env map[string]string, args []string) (io.ReadCloser, error) {
-	return l.Backend.Exec(ctx, c, mcpConfig, modelAddr, prompt, env, args)
+func (l *Launcher) Exec(ctx context.Context, c profile.Compiled, mcpConfig string, route ModelRoute, prompt string, env map[string]string, args []string) (io.ReadCloser, error) {
+	return l.Backend.Exec(ctx, c, mcpConfig, route, prompt, env, args)
 }

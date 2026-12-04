@@ -26,10 +26,10 @@ func TestLeases_RenewAndDeleteByToken(t *testing.T) {
 	if _, ok := l.Lookup(successor, at); !ok {
 		t.Fatal("ending a retired token ended its successor")
 	}
-	if err := l.RenewToken(successor, at.Add(10*time.Minute)); err != nil {
+	if err := l.RenewToken(successor, at.Add(30*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := l.Lookup(successor, at.Add(LeaseTTL+5*time.Minute)); !ok {
+	if _, ok := l.Lookup(successor, at.Add(LeaseTTL+20*time.Second)); !ok {
 		t.Error("the renewed lease expired at its first expiry")
 	}
 	l.DeleteToken(successor)
@@ -161,5 +161,28 @@ func TestLeaseClient_PutRefusesAnOlderProxy(t *testing.T) {
 	err := LeaseClient{Socket: olderProxySocket(t)}.Put(context.Background(), Lease{Session: testSession, Sandbox: "s"}, token)
 	if !errors.Is(err, ErrOlderProxy) {
 		t.Errorf("put on an older proxy: %v", err)
+	}
+}
+
+// A proxy that takes the lease in the address (API 2) cannot read it from the header: it is a build behind.
+func TestLeaseClient_PutRefusesAnAddressLeaseProxy(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "l2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "model-proxy.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"expires":"2026-12-04T12:00:00Z","api":2}`))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	token, _ := NewLeaseToken()
+	if err := (LeaseClient{Socket: path}).Put(context.Background(), Lease{Session: testSession, Sandbox: "s"}, token); !errors.Is(err, ErrOlderProxy) {
+		t.Errorf("put on an API 2 proxy: %v", err)
 	}
 }

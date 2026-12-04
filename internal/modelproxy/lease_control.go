@@ -8,9 +8,10 @@ import (
 	"time"
 )
 
-// LeaseAPI is the lease protocol this proxy speaks: 2 is leases renewed and ended by their token. A client checks
+// LeaseAPI is the lease protocol this proxy speaks: 2 is leases renewed and ended by their token; 3 is the lease
+// read from the X-Aimux-Lease header instead of the address. A client checks
 // it in the put's answer, so a proxy a build behind is found before a turn starts.
-const LeaseAPI = 2
+const LeaseAPI = 3
 
 // maxLeaseBody bounds a lease request.
 const maxLeaseBody = 4 << 10

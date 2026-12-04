@@ -55,7 +55,7 @@ func TestLiveCLIBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc, err := b.Exec(ctx, c, `{"mcpServers":{}}`, "", "say ok", spec.Env, spec.Argv)
+	rc, err := b.Exec(ctx, c, `{"mcpServers":{}}`, ModelRoute{}, "say ok", spec.Env, spec.Argv)
 	if err != nil {
 		t.Fatalf("Exec: %v", err)
 	}

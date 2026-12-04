@@ -28,7 +28,8 @@ func newEntranceProxy(t *testing.T) entranceProxy {
 	p := newTwoEngines(t)
 	leases := NewLeases()
 	token := newLease(t, leases, time.Now())
-	entrance, err := NewEntrance(p.handler, leases, testKey)
+	// An entrance that has been running a while: past its restart window, an unknown lease is refused.
+	entrance, err := newEntrance(p.handler, leases, testKey, time.Now, time.Now().Add(-EntranceRestartGrace))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,10 +59,14 @@ func message(model, session string) string {
 	return string(raw)
 }
 
-// through posts a message for session through the entrance, with the lease in the address.
+// through posts a message for session through the entrance, with the lease in its header.
 func (p entranceProxy) through(t *testing.T, model, session string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	return p.post(t, "/l/"+p.token+"/v1/messages?beta=true", message(model, session), headers)
+	with := map[string]string{LeaseHeader: p.token}
+	for k, v := range headers {
+		with[k] = v
+	}
+	return p.post(t, "/v1/messages?beta=true", message(model, session), with)
 }
 
 func (p entranceProxy) nothingWentOn(t *testing.T) {
@@ -90,8 +95,8 @@ func TestEntrance_PassesClaudeCodesOwnLoginThrough(t *testing.T) {
 	if got := seen[0].Header.Get("anthropic-beta"); got != "claude-code-20250219,oauth-2025-04-20" {
 		t.Errorf("upstream anthropic-beta %q, want it untouched", got)
 	}
-	if strings.Contains(seen[0].Path, p.token) {
-		t.Errorf("the lease went upstream in the path %q", seen[0].Path)
+	if seen[0].Header.Get(LeaseHeader) != "" {
+		t.Errorf("the lease went upstream in %s", LeaseHeader)
 	}
 	for name, values := range seen[0].Header {
 		for _, v := range values {
@@ -140,20 +145,34 @@ func TestEntrance_AClaudeModelNeedsItsOwnLogin(t *testing.T) {
 func TestEntrance_RefusesWithoutALease(t *testing.T) {
 	p := newEntranceProxy(t)
 	body := message("claude-sonnet-5-5", testSession)
+	login := map[string]string{"Authorization": claudeCodesLogin}
 	for name, c := range map[string]struct {
 		target  string
 		headers map[string]string
+		lease   []string
 	}{
-		"no prefix":         {"/v1/messages", map[string]string{"Authorization": claudeCodesLogin}},
-		"lease as a header": {"/v1/messages", map[string]string{"Authorization": "Bearer " + p.token}},
-		"proxy key prefix":  {"/k/" + testKey + "/v1/messages", map[string]string{"Authorization": claudeCodesLogin}},
-		"wrong lease":       {"/l/" + strings.Repeat("0", 64) + "/v1/messages", map[string]string{"Authorization": claudeCodesLogin}},
-		"empty lease":       {"/l//v1/messages", map[string]string{"Authorization": claudeCodesLogin}},
-		"escaped prefix":    {"/l%2F" + p.token + "/v1/messages", map[string]string{"Authorization": claudeCodesLogin}},
+		"no lease":                 {"/v1/messages", login, nil},
+		"wrong lease":              {"/v1/messages", login, []string{strings.Repeat("0", 64)}},
+		"empty lease":              {"/v1/messages", login, []string{""}},
+		"two lease headers":        {"/v1/messages", login, []string{p.token, p.token}},
+		"lease in the address":     {"/l/" + p.token + "/v1/messages", login, nil},
+		"lease as the login":       {"/v1/messages", map[string]string{"Authorization": "Bearer " + p.token}, nil},
+		"proxy key as the address": {"/k/" + testKey + "/v1/messages", login, nil},
 	} {
-		res := p.post(t, c.target, body, c.headers)
+		req := httptest.NewRequest(http.MethodPost, c.target, strings.NewReader(body))
+		for k, v := range c.headers {
+			req.Header.Set(k, v)
+		}
+		for _, v := range c.lease {
+			req.Header.Add(LeaseHeader, v)
+		}
+		res := httptest.NewRecorder()
+		p.entrance.ServeHTTP(res, req)
 		if res.Code != http.StatusUnauthorized || res.Header().Get("Connection") != "close" {
 			t.Errorf("%s: HTTP %d, Connection %q", name, res.Code, res.Header().Get("Connection"))
+		}
+		if !strings.Contains(res.Body.String(), "reattach") {
+			t.Errorf("%s: the refusal does not say what to do: %s", name, res.Body)
 		}
 	}
 	p.nothingWentOn(t)
@@ -187,8 +206,9 @@ func TestEntrance_CodexModel(t *testing.T) {
 func TestEntrance_OnlyModelRoutesAndEngines(t *testing.T) {
 	p := newEntranceProxy(t)
 	for _, target := range []string{"/v1/models", "/api/oauth/profile", "/v1/complete", "/health"} {
-		req := httptest.NewRequest(http.MethodGet, "/l/"+p.token+target, nil)
+		req := httptest.NewRequest(http.MethodGet, target, nil)
 		req.Header.Set("Authorization", claudeCodesLogin)
+		req.Header.Set(LeaseHeader, p.token)
 		res := httptest.NewRecorder()
 		p.entrance.ServeHTTP(res, req)
 		if res.Code != http.StatusNotFound {
@@ -198,7 +218,7 @@ func TestEntrance_OnlyModelRoutesAndEngines(t *testing.T) {
 	if res := p.through(t, "enmaas:some-model", testSession, map[string]string{"Authorization": claudeCodesLogin}); res.Code != http.StatusForbidden {
 		t.Errorf("a named upstream's model: HTTP %d, want 403", res.Code)
 	}
-	if res := p.post(t, "/l/"+p.token+"/v1/messages", `{"model":"enmaas:x","messages":[`, map[string]string{"Authorization": claudeCodesLogin}); res.Code != http.StatusBadRequest {
+	if res := p.post(t, "/v1/messages", `{"model":"enmaas:x","messages":[`, map[string]string{"Authorization": claudeCodesLogin, LeaseHeader: p.token}); res.Code != http.StatusBadRequest {
 		t.Errorf("a body that is not a request: HTTP %d, want 400", res.Code)
 	}
 	p.nothingWentOn(t)
@@ -207,9 +227,10 @@ func TestEntrance_OnlyModelRoutesAndEngines(t *testing.T) {
 // A lease that ends while its request's body is still arriving does not start the call.
 func TestEntrance_RechecksTheLeaseAfterTheBody(t *testing.T) {
 	p := newEntranceProxy(t)
-	req := httptest.NewRequest(http.MethodPost, "/l/"+p.token+"/v1/messages",
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages",
 		&endsLeaseWhileRead{r: strings.NewReader(message("claude-sonnet-5-5", testSession)), end: func() { p.leases.deleteSession(testSession) }})
 	req.Header.Set("Authorization", claudeCodesLogin)
+	req.Header.Set(LeaseHeader, p.token)
 	res := httptest.NewRecorder()
 	p.entrance.ServeHTTP(res, req)
 	if res.Code != http.StatusUnauthorized {
@@ -257,5 +278,71 @@ func TestEntrance_NeedsAKeyAndLeases(t *testing.T) {
 	}
 	if _, err := NewEntrance(http.NotFoundHandler(), nil, testKey); err == nil {
 		t.Error("an entrance with no leases was built")
+	}
+}
+
+// The lease never leaves the host: on both model routes the upstream gets Claude Code's login and no lease header.
+func TestEntrance_LeaseHeaderNeverGoesUpstream(t *testing.T) {
+	p := newEntranceProxy(t)
+	for _, target := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
+		res := p.post(t, target, message("claude-sonnet-5-5", testSession), map[string]string{"Authorization": claudeCodesLogin, LeaseHeader: p.token})
+		if res.Code/100 != 2 {
+			t.Fatalf("%s: HTTP %d %s", target, res.Code, res.Body)
+		}
+	}
+	seen := p.anthropic()
+	if len(seen) == 0 {
+		t.Fatal("nothing reached the upstream")
+	}
+	for _, r := range seen {
+		if r.Header.Get(LeaseHeader) != "" || r.Header.Get("Authorization") != claudeCodesLogin {
+			t.Errorf("%s upstream headers: lease %q, Authorization %q", r.Path, r.Header.Get(LeaseHeader), r.Header.Get("Authorization"))
+		}
+		for name, values := range r.Header {
+			for _, v := range values {
+				if strings.Contains(v, p.token) {
+					t.Errorf("%s: the lease is in upstream header %s", r.Path, name)
+				}
+			}
+		}
+	}
+}
+
+// A restarted proxy has no leases. Claude Code gives up at a 401 but retries a 503, so for a short window after
+// the entrance starts an unknown lease is "restarting, retry" (503 with Retry-After) while its holder puts it back;
+// after the window it is 401. Nothing is let through either way.
+func TestEntrance_RestartIsRetryableForAWhile(t *testing.T) {
+	p := newTwoEngines(t)
+	leases := NewLeases()
+	token, _ := NewLeaseToken()
+	started := time.Now()
+	clock := started
+	entrance, err := newEntrance(p.handler, leases, testKey, func() time.Time { return clock }, started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := entranceProxy{p, entrance, leases, token}
+	login := map[string]string{"Authorization": claudeCodesLogin}
+
+	clock = started.Add(5 * time.Second)
+	res := ep.through(t, "claude-sonnet-5-5", testSession, login)
+	if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") == "" {
+		t.Fatalf("unknown lease just after a start: HTTP %d, Retry-After %q", res.Code, res.Header().Get("Retry-After"))
+	}
+	if err := leases.PutAgain(Lease{Session: testSession, Sandbox: "eng-coding", Profile: "coding"}, token, clock); err != nil {
+		t.Fatal(err)
+	}
+	if res := ep.through(t, "claude-sonnet-5-5", testSession, login); res.Code != http.StatusOK {
+		t.Fatalf("after the re-put: HTTP %d %s", res.Code, res.Body)
+	}
+	leases.deleteSession(testSession)
+	clock = started.Add(EntranceRestartGrace + time.Second)
+	if res := ep.through(t, "claude-sonnet-5-5", testSession, login); res.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown lease after the window: HTTP %d", res.Code)
+	}
+	// A malformed lease is never "restarting".
+	clock = started.Add(time.Second)
+	if res := ep.post(t, "/v1/messages", message("claude-sonnet-5-5", testSession), map[string]string{"Authorization": claudeCodesLogin, LeaseHeader: "nope"}); res.Code != http.StatusUnauthorized {
+		t.Errorf("malformed lease in the window: HTTP %d", res.Code)
 	}
 }
