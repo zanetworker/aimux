@@ -13,11 +13,12 @@ import (
 
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/profile"
+	"github.com/zanetworker/aimux/internal/sandboxlaunch"
 )
 
 const entranceBase = "http://host.containers.internal:7387"
 
-var leaseAddr = regexp.MustCompile(`^` + regexp.QuoteMeta(entranceBase) + `/l/([0-9a-f]{64})$`)
+var leaseToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // entranceSandbox is newSandbox with profiles compiled for the sandbox entrance and the model proxy's real lease
 // table served on a real Unix socket.
@@ -59,11 +60,9 @@ func TestSandboxEngine_TurnsUseTheEntranceWithALeaseEach(t *testing.T) {
 		t.Fatal(err)
 	}
 	var live []modelproxy.Lease
-	b.onExec = func(addr string) {
-		if m := leaseAddr.FindStringSubmatch(addr); m != nil {
-			if l, ok := leases.Lookup(m[1], time.Now()); ok {
-				live = append(live, l)
-			}
+	b.onExec = func(r sandboxlaunch.ModelRoute) {
+		if l, ok := leases.Lookup(r.Lease, time.Now()); ok {
+			live = append(live, l)
 		}
 	}
 	for range 2 {
@@ -74,14 +73,14 @@ func TestSandboxEngine_TurnsUseTheEntranceWithALeaseEach(t *testing.T) {
 	if len(b.execs) != 2 || len(live) != 2 {
 		t.Fatalf("%d execs, %d with a live lease", len(b.execs), len(live))
 	}
-	if b.execs[0].modelAddr == b.execs[1].modelAddr {
+	if b.execs[0].route.Lease == b.execs[1].route.Lease {
 		t.Error("two turns shared a lease")
 	}
 	for i, x := range b.execs {
-		m := leaseAddr.FindStringSubmatch(x.modelAddr)
-		if m == nil {
-			t.Fatalf("exec %d: model address %q", i, x.modelAddr)
+		if x.route.BaseURL != entranceBase || !leaseToken.MatchString(x.route.Lease) {
+			t.Fatalf("exec %d: route %+v", i, x.route)
 		}
+		m := []string{"", x.route.Lease}
 		if live[i].Session != session || live[i].Sandbox != x.sandbox || live[i].Profile != "work-readonly" {
 			t.Errorf("exec %d: lease %+v", i, live[i])
 		}
@@ -133,8 +132,8 @@ func TestSandboxEngine_LeaseIsBackSoonAfterAProxyRestart(t *testing.T) {
 	release := make(chan struct{})
 	b.block = release
 	back := make(chan bool, 1)
-	b.onExec = func(addr string) {
-		m := leaseAddr.FindStringSubmatch(addr)
+	b.onExec = func(r sandboxlaunch.ModelRoute) {
+		m := []string{"", r.Lease}
 		go func() {
 			leases.DeleteToken(m[1]) // the restart: the proxy no longer holds this turn's lease
 			deadline := time.Now().Add(2 * time.Second)
@@ -176,7 +175,7 @@ func TestSandboxEngine_EntranceSwitchedOff(t *testing.T) {
 		t.Errorf("compiled for the entrance, entrance off: err %v, %d execs", err, len(b.execs))
 	}
 	e.Compile = func(p string) (profile.Compiled, error) { return compiledFor(p), nil }
-	if _, _, err := sendCollect(t, e, session, "q"); err != nil || len(b.execs) != 1 || b.execs[0].modelAddr != "" {
+	if _, _, err := sendCollect(t, e, session, "q"); err != nil || len(b.execs) != 1 || b.execs[0].route != (sandboxlaunch.ModelRoute{}) {
 		t.Errorf("direct, entrance off: err %v, execs %+v", err, b.execs)
 	}
 }

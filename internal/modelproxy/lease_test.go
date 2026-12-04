@@ -72,10 +72,10 @@ func TestLeases_RenewDeleteAndReplace(t *testing.T) {
 	l := NewLeases()
 	at := time.Now()
 	first := newLease(t, l, at)
-	if err := l.RenewToken(first, at.Add(10*time.Minute)); err != nil {
+	if err := l.RenewToken(first, at.Add(30*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := l.Lookup(first, at.Add(LeaseTTL+5*time.Minute)); !ok {
+	if _, ok := l.Lookup(first, at.Add(LeaseTTL+20*time.Second)); !ok {
 		t.Error("a renewed lease expired at its first expiry")
 	}
 	second := newLease(t, l, at)
@@ -115,5 +115,25 @@ func TestLeases_TheSameTokenAfterARestart(t *testing.T) {
 	}
 	if _, ok := restarted.Lookup(token, at); !ok {
 		t.Error("the token put again does not work")
+	}
+}
+
+// A lease lives 60 s, counted on the wall clock: Go's monotonic clock stops while a Mac sleeps, so an expiry
+// read from it would outlive the minute.
+func TestLeases_SixtySecondsOnTheWallClock(t *testing.T) {
+	if LeaseTTL != time.Minute {
+		t.Fatalf("LeaseTTL %s, want 60s", LeaseTTL)
+	}
+	l := NewLeases()
+	at := time.Now() // carries a monotonic reading
+	token := newLease(t, l, at)
+	h := l.bySession[testSession]
+	if strings.Contains(h.expires.String(), "m=") {
+		t.Errorf("expiry %s carries a monotonic reading", h.expires)
+	}
+	// A time with the same monotonic reading but a later wall clock (as after a sleep) is past the expiry.
+	afterSleep := at.Add(10 * time.Second).Round(0).Add(time.Minute)
+	if _, ok := l.Lookup(token, afterSleep); ok {
+		t.Error("a lease outlived 60 s of wall time")
 	}
 }

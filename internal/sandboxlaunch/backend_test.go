@@ -24,7 +24,7 @@ func (r *recBackend) Ensure(_ context.Context, c profile.Compiled) error {
 	return r.err
 }
 
-func (r *recBackend) Exec(_ context.Context, c profile.Compiled, cfg, _, _ string, env map[string]string, args []string) (io.ReadCloser, error) {
+func (r *recBackend) Exec(_ context.Context, c profile.Compiled, cfg string, _ ModelRoute, _ string, env map[string]string, args []string) (io.ReadCloser, error) {
 	r.execs = append(r.execs, append([]string{c.Sandbox}, args...))
 	r.envs = append(r.envs, env)
 	r.cfgs = append(r.cfgs, cfg)
@@ -40,7 +40,7 @@ func TestLauncher_Delegates(t *testing.T) {
 	if err := l.Ensure(context.Background(), c); err != nil || !slices.Equal(rb.ensured, []string{"aimux-work-readonly"}) {
 		t.Fatalf("Ensure: %v, ensured %v", err, rb.ensured)
 	}
-	rc, err := l.Exec(context.Background(), c, "{}", "", "", map[string]string{"A": "1"}, []string{"claude", "-p"})
+	rc, err := l.Exec(context.Background(), c, "{}", ModelRoute{}, "", map[string]string{"A": "1"}, []string{"claude", "-p"})
 	if err != nil {
 		t.Fatal(err)
 	}

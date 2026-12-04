@@ -44,8 +44,8 @@ type SandboxEngine struct {
 	// ModelEntrance, if set, is the model proxy's sandbox entrance as a sandbox reaches it (its base address,
 	// http://host.containers.internal:<port>) and its lease API, asked on every turn; an empty address means
 	// the entrance is off now. Each turn of a profile compiled for the entrance
-	// gets a lease of its own, put before claude starts and ended after it; claude gets the address with the
-	// lease in it on stdin's private line. A profile compiled for the entrance with no ModelEntrance, or the
+	// gets a lease of its own, put before claude starts and ended after it; claude gets the address and the lease,
+	// as a header of its own, on stdin's private line. A profile compiled for the entrance with no ModelEntrance, or the
 	// other way round, is refused.
 	ModelEntrance func() (baseURL string, leases ModelLeases, err error)
 	// ModelRenewEvery is how often a running turn renews its model lease (0: modelLeaseRenewEvery).
@@ -420,7 +420,8 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 
 	// The model route: the sandbox entrance with a lease of this turn's own, or the provider's own route. The
 	// policy and the route must agree, or the turn would have no way to a model or two.
-	modelAddr, modelToken := "", ""
+	var route sandboxlaunch.ModelRoute
+	modelToken := ""
 	viaEntrance := c.Provider == profile.EntranceProvider
 	var entrance string
 	var ml ModelLeases
@@ -444,11 +445,11 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 		}
 		// Deferred before rc.Close, so it runs after it: the lease ends once claude is gone.
 		defer end()
-		modelAddr = entrance + "/l/" + modelToken
+		route = sandboxlaunch.ModelRoute{BaseURL: entrance, Lease: modelToken}
 	}
 	redact := func(err error) error { return redactToken(redactToken(err, token), modelToken) }
 	// The prompt goes on stdin after the config line, never on a command line.
-	rc, err := e.L.Exec(ctx, c, spec.MCPConfig(base, token), modelAddr, prompt, spec.Env, spec.Argv)
+	rc, err := e.L.Exec(ctx, c, spec.MCPConfig(base, token), route, prompt, spec.Env, spec.Argv)
 	if err != nil {
 		e.forgetEnsured(c.Sandbox)
 		return "", e.sandboxFailure(ctx, redact(fmt.Errorf("start claude in %s: %w", c.Sandbox, err)))

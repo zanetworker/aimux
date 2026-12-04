@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"github.com/zanetworker/aimux/internal/modelproxy"
 	"io"
 	"net"
 	"net/http"
@@ -56,8 +57,9 @@ func TestStartSandboxEntrance(t *testing.T) {
 	}
 	call := func(token string) int {
 		body := `{"model":"claude-sonnet-5-5","messages":[]}`
-		r, _ := http.NewRequest(http.MethodPost, "http://"+entrance.Addr+"/l/"+token+"/v1/messages", bytes.NewBufferString(body))
+		r, _ := http.NewRequest(http.MethodPost, "http://"+entrance.Addr+"/v1/messages", bytes.NewBufferString(body))
 		r.Header.Set("Authorization", "Bearer claude-codes-own-login")
+		r.Header.Set(modelproxy.LeaseHeader, token)
 		res, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)
@@ -66,8 +68,13 @@ func TestStartSandboxEntrance(t *testing.T) {
 		_ = res.Body.Close()
 		return res.StatusCode
 	}
-	if code := call(strings.Repeat("0", 64)); code != http.StatusUnauthorized || len(seenCh) != 0 {
-		t.Fatalf("a wrong lease: HTTP %d, reached the proxy %v", code, len(seenCh) != 0)
+	// Just started: a malformed lease is refused; an unknown well-formed one is "restarting, retry" (503), since
+	// its holder may be putting it back. Neither reaches the proxy.
+	if code := call("not-a-lease"); code != http.StatusUnauthorized || len(seenCh) != 0 {
+		t.Fatalf("a malformed lease: HTTP %d, reached the proxy %v", code, len(seenCh) != 0)
+	}
+	if code := call(strings.Repeat("0", 64)); code != http.StatusServiceUnavailable || len(seenCh) != 0 {
+		t.Fatalf("an unknown lease just after the start: HTTP %d, reached the proxy %v", code, len(seenCh) != 0)
 	}
 	if code := call(put.Token); code != http.StatusOK {
 		t.Fatalf("the lease: HTTP %d", code)
