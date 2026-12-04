@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// LeaseAPI is the lease protocol this proxy speaks: 2 is leases renewed and ended by their token. A client checks
+// it in the put's answer, so a proxy a build behind is found before a turn starts.
+const LeaseAPI = 2
+
 // maxLeaseBody bounds a lease request.
 const maxLeaseBody = 4 << 10
 
@@ -43,7 +47,7 @@ func LeaseControl(leases *Leases) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 			return
 		}
-		_ = writeJSON(w, http.StatusOK, map[string]any{"expires": at.Add(LeaseTTL).UTC()})
+		_ = writeJSON(w, http.StatusOK, map[string]any{"expires": at.Add(LeaseTTL).UTC(), "api": LeaseAPI})
 	})
 	// The token is named in the body, never in the path, where a log could keep it.
 	tokenOf := func(w http.ResponseWriter, r *http.Request) (string, bool) {

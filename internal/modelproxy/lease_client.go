@@ -75,7 +75,18 @@ func (c LeaseClient) put(ctx context.Context, l Lease, token string, again bool)
 		_ = res.Body.Close()
 		return ErrLeaseReplaced
 	}
-	return answer(res, "put the lease")
+	if res.StatusCode/100 != 2 {
+		return answer(res, "put the lease")
+	}
+	defer func() { _ = res.Body.Close() }()
+	var ok struct {
+		API int `json:"api"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
+	if json.Unmarshal(raw, &ok) != nil || ok.API < LeaseAPI {
+		return ErrOlderProxy
+	}
+	return nil
 }
 
 // Renew keeps token's lease alive for another LeaseTTL. ErrUnknownLease means the proxy holds no live lease for it

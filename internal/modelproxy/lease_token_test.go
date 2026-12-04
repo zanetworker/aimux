@@ -144,10 +144,22 @@ func olderProxySocket(t *testing.T) string {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("PUT /v1/leases", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("PUT /v1/leases", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"expires":"2026-12-04T12:00:00Z"}`)) // an older build's answer: no api
+	})
 	mux.HandleFunc("POST /v1/leases/{session}/renew", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return path
+}
+
+// A proxy a build behind accepts the put, so the put itself checks the API the proxy speaks: an older one is
+// refused before the turn starts, naming the upgrade, rather than failing later at a renewal or not at all.
+func TestLeaseClient_PutRefusesAnOlderProxy(t *testing.T) {
+	token, _ := NewLeaseToken()
+	err := LeaseClient{Socket: olderProxySocket(t)}.Put(context.Background(), Lease{Session: testSession, Sandbox: "s"}, token)
+	if !errors.Is(err, ErrOlderProxy) {
+		t.Errorf("put on an older proxy: %v", err)
+	}
 }
