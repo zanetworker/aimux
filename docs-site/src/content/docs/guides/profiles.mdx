@@ -215,7 +215,7 @@ swaps for the real one only on the way to the entrance.
   (`work-readonly`) is refused for now: its tools need the gateway's token, which a terminal session does not get yet.
 - **Closing the terminal, or stopping aimux**, ends Claude Code and then the pass and the sandbox. Ctrl-C while the
   sandbox is being made stops the start and removes what it made. A name already in use is never taken over.
-- **Arguments for Claude Code** beside `--profile` are not taken yet; after `--`, `--profile` is Claude Code's own. A profile that runs on this machine is
+- **Arguments for Claude Code** beside `--profile`: only its permission flags (`--permission-mode <mode>`, `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`), passed on to Claude Code in the sandbox, so `claude --profile research` and `clauded --profile research` work through the shell functions that add them; anything else (`-c`, `--settings`) is refused, naming it; after `--`, `--profile` is Claude Code's own. A profile that runs on this machine is
   pointed to `aimux spawn --profile` for now.
 
 ### Seeing which profile a session runs under

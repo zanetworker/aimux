@@ -106,3 +106,36 @@ func TestClaudeCode_TerminalArgs(t *testing.T) {
 		t.Error("a bad session id was taken")
 	}
 }
+
+// TerminalPermission takes Claude Code's permission flags out of a sandbox session's arguments (they go on to
+// Claude Code in the sandbox) and leaves every other argument for the caller to refuse.
+func TestClaudeCode_TerminalPermission(t *testing.T) {
+	cases := []struct {
+		args, perm, rest []string
+		err              bool
+	}{
+		{nil, nil, nil, false},
+		{[]string{"--permission-mode", "default"}, []string{"--permission-mode", "default"}, nil, false},
+		{[]string{"--permission-mode=plan"}, []string{"--permission-mode=plan"}, nil, false},
+		{[]string{"--dangerously-skip-permissions"}, []string{"--dangerously-skip-permissions"}, nil, false},
+		{[]string{"--allow-dangerously-skip-permissions", "--permission-mode", "bypassPermissions", "-c"},
+			[]string{"--allow-dangerously-skip-permissions", "--permission-mode", "bypassPermissions"}, []string{"-c"}, false},
+		// --settings names a file on this machine, which the sandbox does not have: not a permission it passes on.
+		{[]string{"--settings", "/x.json"}, nil, []string{"--settings", "/x.json"}, false},
+		{[]string{"--permission-mode"}, nil, nil, true},
+		{[]string{"--permission-mode="}, nil, nil, true},
+		// An option where the mode should be is a missing mode, not the mode.
+		{[]string{"--permission-mode", "-c"}, nil, nil, true},
+		{[]string{"--permission-mode=-c"}, nil, nil, true},
+		// The skip-permissions switches take no value.
+		{[]string{"--dangerously-skip-permissions=false"}, nil, nil, true},
+		{[]string{"--allow-dangerously-skip-permissions=1"}, nil, nil, true},
+	}
+	ts := claudeCode{}
+	for _, c := range cases {
+		perm, rest, err := ts.TerminalPermission(c.args)
+		if (err != nil) != c.err || !slices.Equal(perm, c.perm) || !slices.Equal(rest, c.rest) {
+			t.Errorf("%q: perm %q rest %q err %v", c.args, perm, rest, err)
+		}
+	}
+}

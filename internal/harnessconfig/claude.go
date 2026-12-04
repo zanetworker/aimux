@@ -224,3 +224,41 @@ func (claudeCode) TerminalArgs(c Capabilities, sessionID string) ([]string, erro
 	}
 	return a, nil
 }
+
+// claudeTerminalPermission are the permission flags a sandbox session passes on to Claude Code; --permission-mode
+// takes a value. --settings and --restricted are not among them: they name or change settings, not the mode.
+var claudeTerminalPermission = map[string]bool{
+	"--permission-mode": true, "--dangerously-skip-permissions": true, "--allow-dangerously-skip-permissions": true,
+}
+
+// TerminalPermission: Claude Code's permission flags, in the order given, and every other argument as rest.
+func (claudeCode) TerminalPermission(args []string) (permission, rest []string, err error) {
+	for i := 0; i < len(args); i++ {
+		name, value, hasValue := strings.Cut(args[i], "=")
+		if !claudeTerminalPermission[name] {
+			rest = append(rest, args[i])
+			continue
+		}
+		if name != "--permission-mode" {
+			if hasValue {
+				return nil, nil, fmt.Errorf("%s takes no value", name)
+			}
+			permission = append(permission, args[i])
+			continue
+		}
+		if !hasValue {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return nil, nil, fmt.Errorf("--permission-mode needs a mode")
+			}
+			i++
+			value = args[i]
+			permission = append(permission, name, value)
+		} else {
+			permission = append(permission, args[i])
+		}
+		if value == "" || strings.HasPrefix(value, "-") {
+			return nil, nil, fmt.Errorf("--permission-mode needs a mode")
+		}
+	}
+	return permission, rest, nil
+}

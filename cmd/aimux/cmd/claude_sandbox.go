@@ -17,6 +17,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/zanetworker/aimux/internal/debuglog"
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/remoteapp"
@@ -96,7 +97,7 @@ const cleanupLimit = 30 * time.Second
 // claudeInSandbox starts Claude Code in a fresh sandbox of profile name, with this terminal attached, and stays
 // its parent while it runs: aimux renews the session's pass, and ends the pass and deletes the sandbox when the
 // session ends. Arguments for Claude Code beside the profile are not taken yet.
-func claudeInSandbox(ctx context.Context, home, name string, rest []string, errOut io.Writer) error {
+func claudeInSandbox(ctx context.Context, home string, host harnessconfig.Host, name string, rest []string, errOut io.Writer) error {
 	user, loadErr := profile.LoadDir(profileDir()) // a bad file hides only itself
 	m, err := profile.Resolve(name, user)
 	if err != nil {
@@ -108,8 +109,13 @@ func claudeInSandbox(ctx context.Context, home, name string, rest []string, errO
 	if m.Runs == "host" {
 		return fmt.Errorf("profile %s runs on this machine: start it with aimux spawn --profile %s", name, name)
 	}
-	if len(rest) > 0 {
-		return fmt.Errorf("a sandbox session takes no arguments for Claude Code yet (%d given beside --profile)", len(rest))
+	// Before anything is made: only the harness's permission flags are taken (Plan passes them on).
+	if ts, ok := host.(harnessconfig.TerminalStarter); !ok {
+		return fmt.Errorf("%s cannot start a session in a sandbox", host.Name())
+	} else if _, other, err := ts.TerminalPermission(rest); err != nil {
+		return err
+	} else if len(other) > 0 {
+		return sandboxattach.RefuseArgs(host.Name(), other)
 	}
 	gw, err := remoteapp.NewEntranceSetting(home).CompileAddr()
 	if err != nil {
@@ -126,7 +132,7 @@ func claudeInSandbox(ctx context.Context, home, name string, rest []string, errO
 	if err != nil {
 		return fmt.Errorf("compile %s: %w", name, err)
 	}
-	a, err := sandboxattach.Plan(m, c, gw.EntrancePort, uuid.NewString)
+	a, err := sandboxattach.Plan(m, c, gw.EntrancePort, uuid.NewString, rest...)
 	if err != nil {
 		return err
 	}
