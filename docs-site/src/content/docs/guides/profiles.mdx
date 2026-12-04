@@ -179,6 +179,19 @@ The session is recorded as it starts. Claude Code is started under a session id 
 aimux claude --profile research     # or claude --profile research, through the claude shell function
 ```
 
+From the TUI: `:new`, choose a sandbox environment (`openshell`), and the Profile row offers the profiles a
+session can start in a sandbox (`research`); the right pane runs `aimux claude --profile research` for you. The
+session ends, with its pass and its sandbox, when Claude Code exits, when you leave the pane, or when you quit
+the TUI. It is not listed as a row to reopen, and its sandbox opens no plain shell: start a new session instead.
+The permission toggle (`Ctrl+B`) is refused there, since it restarts a session on this machine.
+
+What the launcher holds to: sandbox profiles are offered for an openshell environment that names no gateway of
+its own (the session uses OpenShell's local gateway); the provider chosen must be the one the profile starts
+(Claude Code for `research`); and while the sandbox entrance is on, an openshell launch with no profile is
+refused, since that sandbox would carry credentials of its own. The dashboard opens no shell in a sandbox a
+session of this kind made either. Should the TUI end without a hangup reaching the session, the session notices
+within a second that its parent is gone and ends the same way.
+
 Starts Claude Code in a fresh sandbox of a `runs: sandbox` profile, with this terminal attached, through the model
 proxy's sandbox entrance. Its model calls are in the ledger like any other session's, with `place: sandbox`, the
 sandbox and the profile. Nothing of yours goes in: Claude Code's login is an OpenShell placeholder that OpenShell
@@ -226,7 +239,7 @@ This is on the lists of running sessions. The history lists (the TUI's Sessions 
 The same choice is in all three places, planned by one function (`controller.PlanHostSpawn`), so each refuses the same things and records the session the same way:
 
 - **Command line**: `aimux spawn --profile <name>`.
-- **TUI launcher** (`:new`): a `Profile` row after the other options, `none` or a profile that starts on this machine, with what the chosen one means under it. Choosing a profile that starts clean moves `Permissions` to the agent's own mode, since your `default_mode` does not apply to it; permissions you set by hand are kept.
+- **TUI launcher** (`:new`): a `Profile` row after the other options, `none` or a profile that starts on this machine (or, with a sandbox environment chosen, a sandbox profile: see [A session of your own in a sandbox](#a-session-of-your-own-in-a-sandbox)), with what the chosen one means under it. Choosing a profile that starts clean moves `Permissions` to the agent's own mode, since your `default_mode` does not apply to it; permissions you set by hand are kept.
 - **Dashboard** (`+ Launch`): a `Profile` row with the same choices. `GET /api/profiles` lists them, and `POST /api/agents/launch` takes `profile`; a profile that cannot be started this way is a `400`.
 
 The launchers offer only profiles that start on this machine. A session they start is recorded as started by `aimux tui` or `aimux dashboard`.

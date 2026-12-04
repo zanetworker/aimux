@@ -68,6 +68,8 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
+		app.SetSandboxCommand(sandboxSessionCommand)
+		app.SetSandboxEntrance(func() bool { return cmd.SandboxEntranceOn(home) })
 		app.SetSessionSearch(sessionContentSearch)
 		if exec := createPluginExecutor(); exec != nil {
 			app.SetPluginExecutor(exec)
@@ -100,6 +102,8 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
+		app.SetSandboxCommand(sandboxSessionCommand)
+		app.SetSandboxEntrance(func() bool { return cmd.SandboxEntranceOn(home) })
 		app.SetSessionSearch(sessionContentSearch)
 		if exec := createPluginExecutor(); exec != nil {
 			app.SetPluginExecutor(exec)
@@ -585,4 +589,14 @@ func localActivity(registry *provider.Registry, home string) *controller.LocalAc
 		l.HooksSettings = filepath.Join(home, ".claude", "settings.json")
 	}
 	return l
+}
+
+// sandboxSessionCommand is the command the TUI runs in a pane for a session of a sandbox profile: this binary's
+// aimux claude --profile, which owns the sandbox and the session's pass.
+func sandboxSessionCommand(profile string) []string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "aimux"
+	}
+	return []string{exe, "claude", "--profile", profile}
 }

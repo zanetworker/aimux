@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/netguard"
+	"github.com/zanetworker/aimux/internal/sandboxattach"
 	"github.com/zanetworker/aimux/internal/terminal"
 )
 
@@ -286,6 +287,11 @@ func (s *Server) handleTerminalSandbox(w http.ResponseWriter, r *http.Request) {
 	sandboxName := r.PathValue("sandbox")
 	if sandboxName == "" {
 		http.Error(w, "missing sandbox name", http.StatusBadRequest)
+		return
+	}
+	if sandboxattach.Made(sandboxName) {
+		// Its session runs on a pass only the process that made it holds; a shell here could not carry it on.
+		http.Error(w, "this sandbox holds a session started from a profile; start another with aimux claude --profile <name>", http.StatusConflict)
 		return
 	}
 

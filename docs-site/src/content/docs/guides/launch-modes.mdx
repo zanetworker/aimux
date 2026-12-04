@@ -16,7 +16,7 @@ The launcher (`:new` in TUI, **+ Launch** in web dashboard, `aimux spawn` on CLI
 | **Execution** | `execution` | local, hybrid | local |
 | **Shell** | `shell` | /bin/zsh, /bin/bash, /bin/sh | $SHELL |
 | **Session** | `session_manager` | tmux in the launcher and dashboard; `aimux spawn --session` takes `here`, `tmux` and `iterm` | tmux; `here` for `aimux spawn` typed at a terminal |
-| **Profile** | none | none, or a [profile](/guides/profiles/) that starts on this machine | none |
+| **Profile** | none | none, or a [profile](/guides/profiles/) that starts on this machine; with a sandbox environment (`openshell`), a sandbox profile such as `research`, started through the model proxy's sandbox entrance | none |
 | **Tracing** | (per-launch) | ON, OFF | ON if OTEL receiver is running |
 
 `aimux spawn` starts the `local` and `container` runtimes. A `remote` one comes from the TUI launcher or the dashboard, which hold the connection to the gateway; `aimux spawn` refuses it and says so.

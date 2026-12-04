@@ -19,6 +19,9 @@ type ProfileInfo struct {
 	// Note is the profile in one line, Means in plain words a line each (ProfileNote, DescribeProfile).
 	Note  string   `json:"note,omitempty"`
 	Means []string `json:"means,omitempty"`
+	// Attachable: it runs in a sandbox and a terminal session can start in it (aimux claude --profile, the TUI's
+	// launcher with a sandbox environment). A profile with tool sets is not, yet: its tools need the gateway's token.
+	Attachable bool `json:"attachable"`
 	// CannotStart is why a profile that runs on this machine still cannot be started here (it lists tool sets,
 	// which need a sandbox), in the launch's own words.
 	CannotStart string `json:"cannot_start,omitempty"`
@@ -59,6 +62,7 @@ func ListProfiles(profileDir string) []ProfileInfo {
 		}
 		info.Runs, info.Harness, info.Digest, info.Available = m.Runs, m.Harness, m.Digest(), m.Available
 		info.OwnerDefaults = m.Settings.InheritUser
+		info.Attachable = m.Runs == "sandbox" && m.Available && len(m.Tools) == 0
 		if m.Runs == "host" && m.Available {
 			// Launchable is what the launch itself says: asked with no agent named, as a launcher first shows it.
 			if _, err := HostProfileLaunch(m, "", ""); err != nil {
