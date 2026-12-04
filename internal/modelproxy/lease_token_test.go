@@ -163,3 +163,26 @@ func TestLeaseClient_PutRefusesAnOlderProxy(t *testing.T) {
 		t.Errorf("put on an older proxy: %v", err)
 	}
 }
+
+// A proxy that takes the lease in the address (API 2) cannot read it from the header: it is a build behind.
+func TestLeaseClient_PutRefusesAnAddressLeaseProxy(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "l2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "model-proxy.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"expires":"2026-12-04T12:00:00Z","api":2}`))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	token, _ := NewLeaseToken()
+	if err := (LeaseClient{Socket: path}).Put(context.Background(), Lease{Session: testSession, Sandbox: "s"}, token); !errors.Is(err, ErrOlderProxy) {
+		t.Errorf("put on an API 2 proxy: %v", err)
+	}
+}
