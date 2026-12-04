@@ -215,7 +215,7 @@ After `eval "$(aimux model proxy env)"`, sessions started from that shell list o
 
 `aimux claude` starts Claude Code in this terminal with the picker filled in from what aimux can reach at that
 moment: a row per model the running proxy can answer, built from the engines it reports and the models Codex
-lists. Claude's own models keep their built-in rows.
+lists. Claude's own models keep their built-in rows. This is for a session on this machine; `aimux claude --profile <sandbox profile>` starts one in a sandbox instead, through the model proxy's sandbox entrance, without the picker (see [Profiles](/guides/profiles/#a-session-of-your-own-in-a-sandbox)).
 
 ```bash
 alias claude='aimux claude'          # every session you start gets the lineup

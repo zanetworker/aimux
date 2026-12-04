@@ -267,6 +267,14 @@ func newHarnessCmd(host harnessconfig.Host, defaultMode string) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
+			// --profile is aimux's: a sandbox profile starts the session in a sandbox of its own.
+			profileName, rest, err := takeProfileArg(args)
+			if err != nil {
+				return err
+			}
+			if profileName != "" {
+				return claudeInSandbox(cmd.Context(), home, profileName, rest, cmd.ErrOrStderr())
+			}
 			// What aimux adds. A mode the harness lacks is the one thing here worth stopping for.
 			run, err := controller.WrapHarnessRun(host, args, defaultMode, uuid.NewString)
 			if err != nil {

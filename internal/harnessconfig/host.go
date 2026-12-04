@@ -23,6 +23,13 @@ type SessionStarter interface {
 	SessionArgs(id string) []string
 }
 
+// TerminalStarter is a harness that can start an interactive terminal session in a sandbox with exactly what a
+// profile allows: its tools, its settings, its model, under a session id chosen beforehand. The arguments follow
+// the harness's own command name.
+type TerminalStarter interface {
+	TerminalArgs(c Capabilities, sessionID string) ([]string, error)
+}
+
 // hosts is every harness a profile can start on the host. Adding one is a type in this package and a line here,
 // once the provider it names is one provider.NewRegistry builds: a host nothing can launch is not registered.
 var hosts = []Host{claudeCode{}, codexCLI{}}

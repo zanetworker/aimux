@@ -196,3 +196,31 @@ func (claudeCode) SetsPermission(args []string) bool { return anyFlag(args, clau
 
 // PickerArgs: Claude Code reads a model picker from a settings document.
 func (claudeCode) PickerArgs(path string) []string { return []string{"--settings", path} }
+
+// TerminalArgs: Claude Code in a terminal, held to the profile as a print-mode turn is (claudePrint), with no MCP
+// server from any configuration. Granted MCP tools need the tool gateway's session token in an MCP config, which
+// a terminal session does not get yet, so a grant with servers is refused rather than started without them.
+func (claudeCode) TerminalArgs(c Capabilities, sessionID string) ([]string, error) {
+	if !uuidRE.MatchString(sessionID) {
+		return nil, fmt.Errorf("session id %q: must be a UUID", sessionID)
+	}
+	if servers := grantedServers(c.Grant); len(servers) > 0 {
+		return nil, fmt.Errorf("%w: a terminal session with MCP tools (%s)", ErrHarnessNotSupported, strings.Join(servers, ", "))
+	}
+	tools, allowed := "", ""
+	if c.Web {
+		tools, allowed = "WebSearch,WebFetch", "WebFetch,WebSearch"
+	}
+	a := []string{"--session-id", sessionID, "--tools", tools}
+	if allowed != "" {
+		a = append(a, "--allowedTools", allowed)
+	}
+	a = append(a, "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`)
+	if !c.InheritUser {
+		a = append(a, "--setting-sources", "")
+	}
+	if c.Model != "" {
+		a = append(a, "--model", c.Model)
+	}
+	return a, nil
+}
