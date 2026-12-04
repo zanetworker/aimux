@@ -173,6 +173,38 @@ To keep one of your profiles on one agent, pin it: `harness: claude-code` in a p
 
 The session is recorded as it starts. Claude Code is started under a session id aimux picks (`--session-id`), and the ledger gets a line with the profile's name and digest, so `aimux timeline <session>` names the profile (`... · host · profile base`) before the session has made a call. With `--json` the answer carries `session_id`. This holds for an agent that takes a session id at start, which today is Claude Code: a Codex launch has no `session_id`, writes no ledger line at launch, and says so on stderr. If the ledger cannot be written the session still starts, and the command says so on stderr.
 
+### A session of your own in a sandbox
+
+```bash
+aimux claude --profile research     # or claude --profile research, through the claude shell function
+```
+
+Starts Claude Code in a fresh sandbox of a `runs: sandbox` profile, with this terminal attached, through the model
+proxy's sandbox entrance. Its model calls are in the ledger like any other session's, with `place: sandbox`, the
+sandbox and the profile. Nothing of yours goes in: Claude Code's login is an OpenShell placeholder that OpenShell
+swaps for the real one only on the way to the entrance.
+
+- **Setup, once**: `aimux sandbox setup` (it makes the `aimux-claude-login` OpenShell provider the sandbox's login
+  comes from), then the entrance on: `sandbox_entrance: true` in `~/.aimux/config.yaml`, with the Anthropic engine
+  on for the inference proxy (see [Parts](/guides/parts/)), then `aimux setup --apply`. With the entrance off the
+  command refuses and starts nothing.
+- **The model proxy must read the pass from the header.** That comes with the entrance change that moves the pass
+  out of the address (in progress); with an older proxy, the session starts and each model call is refused (401).
+- **The session's pass.** aimux puts a pass for the session before it starts and renews it every 10 seconds while
+  you are attached. It reaches Claude Code in the `X-Aimux-Lease` header, never in an address, so OpenShell's
+  request log does not keep it, and never on a command line: it is handed to the sandbox over stdin, into a file
+  only the sandbox's user can read, which is deleted before Claude Code starts. With the entrance change above, a pass
+  nobody renews stops working within a minute; with an older proxy, within 15 minutes. If the pass cannot be put (the proxy does not answer), nothing starts.
+- **When you leave Claude Code**, aimux ends the pass and deletes the sandbox. Your folder is not copied in yet,
+  and a session cannot be resumed after you leave; both come with the next change.
+- **What Claude Code gets** is what the profile allows: `research`'s web tools and no others, no MCP server from
+  any configuration, none of your settings unless the profile loads them, and its model. A profile with tool sets
+  (`work-readonly`) is refused for now: its tools need the gateway's token, which a terminal session does not get yet.
+- **Closing the terminal, or stopping aimux**, ends Claude Code and then the pass and the sandbox. Ctrl-C while the
+  sandbox is being made stops the start and removes what it made. A name already in use is never taken over.
+- **Arguments for Claude Code** beside `--profile` are not taken yet; after `--`, `--profile` is Claude Code's own. A profile that runs on this machine is
+  pointed to `aimux spawn --profile` for now.
+
 ### Seeing which profile a session runs under
 
 A session started from a profile shows it wherever sessions are listed:

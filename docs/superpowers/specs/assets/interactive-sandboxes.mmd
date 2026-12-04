@@ -1,0 +1,17 @@
+flowchart TB
+  subgraph before["Today: credentials inside, nothing recorded"]
+    direction LR
+    T1["TUI :new<br/>environment openshell"] --> S1["sandbox<br/>default policy<br/>your folder dropped"]
+    K1["your API key<br/>or token"] -. "written into .bashrc" .-> S1
+    S1 -- "Claude Code calls" --> A1["Anthropic or Vertex<br/>direct"]
+  end
+  subgraph after["Slice 4: no credential inside, every call recorded"]
+    direction LR
+    T2["claude --profile research<br/>or the TUI with<br/>a sandbox profile"] --> S2["this folder's sandbox<br/>policy from the profile<br/>folder uploaded"]
+    S2 -- "calls, pass in<br/>the address" --> E2["entrance :7387"]:::accent
+    T2 -. "pass, renewed every 10 s<br/>while attached" .-> P2
+    E2 --> P2["model proxy"]
+    P2 --> L2["ledger<br/>place: sandbox"]
+    P2 --> A2["Anthropic<br/>your Claude login,<br/>bound by OpenShell"]
+  end
+  before ~~~ after

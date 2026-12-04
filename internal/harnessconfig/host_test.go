@@ -1,6 +1,7 @@
 package harnessconfig
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -60,5 +61,48 @@ func TestHostsWithoutCapabilities(t *testing.T) {
 		if _, sess := h.(SessionStarter); sess {
 			t.Errorf("%s claims a session id at start; add its test", name)
 		}
+	}
+}
+
+type grant map[string][]string
+
+func (g grant) Servers() []string {
+	var s []string
+	for k := range g {
+		s = append(s, k)
+	}
+	return s
+}
+func (g grant) Tools(server string) []string { return g[server] }
+
+// A terminal session in a sandbox starts with what the profile allows and nothing more: the profile's web tools
+// only, no MCP server from any configuration, none of the owner's settings, its model, under the session id.
+func TestClaudeCode_TerminalArgs(t *testing.T) {
+	a, _ := For("claude-code")
+	term, ok := a.(TerminalStarter)
+	if !ok {
+		t.Fatal("Claude Code cannot start a terminal session")
+	}
+	const id = "3f0c2b1e-8a57-4d0e-9c1f-6b2a7d5e4c10"
+	got, err := term.TerminalArgs(Capabilities{Web: true, Model: "claude-opus-5-5"}, id)
+	want := []string{"--session-id", id, "--tools", "WebSearch,WebFetch", "--allowedTools", "WebFetch,WebSearch",
+		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--setting-sources", "", "--model", "claude-opus-5-5"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("web profile: %q %v", got, err)
+	}
+	// No web: no tools at all.
+	if got, _ := term.TerminalArgs(Capabilities{}, id); !slices.Contains(got, "--tools") || got[slices.Index(got, "--tools")+1] != "" || slices.Contains(got, "--allowedTools") {
+		t.Errorf("no web: %q", got)
+	}
+	// The owner's settings, when the profile loads them: no --setting-sources.
+	if got, _ := term.TerminalArgs(Capabilities{InheritUser: true}, id); slices.Contains(got, "--setting-sources") {
+		t.Errorf("inherit: %q", got)
+	}
+	// MCP tools need the gateway's session token, which a terminal session does not get yet: refused.
+	if _, err := term.TerminalArgs(Capabilities{Grant: grant{"jira": {"search"}}}, id); !errors.Is(err, ErrHarnessNotSupported) {
+		t.Errorf("tool sets: %v", err)
+	}
+	if _, err := term.TerminalArgs(Capabilities{}, "not-a-uuid"); err == nil {
+		t.Error("a bad session id was taken")
 	}
 }
