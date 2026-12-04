@@ -135,6 +135,17 @@ func claudeInSandbox(ctx context.Context, home, name string, rest []string, errO
 	_, _ = fmt.Fprintf(errOut, "aimux: starting a %s sandbox...\n", name)
 	// Ctrl-C, a closed terminal or a stop while the sandbox is being made cancels the start, which undoes itself.
 	startCtx, stopStart := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	// So does the end of whatever started this one (a TUI whose pane runs it), which may send no hangup.
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	parentGone := watchParent(watchCtx, os.Getppid, parentEvery)
+	go func() {
+		select {
+		case <-parentGone:
+			stopStart()
+		case <-startCtx.Done():
+		}
+	}()
 	h, err := sandboxattach.Start(startCtx, a, sandboxattach.Deps{
 		Run:       run,
 		Leases:    modelproxy.LeaseClient{Socket: filepath.Join(home, ".aimux", "model-proxy.sock")},
@@ -155,6 +166,16 @@ func claudeInSandbox(ctx context.Context, home, name string, rest []string, errO
 	// Claude Code, and aimux stays to end the pass and delete the sandbox.
 	signal.Ignore(syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTSTP)
 	defer signal.Reset(syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTSTP)
+	go func() {
+		select {
+		case <-parentGone:
+			select {
+			case stop <- syscall.SIGHUP: // as a closed terminal
+			default: // a stop is already waiting
+			}
+		case <-watchCtx.Done():
+		}
+	}()
 	runErr := runAttach(h.Argv(), stop)
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupLimit)
 	defer cancel()
@@ -163,4 +184,37 @@ func claudeInSandbox(ctx context.Context, home, name string, rest []string, errO
 	}
 	_, _ = fmt.Fprintf(errOut, "aimux: session %s ended; its pass is ended and sandbox %s deleted\n", a.Session, h.Sandbox)
 	return runErr
+}
+
+// parentEvery is how often a sandbox session checks that the process that started it is still there.
+const parentEvery = time.Second
+
+// watchParent returns a channel closed once ppid reports another parent than at the start, which is what
+// happens to a process whose parent has died (it is re-parented). Nothing is reported after ctx ends.
+func watchParent(ctx context.Context, ppid func() int, every time.Duration) <-chan struct{} {
+	gone := make(chan struct{})
+	first := ppid()
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if ppid() != first {
+					close(gone)
+					return
+				}
+			}
+		}
+	}()
+	return gone
+}
+
+// SandboxEntranceOn reports whether the settings turn the model proxy's sandbox entrance on (the TUI refuses a
+// sandbox without a profile then).
+func SandboxEntranceOn(home string) bool {
+	gw, err := remoteapp.NewEntranceSetting(home).CompileAddr()
+	return err == nil && gw.EntrancePort != 0
 }

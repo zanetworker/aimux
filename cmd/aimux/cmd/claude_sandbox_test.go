@@ -2,8 +2,11 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/harnessconfig"
 )
@@ -64,5 +67,38 @@ func TestClaudeProfile_Refusals(t *testing.T) {
 	}
 	if ranHarness {
 		t.Error("Claude Code was started")
+	}
+}
+
+// watchParent says when the process that started this one is gone (this one is re-parented), so a session whose
+// TUI died ends its pass and deletes its sandbox even while it is starting and reads no terminal.
+func TestWatchParent(t *testing.T) {
+	var mu sync.Mutex
+	ppid := 100
+	get := func() int { mu.Lock(); defer mu.Unlock(); return ppid }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gone := watchParent(ctx, get, 5*time.Millisecond)
+	select {
+	case <-gone:
+		t.Fatal("gone while the parent is there")
+	case <-time.After(30 * time.Millisecond):
+	}
+	mu.Lock()
+	ppid = 1
+	mu.Unlock()
+	select {
+	case <-gone:
+	case <-time.After(time.Second):
+		t.Fatal("not told the parent is gone")
+	}
+	// A cancelled watch never reports the parent gone.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	quiet := watchParent(ctx2, func() int { return 7 }, 5*time.Millisecond)
+	cancel2()
+	select {
+	case <-quiet:
+		t.Fatal("a cancelled watch reported the parent gone")
+	case <-time.After(30 * time.Millisecond):
 	}
 }

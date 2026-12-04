@@ -334,3 +334,19 @@ func TestStart_NeverTakesOverASandbox(t *testing.T) {
 		t.Errorf("after a failed start: %v, %v", err, o.sandboxes)
 	}
 }
+
+// Made tells the sandboxes an attach made, whose sessions only their attach can carry on, from every other.
+func TestMade(t *testing.T) {
+	name, err := sandboxName("research")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Made(name) {
+		t.Errorf("%s not recognised", name)
+	}
+	for _, other := range []string{"aimux-research", "my-box", "", "ax"} {
+		if Made(other) {
+			t.Errorf("%q taken for an attach's sandbox", other)
+		}
+	}
+}

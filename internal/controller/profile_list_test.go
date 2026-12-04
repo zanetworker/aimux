@@ -49,6 +49,13 @@ func TestListProfiles(t *testing.T) {
 	if !coding.OwnerDefaults || byName["base"].OwnerDefaults {
 		t.Errorf("owner defaults: coding %v, base %v", coding.OwnerDefaults, byName["base"].OwnerDefaults)
 	}
+	// A sandbox profile a terminal session can start in (no tool sets yet) is marked so; one with tool sets is not.
+	if r := byName["research"]; !r.Attachable || r.Launchable {
+		t.Errorf("research: %+v", r)
+	}
+	if byName["work-readonly"].Attachable || byName["coding"].Attachable || byName["page"].Attachable {
+		t.Error("a profile that is not a tool-free sandbox profile is attachable")
+	}
 	// LaunchableProfiles is the list a launcher offers: only what starts on this machine, by name.
 	if got := strings.Join(LaunchableProfiles(dir), " "); got != "coding base mine" {
 		t.Errorf("launchable: %s", got)

@@ -24,6 +24,9 @@ type OpenShellExecBackend struct {
 	sandbox string
 	ptmx    *os.File  // PTY master — Read/Write go here
 	cmd     *exec.Cmd // openshell connect process — killed on Close
+	// gentle: Close sends SIGTERM instead of SIGKILL, for a command that cleans up after itself on it (a sandbox
+	// session's own attach, which ends its pass and deletes its sandbox).
+	gentle bool
 
 	mu     sync.Mutex
 	closed bool
@@ -65,8 +68,30 @@ func NewOpenShellExec(sandbox, gatewayEndpoint string, insecure bool, cols, rows
 		return nil, fmt.Errorf("openshell exec: sandbox name is required")
 	}
 
-	args := openshellConnectArgs(sandbox, gatewayEndpoint, insecure)
-	cmd := exec.Command("openshell", args...) // #nosec G204
+	return NewOpenShellCommand(sandbox, append([]string{"openshell"}, openshellConnectArgs(sandbox, gatewayEndpoint, insecure)...), cols, rows)
+}
+
+// NewOpenShellCommand runs argv, a command that attaches a terminal to sandbox, in a real PTY, as
+// NewOpenShellExec runs a shell.
+func NewOpenShellCommand(sandbox string, argv []string, cols, rows int) (*OpenShellExecBackend, error) {
+	return newPTYCommand(sandbox, argv, cols, rows, false)
+}
+
+// NewSessionCommand runs argv, a command that starts and owns a sandbox session of its own (aimux claude
+// --profile <name>), in a real PTY. Close sends it SIGTERM, never SIGKILL, so it ends the session's pass and
+// deletes its sandbox; label names it in the debug log.
+func NewSessionCommand(label string, argv []string, cols, rows int) (*OpenShellExecBackend, error) {
+	return newPTYCommand(label, argv, cols, rows, true)
+}
+
+func newPTYCommand(sandbox string, argv []string, cols, rows int, gentle bool) (*OpenShellExecBackend, error) {
+	if sandbox == "" {
+		return nil, fmt.Errorf("openshell exec: sandbox name is required")
+	}
+	if len(argv) == 0 {
+		return nil, fmt.Errorf("openshell exec: no command to run")
+	}
+	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- openshell, with arguments aimux built
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
 
 	// Create the PTY pair manually WITHOUT Setctty. On macOS, Setctty
@@ -102,6 +127,7 @@ func NewOpenShellExec(sandbox, gatewayEndpoint string, insecure bool, cols, rows
 		sandbox: sandbox,
 		ptmx:    ptmx,
 		cmd:     cmd,
+		gentle:  gentle,
 	}, nil
 }
 
@@ -158,7 +184,10 @@ func (ob *OpenShellExecBackend) Close() error {
 
 	debuglog.Log("openshell: closing connect session for sandbox %s", ob.sandbox)
 
-	if ob.cmd != nil && ob.cmd.Process != nil {
+	if ob.cmd != nil && ob.cmd.Process != nil && ob.gentle {
+		_ = ob.cmd.Process.Signal(syscall.SIGTERM) // it bounds its own cleanup
+		go func() { _ = ob.cmd.Wait() }()
+	} else if ob.cmd != nil && ob.cmd.Process != nil {
 		_ = ob.cmd.Process.Kill()
 		go func() { _ = ob.cmd.Wait() }()
 	}

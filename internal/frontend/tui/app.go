@@ -164,6 +164,11 @@ type App struct {
 	// activity sets each agent's state service activity after discovery
 	activity *controller.LocalActivity
 	profiles *controller.SessionProfiles // the profile each session was started from
+	// sandboxCommand is the command that starts and owns a session of a sandbox profile (aimux claude --profile
+	// <name>); nil: such launches are refused.
+	sandboxCommand func(profile string) []string
+	// sandboxEntrance reports whether the model proxy's sandbox entrance is on; nil: off.
+	sandboxEntrance func() bool
 
 	// Provider access for ResumeCommand — the orchestrator's AgentProvider
 	// interface only exposes Name() and Discover(), so we keep the full
@@ -819,8 +824,17 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-		// A profile here is one that runs on this machine: chosen with any other runtime, the launch is refused
-		// before anything is started, never started without it.
+		// A profile with an openshell environment starts a session in a sandbox of its own (openProfileSession).
+		if msg.Profile != "" && a.cfg.Environments[msg.Environment].Type == "openshell" {
+			return a.openProfileSession(msg)
+		}
+		// With the entrance on, a sandbox started without a profile (with credentials of its own) is refused.
+		if msg.Profile == "" && a.cfg.Environments[msg.Environment].Type == "openshell" && a.sandboxEntrance != nil && a.sandboxEntrance() {
+			a.statusHint = "Launch refused: the sandbox entrance is on, so choose a sandbox profile (research) in the Profile row"
+			return a, nil
+		}
+		// Any other profile here is one that runs on this machine: chosen with any other runtime, the launch is
+		// refused before anything is started, never started without it.
 		if msg.Profile != "" && runtime != "" && runtime != "local" {
 			a.statusHint = fmt.Sprintf("Launch failed: profile %s runs on this machine, and the runtime chosen is %s", msg.Profile, runtime)
 			return a, nil
@@ -1061,6 +1075,10 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		ag := a.sessionView.Agent()
+		if ag != nil && ag.Location == "remote" { // the toggle restarts the session here, where its transcript is not
+			a.statusHint = "Cannot toggle: the permission toggle works for sessions on this machine only"
+			return a, nil
+		}
 		if ag == nil || ag.SessionID == "" {
 			a.statusHint = "Cannot toggle: no session ID"
 			return a, nil

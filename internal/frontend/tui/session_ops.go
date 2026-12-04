@@ -14,6 +14,8 @@ import (
 	"github.com/zanetworker/aimux/internal/evaluation"
 	"github.com/zanetworker/aimux/internal/frontend/tui/views"
 	"github.com/zanetworker/aimux/internal/jump"
+	"github.com/zanetworker/aimux/internal/harnessconfig"
+	"github.com/zanetworker/aimux/internal/sandboxattach"
 	"github.com/zanetworker/aimux/internal/terminal"
 	"github.com/zanetworker/aimux/internal/trace"
 )
@@ -468,6 +470,11 @@ func (a App) openRemoteSession(selected *agent.Agent) (tea.Model, tea.Cmd) {
 	if sandboxName == "" {
 		sandboxName = selected.Name
 	}
+	if sandboxattach.Made(sandboxName) {
+		// Its session runs on a pass only the process that made it holds; a shell here could not carry it on.
+		a.statusHint = fmt.Sprintf("%s holds a session started from a profile: start another with aimux claude --profile <name>", sandboxName)
+		return a, nil
+	}
 
 	backend, err := terminal.NewOpenShellExec(sandboxName, "", false, contentW, contentH)
 	if err != nil {
@@ -739,4 +746,78 @@ func (a App) focusSelectedPane() (tea.Model, tea.Cmd) {
 			return focusResultMsg{fmt.Sprintf("Focus failed: %v", err)}
 		}
 	}
+}
+
+// openProfileSession starts a session of a sandbox profile in a sandbox of its own. The pane runs the session's
+// own command (a.sandboxCommand: aimux claude --profile <name>), which makes the sandbox, holds the session's
+// pass, and ends both when it ends: when the session exits, when the pane is closed (a SIGTERM), or when the TUI
+// ends (a hangup). The TUI holds neither, and adds no row: the session can only be carried on by that command.
+func (a App) openProfileSession(msg views.LaunchMsg) (tea.Model, tea.Cmd) {
+	if a.sandboxCommand == nil {
+		a.statusHint = "This build cannot start a sandbox session here; use aimux claude --profile " + msg.Profile
+		return a, nil
+	}
+	if gw := a.cfg.Environments[msg.Environment].Gateway; gw != "" {
+		a.statusHint = fmt.Sprintf("Launch refused: a %s session starts on OpenShell's local gateway, and %s names another (%s)", msg.Profile, msg.Environment, gw)
+		return a, nil
+	}
+	if want := profileProvider(msg.Profile); want != msg.Provider {
+		a.statusHint = fmt.Sprintf("Launch refused: profile %s starts %s, not %s", msg.Profile, want, msg.Provider)
+		return a, nil
+	}
+	rightW := a.width * 60 / 100
+	a.sessionView.SetSize(rightW, a.height)
+	contentW, contentH := rightW, a.height-2
+	if contentW < 1 {
+		contentW = 80
+	}
+	if contentH < 1 {
+		contentH = 24
+	}
+	backend, err := terminal.NewSessionCommand(msg.Profile, a.sandboxCommand(msg.Profile), contentW, contentH)
+	if err != nil {
+		a.statusHint = fmt.Sprintf("Cannot start a %s sandbox session: %v", msg.Profile, err)
+		return a, nil
+	}
+	now := time.Now()
+	ag := &agent.Agent{
+		Name:         msg.Profile + " sandbox",
+		ProviderName: msg.Provider,
+		WorkingDir:   msg.Dir,
+		Status:       agent.StatusActive,
+		StartTime:    now,
+		LastActivity: now,
+		GroupCount:   1,
+		Location:     "remote",
+		Profile:      msg.Profile,
+	}
+	teaCmd, err := a.sessionView.Open(ag, backend)
+	if err != nil {
+		_ = backend.Close()
+		a.statusHint = fmt.Sprintf("Cannot open the %s sandbox session: %v", msg.Profile, err)
+		return a, nil
+	}
+	a.zoomed = true // the session alone: no trace pane takes focus from it
+	a.layout.SetZoomed(true)
+	a.statusHint = fmt.Sprintf("Starting a %s sandbox...", msg.Profile)
+	return a, teaCmd
+}
+
+// profileProvider is the provider whose harness a session of profile starts: its pinned harness, else the first
+// registered one (as sandboxattach.Plan picks it). Empty for a profile that is not offered.
+func profileProvider(profile string) string {
+	home, _ := os.UserHomeDir()
+	for _, p := range controller.ListProfiles(profileDir(home)) {
+		if p.Name != profile || !p.Attachable {
+			continue
+		}
+		h, ok := harnessconfig.HostFor(p.Harness)
+		if p.Harness == "" {
+			h, ok = harnessconfig.Hosts()[0], true
+		}
+		if ok {
+			return h.Provider()
+		}
+	}
+	return ""
 }

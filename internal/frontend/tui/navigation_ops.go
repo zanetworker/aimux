@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/clipboard"
+	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/debuglog"
 	"github.com/zanetworker/aimux/internal/environment"
@@ -366,6 +367,8 @@ func (a App) openLauncher() (tea.Model, tea.Cmd) {
 		DefaultSessionManager: a.cfg.SessionManager,
 		SessionManagers:       controller.SessionManagers(),
 		Profiles:              launchableProfiles(),
+		SandboxProfiles:       attachableProfiles(),
+		SandboxEnvironments:   sandboxEnvironments(a.cfg.Environments, envNames),
 		DefaultMode:           provider.CanonicalMode(a.cfg.DefaultMode),
 		RemoteAvailable:       a.composeEngine != nil,
 		Environments:          envNames,
@@ -903,4 +906,41 @@ func launchableProfiles() []controller.ProfileInfo {
 		}
 	}
 	return out
+}
+
+// attachableProfiles is the profiles the launcher offers with an openshell environment: the ones a terminal
+// session can start in a sandbox.
+func attachableProfiles() []controller.ProfileInfo {
+	home, _ := os.UserHomeDir()
+	var out []controller.ProfileInfo
+	for _, p := range controller.ListProfiles(profileDir(home)) {
+		if p.Attachable {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// sandboxEnvironments is the environments among names a sandbox profile's session starts in: openshell ones on
+// OpenShell's own gateway (no gateway of their own), which is the one the session command uses.
+func sandboxEnvironments(envs map[string]config.EnvironmentConfig, names []string) []string {
+	var out []string
+	for _, n := range names {
+		if envs[n].Type == "openshell" && envs[n].Gateway == "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// SetSandboxCommand gives the TUI the command that starts and owns a session of a sandbox profile (aimux claude
+// --profile <name>). Without it, the launcher's sandbox profiles are refused with what to use instead.
+func (a *App) SetSandboxCommand(command func(profile string) []string) {
+	a.sandboxCommand = command
+}
+
+// SetSandboxEntrance gives the TUI how to tell whether the model proxy's sandbox entrance is on: when it is, an
+// openshell launch without a profile is refused, since that sandbox would hold credentials of its own.
+func (a *App) SetSandboxEntrance(on func() bool) {
+	a.sandboxEntrance = on
 }

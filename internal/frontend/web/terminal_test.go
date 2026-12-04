@@ -89,3 +89,20 @@ func TestHandleTerminalSandboxQueryParams(t *testing.T) {
 	}
 	_ = conn.Close()
 }
+
+// A sandbox an attach made holds a session only that attach can carry on: no shell is opened in it (409).
+func TestHandleTerminalSandbox_RefusesAnAttachSandbox(t *testing.T) {
+	s := NewServer(0)
+	go func() { _ = s.Start() }()
+	defer s.Stop()
+	time.Sleep(100 * time.Millisecond)
+
+	resp, err := http.Get(s.URL() + "/api/terminal/sandbox/ax-resear-0a1b2c3d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("status %d, want 409", resp.StatusCode)
+	}
+}

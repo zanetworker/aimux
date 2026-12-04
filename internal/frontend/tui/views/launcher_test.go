@@ -688,3 +688,48 @@ func TestLauncher_ProfileChoice(t *testing.T) {
 		t.Errorf("launch %+v", launch)
 	}
 }
+
+// The Profile row offers what the chosen environment can start: host profiles on this machine, and the profiles a
+// terminal session can start in a sandbox when a sandbox environment is chosen. Changing environment starts the
+// row again on none.
+func TestLauncher_ProfilesFollowTheEnvironment(t *testing.T) {
+	recent := []RecentDirEntry{{Path: "/tmp/myproject", Display: "myproject"}}
+	l := NewLauncherView(recent, testProviderOpts(), false, LauncherConfig{
+		DefaultRuntime: "local", Environments: []string{"local", "openshell"}, SandboxEnvironments: []string{"openshell"},
+		Profiles:        []controller.ProfileInfo{{Name: "coding", Launchable: true, OwnerDefaults: true}},
+		SandboxProfiles: []controller.ProfileInfo{{Name: "research", Attachable: true, Note: "sandbox · clean · network: the model and the web, read only"}},
+	})
+	sendEnter(l)
+	sendEnter(l)
+	if out := l.View(); !strings.Contains(out, "coding") || strings.Contains(out, "research") {
+		t.Errorf("on local:\n%s", out)
+	}
+	for l.optionField != 2 {
+		sendKey(l, "j")
+	}
+	sendKey(l, "l") // the openshell environment
+	if out := l.View(); !strings.Contains(out, "research") || strings.Contains(out, "coding") {
+		t.Errorf("on openshell:\n%s", out)
+	}
+	for l.optionField != optionProfile {
+		sendKey(l, "j")
+	}
+	sendKey(l, "l")
+	// Right on the last environment changes nothing, so the profile chosen stays.
+	for l.optionField != 2 {
+		sendKey(l, "k")
+	}
+	sendKey(l, "l")
+	launch := sendEnter(l)().(LaunchMsg)
+	if launch.Profile != "research" || launch.Environment != "openshell" {
+		t.Errorf("launch %+v", launch)
+	}
+	// Back to local: the sandbox profile is no longer chosen.
+	for l.optionField != 2 {
+		sendKey(l, "k")
+	}
+	sendKey(l, "h")
+	if launch := sendEnter(l)().(LaunchMsg); launch.Profile != "" {
+		t.Errorf("after changing back: %+v", launch)
+	}
+}

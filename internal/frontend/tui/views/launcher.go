@@ -1,6 +1,7 @@
 package views
 
 import (
+	"slices"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -130,7 +131,9 @@ type LauncherView struct {
 	sessionMgrs   []string
 	sessionMgrCursor int
 	// The profile choice: "none" first, then the profiles that start on this machine.
-	profiles          []controller.ProfileInfo
+	profiles          []controller.ProfileInfo // on this machine
+	sandboxProfiles   []controller.ProfileInfo // in a sandbox environment
+	sandboxEnvs       []string
 	profileCursor     int // 0: none
 	modeChosen        bool // the owner moved the Permissions choice, so a profile no longer sets it
 	defaultModeCursor int  // where Permissions starts: the owner's default mode
@@ -181,6 +184,11 @@ type LauncherConfig struct {
 	// Profiles are the profiles that start on this machine (controller.ListProfiles, the launchable ones); the
 	// launcher offers "none" and these.
 	Profiles []controller.ProfileInfo
+	// SandboxProfiles are the profiles a terminal session can start in a sandbox (controller.ListProfiles, the
+	// attachable ones); the launcher offers them instead of Profiles when a SandboxEnvironments one is chosen.
+	SandboxProfiles []controller.ProfileInfo
+	// SandboxEnvironments are the environments that start a session in a sandbox (runtime "remote").
+	SandboxEnvironments []string
 	DefaultMode           string   // "default", "bypass", "plan", "acceptEdits", "dontAsk"
 	RemoteAvailable       bool              // true when OpenShell backend is configured and reachable
 	Environments          []string          // named environments from config (sorted, "local" first)
@@ -296,6 +304,8 @@ func NewLauncherView(recentDirs []RecentDirEntry, providerOpts map[string]Provid
 		sessionMgrs:      sessionMgrs,
 		sessionMgrCursor: sessionMgrCursor,
 		profiles:          lCfg.Profiles,
+		sandboxProfiles:   lCfg.SandboxProfiles,
+		sandboxEnvs:       lCfg.SandboxEnvironments,
 		defaultModeCursor: modeCursor,
 		otelAvailable:    otelAvailable,
 		otelEnabled:      otelAvailable,
@@ -555,12 +565,22 @@ func (l *LauncherView) hasMultipleEnvironments() bool {
 // optionProfile is the Profile row among the options: after every other row, whichever of those are shown.
 const optionProfile = 7
 
+// offeredProfiles is what the Profile row offers for the environment chosen: sandbox profiles in a sandbox
+// environment, host profiles otherwise.
+func (l *LauncherView) offeredProfiles() []controller.ProfileInfo {
+	if l.hasMultipleEnvironments() && slices.Contains(l.sandboxEnvs, l.environments[l.envCursor]) {
+		return l.sandboxProfiles
+	}
+	return l.profiles
+}
+
 // selectedProfile is the profile chosen, and false for none.
 func (l *LauncherView) selectedProfile() (controller.ProfileInfo, bool) {
-	if l.profileCursor < 1 || l.profileCursor > len(l.profiles) {
+	offered := l.offeredProfiles()
+	if l.profileCursor < 1 || l.profileCursor > len(offered) {
 		return controller.ProfileInfo{}, false
 	}
-	return l.profiles[l.profileCursor-1], true
+	return offered[l.profileCursor-1], true
 }
 
 // modeForProfile puts Permissions where the chosen profile starts, unless the owner set them by hand: the
@@ -590,7 +610,7 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 	case "j", "down":
 		if l.optionField < maxField {
 			l.optionField++
-		} else if l.optionField == maxField && len(l.profiles) > 0 {
+		} else if l.optionField == maxField && len(l.offeredProfiles()) > 0 {
 			l.optionField = optionProfile
 		}
 	case "k", "up":
@@ -607,13 +627,17 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 			if l.modeCursor < len(l.modes)-1 { l.modeCursor++ }
 			l.modeChosen = true
 		case optionProfile:
-			if l.profileCursor < len(l.profiles) {
+			if l.profileCursor < len(l.offeredProfiles()) {
 				l.profileCursor++
 				l.modeForProfile()
 			}
 		case 2:
 			if l.hasMultipleEnvironments() {
-				if l.envCursor < len(l.environments)-1 { l.envCursor++ }
+				if l.envCursor < len(l.environments)-1 {
+					l.envCursor++
+					l.profileCursor = 0 // another environment offers other profiles
+					l.modeForProfile()
+				}
 			} else {
 				if l.runtimeCursor < len(l.runtimes)-1 { l.runtimeCursor++ }
 			}
@@ -640,7 +664,11 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 			}
 		case 2:
 			if l.hasMultipleEnvironments() {
-				if l.envCursor > 0 { l.envCursor-- }
+				if l.envCursor > 0 {
+					l.envCursor--
+					l.profileCursor = 0 // another environment offers other profiles
+					l.modeForProfile()
+				}
 			} else {
 				if l.runtimeCursor > 0 { l.runtimeCursor-- }
 			}
@@ -1176,9 +1204,9 @@ func (l *LauncherView) viewOptions() string {
 	}
 
 	// The profile to start from: none, or one that starts on this machine, with what it means under the row.
-	if len(l.profiles) > 0 {
+	if offered := l.offeredProfiles(); len(offered) > 0 {
 		names := []string{"none"}
-		for _, p := range l.profiles {
+		for _, p := range offered {
 			names = append(names, plain(p.Name))
 		}
 		b.WriteString(l.renderOptionRow("Profile:", names, l.profileCursor, l.optionField == optionProfile))

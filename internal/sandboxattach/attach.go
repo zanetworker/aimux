@@ -94,6 +94,15 @@ func Plan(m profile.Manifest, c profile.Compiled, entrancePort int, newSession f
 		BaseURL: fmt.Sprintf("http://%s:%d", profile.SandboxHost, entrancePort)}, nil
 }
 
+// namePrefix begins the name of every sandbox an attach makes.
+const namePrefix = "ax-"
+
+// Made reports whether sandbox is one an attach made: its session can be carried on only by that attach, which
+// holds its pass, so a frontend must not open a plain shell or a resume in it.
+func Made(sandbox string) bool {
+	return strings.HasPrefix(sandbox, namePrefix) && len(sandbox) > len(namePrefix)
+}
+
 // sandboxName is "ax-" with up to six letters of the profile and eight random hex digits: apart from the profile
 // engine's "aimux-<profile>" sandboxes, and within OpenShell's 19 characters. Start still checks it is unused.
 func sandboxName(profileName string) (string, error) {
@@ -102,7 +111,7 @@ func sandboxName(profileName string) (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	name := "ax-" + short + "-" + hex.EncodeToString(b)
+	name := namePrefix + short + "-" + hex.EncodeToString(b)
 	if !profile.ValidSandboxName(name) {
 		return "", fmt.Errorf("no valid sandbox name for profile %q", profileName)
 	}
