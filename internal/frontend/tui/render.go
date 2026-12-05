@@ -5,8 +5,13 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/zanetworker/aimux/internal/frontend/tui/views"
 )
 
+// View is the frame handed to the terminal. Everything aimux draws goes through views.TerminalSafe, so
+// text from a transcript, a command's output or a title can colour the screen but never act on the
+// terminal (title, clipboard, cursor, clear). The live session pane is the one exception: it draws
+// another program's terminal as rendered, hyperlinks included.
 func (a App) View() string {
 	if a.width == 0 {
 		return "Loading..."
@@ -19,10 +24,15 @@ func (a App) View() string {
 		}
 		// Full-screen whichever pane was focused
 		if a.splitFocus == "trace" && a.splitTrace != nil {
-			return a.splitTrace.View()
+			return views.TerminalSafe(a.splitTrace.View())
 		}
 		return a.sessionView.View()
 	}
+	return views.TerminalSafe(a.mainView())
+}
+
+// mainView is the frame outside a zoomed session: header, the current view, the status bar, overlays.
+func (a App) mainView() string {
 
 	// Set contextual hints based on current view
 	switch a.currentView {
@@ -244,7 +254,7 @@ func (a App) renderSplitView() string {
 	if a.sessionView.Agent() != nil {
 		agentName = a.sessionView.Agent().ShortProject()
 	}
-	rightLines[0] = sessionHeaderStyle.Render(padRight(" SESSION: "+agentName+" ", rightW))
+	rightLines[0] = views.TerminalSafe(sessionHeaderStyle.Render(padRight(" SESSION: "+agentName+" ", rightW)))
 
 	// Pad right pane
 	for len(rightLines) < contentH {
@@ -268,7 +278,7 @@ func (a App) renderSplitView() string {
 		if leftPad > 0 {
 			left += strings.Repeat(" ", leftPad)
 		}
-		b.WriteString(left)
+		b.WriteString(views.TerminalSafe(left)) // the trace half is aimux's; the session half passes through
 		b.WriteString(divider)
 		b.WriteString(right)
 		b.WriteString("\n")
@@ -302,7 +312,7 @@ func (a App) renderSplitView() string {
 	if statusGap < 0 {
 		statusGap = 0
 	}
-	b.WriteString(badge + hints + strings.Repeat(" ", statusGap))
+	b.WriteString(views.TerminalSafe(badge + hints + strings.Repeat(" ", statusGap)))
 
 	return b.String()
 }
