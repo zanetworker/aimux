@@ -56,6 +56,9 @@ type Attach struct {
 	// ClaudeArgs are the harness's arguments for the session: the profile's tools, settings and model, and the
 	// session id (harnessconfig.TerminalStarter).
 	ClaudeArgs []string
+	// Prepare is the harness's own preparation of a fresh sandbox (harnessconfig.TerminalStarter.TerminalPrepare),
+	// run before it starts.
+	Prepare string
 }
 
 // Plan is a fresh attach for m, compiled as c with the entrance on entrancePort. It refuses a profile that does not
@@ -99,7 +102,7 @@ func Plan(m profile.Manifest, c profile.Compiled, entrancePort int, newSession f
 		return Attach{}, err
 	}
 	c.Sandbox = name
-	return Attach{Profile: m.Name, Sandbox: name, Session: session, Compiled: c, ClaudeArgs: args,
+	return Attach{Profile: m.Name, Sandbox: name, Session: session, Compiled: c, ClaudeArgs: args, Prepare: starter.TerminalPrepare(),
 		BaseURL: fmt.Sprintf("http://%s:%d", profile.SandboxHost, entrancePort)}, nil
 }
 
@@ -328,7 +331,7 @@ func (h *Held) report(err error) {
 // under the session id, in a terminal of its own inside the sandbox.
 func (h *Held) Argv() []string {
 	return []string{"openshell", "-g", "local", "sandbox", "exec", "--name", h.Sandbox, "--tty", "--",
-		"sh", "-c", launchScript(h.BaseURL, h.ClaudeArgs)}
+		"sh", "-c", launchScript(h.BaseURL, h.Prepare, h.ClaudeArgs)}
 }
 
 // Close ends the attach: renewing stops, the pass is ended, and the sandbox is deleted. It is safe to call twice.
@@ -376,13 +379,14 @@ func deleteSandbox(ctx context.Context, run sandboxlaunch.Runner, sandbox string
 
 // launchScript takes the pass from its file, deletes the file, and starts Claude Code with the entrance and the
 // pass in its own environment only. With no pass it says how to get one and does not start Claude Code.
-func launchScript(baseURL string, claudeArgs []string) string {
+func launchScript(baseURL, prepare string, claudeArgs []string) string {
 	quoted := make([]string, len(claudeArgs))
 	for i, a := range claudeArgs {
 		quoted[i] = shellQuote(a)
 	}
 	return `f="` + leaseFile + `"; l=$(cat "$f" 2>/dev/null); rm -f "$f"; ` +
-		`if [ -z "$l" ]; then echo "aimux: this session has no pass; reattach it from aimux" >&2; exit 1; fi; ` +
+		`if [ -z "$l" ]; then echo "aimux: this session has no pass; start a new session from aimux" >&2; exit 1; fi; ` +
+		prepare + `; ` +
 		`ANTHROPIC_BASE_URL=` + shellQuote(baseURL) + ` ANTHROPIC_CUSTOM_HEADERS="X-Aimux-Lease: $l" exec claude ` + strings.Join(quoted, " ")
 }
 

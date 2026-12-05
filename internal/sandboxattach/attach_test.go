@@ -282,7 +282,7 @@ func TestLaunchScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func() (string, error) {
-		cmd := exec.Command("/bin/sh", "-c", launchScript("http://host.containers.internal:7387", []string{"--session-id", session, "--setting-sources", "", "--tools", "WebSearch,WebFetch", "--mcp-config", `{"mcpServers":{}}`, "it's"})) // #nosec G204 -- the script under test
+		cmd := exec.Command("/bin/sh", "-c", launchScript("http://host.containers.internal:7387", `touch "$HOME/prepared"`, []string{"--session-id", session, "--setting-sources", "", "--tools", "WebSearch,WebFetch", "--mcp-config", `{"mcpServers":{}}`, "it's"})) // #nosec G204 -- the script under test
 		cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -294,12 +294,16 @@ func TestLaunchScript(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".aimux", "lease")); !os.IsNotExist(err) {
 		t.Error("the pass file is still there")
 	}
+	// The harness's own preparation ran before it started.
+	if _, err := os.Stat(filepath.Join(home, "prepared")); err != nil {
+		t.Errorf("the harness's preparation did not run: %v", err)
+	}
 	// A second start finds no pass: it says how to get one, and Claude Code does not start.
 	out, err = run()
-	if err == nil || strings.Contains(out, "headers=") || !strings.Contains(out, "reattach") {
+	if err == nil || strings.Contains(out, "headers=") || !strings.Contains(out, "start a new session") {
 		t.Errorf("without a pass: %v\n%s", err, out)
 	}
-	if strings.Contains(launchScript("http://h:1", []string{"--session-id", session}), pass) {
+	if strings.Contains(launchScript("http://h:1", ":", []string{"--session-id", session}), pass) {
 		t.Error("the script holds a pass")
 	}
 }
