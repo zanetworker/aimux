@@ -2,6 +2,7 @@ package mcpproxy
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +24,16 @@ func TestEndpoint_SweptSessionLogsNothing(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	e := newEndpoints(100 * time.Millisecond)
-	e.add("weather", server.NewMCPServer("weather", "1"))
+	// The sweeper logs, then ends the session; ending it runs the unregister hook.
+	swept := make(chan struct{}, 1)
+	hooks := &server.Hooks{}
+	hooks.AddOnUnregisterSession(func(context.Context, server.ClientSession) {
+		select {
+		case swept <- struct{}{}:
+		default:
+		}
+	})
+	e.add("weather", server.NewMCPServer("weather", "1", server.WithHooks(hooks)))
 	t.Cleanup(func() { e.remove("weather") })
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + mcp.LATEST_LEGACY_PROTOCOL_VERSION + `","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
@@ -35,7 +45,11 @@ func TestEndpoint_SweptSessionLogsNothing(t *testing.T) {
 		t.Fatalf("initialize: %d session %q", rec.Code, rec.Header().Get("Mcp-Session-Id"))
 	}
 
-	time.Sleep(2500 * time.Millisecond) // the sweeper ticks every second at the least
+	select {
+	case <-swept:
+	case <-time.After(5 * time.Second): // the sweeper ticks every second at the least
+		t.Fatal("the session was not swept")
+	}
 	if strings.Contains(buf.String(), "Sweeping") {
 		t.Fatalf("the session sweep was logged:\n%s", buf.String())
 	}
