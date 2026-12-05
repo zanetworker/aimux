@@ -121,9 +121,11 @@ Press `/` from the agent list to search across all active agent traces. Type a q
 | `1`–`6` | Open a page | Open another page |
 | `d` / `u` | | Scroll ten lines |
 | `r` | Read the machine again | Read the machine again |
-| `Esc` | Leave the System view | Back to the overview |
+| `a` | Preview the action aimux can take on the selected item (upgrade a service, move its job, delete a sandbox in Error); an item with none says what to do instead | |
+| `y` / `n` | Apply the previewed action / cancel it. One that cannot be undone asks `y` a second time, naming what stays | |
+| `Esc` | Close an open action, else leave the System view | Back to the overview |
 
-It reads only; where something is wrong, the line gives the command that fixes it. History the running proxy did not cause (calls answered by another model before it started) is reported as a passing check, not something that needs you.
+Where something is wrong, the line gives the command that fixes it, and where aimux can do it for you, `a` shows what it would do and `y` does it, the same as `aimux findings --fix`, recorded in the ledger. History the running proxy did not cause (calls answered by another model before it started) is reported as a passing check, not something that needs you.
 
 The screen keeps its last reading while a new one is taken. A part that cannot be read says why, and the others stay.
 

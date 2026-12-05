@@ -1,13 +1,14 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  activityText, ago, buildNumber, engineWords, isCommand, meterNotes, noFindings, pageForKey, shortTokens, toolNotes, toolTime, verdictLine,
-  type DoctorDoc, type EnginesDoc, type FindingsDoc, type MeterDoc, type OverviewDoc, type ServicesDoc, type SubagentDoc, type ToolDoc,
+  actionFor, activityText, ago, applyBody, buildNumber, engineWords, isCommand, meterNotes, noFindings, pageForKey, shortTokens, toolNotes, toolTime, verdictLine,
+  type ActionInfo, type ActionPreview, type DoctorDoc, type EnginesDoc, type FindingsDoc, type MeterDoc, type OverviewDoc, type ServicesDoc, type SubagentDoc, type ToolDoc,
 } from './system';
 
 // The System page. It opens on an overview that fits one screen (GET /api/system/overview, the same
 // controller.SystemOverview the TUI shows): the verdict, what needs the owner, and a line per page. One page at a
 // time opens below it: what `aimux findings`, `aimux status`, `aimux model proxy doctor`, `aimux engine list` and
-// `aimux cost` print. It shows and never changes anything; where something is wrong it gives the command.
+// `aimux cost` print. Where something is wrong it gives the command; where aimux can act on an item that needs
+// the owner (GET /api/actions), Act previews it and applies it on the owner's say-so (POST /api/actions/{id}).
 
 // at is when data was read, by this browser's clock: ages on the page are counted from it.
 interface Loaded<T> { data: T | null; error: string | null; at: number; }
@@ -415,8 +416,67 @@ const chip: CSSProperties = {
   background: 'transparent', border: 0, borderBottom: '1px solid var(--border)', padding: '8px 4px', color: 'var(--fg)', fontSize: 12.5, cursor: 'pointer',
 };
 
-// The overview: the verdict, what needs the owner (each opens the page its details are on), and a line per page.
-function Overview({ doc, error, page, open }: { doc: OverviewDoc | null; error: string | null; page: string; open: (id: string) => void }) {
+// postAction asks the server to preview an action (empty body) or apply it against a preview (digest).
+async function postAction(id: string, body: object): Promise<{ action?: ActionInfo; preview?: ActionPreview; result?: string; error?: string }> {
+  const res = await fetch('/api/actions/' + id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return res.json().catch(() => ({ error: `the server answered ${res.status}` }));
+}
+
+// ActionPanel previews an action, applies it on Apply against that preview, asks a second time for one that
+// cannot be undone (naming what stays), and shows what was done: the same steps as aimux findings --fix.
+function ActionPanel({ action, onClose, onDone }: { action: ActionInfo; onClose: () => void; onDone: () => void }) {
+  const [preview, setPreview] = useState<ActionPreview | null>(null);
+  const [stage, setStage] = useState<'loading' | 'ask' | 'second' | 'busy' | 'done'>('loading');
+  const [result, setResult] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    postAction(action.id, {}).then(r => {
+      if (!live) return;
+      if (r.preview) setPreview(r.preview);
+      if (r.error) { setResult(r.error); setFailed(true); setStage('done'); } else setStage('ask');
+    });
+    return () => { live = false; };
+  }, [action.id]);
+  const apply = (undoConfirmed: boolean) => {
+    if (!preview) return;
+    const body = applyBody(action, preview, undoConfirmed);
+    if (!body) { setStage('second'); return; }
+    setStage('busy');
+    postAction(action.id, body).then(r => {
+      setResult(r.result || r.error || ''); setFailed(!!r.error); setStage('done'); onDone();
+    });
+  };
+  const button: CSSProperties = { fontSize: 12, padding: '4px 10px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-2)', color: 'var(--fg)', cursor: 'pointer' };
+  return (
+    <section aria-label="Action" style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <strong style={{ fontSize: 13 }}>{action.label}</strong>
+      {preview?.text && <pre style={{ ...mono, margin: 0, fontSize: 12, whiteSpace: 'pre-wrap', color: 'var(--fg-2)' }}>{preview.text}</pre>}
+      {stage === 'loading' && <Note>Working out what it would do...</Note>}
+      {stage === 'ask' && <div style={{ display: 'flex', gap: 8 }}><button type="button" style={button} onClick={() => apply(false)}>Apply</button><button type="button" style={button} onClick={onClose}>Cancel</button></div>}
+      {stage === 'second' && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+          <span style={{ color: 'var(--orange)', fontSize: 12.5 }}>This cannot be undone: {action.undo}.</span>
+          <button type="button" style={button} onClick={() => apply(true)}>Go ahead</button><button type="button" style={button} onClick={onClose}>Cancel</button>
+        </div>
+      )}
+      {stage === 'busy' && <Note>Doing it...</Note>}
+      {stage === 'done' && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+          <span role="status" style={{ fontSize: 12.5, color: failed ? 'var(--accent)' : 'var(--green)' }}>{failed ? 'Not done: ' : 'Done: '}{result}</span>
+          <button type="button" style={button} onClick={onClose}>Close</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// The overview: the verdict, what needs the owner (each opens the page its details are on, and Act offers what
+// aimux can do about it), and a line per page.
+function Overview({ doc, error, page, open, actions, act }: {
+  doc: OverviewDoc | null; error: string | null; page: string; open: (id: string) => void;
+  actions: ActionInfo[] | null; act: (a: ActionInfo) => void;
+}) {
   if (!doc) {
     return <Note>{error ? `Could not be read: ${error}` : 'Reading this machine...'}</Note>;
   }
@@ -430,10 +490,12 @@ function Overview({ doc, error, page, open }: { doc: OverviewDoc | null; error: 
       {doc.needs_you.length > 0 && (
         <ul aria-label="Needs you" style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
           {doc.needs_you.map(n => (
-            <li key={n.page + n.text} style={{ display: 'flex', gap: 10, alignItems: 'baseline', fontSize: 12.5 }}>
+            <li key={n.id || n.page + n.text} style={{ display: 'flex', gap: 10, alignItems: 'baseline', fontSize: 12.5 }}>
               <span style={{ color: levelColor[n.level] }}>!</span>
               <button type="button" onClick={() => open(n.page)} style={{ ...chip, display: 'inline', width: 'auto', border: 0, padding: 0, textDecoration: 'underline', textDecorationColor: 'var(--border-hover)' }}>{n.text}</button>
               {n.fix && <span style={{ color: 'var(--fg-2)' }}><Fix>{n.fix}</Fix></span>}
+              {(() => { const a = actionFor(actions, n.id); return a && <button type="button" onClick={() => act(a)} title={a.label}
+                style={{ fontSize: 11.5, padding: '2px 8px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-2)', color: 'var(--fg)', cursor: 'pointer' }}>Act</button>; })()}
             </li>
           ))}
         </ul>
@@ -454,7 +516,10 @@ function Overview({ doc, error, page, open }: { doc: OverviewDoc | null; error: 
 }
 
 export function SystemView() {
-  const { data, error } = useJSON<OverviewDoc>('/api/system/overview', 15_000);
+  const [reads, setReads] = useState(0); // bumped after an action, so the overview and the actions are read again
+  const { data, error } = useJSON<OverviewDoc>('/api/system/overview' + (reads ? `?after=${reads}` : ''), 15_000);
+  const actions = useJSON<ActionInfo[]>('/api/actions' + (reads ? `?after=${reads}` : ''), 15_000).data;
+  const [acting, setActing] = useState<ActionInfo | null>(null);
   const [page, setPage] = useState('');
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -470,7 +535,8 @@ export function SystemView() {
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px 40px' }}>
       <div style={{ maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 28 }}>
-        <Overview doc={data} error={error} page={page} open={setPage} />
+        {acting && <ActionPanel key={acting.id} action={acting} onClose={() => setActing(null)} onDone={() => setReads(n => n + 1)} />}
+        <Overview doc={data} error={error} page={page} open={setPage} actions={actions} act={setActing} />
         {body && body()}
       </div>
     </div>

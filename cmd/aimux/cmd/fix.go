@@ -146,18 +146,10 @@ func runFix(ctx context.Context, o controller.Overview, id string, deps controll
 			return errFixDeclined
 		}
 	}
-	result, applyErr := a.Apply(ctx, p.Digest)
-	if errors.Is(applyErr, controller.ErrStalePreview) || errors.Is(applyErr, controller.ErrPreviewFailed) {
-		return applyErr // nothing was done, so there is nothing to record
-	}
+	// Asked twice (or --yes): the second confirmation an action that cannot be undone needs is given.
+	result, err := controller.ApplyAction(ctx, a, p.Digest, true, ledgerDir, now())
 	if result != "" {
 		_, _ = fmt.Fprintln(out, result)
 	}
-	if err := controller.RecordAction(ledgerDir, a.Item, a.ID, applyErr, now()); err != nil {
-		if applyErr != nil {
-			return fmt.Errorf("%w (and it was not recorded in the ledger: %v)", applyErr, err)
-		}
-		return fmt.Errorf("done, but not recorded in the ledger: %w", err)
-	}
-	return applyErr
+	return err
 }

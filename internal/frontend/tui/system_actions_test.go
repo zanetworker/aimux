@@ -1,0 +1,132 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/ledger"
+)
+
+func key(s string) tea.KeyMsg {
+	if s == "esc" {
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+}
+
+// run feeds a command's message (and any it leads to) back into the app, as Bubble Tea would.
+func run(t *testing.T, a App, cmd tea.Cmd) App {
+	t.Helper()
+	for i := 0; cmd != nil && i < 5; i++ {
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				if c != nil {
+					a = run(t, a, c)
+				}
+			}
+			return a
+		}
+		var m tea.Model
+		m, cmd = a.Update(msg)
+		a = m.(App)
+	}
+	return a
+}
+
+func press(t *testing.T, a App, k string) App {
+	t.Helper()
+	m, cmd := a.Update(key(k))
+	return run(t, m.(App), cmd)
+}
+
+// On the System overview, a previews the selected item's action, y applies it (an action that cannot be undone
+// asks y a second time, naming what stays), and what was done shows and is in the ledger.
+func TestSystemView_ActOnAnItem(t *testing.T) {
+	build := "450"
+	snap := func(context.Context) controller.SystemSnapshot {
+		svc := controller.ServiceStatus{ID: "model-proxy", Name: "model proxy", State: controller.ServiceOK}
+		if build != "457" {
+			svc.Attention = []controller.Attention{{Problem: "build " + build + " is older than the CLI (457)", Kind: controller.AttentionOlderBuild}}
+		}
+		return controller.SystemSnapshot{At: time.Now(), Services: controller.StatusOverview{Services: []controller.ServiceStatus{svc}}}
+	}
+	ledgerDir := t.TempDir()
+	app := NewApp()
+	app.width, app.height = 140, 50
+	app.SetSystemReader(snap)
+	app.SetActions(controller.ActionDeps{Upgrade: func(_ context.Context, svc string, dry bool) (string, error) {
+		if dry {
+			return svc + ": " + build + " -> 457", nil
+		}
+		build = "457"
+		return svc + ": upgraded to 457", nil
+	}}, ledgerDir)
+	sized, _ := app.Update(tea.WindowSizeMsg{Width: 140, Height: 50}) // as the program does at start
+	m, cmd := sized.(App).executeCommand("system")
+	a := run(t, m.(App), cmd)
+
+	a = press(t, a, "a")
+	out := a.View()
+	for _, want := range []string{"Upgrade model-proxy to this build", "model-proxy: 450 -> 457", "y apply"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("after a, the screen lacks %q:\n%s", want, out)
+		}
+	}
+	a = press(t, a, "y")
+	if out := a.View(); !strings.Contains(out, "cannot be undone") || build != "450" {
+		t.Fatalf("after the first y: build %s, screen:\n%s", build, out)
+	}
+	a = press(t, a, "y")
+	if out := a.View(); build != "457" || !strings.Contains(out, "model-proxy: upgraded to 457") {
+		t.Fatalf("after the second y: build %s, screen:\n%s", build, out)
+	}
+	lines, _, _ := ledger.ReadDir(ledgerDir)
+	if len(lines) != 1 || lines[0].Kind != ledger.KindAction {
+		t.Errorf("ledger = %+v", lines)
+	}
+	a = press(t, a, "esc")
+	if strings.Contains(a.View(), "model-proxy: upgraded to 457") {
+		t.Errorf("Esc did not close the action panel")
+	}
+}
+
+// n cancels before anything is done; an item with no action says what to do instead.
+func TestSystemView_CancelAndNoAction(t *testing.T) {
+	ran := false
+	app := NewApp()
+	app.width, app.height = 140, 50
+	app.SetSystemReader(func(context.Context) controller.SystemSnapshot {
+		return controller.SystemSnapshot{At: time.Now(), Services: controller.StatusOverview{Services: []controller.ServiceStatus{
+			{ID: "model-proxy", Name: "model proxy", State: controller.ServiceOK,
+				Attention: []controller.Attention{{Problem: "old", Kind: controller.AttentionOlderBuild}}},
+			{ID: "collector", Name: "collector", State: controller.ServiceDown, Attention: []controller.Attention{{Problem: "not running", Fix: "aimux collect restart"}}},
+		}}}
+	})
+	app.SetActions(controller.ActionDeps{Upgrade: func(_ context.Context, _ string, dry bool) (string, error) {
+		if !dry {
+			ran = true
+		}
+		return "would upgrade", nil
+	}}, t.TempDir())
+	sized, _ := app.Update(tea.WindowSizeMsg{Width: 140, Height: 50}) // as the program does at start
+	m, cmd := sized.(App).executeCommand("system")
+	a := run(t, m.(App), cmd)
+
+	// The down collector is listed first (failures first) and has no action.
+	a = press(t, a, "a")
+	if !strings.Contains(a.statusHint, "aimux collect restart") {
+		t.Errorf("no-action hint = %q", a.statusHint)
+	}
+	a = press(t, a, "j")
+	a = press(t, a, "a")
+	a = press(t, a, "n")
+	a = press(t, a, "y")
+	if ran || strings.Contains(a.View(), "would upgrade") {
+		t.Errorf("after n: ran %v; the panel should be gone", ran)
+	}
+}

@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc } from './system.ts';
+import { actionFor, applyBody, meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc } from './system.ts';
 
 test('token counts are shortened to what a table can hold', () => {
   assert.equal(shortTokens(0), '0');
@@ -112,4 +112,23 @@ test('pageForKey opens a page by its key, and never while typing', () => {
   assert.equal(pageForKey(doc, '9', false), null);
   assert.equal(pageForKey(doc, '4', true), null);
   assert.equal(pageForKey(null, '1', false), null);
+});
+
+test('an item offers the action named for it, or none', () => {
+  const actions = [
+    { id: 'service:model-proxy:older-build/upgrade', item: 'service:model-proxy:older-build', label: 'Upgrade model-proxy to this build', reversible: false, undo: 'it stays' },
+    { id: 'sandboxes:dev-1/delete', item: 'sandboxes:dev-1', label: 'Delete sandbox dev-1', reversible: false, undo: 'gone' },
+  ];
+  assert.equal(actionFor(actions, 'sandboxes:dev-1')?.id, 'sandboxes:dev-1/delete');
+  assert.equal(actionFor(actions, 'failing-tools'), null);
+  assert.equal(actionFor(null, 'sandboxes:dev-1'), null);
+});
+
+test('an apply carries the preview it was shown, and an irreversible one only after its second confirmation', () => {
+  const p = { text: 'would', digest: 'd'.repeat(64) };
+  const once = { id: 'x/y', item: 'x', label: 'L', reversible: true };
+  const twice = { id: 'x/z', item: 'x', label: 'L', reversible: false, undo: 'it stays' };
+  assert.deepEqual(applyBody(once, p, false), { digest: p.digest, confirm_undo: false });
+  assert.equal(applyBody(twice, p, false), null);
+  assert.deepEqual(applyBody(twice, p, true), { digest: p.digest, confirm_undo: true });
 });
