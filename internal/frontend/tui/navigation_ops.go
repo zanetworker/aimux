@@ -935,7 +935,7 @@ func sandboxEnvironments(envs map[string]config.EnvironmentConfig, names []strin
 
 // SetSandboxCommand gives the TUI the command that starts and owns a session of a sandbox profile (aimux claude
 // --profile <name>). Without it, the launcher's sandbox profiles are refused with what to use instead.
-func (a *App) SetSandboxCommand(command func(profile string) []string) {
+func (a *App) SetSandboxCommand(command func(profile, mode string, dryRun bool) []string) {
 	a.sandboxCommand = command
 }
 

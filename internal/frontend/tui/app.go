@@ -85,6 +85,13 @@ type k8sSessionReadyMsg struct {
 // openshellStatusMsg carries the result of an async openshell status check.
 type openshellStatusMsg struct{ connected bool }
 
+// profileCheckedMsg is the answer of a sandbox profile's dry run: nil err, the pane may open.
+type profileCheckedMsg struct {
+	launch views.LaunchMsg
+	seq    int // the launch it answers: only the latest may open the pane
+	err    error
+}
+
 // remoteLaunchResultMsg is sent when an async remote sandbox launch completes.
 type remoteLaunchResultMsg struct {
 	provider string
@@ -166,9 +173,11 @@ type App struct {
 	profiles *controller.SessionProfiles // the profile each session was started from
 	// sandboxCommand is the command that starts and owns a session of a sandbox profile (aimux spawn --profile
 	// <name>); nil: such launches are refused.
-	sandboxCommand func(profile string) []string
+	sandboxCommand func(profile, mode string, dryRun bool) []string
 	// sandboxEntrance reports whether the model proxy's sandbox entrance is on; nil: off.
 	sandboxEntrance func() bool
+	// profileCheckSeq numbers sandbox profile launches; a check that answers an older one is discarded.
+	profileCheckSeq int
 
 	// Provider access for ResumeCommand — the orchestrator's AgentProvider
 	// interface only exposes Name() and Discover(), so we keep the full
@@ -805,6 +814,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The owner's default mode, unless the session was started from a profile that does not take it.
 		return a.resumeSession(msg.SessionID, msg.Dir, msg.FilePath, a.profiles.DefaultMode(msg.SessionID, a.cfg.DefaultMode))
 	case views.LaunchMsg:
+		a.profileCheckSeq++ // any newer launch discards a sandbox profile's pending check
 		a.launcherActive = false
 		a.launcherView = nil
 		p := a.providerFor(msg.Provider)
@@ -1252,6 +1262,17 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case focusResultMsg:
 		a.statusHint = msg.hint
 		return a, nil
+
+	case profileCheckedMsg:
+		if msg.seq != a.profileCheckSeq || a.sessionView.Active() {
+			return a, nil // superseded by a newer launch, or another session took the pane meanwhile
+		}
+		if msg.err != nil {
+			a.statusHint = fmt.Sprintf("Cannot start a %s sandbox session: %v", msg.launch.Profile, msg.err)
+			a.stickyHint = true // kept until a key, past the next refresh
+			return a, nil
+		}
+		return a.openCheckedProfileSession(msg.launch)
 
 	case remoteLaunchResultMsg:
 		if msg.err != nil {

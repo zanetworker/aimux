@@ -250,6 +250,7 @@ func (sv *SessionView) SetSize(w, h int) {
 // Close terminates the PTY session and marks the view as inactive.
 func (sv *SessionView) Close() {
 	sv.active = false
+	sv.permMode = "" // the next session's pane shows its own mode, not this one's
 	if sv.session != nil {
 		_ = sv.session.Close()
 		sv.session = nil
