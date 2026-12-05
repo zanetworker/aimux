@@ -1,7 +1,8 @@
 # A Vertex engine
 
-Status: draft for review; not reviewed by Codex yet (its quota ran out mid-review on 2026-12-01). Stage: 3's
-follow-on, a further engine by choice. Uses [budgets per engine](2026-12-01-engine-budgets.md).
+Status: reviewed by Codex (gpt-6.2-astra, 2026-12-05, on main 278682b): sound, with the changes folded in below
+("After the review"). For the owner's approval before building. Stage: the Vertex engine row of the roadmap
+(owner's order of 2026-12-05: after 4d, before stage 6). Budgets are not part of the first build.
 
 <!-- no-images: the request path fits in a text block -->
 
@@ -81,10 +82,91 @@ through or filters them, and with what list.
 3. Model IDs: Vertex may name a model with an `@version`. Map, or require the setting to say the exact ID?
 4. Region: one per engine, or one per model?
 
+## After the review
+
+What the review changed, and the answers to the four open questions. Where this section and the design above
+disagree, this section holds.
+
+**Where a request is routed.** A `vertex:` model is dispatched through the configured engine table before the
+named-upstream and Codex paths (today `serveNamedUpstream` refuses an unknown prefix and a key-only request goes
+to Codex, `internal/modelproxy/http.go:111`), on both `/v1/messages` and `/v1/messages/count_tokens`, and also
+when the Anthropic engine is off. The adapter is chosen by the engine's configured `type`, not its name: a
+Messages upstream already named `vertex` keeps going where it goes today.
+
+**The request to Google is built fresh.** The Anthropic forwarder copies the caller's headers and query
+(`anthropic.go:90`); Vertex does not. A fixed Google host for the configured location, the model as one
+validated path segment, `anthropic_version: vertex-2023-10-16`, the supported `anthropic-beta` values in one
+header, and a bearer from the Mac's application-default credentials, refreshed by the proxy. The caller's Claude
+login, the proxy key, a lease, cookies and any caller-set Google billing header never leave the machine. A safe
+part of Vertex's error reaches Claude Code, so it can recover (for example a feature the endpoint does not
+take). The answer streams back through the existing copier, so usage is read as today.
+
+**Who may use it.** On this machine, the proxy key (as for a named upstream); a caller's own Claude login is not
+enough, since it is not what pays for Vertex. Sandboxes may not, at first: the entrance refuses every prefix but
+`codex:` today, and allowing `vertex:` there would give every live lease the corporate project. Later, a profile
+or lease granted that engine by name, checked before the key is added.
+
+**Where a session's calls go.** Choosing `vertex:` for the main conversation does not move everything: a pinned
+subagent stays on its engine, an unpinned one follows the subagent default, and background calls follow their
+own rules ([roles evidence](2026-11-26-roles-and-limits-evidence.md)). Before `claude-vertex` is retired, one real
+session is checked call by call: the first prompt, a tool continuation, a subagent, compaction and the
+background calls. If a work session must send everything to the corporate project, the session pins it (open
+question for the owner below). A Vertex model that does not answer gives an error that says so; aimux never
+moves a call to another payer by itself.
+
+**The picker.** A model configured for the Vertex engine gets its row on first launch, with the context window
+the settings state, even with no ledger history (today `PickerLineup` needs a known window of at least 100k and
+drops unused models, `internal/controller/picker.go:62`). The proxy's health lists the engine by name.
+
+**The ledger.** One line per inference attempt: the engine's name, the model as requested (`vertex:<id>`), the
+model the answer names, the project and the endpoint location (`global` names the endpoint, not where it ran),
+session, role, outcome and known usage. A failed token refresh is an attempt with an outcome and no served
+model. Two fixes come first: `ledgerModel` erases a whole name that contains `@` (`ledgerline.go:68`), and an
+empty served name passes as a match in doctor (`served.go:18`). Since every call must be recorded, the proxy
+refuses Vertex calls while its ledger writer is known to be off, and doctor reports any later gap.
+
+**Doctor.** Checks, without a model call, that the running proxy (in its launchd context) gets and refreshes a
+token, and shows the project and location; then the last successful inference for that target, or "model access
+not verified yet". A metadata read that succeeds does not prove model access, and a refused count model does not
+disprove it (as on 2026-12-01). It also says when this shell still goes to Vertex directly.
+
+**Budgets** wait for the budgets work: the ledger's input already includes cache reads and writes, so a price
+must subtract them first, five-minute and one-hour cache writes can differ in price, and calls with no session
+must still count. Until then the `budget` key is refused, not ignored.
+
+**The four questions.**
+
+1. Thinking blocks: passed through unchanged (blocks, signatures, order, tool ids). Anthropic documents that a
+   block from an incompatible account or model is left out of that request, while changing a signed prefix can
+   give a 400. Codex already leaves thinking out. The owner's own round trip (his login, then Vertex, then Codex,
+   then Claude) is what the replay check proves.
+2. `count_tokens`: answered locally for the first build, marked as an estimate and kept out of billed usage. The
+   owner's project refused the count model; Google's own count endpoint needs a separate grant and can come later.
+3. Model IDs: the exact publisher id (`claude-opus-5-5`, or an exact `@version`), one path segment, with friendly
+   names in `models:`. The requested and the served model are kept apart in the ledger.
+4. Region: one project and location per named engine. Another location is another named engine, so payer,
+   residency and budget show in the picker and the ledger. A failed regional call never falls back to `global`.
+
 ## Slices
 
-1. The replay check above, written down as evidence.
-2. The engine behind a flag on a dev proxy: settings, routing, rewrite, token source, ledger line; tests with
-   a fake upstream that checks path, body and that no caller credential reaches it.
-3. Doctor checks and the picker row.
-4. With budgets slice 3: the budget enforced on Vertex.
+1. **The replay check**, written down as evidence, on the owner's Claude Code build and his project, in a
+   throwaway conversation, against Claude Code's own Vertex mode as the control: a tool round trip, thinking, a
+   cache write then a cache hit, a streamed and a non-streamed answer, a signed continuation in both directions
+   and back after a Codex turn, and where a subagent's call goes. Shapes, field names, statuses and counts only;
+   no credentials and no conversation content. A final 200 is not enough: Claude Code may retry without the
+   thinking.
+2. **One engine on this machine**: settings (`type: vertex`, project, location, models with windows), routing,
+   the fresh request, local counting, the ledger fixes and lines, the first-launch picker row. Tests with a fake
+   Google origin that checks the path, body and headers, and that no caller credential reaches it, plus the
+   credential matrix (proxy key, key in the base URL with a Claude login, a Claude login alone, a wrong key).
+3. **The cutover check** on one real session, call by call, then `claude-vertex` and `claude-sub` go.
+4. **Doctor.**
+5. Later: a sandbox granted the engine; budgets enforced (with the budgets work).
+
+## Open for the owner
+
+1. A session started on `vertex:`: should every call it makes (subagents, background, compaction) go to Vertex
+   too, unless the owner picks otherwise? Recommended: yes, the payer stays the same within a session.
+2. Refuse Vertex calls while the ledger is off? Recommended: yes.
+3. Host only at first, sandboxes later by explicit grant? Recommended: yes.
+4. The replay check makes a few small calls on the corporate project. Recommended: yes.
