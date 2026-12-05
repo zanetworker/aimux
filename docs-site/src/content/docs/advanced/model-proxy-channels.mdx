@@ -89,7 +89,7 @@ With it on, the proxy decides who answers from two things a request carries, nev
 |---|---|---|
 | a `codex:` model | the proxy key | Codex |
 | a `codex:` model | no proxy key | nobody: 401, with the command that starts a session with the key |
-| a `<name>:` model of a named upstream (below) | the proxy key | that upstream; this row is checked first |
+| a `<name>:` model of a named upstream or a Vertex engine (below) | the proxy key | that engine; this row is checked first |
 | a plain model name, with no prefix | the caller's own Claude login | Anthropic |
 | a plain model name, with no prefix | the proxy key and no login | For a session's main conversation: refused. The shell cannot reach the model named, and no other model answers in its place; the error says how to stay on Codex or how to get Claude. For the harness's own side calls (a title, a summary) and subagents: the default Codex model answers, and the answer names it |
 | any other `<prefix>:` | anything | nobody: 400, saying no engine of that name is on and listing what there is |
@@ -187,6 +187,53 @@ An address on another machine has to be `https`. A session reaches a named upstr
 A key that is missing is a 502 that names where it was looked for (the entry `<name>-key` by default, or what `--messages-upstream-key` gave), and nothing is sent. When the upstream refuses the key, the caller gets a 502 that names where the key is kept too, in the proxy's words: the upstream's own answer is not passed on, since it may repeat the key. For the same reason any other error from the upstream is read before it is passed on, and replaced when it holds the key; and a redirect from the upstream is answered with a 502, so no session is sent to an address nobody configured. The same name cannot be given twice. A model named with a prefix that is neither `codex` nor an upstream that is on is a 400 that says so and lists what there is. That holds with no upstream configured at all, and with or without `--anthropic`: `lab:some-model` is never quietly answered by Codex or passed to Anthropic. A model named with a slash and no prefix, such as `lab/some-model`, is a 400 too when the call would go to Anthropic (a session's own login with `--anthropic`), which does not answer such names; when the part before the slash is an upstream that is on, the error gives the name to use instead (`lab:some-model`). With the proxy key alone the call is Codex's, as for any plain name.
 
 The key is read from the entry `<name>-key` unless `--messages-upstream-key name=<reference>` says where else it is kept. The reference is JSON in the form the config file uses, such as `enmaas={"env":{"name":"ENMAAS_KEY"}}`, a Keychain item, a file or a command; it is never the key, and a key pasted there by mistake is refused without being repeated. The ledger line has the upstream's name as `aimux.engine`, the model as the client named it, and the model the upstream said answered. `/healthz` lists the name among `engines`.
+
+## A Vertex engine: Claude on Google Vertex AI
+
+```bash
+aimux model proxy serve --anthropic --vertex corp=my-gcp-project/global
+claude --model corp:claude-opus-5-5      # from a shell pointed at the proxy
+```
+
+Routing is per request: choosing `corp:` for a session's main conversation does not yet send everything the
+session does to Vertex. A subagent pinned to a plain Claude model, or a background call naming one, still goes
+to Anthropic on the caller's login. Do not rely on it alone for billing or data residency until sessions keep
+every call on the engine they started on (the next part of this work).
+
+`--vertex name=project/location` adds an engine that answers `<name>:<model>` with Claude on Google Vertex AI,
+in that Google Cloud project and location (`global`, `us`, `eu` or a region such as `us-east5`); the flag can be
+given more than once. In the config file it is an engine with `type: vertex`, `project` and `location` (see
+[Parts](/guides/parts/)), which `aimux setup --apply` turns into the flag.
+
+- **Who pays**: the project, through this Mac's Google application-default login (`gcloud auth
+  application-default login`). The login is looked up when a request first needs it, so the proxy starts
+  without one. None of the caller's credentials go to Google: not the Claude login, not the proxy key, no
+  cookie.
+- **The proxy key is required**, as for a named upstream: the engine spends the owner's project. It does not
+  need `--anthropic`, and any shell that holds the proxy key reaches it by naming the model (one from
+  `aimux model proxy env`, or `--codex`). A sandbox reaches no Vertex engine: the
+  [sandbox entrance](#the-sandbox-entrance) refuses any prefix but `codex:`.
+- **The request is built for Vertex**: the model goes into the path of the project and location
+  (`…/publishers/anthropic/models/<model>:streamRawPredict`, or `:rawPredict` when it does not stream), out of
+  the body, and the body gains `anthropic_version: vertex-2023-10-16`. Everything else, thinking blocks and
+  their signatures included, is sent as it came. The model is one path segment: Vertex's id, with an optional
+  version (`claude-opus-5-5@20261001`).
+- **A beta Vertex refuses is left out.** Claude Code sends some `anthropic-beta` values Vertex does not take
+  (`advisor-tool-2026-03-01` on 2026-12-05). The first refusal is read, the request sent again once without
+  that value, and the engine leaves it out of every later request; the refused attempt is its own ledger line.
+  Any other refusal reaches the session as it came.
+- **`count_tokens` is answered here**, as an estimate, never as a call to Vertex.
+- **The ledger** records each call under the engine's name, with the model asked for (`corp:claude-opus-5-5`)
+  and the one that answered.
+- **Health** lists the engine, `engine_types` says what kind each engine is, and `engine_targets` gives a
+  Vertex engine's project and location as a digest (the keyless answer names neither). `aimux engine list` and
+  `aimux model proxy env` count an engine as running only when it runs as the config file says, so a name the
+  file has since given to another kind of engine, or pointed at another project or location, is not taken for
+  the running one; a subagent role aimux set earlier on such an engine is unset in the shell.
+
+Without a Google login a call is a 502 that says to run `gcloud auth application-default login`, and nothing is
+sent. When Vertex refuses the login (401 or 403), the session gets a 502 in the proxy's words instead of
+Vertex's answer, telling it to check that login and that the project may use Claude.
 
 ## How large a Codex session's conversation is
 

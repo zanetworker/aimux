@@ -74,3 +74,20 @@ func TestMeterNotes(t *testing.T) {
 		}
 	}
 }
+
+// Where says, in the words every frontend shows, where an engine's calls go and on whose account.
+func TestEngineRowWhere(t *testing.T) {
+	for _, c := range []struct {
+		row  EngineRow
+		want string
+	}{
+		{EngineRow{Name: "codex", Type: "codex-app-server"}, "the Codex program, on your ChatGPT plan"},
+		{EngineRow{Name: "anthropic", Type: "messages", Auth: "caller", URL: "https://api.anthropic.com"}, "https://api.anthropic.com (your Claude login)"},
+		{EngineRow{Name: "enmaas", Type: "messages", Auth: "key", URL: "https://gw.example"}, "https://gw.example"},
+		{EngineRow{Name: "corp", Type: "vertex", Auth: "google", Project: "my-corp-ai-123", Location: "global"}, "Google Vertex AI, project my-corp-ai-123, global (your Google login)"},
+	} {
+		if got := c.row.Where(); got != c.want {
+			t.Errorf("%s: %q", c.row.Name, got)
+		}
+	}
+}

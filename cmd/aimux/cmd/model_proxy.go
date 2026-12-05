@@ -39,10 +39,13 @@ type messagesUpstream struct {
 // serveEngineLines is what a starting proxy says of its engines: each one it answers with and how, and Anthropic
 // as off when it is. Codex is a program and reports its own start; the others pass requests on and have nothing
 // to start, so without these lines a flag that took effect looked the same as one that did not.
-func serveEngineLines(anthropic bool, upstreams []messagesUpstream) []string {
+func serveEngineLines(anthropic bool, upstreams []messagesUpstream, vertex []vertexEngine) []string {
 	width := len("anthropic")
 	for _, u := range upstreams {
 		width = max(width, len(u.name))
+	}
+	for _, v := range vertex {
+		width = max(width, len(v.name))
 	}
 	row := func(name, state, what string) string {
 		return fmt.Sprintf("  %-*s  %-3s  %s", width, name, state, what)
@@ -55,6 +58,9 @@ func serveEngineLines(anthropic bool, upstreams []messagesUpstream) []string {
 	}
 	for _, u := range upstreams {
 		lines = append(lines, row(u.name, "on", u.name+":<model> goes to "+u.address+" with the key kept for it"))
+	}
+	for _, v := range vertex {
+		lines = append(lines, row(v.name, "on", v.name+":<model> goes to Google Vertex AI, project "+v.project+", "+v.location+", on this Mac's Google login"))
 	}
 	return lines
 }
@@ -198,7 +204,7 @@ func newModelProxyServeCmd() *cobra.Command {
 	var command, serviceTier, onLimit string
 	var anthropic, entranceOn bool
 	var entrancePort int
-	var messagesUpstreams, messagesUpstreamKeys []string
+	var messagesUpstreams, messagesUpstreamKeys, vertexFlags []string
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Serve the Codex model proxy on 127.0.0.1",
@@ -313,6 +319,18 @@ func newModelProxyServeCmd() *cobra.Command {
 				}
 				handlerOptions = append(handlerOptions, option)
 			}
+			vertex, err := parseVertexEngines(vertexFlags, upstreams)
+			if err != nil {
+				return err
+			}
+			token := googleToken()
+			for _, v := range vertex {
+				option, err := modelproxy.WithVertex(v.name, v.project, v.location, token)
+				if err != nil {
+					return err
+				}
+				handlerOptions = append(handlerOptions, option)
+			}
 			if port == modelproxy.StablePort {
 				home, err := os.UserHomeDir()
 				if err != nil {
@@ -340,7 +358,7 @@ func newModelProxyServeCmd() *cobra.Command {
 			}
 			stopServer := context.AfterFunc(ctx, func() { _ = server.Close() })
 			defer stopServer()
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Model proxy at http://%s\n%s\n", ln.Addr(), strings.Join(serveEngineLines(anthropic, upstreams), "\n"))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Model proxy at http://%s\n%s\n", ln.Addr(), strings.Join(serveEngineLines(anthropic, upstreams, vertex), "\n"))
 			if err := server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
@@ -353,6 +371,8 @@ func newModelProxyServeCmd() *cobra.Command {
 		"Also forward to Anthropic: a request that carries the caller's own Claude login and names a plain model (not codex:<model>, not <name>:<model> for a --messages-upstream) goes to "+modelproxy.AnthropicUpstream+" unchanged. Requests with only the proxy key and a plain model name are answered by Codex as before, or by a --messages-upstream when they name one. A model named with a prefix that is not an engine that is on is refused with HTTP 400")
 	cmd.Flags().StringArrayVar(&messagesUpstreams, "messages-upstream", nil,
 		"Another address that speaks the Messages API, as name=address (may be repeated). A request naming a model as <name>:<model> with the proxy key is sent there, with that upstream's key and none of the caller's credentials. The key is read from the secret-store entry <name>-key unless --messages-upstream-key says where else it is kept. A plain model name, with no prefix, still goes to Codex or Anthropic")
+	cmd.Flags().StringArrayVar(&vertexFlags, "vertex", nil,
+		"Also answer Claude on Google Vertex AI, as name=project/location (may be repeated). A request naming a model as <name>:<model> with the proxy key goes to that project and location (global, us, eu or a region), on this Mac's Google application-default login (gcloud auth application-default login), never a caller's credentials; count_tokens is answered here, and an anthropic-beta Vertex refuses is left out from then on")
 	cmd.Flags().StringArrayVar(&messagesUpstreamKeys, "messages-upstream-key", nil,
 		`Where a --messages-upstream's key is kept, as name=reference, when it is not the secret-store entry <name>-key. The reference is the JSON form the config file's key takes, such as enmaas={"env":{"name":"ENMAAS_KEY"}}; it is never the key itself`)
 	cmd.Flags().BoolVar(&entranceOn, "sandbox-entrance", false,

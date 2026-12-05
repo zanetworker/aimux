@@ -26,8 +26,10 @@ import (
 const (
 	TypeCodexAppServer = "codex-app-server" // the Codex program, spoken to over its standard input and output
 	TypeMessages       = "messages"         // the Messages API at a url
+	TypeVertex         = "vertex"           // Claude on Google Vertex AI, in a project and location, on the Mac's Google login
 	AuthCaller         = "caller"           // the session's own login is passed on
 	AuthKey            = "key"              // the owner's key for that engine is sent; the caller's credentials stay behind
+	AuthGoogle         = "google"           // the Mac's Google application-default login; the caller's credentials stay behind
 	APIMessages        = "messages"         // the one API the proxy serves to clients in this build
 
 	EngineCodex     = "codex"
@@ -37,6 +39,12 @@ const (
 )
 
 var engineName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// A Google Cloud project id, and a Vertex location: global, a multi-region (us, eu) or a region (us-east5).
+var (
+	vertexProject  = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+	vertexLocation = regexp.MustCompile(`^(global|us|eu|[a-z]+-[a-z]+[0-9]+)$`)
+)
 
 // Settings is what the owner wants on. The zero value is "nothing stated": aimux manages no job.
 type Settings struct {
@@ -95,11 +103,14 @@ type Engine struct {
 	Key         *secretref.Ref
 	ServiceTier string
 	Binary      string
+	// Project and Location: a Vertex engine's Google Cloud project and location.
+	Project, Location string
 }
 
 // EngineView is an engine with what the file left out filled in.
 type EngineView struct {
 	Name, Type, Auth, URL string
+	Project, Location     string // a Vertex engine's
 	On                    bool
 	Key                   *secretref.Ref // where a key engine's key is kept
 	KeyItem               string         // the Keychain item, when that is where
@@ -132,7 +143,8 @@ func (s Settings) Validate() []Problem { return slices.Clone(s.problems) }
 // defaults for codex, and an engine that is off for any other.
 func (p PartSettings) Engine(name string) EngineView {
 	stated, listed := p.Engines[name]
-	view := EngineView{Name: name, Type: stated.Type, Auth: stated.Auth, URL: stated.URL, ServiceTier: stated.ServiceTier, Binary: stated.Binary}
+	view := EngineView{Name: name, Type: stated.Type, Auth: stated.Auth, URL: stated.URL, ServiceTier: stated.ServiceTier, Binary: stated.Binary,
+		Project: stated.Project, Location: stated.Location}
 	view.On = listed && (stated.Enabled == nil || *stated.Enabled)
 	switch name {
 	case EngineCodex:
@@ -140,6 +152,12 @@ func (p PartSettings) Engine(name string) EngineView {
 	case EngineAnthropic:
 		view.Type, view.Auth, view.URL = TypeMessages, AuthCaller, AnthropicURL
 	default:
+		if view.Type == TypeVertex {
+			if view.Auth == "" {
+				view.Auth = AuthGoogle
+			}
+			break
+		}
 		if view.Auth == "" {
 			view.Auth = AuthKey
 		}
@@ -183,6 +201,10 @@ func (p PartSettings) ProxyArgs() []string {
 	for _, name := range names {
 		engine := p.Engine(name)
 		if !engine.On {
+			continue
+		}
+		if engine.Type == TypeVertex { // a vertex engine is not a Messages upstream
+			args = append(args, "--vertex", name+"="+engine.Project+"/"+engine.Location)
 			continue
 		}
 		args = append(args, "--messages-upstream", name+"="+engine.URL)
@@ -505,7 +527,7 @@ func (s *Settings) engine(path, name string, key, node *yaml.Node) Engine {
 		switch field {
 		case "enabled":
 			out.Enabled = s.boolean(at, value)
-		case "type", "auth", "url", "service_tier", "binary":
+		case "type", "auth", "url", "service_tier", "binary", "project", "location":
 			var text string
 			if value.Kind != yaml.ScalarNode || value.Decode(&text) != nil {
 				s.problem(at, value, "write one value here")
@@ -522,6 +544,10 @@ func (s *Settings) engine(path, name string, key, node *yaml.Node) Engine {
 				out.ServiceTier = text
 			case "binary":
 				out.Binary = text
+			case "project":
+				out.Project = text
+			case "location":
+				out.Location = text
 			}
 		case "key":
 			ref, ok := keyReference(value)
@@ -553,6 +579,9 @@ func (s *Settings) engine(path, name string, key, node *yaml.Node) Engine {
 		for _, field := range []string{"url", "auth", "key"} {
 			not(field, field+" is not a setting of codex: the Codex program uses its own login")
 		}
+		for _, field := range []string{"project", "location"} {
+			not(field, field+" is a setting of a vertex engine")
+		}
 	case EngineAnthropic:
 		if out.Type != "" && out.Type != TypeMessages {
 			s.problem(path+".type", stated["type"], "anthropic speaks the %s API; its type can be left out", TypeMessages)
@@ -564,12 +593,19 @@ func (s *Settings) engine(path, name string, key, node *yaml.Node) Engine {
 		not("key", "anthropic uses the session's own login and has no key")
 		not("service_tier", "service_tier is a setting of codex")
 		not("binary", "binary is a setting of codex")
+		for _, field := range []string{"project", "location"} {
+			not(field, field+" is a setting of a vertex engine")
+		}
 	default:
+		if out.Type == TypeVertex {
+			s.vertexEngine(path, key, out, stated, not)
+			break
+		}
 		switch {
 		case out.Type == "":
-			s.problem(path+".type", key, "an engine under a name of its own says its type; the one this build knows is %s", TypeMessages)
+			s.problem(path+".type", key, "an engine under a name of its own says its type: %s or %s", TypeMessages, TypeVertex)
 		case out.Type != TypeMessages:
-			s.problem(path+".type", stated["type"], "this build knows the type %s for a named engine, not %q", TypeMessages, plain(out.Type))
+			s.problem(path+".type", stated["type"], "this build knows the types %s and %s for a named engine, not %q", TypeMessages, TypeVertex, plain(out.Type))
 		}
 		if out.Auth != "" && out.Auth != AuthKey {
 			s.problem(path+".auth", stated["auth"], "a named engine is sent the owner's key (auth: %s); a session's login is only ever sent to Anthropic", AuthKey)
@@ -581,8 +617,35 @@ func (s *Settings) engine(path, name string, key, node *yaml.Node) Engine {
 		}
 		not("service_tier", "service_tier is a setting of codex")
 		not("binary", "binary is a setting of codex")
+		for _, field := range []string{"project", "location"} {
+			not(field, field+" is a setting of a vertex engine")
+		}
 	}
 	return out
+}
+
+// vertexEngine checks a Vertex engine: a project and a location, and nothing of a Messages engine. The proxy
+// builds each request to Google itself, with the Mac's Google login, so there is no url and no key.
+func (s *Settings) vertexEngine(path string, key *yaml.Node, out Engine, stated map[string]*yaml.Node, not func(field, why string)) {
+	if out.Auth != "" && out.Auth != AuthGoogle {
+		s.problem(path+".auth", stated["auth"], "a vertex engine uses the Mac's Google login (auth: %s), which can be left out", AuthGoogle)
+	}
+	switch {
+	case out.Project == "":
+		s.problem(path+".project", key, "a vertex engine names its Google Cloud project")
+	case !vertexProject.MatchString(out.Project):
+		s.problem(path+".project", stated["project"], "a Google Cloud project id is 6 to 30 lower-case letters, digits and hyphens, starting with a letter")
+	}
+	switch {
+	case out.Location == "":
+		s.problem(path+".location", key, "a vertex engine names its location: global, us, eu or a region such as us-east5")
+	case !vertexLocation.MatchString(out.Location):
+		s.problem(path+".location", stated["location"], "the location is global, us, eu or a region such as us-east5")
+	}
+	not("url", "a vertex engine's address follows from its location; it has no url")
+	not("key", "a vertex engine uses the Mac's Google login and has no key")
+	not("service_tier", "service_tier is a setting of codex")
+	not("binary", "binary is a setting of codex")
 }
 
 // keyReference reads a key reference strictly: a field it does not know is a mistake, not something to skip,

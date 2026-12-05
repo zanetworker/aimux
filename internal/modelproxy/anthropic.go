@@ -122,6 +122,9 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 	own := ""
 	if e.refusalNote != "" {
 		own = out.Header.Get("X-Api-Key")
+		if own == "" { // a Vertex engine's credential is the Mac's Google token
+			own = strings.TrimPrefix(out.Header.Get("Authorization"), "Bearer ")
+		}
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 			writeError(w, http.StatusBadGateway, "api_error", e.refusalNote)

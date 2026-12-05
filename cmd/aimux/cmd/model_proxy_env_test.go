@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zanetworker/aimux/internal/modelproxy"
+	"github.com/zanetworker/aimux/internal/parts"
 )
 
 const envTestKey = "KEYFORTESTSONLY234567"
@@ -24,13 +25,23 @@ const envTestKey = "KEYFORTESTSONLY234567"
 // proxyAnswering serves the keyless health answer of a proxy with the given engines, and returns its port.
 func proxyAnswering(t *testing.T, engines ...string) int {
 	t.Helper()
+	// An engine given as name=type[=target] is also said to be of that type (and target), as a proxy that says
+	// kinds does.
+	var types, targets []string
+	for i, e := range engines {
+		if name, kind, typed := strings.Cut(e, "="); typed {
+			kind, target, _ := strings.Cut(kind, "=")
+			engines[i] = name
+			types, targets = append(types, kind), append(targets, target)
+		}
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" {
 			http.NotFound(w, r)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(modelproxy.Liveness{
-			Service: modelproxy.LivenessService, Status: "ok", StartedAt: time.Now(), Engines: engines,
+			Service: modelproxy.LivenessService, Status: "ok", StartedAt: time.Now(), Engines: engines, EngineTypes: types, EngineTargets: targets,
 			Proof: modelproxy.LivenessProof(envTestKey, r.URL.Query().Get("challenge"), listenerPort(r)),
 		})
 	}))
@@ -431,5 +442,120 @@ func TestProxyEnv_TheCodexContextWindow(t *testing.T) {
 		if strings.Contains(off.String(), " CLAUDE_CODE_MAX_CONTEXT_TOKENS") != gone || !strings.Contains(off.String(), "AIMUX_MODEL_PROXY_WINDOW") {
 			t.Errorf("%s: --off printed %q", value, off.String())
 		}
+	}
+}
+
+// A role on an engine the running proxy answers as another kind than the config file says (the file changed
+// since the proxy started) is not handed to the shell: its calls would go where the file no longer says.
+func TestProxyEnv_SubagentRoleOnAnEngineOfAnotherKind(t *testing.T) {
+	run := func(port int, kind string) (string, string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		o := envOpts{port: port, subagentModel: "corp:claude-opus-5-5", subagentEngineType: kind, subagentEngineTarget: modelproxy.EngineTarget("my-corp-ai-123", "global")}
+		if err := modelProxyEnv(context.Background(), o, testKey, func(string) string { return "" }, &stdout, &stderr); err != nil {
+			t.Fatal(err)
+		}
+		return stdout.String(), stderr.String()
+	}
+	stale := proxyAnswering(t, "codex=codex-app-server", "anthropic=messages", "corp=messages")
+	if out, said := run(stale, "vertex"); strings.Contains(out, "CLAUDE_CODE_SUBAGENT_MODEL") || !strings.Contains(said, "another kind") {
+		t.Errorf("stale:\nstdout:\n%s\nstderr:\n%s", out, said)
+	}
+	current := proxyAnswering(t, "codex=codex-app-server", "anthropic=messages", "corp=vertex="+modelproxy.EngineTarget("my-corp-ai-123", "global"))
+	if out, said := run(current, "vertex"); !strings.Contains(out, "CLAUDE_CODE_SUBAGENT_MODEL='corp:claude-opus-5-5'") {
+		t.Errorf("current:\nstdout:\n%s\nstderr:\n%s", out, said)
+	}
+}
+
+// sameKindEngines keeps a name only when the running proxy answers it as the kind, and for a Vertex engine the
+// target, the file says. A proxy that says no kinds is taken at its word for the kinds it knew, never for Vertex.
+func TestSameKindEngines(t *testing.T) {
+	corp := modelproxy.EngineTarget("my-corp-ai-123", "global")
+	file := map[string][2]string{"codex": {"codex-app-server", ""}, "anthropic": {"messages", ""}, "corp": {"vertex", corp}}
+	want := func(name string) (string, string) { return file[name][0], file[name][1] }
+	typed := modelproxy.Liveness{Engines: []string{"codex", "anthropic", "corp", "lab"}, EngineTypes: []string{"codex-app-server", "messages", "messages", "messages"}}
+	if got := sameKindEngines(typed, want); strings.Join(got, ",") != "codex,anthropic,lab" {
+		t.Errorf("typed: %q", got)
+	}
+	current := modelproxy.Liveness{Engines: []string{"corp"}, EngineTypes: []string{"vertex"}, EngineTargets: []string{corp}}
+	if got := sameKindEngines(current, want); strings.Join(got, ",") != "corp" {
+		t.Errorf("current: %q", got)
+	}
+	moved := modelproxy.Liveness{Engines: []string{"corp"}, EngineTypes: []string{"vertex"}, EngineTargets: []string{modelproxy.EngineTarget("my-corp-ai-123", "eu")}}
+	if got := sameKindEngines(moved, want); got != nil {
+		t.Errorf("another location: %q", got)
+	}
+	// An older proxy says no kinds: it is taken at its word for what it could run, but it ran no Vertex engine.
+	untyped := modelproxy.Liveness{Engines: []string{"codex", "anthropic", "corp"}}
+	if got := sameKindEngines(untyped, want); strings.Join(got, ",") != "codex,anthropic" {
+		t.Errorf("untyped: %q", got)
+	}
+	if got := sameKindEngines(modelproxy.Liveness{}, want); got != nil {
+		t.Errorf("silent: %q", got)
+	}
+	// The kinds the proxy says are the kinds the config file names.
+	for proxy, file := range map[string]string{modelproxy.EngineTypeCodex: parts.TypeCodexAppServer, modelproxy.EngineTypeMessages: parts.TypeMessages, modelproxy.EngineTypeVertex: parts.TypeVertex} {
+		if proxy != file {
+			t.Errorf("%q != %q", proxy, file)
+		}
+	}
+}
+
+// A role aimux set earlier in this shell is taken back when its engine no longer runs as the file says: left
+// in place, new subagents would still go where the file no longer says. One of the owner's own stays.
+func TestProxyEnv_StaleRoleTakenBack(t *testing.T) {
+	stale := proxyAnswering(t, "codex=codex-app-server", "anthropic=messages", "corp=messages")
+	run := func(shell map[string]string) (string, string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		o := envOpts{port: stale, subagentModel: "corp:claude-opus-5-5", subagentEngineType: "vertex"}
+		if err := modelProxyEnv(context.Background(), o, testKey, func(k string) string { return shell[k] }, &stdout, &stderr); err != nil {
+			t.Fatal(err)
+		}
+		return stdout.String(), stderr.String()
+	}
+	ours := map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "corp:claude-opus-5-5", "AIMUX_MODEL_PROXY_ROLES": "corp:claude-opus-5-5", "AIMUX_MODEL_PROXY_ENV": "engines"}
+	if out, _ := run(ours); !strings.Contains(out, "unset CLAUDE_CODE_SUBAGENT_MODEL AIMUX_MODEL_PROXY_ROLES") {
+		t.Errorf("aimux's own role was not taken back:\n%s", out)
+	}
+	theirs := map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}
+	if out, _ := run(theirs); strings.Contains(out, "unset CLAUDE_CODE_SUBAGENT_MODEL") {
+		t.Errorf("the owner's own role was taken:\n%s", out)
+	}
+}
+
+// Every way of not setting the role takes back one aimux set earlier in the shell: the role removed from the
+// file, AIMUX_ROLES=off, and a shell switched to Codex alone. One of the owner's own is never touched.
+func TestProxyEnv_RoleTakenBackWhenNotSet(t *testing.T) {
+	port := proxyAnswering(t, "codex", "anthropic")
+	ours := map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "corp:claude-opus-5-5", "AIMUX_MODEL_PROXY_ROLES": "corp:claude-opus-5-5", "AIMUX_MODEL_PROXY_ENV": "engines"}
+	off := map[string]string{"AIMUX_ROLES": "off"}
+	for k, v := range ours {
+		off[k] = v
+	}
+	for name, c := range map[string]struct {
+		o     envOpts
+		shell map[string]string
+	}{
+		"the role removed from the file": {envOpts{}, ours},
+		"AIMUX_ROLES=off":                {envOpts{subagentModel: "codex:gpt-6.2-sol"}, off},
+		"a shell for Codex alone":        {envOpts{codex: true}, ours},
+	} {
+		var stdout, stderr bytes.Buffer
+		c.o.port = port
+		if err := modelProxyEnv(context.Background(), c.o, testKey, func(k string) string { return c.shell[k] }, &stdout, &stderr); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !strings.Contains(stdout.String(), "unset CLAUDE_CODE_SUBAGENT_MODEL AIMUX_MODEL_PROXY_ROLES") {
+			t.Errorf("%s: not taken back:\n%s", name, stdout.String())
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	theirs := map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}
+	if err := modelProxyEnv(context.Background(), envOpts{port: port}, testKey, func(k string) string { return theirs[k] }, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stdout.String(), "unset CLAUDE_CODE_SUBAGENT_MODEL") {
+		t.Errorf("the owner's own was taken:\n%s", stdout.String())
 	}
 }

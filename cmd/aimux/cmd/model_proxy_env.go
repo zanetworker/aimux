@@ -40,7 +40,8 @@ func newModelProxyEnvCmd() *cobra.Command {
 			"eval \"$(aimux model proxy env --off)\" undoes it, and needs no proxy.\n\n" +
 			"With --codex the shell is set for Codex alone, as the proxy has always been used: the proxy key is the API\n" +
 			"key, no Claude login is involved, and the model is pinned to codex:<model> (gpt-6.2-sol unless one is\n" +
-			"named: aimux model proxy env --codex gpt-6.2-astra). That form needs no --anthropic on the proxy.",
+			"named: aimux model proxy env --codex gpt-6.2-astra). That form needs no --anthropic on the proxy. The pin is\n" +
+			"where a session starts: it can still name an engine the proxy runs, a Vertex engine included, as <name>:<model>.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -85,6 +86,7 @@ func newModelProxyEnvCmd() *cobra.Command {
 			if home, err := os.UserHomeDir(); err == nil && !o.off && !o.codex {
 				if s, err := parts.Load(filepath.Join(home, ".aimux", "config.yaml")); err == nil && len(s.Validate()) == 0 {
 					o.subagentModel, _ = s.Parts["inference-proxy"].RoleModel(parts.RoleSubagent)
+					o.subagentEngineType, o.subagentEngineTarget = engineWant(s.Parts["inference-proxy"])(parts.ModelEngine(o.subagentModel))
 				}
 			}
 			return modelProxyEnv(cmd.Context(), o, keyring.Stored(modelproxy.KeyService).Lookup, os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr())
@@ -104,6 +106,10 @@ type envOpts struct {
 	model string // the Codex model; the default when empty
 	// subagentModel is the model the config file's subagent role stands for; empty when it sets none.
 	subagentModel string
+	// subagentEngineType is the kind of engine the config file says that model's engine is; empty when unknown.
+	subagentEngineType string
+	// subagentEngineTarget is, for a Vertex engine, its target as the proxy reports it (modelproxy.EngineTarget).
+	subagentEngineTarget string
 	// contextWindow is how many tokens of conversation the Codex model takes; 0 when that is not known.
 	contextWindow int
 }
@@ -186,6 +192,7 @@ func modelProxyEnv(ctx context.Context, o envOpts, key func(context.Context) (st
 		}
 		window, windowSaid := windowLines(o.contextWindow, getenv)
 		lines = append(lines, window...)
+		lines = append(lines, takeBackRole(getenv(modelproxy.SubagentModelVar), getenv)...) // no role in a shell for Codex alone
 		// One chain: if the address cannot be set (a read-only variable), the key is not exported to wherever
 		// the old address points.
 		if _, err := fmt.Fprintln(stdout, strings.Join(lines, " &&\n")); err != nil {
@@ -211,18 +218,26 @@ func modelProxyEnv(ctx context.Context, o envOpts, key func(context.Context) (st
 	// The subagent role, where it would work: an engine this proxy answers with, and no default of the owner's
 	// own already in the shell.
 	roles := ""
+	if o.subagentModel == "" { // no role in the file: one aimux set earlier does not hold any more
+		lines = append(lines, takeBackRole(getenv(modelproxy.SubagentModelVar), getenv)...)
+	}
 	if o.subagentModel != "" {
 		engine, own := parts.ModelEngine(o.subagentModel), getenv(modelproxy.SubagentModelVar)
 		roleLines, valid := modelproxy.SessionEnvRoles(o.subagentModel)
 		switch {
 		case getenv("AIMUX_ROLES") == "off":
 			roles = " The subagent role is not set: AIMUX_ROLES=off in this shell."
+			lines = append(lines, takeBackRole(own, getenv)...)
 		case !valid:
 			roles = " The subagent role is not set: what the config file names for it is not a model."
 		case own != "" && !modelproxy.PickerIsOurs(own, getenv(modelproxy.RolesMarker)):
 			roles = " The subagent role is not set: this shell already has " + modelproxy.SubagentModelVar + " of its own."
 		case live.Engines != nil && !slices.Contains(live.Engines, engine):
 			roles = " The subagent role is not set: this proxy does not answer with the " + engine + " engine its model is on."
+			lines = append(lines, takeBackRole(own, getenv)...)
+		case live.Engines != nil && !slices.Contains(sameKindEngines(live, func(string) (string, string) { return o.subagentEngineType, o.subagentEngineTarget }), engine):
+			roles = " The subagent role is not set: this proxy runs the " + engine + " engine otherwise than the config file says (another kind, or another target); run aimux setup --apply."
+			lines = append(lines, takeBackRole(own, getenv)...)
 		default:
 			lines = append(lines, roleLines...)
 			roles = " Your own subagents that name no model use the one the subagent role names."
@@ -237,4 +252,13 @@ func modelProxyEnv(ctx context.Context, o envOpts, key func(context.Context) (st
 	_, _ = fmt.Fprintf(stderr, "Claude Code sessions started from this shell now go through the model proxy on port %d: "+
 		"Claude models on your Claude login, codex: models on Codex (%s).%s Undo with: eval \"$(aimux model proxy env --off)\"\n", port, how, roles)
 	return nil
+}
+
+// takeBackRole is the line that unsets a subagent role aimux set earlier in this shell, when it no longer holds:
+// left in place, new subagents would go where the file no longer says. One of the owner's own is left alone.
+func takeBackRole(own string, getenv func(string) string) []string {
+	if own == "" || !modelproxy.PickerIsOurs(own, getenv(modelproxy.RolesMarker)) {
+		return nil
+	}
+	return []string{"unset " + modelproxy.SubagentModelVar + " " + modelproxy.RolesMarker}
 }

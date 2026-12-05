@@ -46,10 +46,11 @@ The inference proxy has two sides. `serves` is the front: the APIs a client may 
 | `roles` | `inference-proxy` | Which entry of `models` a kind of work uses. The one role is `subagent`: your own subagents that name no model. A role names an entry, never a model, so a new model is one changed line. The main conversation is chosen in the session, and a kind of subagent that should differ names its model in its own definition | No role: every kind of work uses the session's model |
 | `on_limit` | `inference-proxy` | What the proxy does when a plan limit comes back. `report` is the one value in this build: on the failed call's ledger line it records what a fallback would have done (`would:codex`, or `would_not:` with the reason) and changes nothing; the session gets the provider's own answer | What the installed job has; nothing is reported for a job without it |
 | `sandbox_entrance` | `inference-proxy` | `true`: profile sandboxes (Wingman) reach a model only through the proxy's [sandbox entrance](/advanced/model-proxy-channels/#the-sandbox-entrance), so their calls are in the ledger. Needs the `anthropic` engine. The proxy starts with `--sandbox-entrance`, and each profile's next turn recompiles its sandbox for it | Off: sandboxes reach their provider directly |
-| `type` | an engine | The protocol the proxy speaks to it: `codex-app-server` or `messages` | Implied for `codex` and `anthropic`; required for any other name |
+| `type` | an engine | The protocol the proxy speaks to it: `codex-app-server`, `messages`, or `vertex` (Claude on [Google Vertex AI](/advanced/model-proxy-channels/#a-vertex-engine-claude-on-google-vertex-ai)) | Implied for `codex` and `anthropic`; required for any other name |
 | `auth` | a `messages` engine | Whose credential is sent: `caller` (the session's own login), which only `anthropic` may use, or `key` (your key for that engine), which is the only one an engine you name may use | `caller` for `anthropic`, `key` for any other |
 | `url` | a `messages` engine | Where it is; `https` unless on this machine | Required for an engine you name. `anthropic` always goes to `https://api.anthropic.com` and cannot be given another |
 | `key` | a `messages` engine with `auth: key` | Where its key is kept: `{keychain: {item: ...}}`, `{env: {name: ...}}`, `{file: {path: ...}}` or `{cmd: {argv: [...]}}`. Never the key | `{keychain: {item: <name>-key}}` |
+| `project`, `location` | a `vertex` engine | The Google Cloud project that pays, and the location: `global`, `us`, `eu` or a region such as `us-east5`. Calls go there on the Mac's Google login (`gcloud auth application-default login`), never a session's own; a `vertex` engine has no `url`, `key` or other `auth` than `google`. It becomes `--vertex <name>=<project>/<location>` in the proxy's start command, and `aimux engine list` shows where its calls go. Another location is another engine, under its own name, which is the name on each call's ledger line | Required for a `vertex` engine |
 | `enabled` | an engine | Requests naming it are answered | On, for an engine that is listed. `codex` cannot be turned off |
 | `service_tier`, `binary` | `codex` | The tier (`priority` or `standard`) and the Codex program to run | What the installed job has |
 
@@ -88,6 +89,8 @@ A command about one part or one engine applies only that part: what the file say
 A command never reports success when the file was changed and the machine could not follow: a proxy started by hand, a job file aimux cannot edit, or a part aimux starts and stops nothing for yet (phone access, sandboxes). It says which and exits 1.
 
 `aimux engine add` expects the engine's key in the secret-store entry `<name>-key`, and writes that reference into the file. When the entry is not there yet, it says so and how to create it. It never reads the key.
+
+A Vertex engine is added in the file itself, since `aimux engine add` takes a Messages address (the address it asks for is a Messages engine's; a Vertex engine has a project and location instead), and `aimux engine remove <name>` forgets it like any other: an engine with `type: vertex`, `project` and `location` (its `auth` is `google` and can be left out), then `aimux setup --apply`. `aimux engine list` shows where its calls go, and `--json` gives its `project` and `location`. An engine shows as running only when the proxy runs it as the file says: the same kind and, for a Vertex engine, the same project and location.
 
 `aimux engine list` reads the file and asks the running proxy; it changes nothing. It shows both sides, so a difference is visible:
 
@@ -284,7 +287,7 @@ direct · anthropic claude-opus-5-5
 proxy :7385 ok · codex gpt-6.2-sol
 proxy :7385 DOWN · codex gpt-6.2-sol
 proxy :7385 ok · anthropic claude-opus-5-5 (the anthropic engine is off)
-proxy :7385 ok · REFUSED claude-opus-5-5: this shell reaches only Codex
+proxy :7385 ok · REFUSED claude-opus-5-5: this shell reaches Codex and named engines (<name>:<model>), not a plain model
 proxy :7385 ok · anthropic claude-opus-5-5 · last answer: codex:gpt-6.2-sol, asked claude-opus-5-5
 another gateway
 ```
