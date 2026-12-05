@@ -82,16 +82,32 @@ func (c *handlerConfig) upstreamNames() []string {
 // prefix and a codex: name are not named models: name is empty. A prefix nobody knows is an error that says
 // which there are, whether or not any upstream is configured.
 func namedModel(model string, names []string) (name, rest string, err error) {
+	others := "no other engine is on"
+	if len(names) > 0 {
+		others = "or as <name>:<model> for one of: " + strings.Join(names, ", ")
+	}
 	prefix, rest, found := strings.Cut(model, ":")
-	if !found || prefix == engineCodex {
+	if !found {
+		// No engine here answers a plain name with a slash (a gateway's name, such as rits/zai-org/glm-5-3);
+		// sent on, Anthropic answers each call with a 404.
+		gateway, after, slash := strings.Cut(model, "/")
+		if !slash {
+			return "", "", nil
+		}
+		if slices.Contains(names, gateway) && after != "" {
+			shown := after // repeated only when each part is a plain name, as cutID does for one
+			if cutID(strings.ReplaceAll(after, "/", "_")) == "?" {
+				shown = "<model>"
+			}
+			return "", "", fmt.Errorf("no engine here answers a model named with a slash; for the upstream %s, name it %s:%s", gateway, gateway, shown)
+		}
+		return "", "", fmt.Errorf("no engine here answers a model named with a slash; a model can be named plainly, as codex:<model>, %s", others)
+	}
+	if prefix == engineCodex {
 		return "", "", nil
 	}
 	if !slices.Contains(names, prefix) {
 		// Never another engine's to answer: a name that was not added, or is switched off, is said to be so.
-		others := "no other engine is on"
-		if len(names) > 0 {
-			others = "or as <name>:<model> for one of: " + strings.Join(names, ", ")
-		}
 		return "", "", fmt.Errorf("no engine called %q is on here; a model can be named plainly, as codex:<model>, %s", cutID(prefix), others)
 	}
 	if rest == "" {

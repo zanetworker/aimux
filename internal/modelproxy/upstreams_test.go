@@ -51,6 +51,26 @@ func TestNamedModel(t *testing.T) {
 	}
 }
 
+// A gateway's model name such as rits/zai-org/glm-5-3 was sent to Anthropic, which answered 404 for each
+// call. No engine here answers a plain name with a slash, so it is refused, and the colon form is suggested
+// when the part before the slash is an upstream that is on.
+func TestNamedModel_SlashName(t *testing.T) {
+	_, _, err := namedModel("lab/zai-org/glm-5-3", []string{"enmaas", "lab"})
+	if err == nil || !strings.Contains(err.Error(), "lab:zai-org/glm-5-3") {
+		t.Errorf("a configured name before the slash: %v, want the colon form suggested", err)
+	}
+	_, _, err = namedModel("rits/zai-org/glm-5-3", []string{"enmaas"})
+	if err == nil || !strings.Contains(err.Error(), "enmaas") || strings.Contains(err.Error(), "rits:") {
+		t.Errorf("an unknown name before the slash: %v, want the upstreams there are and no rits: suggestion", err)
+	}
+	if _, _, err = namedModel("rits/x", nil); err == nil || !strings.Contains(err.Error(), "codex:") {
+		t.Errorf("no upstreams: %v, want a refusal naming codex:", err)
+	}
+	if name, rest, err := namedModel("lab:rits/deepseek", []string{"lab"}); name != "lab" || rest != "rits/deepseek" || err != nil {
+		t.Errorf("a slash after the upstream's prefix stays valid: %q, %q, %v", name, rest, err)
+	}
+}
+
 func TestRenameModel(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"first field", `{"model":"enmaas:m1","stream":true}`, `{"model":"m1","stream":true}`},
@@ -445,5 +465,17 @@ func TestHandler_MissingUpstreamKeySaysWhereItIsKept(t *testing.T) {
 	NewHandler(backend, testKey, named).ServeHTTP(res, req)
 	if res.Code != http.StatusBadGateway || !strings.Contains(res.Body.String(), "the environment variable ENMAAS_KEY") || len(seen()) != 0 {
 		t.Fatalf("HTTP %d: %s", res.Code, res.Body)
+	}
+}
+
+// The session that named rits/zai-org/glm-5-3 with its own login: refused here, and Anthropic never asked.
+func TestHandler_SlashModelIsRefusedBeforeAnthropic(t *testing.T) {
+	p := newTwoEngines(t)
+	res := p.send(t, "/v1/messages", "rits/zai-org/glm-5-3", "0b61f1d5-slash", "hello", map[string]string{"Authorization": callersLogin})
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "slash") {
+		t.Fatalf("HTTP %d: %s", res.Code, res.Body)
+	}
+	if n := len(p.anthropic()); n != 0 {
+		t.Errorf("Anthropic got %d requests, want none", n)
 	}
 }
