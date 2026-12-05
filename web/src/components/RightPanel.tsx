@@ -23,6 +23,8 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
   // React 18 batching openSessionOnSelect=false alongside sessionMounted=true.
   const autoStartRef = useRef(defaultTab === 'session' && !!agent.SandboxName);
   const [activeTab, setActiveTab] = useState<Tab>(defaultTab || 'trace');
+  // A call chosen on the Timeline opens the Trace at the turn it falls in; n tells a repeat apart.
+  const [traceFocus, setTraceFocus] = useState<{ at: string; n: number } | undefined>(undefined);
   const [sessionMounted, setSessionMounted] = useState(false);
   const [sessionMeta, setSessionMeta] = useState<{ annotation: string; tags: string[]; note: string }>({ annotation: '', tags: [], note: '' });
   const [showEvalHelp, setShowEvalHelp] = useState(false);
@@ -360,10 +362,11 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
       {/* Tab content: both rendered, toggle visibility to preserve session WebSocket */}
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <div style={{ flex: 1, display: activeTab === 'trace' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
-          <TraceView turns={turns} sessionId={agent.SessionID} sessionFile={agent.SessionFile} provider={agent.ProviderName} />
+          <TraceView turns={turns} sessionId={agent.SessionID} sessionFile={agent.SessionFile} provider={agent.ProviderName} focusAt={traceFocus} />
         </div>
         <div style={{ flex: 1, display: activeTab === 'timeline' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
-          <TimelineView sessionId={agent.SessionID} sandbox={agent.SandboxName || ''} active={activeTab === 'timeline'} />
+          <TimelineView sessionId={agent.SessionID} sandbox={agent.SandboxName || ''} active={activeTab === 'timeline'}
+            onShowInTrace={at => { setTraceFocus(f => ({ at, n: (f?.n ?? 0) + 1 })); setActiveTab('trace'); }} />
         </div>
         <div style={{ flex: 1, display: activeTab === 'diffs' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
           <DiffReview sessionFile={agent.SessionFile} />

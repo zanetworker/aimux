@@ -10,7 +10,7 @@ const colors = { model: '#5F87FF', tool: '#5FAF87', fail: '#EF4444', dim: '#666'
 const refreshMs = 2000;
 const cell: React.CSSProperties = { padding: '2px 10px 2px 0', whiteSpace: 'nowrap', textAlign: 'right' };
 
-export function TimelineView({ sessionId, sandbox = '', active }: { sessionId: string; sandbox?: string; active: boolean }) {
+export function TimelineView({ sessionId, sandbox = '', active, onShowInTrace }: { sessionId: string; sandbox?: string; active: boolean; onShowInTrace?: (at: string) => void }) {
   const [page, setPage] = useState<TimelinePage | null>(null);
   const [error, setError] = useState('');
   const [turn, setTurn] = useState('latest'); // 'latest' follows; a turn's name stays on it; 'all' is the session
@@ -109,6 +109,14 @@ export function TimelineView({ sessionId, sandbox = '', active }: { sessionId: s
           {chosen.kind === 'model_call' && !chosen.usage_unknown
             ? ` · ${shortTokens(chosen.input_tokens ?? 0)} in, ${shortTokens(chosen.cached_input_tokens ?? 0)} cached, ${shortTokens(chosen.output_tokens ?? 0)} out` : ''}
           {chosen.error_type ? ` · ${chosen.error_type}` : ''}{chosen.learned ? ` · ${chosen.learned}` : ''}
+          {onShowInTrace && (
+            <>
+              {' · '}
+              <button onClick={() => onShowInTrace(chosen.start)} style={{ background: 'none', border: 'none', padding: 0, color: colors.text, textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>
+                Show in Trace
+              </button>
+            </>
+          )}
         </div>
       )}
       {page.not_returned.length > 0 && (
