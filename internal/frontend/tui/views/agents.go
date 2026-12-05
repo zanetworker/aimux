@@ -536,7 +536,7 @@ func lastCol(a agent.Agent) string {
 	if a.Activity == string(sessionstate.NeedsYou) {
 		return agentWaitingIcon.Render(padRight(sessionstate.NeedsYou.Label(), colLast))
 	}
-	return padRight(truncate(a.LastAction, colLast), colLast)
+	return padRight(truncate(shownText(a.LastAction), colLast), colLast)
 }
 
 // renderAgentROI computes and renders the ROI value for an active agent.

@@ -528,7 +528,7 @@ func (p *PreviewPane) renderHeader() string {
 			Background(lipgloss.Color("#991B1B")).
 			Bold(true).
 			Padding(0, 1)
-		errorBanner = errorStyle.Render("ERROR: " + a.LastAction)
+		errorBanner = errorStyle.Render("ERROR: " + shownText(a.LastAction))
 	}
 
 	separator := previewBorderStyle.Render(strings.Repeat("─", maxW))

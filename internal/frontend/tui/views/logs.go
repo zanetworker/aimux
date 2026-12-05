@@ -350,7 +350,7 @@ func (v *LogsView) SetTurns(turns []trace.Turn) {
 	prevCursor := v.cursor
 	atBottom := prevCursor >= prevCount-1
 
-	v.turns = turns
+	v.turns = cleanTurns(turns)
 
 	if len(v.turns) == 0 {
 		v.cursor = 0
@@ -1151,4 +1151,51 @@ func shownText(s string) string {
 		}
 		return r
 	}, ansi.Strip(s))
+}
+
+// shownBlock is shownText for text whose lines matter (a file's content, an edit's old and new text):
+// newlines and tabs stay, escape codes and every other control character do not.
+func shownBlock(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, ansi.Strip(s))
+}
+
+// cleanTurns is a copy of turns with all transcript text made safe to draw, so every view that shows
+// them (the trace, the preview) draws only what the transcript said, never what it would do to a terminal.
+func cleanTurns(turns []trace.Turn) []trace.Turn {
+	if turns == nil {
+		return nil
+	}
+	out := make([]trace.Turn, len(turns))
+	for i, t := range turns {
+		t.UserLines = cleanLines(t.UserLines)
+		t.OutputLines = cleanLines(t.OutputLines)
+		if t.Actions != nil {
+			acts := make([]trace.ToolSpan, len(t.Actions))
+			for j, a := range t.Actions {
+				a.Name, a.Snippet, a.Input = shownText(a.Name), shownText(a.Snippet), shownText(a.Input)
+				a.ErrorMsg, a.FilePath = shownText(a.ErrorMsg), shownText(a.FilePath)
+				a.Content, a.OldString, a.NewString = shownBlock(a.Content), shownBlock(a.OldString), shownBlock(a.NewString)
+				acts[j] = a
+			}
+			t.Actions = acts
+		}
+		out[i] = t
+	}
+	return out
+}
+
+func cleanLines(lines []string) []string {
+	if lines == nil {
+		return nil
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = shownText(l)
+	}
+	return out
 }
