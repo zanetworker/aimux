@@ -40,8 +40,8 @@ Two sessions share the work (agreed 2026-12-04): **the driver** (this programme'
 
 | | | Held by |
 |---|---|---|
-| **In progress** | 4d's live checks, with the entrance on: a Wingman turn through the entrance (slice 3), and a host and a sandbox session from `aimux spawn --profile`, both in `aimux timeline` (4d's done-when) | driver; fork-aimux-upgrade |
-| **Next** | The Vertex engine: the spec with Codex's review folded in, shown to the owner once, then built; `claude-vertex` and `claude-sub` then go away | fork-aimux-upgrade |
+| **In progress** | 4d's last live check: a Wingman turn through the entrance (slice 3), waiting on remote serve's restart. 4d's done-when itself is verified live (2026-12-05): `aimux spawn --profile research` and `--profile coding` each recorded in `aimux timeline`, one as `sandbox ax-resear-… · profile research`, the other as `host · profile coding · started by aimux spawn`, each with an ok model call; Claude Code's first-run screens in a fresh sandbox fixed in [#276](https://github.com/zanetworker/aimux/pull/276) | driver; fork-aimux-upgrade |
+| **Next** | The Vertex engine: spec agreed with the owner's answers ([#273](https://github.com/zanetworker/aimux/pull/273): one payer per session, not refused while the ledger is off, host first, replay allowed); slice 1, the replay check, started. `claude-vertex` and `claude-sub` then go away | fork-aimux-upgrade |
 | Then | Stage 6, prices first (which also finishes 4c), then per-call routing and the eval engine; then 5d | whoever is free |
 | After 5b | 5c, from findings to actions (design #250, agreed 2026-12-05): each item on the System overview's "needs you" list carries its insight, its evidence and an action previewed and taken on one key; the first set of actions without the subagent-role action (stage 6); a macOS notification only when a new item needs the owner, linking to the System overview | driver |
 | Left in 5b | The Timeline-to-Trace jump on the dashboard; the harnesses and sandboxes on the dashboard's System tab | driver |
