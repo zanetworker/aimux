@@ -80,8 +80,18 @@ func ledgerID(id string) string {
 }
 
 // ledgerModel lets a model name from a request into the ledger only when it looks like one: an id, with the
-// slash a provider prefix has.
+// slash a provider prefix has and the @ a Vertex version has.
 func ledgerModel(name string) string {
+	if len(name) > 128 {
+		return ""
+	}
+	// @ only as a Vertex version (eight digits): an address or another qualifier is not a model name.
+	if base, version, ok := strings.Cut(name, "@"); ok {
+		if !isDateVersion(version) || ledgerID(strings.ReplaceAll(base, "/", "-")) == "" {
+			return ""
+		}
+		return name
+	}
 	if ledgerID(strings.ReplaceAll(name, "/", "-")) == "" {
 		return ""
 	}
@@ -123,4 +133,9 @@ func writeCall(config *handlerConfig, added []ledger.Line, call *ledger.Line) {
 		config.ledger.Write(line)
 	}
 	config.ledger.Write(*call)
+}
+
+// isDateVersion: a Vertex model version, eight digits (claude-opus-5-5@20261001).
+func isDateVersion(v string) bool {
+	return len(v) == 8 && strings.Trim(v, "0123456789") == ""
 }

@@ -23,6 +23,21 @@ func TestSameModel(t *testing.T) {
 		{"claude-opus-5", "claude-opus-5-5", false}, // a longer name that is another model, not a date
 		{"claude-opus-5-5", "", true},               // nothing answered: a failure, not a substitution
 		{"", "codex:gpt-6.2-sol", true},             // nothing was named
+		// Vertex: the engine's prefix and a version with @, answered by the model's own name.
+		{"vertex:claude-opus-5-5", "claude-opus-5-5", true},
+		{"vertex:claude-opus-5-5@20261001", "claude-opus-5-5", true},
+		{"vertex:claude-opus-5-5@20261001", "claude-opus-5-5-20261001", true},
+		{"vertex:claude-opus-5-5@20261001", "claude-opus-5-5@20261001", true},
+		{"vertex:claude-opus-5-5@20261001", "claude-opus-5-5-20250101", false}, // another version
+		{"vertex:claude-opus-5-5@20261001", "claude-fable-5-2", false},
+		// No version asked: any version of the same model is the same model.
+		{"vertex:claude-opus-5-5", "claude-opus-5-5@20261001", true},
+		{"vertex:claude-opus-5-5", "claude-opus-5-5-20261001", true},
+		// @ that is not a Vertex version keeps names apart.
+		{"enmaas:model@int8", "model", false},
+		// A gateway that keeps its prefix on its dated answer.
+		{"gateway:model", "gateway:model-20261001", true},
+		{"vertex:claude-opus-5-5@", "claude-opus-5-5", false},
 	} {
 		if got := SameModel(c.asked, c.served); got != c.same {
 			t.Errorf("SameModel(%q, %q) = %v", c.asked, c.served, got)
@@ -137,7 +152,7 @@ func TestLastAnswer(t *testing.T) {
 	dir := meterLedger(t,
 		call("main", "claude-fable-5-2", "codex:gpt-6.2-sol", "codex", 3*time.Hour),
 		call("main", "claude-opus-5-5", "claude-opus-5-5-20261001", "anthropic", time.Hour),
-		call("main", "claude-opus-5-5", "", "anthropic", 30*time.Minute),                    // failed: nothing answered
+		call("main", "claude-opus-5-5", "", "anthropic", 30*time.Minute),                  // failed: nothing answered
 		call("background", "claude-haiku-5-5", "codex:gpt-6.2-sol", "codex", time.Minute), // side work is not the conversation
 	)
 	got, ok, err := LastAnswer(dir, "146917eb")
