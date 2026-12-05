@@ -149,7 +149,9 @@ must still count. Until then the `budget` key is refused, not ignored.
 
 ## Slices
 
-1. **The replay check**, written down as evidence, on the owner's Claude Code build and his project, in a
+1. **The replay check**: done on 2026-12-05 ([results](2026-12-05-vertex-replay.md)): the rewrite works, the
+   cache hits, signed thinking crosses providers, and one beta Vertex refuses must be dropped by the engine.
+   As planned, written down as evidence, on the owner's Claude Code build and his project, in a
    throwaway conversation, against Claude Code's own Vertex mode as the control: a tool round trip, thinking, a
    cache write then a cache hit, a streamed and a non-streamed answer, a signed continuation in both directions
    and back after a Codex turn, and where a subagent's call goes. Shapes, field names, statuses and counts only;
