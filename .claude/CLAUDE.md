@@ -366,7 +366,6 @@ Not yet wired into `app.go` startup (the `LoadProject` function exists but isn't
 
 **TUI has, Web API missing:**
 - Teams view (`/api/teams`)
-- Health check (`/api/health/providers`)
 - Agent filter/sort query params on `/api/events`
 - Trace search within turns
 - Session delete/bulk cleanup endpoints
