@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/ledger"
 )
@@ -130,3 +131,92 @@ func TestSystemView_CancelAndNoAction(t *testing.T) {
 		t.Errorf("after n: ran %v; the panel should be gone", ran)
 	}
 }
+
+func actionApp(t *testing.T, deps controller.ActionDeps, width int) App {
+	t.Helper()
+	app := NewApp()
+	app.SetSystemReader(func(context.Context) controller.SystemSnapshot {
+		return controller.SystemSnapshot{At: time.Now(), Services: controller.StatusOverview{Services: []controller.ServiceStatus{
+			{ID: "model-proxy", Name: "model proxy", State: controller.ServiceOK,
+				Attention: []controller.Attention{{Problem: "old", Kind: controller.AttentionOlderBuild}}}}}}
+	})
+	app.SetActions(deps, t.TempDir())
+	sized, _ := app.Update(tea.WindowSizeMsg{Width: width, Height: 50})
+	m, cmd := sized.(App).executeCommand("system")
+	return run(t, m.(App), cmd)
+}
+
+func upgradeDeps(ran *int) controller.ActionDeps {
+	return controller.ActionDeps{Upgrade: func(_ context.Context, _ string, dry bool) (string, error) {
+		if !dry {
+			*ran++
+		}
+		return "would upgrade", nil
+	}}
+}
+
+// A preview that comes back after the owner cancelled, or after another was asked for, does not open a panel.
+func TestSystemView_StalePreviewIsDropped(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 140)
+	m, first := a.Update(key("a"))
+	a = m.(App)
+	a = press(t, a, "n")     // cancelled before the preview came back
+	m, _ = a.Update(first()) // the late preview
+	if m.(App).systemView.Confirm() != nil {
+		t.Error("a late preview opened a panel after the owner cancelled")
+	}
+}
+
+// y does nothing while a page hides the panel.
+func TestSystemView_YNeedsTheVisiblePanel(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 140)
+	a = press(t, a, "a")
+	a = press(t, a, "2") // open a page: the panel is not on screen
+	a = press(t, a, "y")
+	_ = press(t, a, "y")
+	if ran != 0 {
+		t.Errorf("applied %d times with the panel hidden", ran)
+	}
+}
+
+// Quitting while an action is being applied is refused: the upgrade would be cut off before it can roll back.
+func TestSystemView_NoQuitWhileApplying(t *testing.T) {
+	block := make(chan struct{})
+	deps := controller.ActionDeps{Upgrade: func(_ context.Context, _ string, dry bool) (string, error) {
+		if !dry {
+			<-block
+		}
+		return "would", nil
+	}}
+	defer close(block)
+	a := actionApp(t, deps, 140)
+	a = press(t, a, "a")
+	a = press(t, a, "y")
+	m, _ := a.Update(key("y")) // second y: applying starts (its command is not run here)
+	a = m.(App)
+	m, cmd := a.Update(key("q"))
+	if cmd != nil {
+		if _, quit := cmd().(tea.QuitMsg); quit {
+			t.Fatal("q quit while an action was being applied")
+		}
+	}
+	if !strings.Contains(m.(App).statusHint, "being applied") {
+		t.Errorf("hint = %q", m.(App).statusHint)
+	}
+}
+
+// On a narrow terminal the warning of an action that cannot be undone is wrapped, not cut.
+func TestSystemView_NarrowWarningIsWhole(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 50)
+	a = press(t, a, "a")
+	a = press(t, a, "y")
+	flat := strings.Join(strings.Fields(ansiStrip(a.View())), " ")
+	if !strings.Contains(flat, "restarting the model proxy ends the turns in flight on it") {
+		t.Errorf("the warning is cut on a 50-column screen:\n%s", a.View())
+	}
+}
+
+func ansiStrip(s string) string { return ansi.Strip(s) }

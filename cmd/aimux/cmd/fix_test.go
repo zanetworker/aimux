@@ -271,3 +271,21 @@ func TestActiveGateway(t *testing.T) {
 		t.Errorf("none marked: %q, want empty", name)
 	}
 }
+
+// An aimux older than a service does not "upgrade" it to its own older build.
+func TestOlderTarget(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		older    bool
+	}{
+		{"v0.14.0-558-gabc", "v0.14.0-599-gdef", false},
+		{"v0.14.0-599-gdef", "v0.14.0-558-gabc", true},
+		{"", "v0.14.0-599-gdef", false},
+		{"v0.14.0-599-gdef", "v0.14.0-599-gdef", false},
+	} {
+		got := olderTarget([]controller.UpgradeResult{{Name: "collector", From: c.from, To: c.to}})
+		if (got != "") != c.older {
+			t.Errorf("%s -> %s: %q, want older=%v", c.from, c.to, got, c.older)
+		}
+	}
+}

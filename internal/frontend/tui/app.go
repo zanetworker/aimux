@@ -143,6 +143,8 @@ type App struct {
 	actionDeps    controller.ActionDeps // what the System overview's actions are carried out by
 	ledgerDir     string                // where an applied action is recorded
 	pendingAction *controller.Action    // the action the System view's confirm panel is for
+	actionSeq     int                   // which preview the open panel is for; a reply for another is dropped
+	actionBusy    bool                  // an action is being applied: quitting would cut it off before it rolls back
 
 	// Layout
 	layout *Layout
@@ -1466,6 +1468,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Clear any status hint on keypress
 	a.statusHint = ""
 
+	if a.actionBusy && (msg.String() == "q" || msg.String() == "ctrl+c") {
+		a.statusHint = "An action is being applied; quit once it has finished"
+		return a, nil
+	}
 	switch msg.String() {
 	case "q":
 		if a.currentView == viewAgents {
@@ -1657,6 +1663,7 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if a.currentView == viewSystem && a.systemView.Confirm() != nil {
 			a.systemView.SetConfirm(nil)
 			a.pendingAction = nil
+			a.actionSeq++
 			return a, nil
 		}
 		if a.currentView == viewSystem && a.systemView.Back() {
@@ -1898,10 +1905,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "y":
 			return a.answerSystemAction()
 		case "n":
-			if a.systemView.Confirm() != nil {
-				a.systemView.SetConfirm(nil)
-				a.pendingAction = nil
-			}
+			// Cancels the open panel, and a preview still on its way, which then opens nothing.
+			a.systemView.SetConfirm(nil)
+			a.pendingAction = nil
+			a.actionSeq++
 		}
 	case viewPlugin:
 		if a.pluginView != nil {
@@ -2000,6 +2007,10 @@ func (a App) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 	case "export-otel":
 		return a.exportOTEL()
 	case "quit":
+		if a.actionBusy {
+			a.statusHint = "An action is being applied; quit once it has finished"
+			return a, nil
+		}
 		return a, tea.Quit
 	}
 	return a, nil

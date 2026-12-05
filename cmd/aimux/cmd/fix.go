@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,9 @@ func ActionRunners(home, version string) controller.ActionDeps {
 				return out.String(), err
 			}
 			text := strings.TrimSpace(notes.String() + out.String())
+			if older := olderTarget(results); older != "" {
+				return text, errors.New(older)
+			}
 			if len(off) > 0 {
 				return text, fmt.Errorf("%s is turned off; turn it on first", strings.Join(off, ", "))
 			}
@@ -152,4 +156,27 @@ func runFix(ctx context.Context, o controller.Overview, id string, deps controll
 		_, _ = fmt.Fprintln(out, result)
 	}
 	return err
+}
+
+// olderTarget says which service this aimux would take to an older build than it runs (a dashboard or TUI left
+// running from an older aimux): "" when none. Such an upgrade is refused; the newest aimux should do it.
+func olderTarget(results []controller.UpgradeResult) string {
+	for _, r := range results {
+		from, to := controller.BuildNumber(r.From), controller.BuildNumber(r.To)
+		if from == "" || to == "" {
+			continue
+		}
+		if f, t := atoiOr(from), atoiOr(to); f > t {
+			return fmt.Sprintf("%s runs build %s, newer than this aimux (%s); upgrade it from the newest aimux", r.Name, from, to)
+		}
+	}
+	return ""
+}
+
+func atoiOr(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
+	}
+	return n
 }

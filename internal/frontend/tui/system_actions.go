@@ -17,6 +17,7 @@ func (a *App) SetActions(deps controller.ActionDeps, ledgerDir string) {
 
 // systemActionPreviewMsg is an action's preview, made off the UI thread.
 type systemActionPreviewMsg struct {
+	seq     int
 	action  controller.Action
 	preview controller.Preview
 	err     error
@@ -24,6 +25,7 @@ type systemActionPreviewMsg struct {
 
 // systemActionDoneMsg is what applying an action did.
 type systemActionDoneMsg struct {
+	seq int
 	out string
 	err error
 }
@@ -50,15 +52,20 @@ func (a App) previewSystemAction() (tea.Model, tea.Cmd) {
 	}
 	act := acts[0]
 	a.statusHint = "Working out what it would do..."
+	a.actionSeq++
+	seq := a.actionSeq
 	return a, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), actionLimit)
 		defer cancel()
 		p, err := act.Preview(ctx)
-		return systemActionPreviewMsg{action: act, preview: p, err: err}
+		return systemActionPreviewMsg{seq: seq, action: act, preview: p, err: err}
 	}
 }
 
 func (a App) showSystemActionPreview(msg systemActionPreviewMsg) (tea.Model, tea.Cmd) {
+	if msg.seq != a.actionSeq {
+		return a, nil // for a panel that was closed, or replaced by another
+	}
 	a.statusHint = ""
 	c := &views.SystemConfirm{Action: msg.action.Info(), Preview: msg.preview}
 	if msg.err != nil {
@@ -75,7 +82,8 @@ func (a App) showSystemActionPreview(msg systemActionPreviewMsg) (tea.Model, tea
 // applied off the UI thread, against the preview shown.
 func (a App) answerSystemAction() (tea.Model, tea.Cmd) {
 	c := a.systemView.Confirm()
-	if c == nil || c.Busy || c.Result != "" || a.pendingAction == nil {
+	// Only the panel on screen is answered: on a page the overview, and the panel with it, is hidden.
+	if c == nil || c.Busy || c.Result != "" || a.pendingAction == nil || a.systemView.Page() != "" {
 		return a, nil
 	}
 	if !c.Action.Reversible && !c.Second {
@@ -83,24 +91,32 @@ func (a App) answerSystemAction() (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	c.Busy = true
-	act, digest, dir := *a.pendingAction, c.Preview.Digest, a.ledgerDir
+	a.actionBusy = true
+	act, digest, dir, seq := *a.pendingAction, c.Preview.Digest, a.ledgerDir, a.actionSeq
 	return a, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), actionLimit)
 		defer cancel()
 		out, err := controller.ApplyAction(ctx, act, digest, true, dir, time.Now())
-		return systemActionDoneMsg{out: out, err: err}
+		return systemActionDoneMsg{seq: seq, out: out, err: err}
 	}
 }
 
 // showSystemActionDone shows what was done and reads the machine again, so the item it fixed leaves the list.
 func (a App) showSystemActionDone(msg systemActionDoneMsg) (tea.Model, tea.Cmd) {
-	a.pendingAction = nil
-	if c := a.systemView.Confirm(); c != nil {
-		c.Busy = false
-		c.Result, c.Failed = msg.out, msg.err != nil
-		if msg.err != nil {
-			c.Result = msg.err.Error()
+	a.actionBusy = false
+	result := msg.out
+	if msg.err != nil {
+		result = msg.err.Error()
+		if msg.out != "" {
+			result += " (" + msg.out + ")" // what the command said is often why
 		}
+	}
+	if c := a.systemView.Confirm(); c != nil && msg.seq == a.actionSeq {
+		a.pendingAction = nil
+		c.Busy = false
+		c.Result, c.Failed = result, msg.err != nil
+	} else {
+		a.statusHint = "The action finished: " + result // its panel was closed meanwhile
 	}
 	if a.systemReader == nil {
 		return a, nil

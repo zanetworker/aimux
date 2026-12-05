@@ -61,22 +61,31 @@ func (v *SystemView) SelectedItem() (controller.NeedsYou, bool) {
 // confirmPanel draws the action awaiting an answer: its label, what it would do, and the question or the outcome.
 func (v *SystemView) confirmPanel() string {
 	c := v.confirm
+	// wrap fits a line to the screen by wrapping it: what an action would do, and what cannot be undone, is
+	// read in full, never cut at the edge.
+	wrap := func(text string) string {
+		if v.width > 6 {
+			return lipgloss.NewStyle().Width(v.width - 4).Render(text)
+		}
+		return text
+	}
+	indent := func(text string) string { return "  " + strings.ReplaceAll(text, "\n", "\n  ") }
 	var b strings.Builder
 	b.WriteString(healthTitleStyle.Render("ACTION") + "  " + c.Action.Label + "\n")
 	for _, l := range strings.Split(strings.TrimRight(c.Preview.Text, "\n"), "\n") {
 		if l != "" {
-			b.WriteString("  " + healthDimStyle.Render(l) + "\n")
+			b.WriteString(indent(healthDimStyle.Render(wrap(l))) + "\n")
 		}
 	}
 	switch {
 	case c.Result != "" && c.Failed:
-		b.WriteString("  " + healthFailStyle.Render("Not done: "+c.Result) + healthDimStyle.Render("   Esc closes") + "\n")
+		b.WriteString(indent(healthFailStyle.Render(wrap("Not done: "+c.Result))) + healthDimStyle.Render("   Esc closes") + "\n")
 	case c.Result != "":
-		b.WriteString("  " + healthOKStyle.Render("Done: "+c.Result) + healthDimStyle.Render("   Esc closes") + "\n")
+		b.WriteString(indent(healthOKStyle.Render(wrap("Done: "+c.Result))) + healthDimStyle.Render("   Esc closes") + "\n")
 	case c.Busy:
 		b.WriteString("  " + healthDimStyle.Render("Doing it...") + "\n")
 	case c.Second:
-		b.WriteString("  " + systemWarnStyle.Render("This cannot be undone: "+c.Action.Undo+".") + "  y to go ahead · n cancels\n")
+		b.WriteString(indent(systemWarnStyle.Render(wrap("This cannot be undone: "+c.Action.Undo+"."))) + "\n  y to go ahead · n cancels\n")
 	default:
 		b.WriteString("  y apply · n cancel\n")
 	}

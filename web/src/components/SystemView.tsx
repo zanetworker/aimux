@@ -417,9 +417,14 @@ const chip: CSSProperties = {
 };
 
 // postAction asks the server to preview an action (empty body) or apply it against a preview (digest).
+// A request that never reached the server comes back as an error too, so the panel never waits forever.
 async function postAction(id: string, body: object): Promise<{ action?: ActionInfo; preview?: ActionPreview; result?: string; error?: string }> {
-  const res = await fetch('/api/actions/' + id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  return res.json().catch(() => ({ error: `the server answered ${res.status}` }));
+  try {
+    const res = await fetch('/api/actions/' + id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return await res.json().catch(() => ({ error: `the server answered ${res.status}` }));
+  } catch (e) {
+    return { error: `the server could not be reached (${e instanceof Error ? e.message : String(e)}); refresh to see whether it was done` };
+  }
 }
 
 // ActionPanel previews an action, applies it on Apply against that preview, asks a second time for one that
@@ -444,7 +449,8 @@ function ActionPanel({ action, onClose, onDone }: { action: ActionInfo; onClose:
     if (!body) { setStage('second'); return; }
     setStage('busy');
     postAction(action.id, body).then(r => {
-      setResult(r.result || r.error || ''); setFailed(!!r.error); setStage('done'); onDone();
+      // A failure shows its reason with what the command said, which is often why.
+      setResult(r.error ? r.error + (r.result ? ` (${r.result})` : '') : r.result || ''); setFailed(!!r.error); setStage('done'); onDone();
     });
   };
   const button: CSSProperties = { fontSize: 12, padding: '4px 10px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--bg-2)', color: 'var(--fg)', cursor: 'pointer' };
