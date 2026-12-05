@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -99,7 +101,8 @@ func (e *endpoints) add(name string, srv *server.MCPServer) {
 	// per-session backend that nothing ever stops.
 	ep := &endpoint{mcp: srv, http: server.NewStreamableHTTPServer(srv,
 		server.WithSessionIdleTTL(e.ttl), server.WithStreamableHTTPProtocolVersions(mcp.LegacyProtocolVersions()...),
-		server.WithDisableLocalhostProtection(e.customGuard))}
+		server.WithDisableLocalhostProtection(e.customGuard),
+		server.WithStreamableHTTPLogger(transportLogger(os.Stderr)))}
 	e.mu.Lock()
 	old := e.m[name]
 	e.m[name] = ep
@@ -107,6 +110,13 @@ func (e *endpoints) add(name string, srv *server.MCPServer) {
 	if old != nil {
 		old.close()
 	}
+}
+
+// transportLogger is the endpoints' transport log: warnings and errors only.
+// At INFO mcp-go logs every idle session it sweeps, one line per session per
+// server, which filled the daemon's unrotated stderr (51 MB in four weeks).
+func transportLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn}))
 }
 
 // remove stops serving name and ends its client sessions.
