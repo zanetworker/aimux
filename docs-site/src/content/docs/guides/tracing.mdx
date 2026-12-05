@@ -5,7 +5,7 @@ description: View agent traces, annotate turns, and export to OTEL or JSONL.
 
 ## Trace View
 
-Every agent session produces a trace: a turn-by-turn record of prompts, responses, and tool calls. aimux parses provider-specific log formats (Claude JSONL, Codex JSONL) into a unified trace view.
+Every agent session produces a trace: a turn-by-turn record of prompts, responses, and tool calls. aimux parses provider-specific log formats (Claude JSONL, Codex JSONL) into a unified trace view. For Codex, which runs its commands from one script tool, each step is a command it ran (with its exit code) or an MCP call, and a subagent it started or messaged; the script around them is not a step of its own.
 
 ### What You See Per Turn
 

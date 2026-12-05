@@ -162,7 +162,7 @@ func (c *Codex) parseProcess(line string) *agent.Agent {
 		Status:         agent.StatusUnknown,
 		StartTime:      getProcessStartTime(pid),
 		LastActivity:   time.Now(),
-		Name:           fmt.Sprintf("codex-%s", func() string {
+		Name: fmt.Sprintf("codex-%s", func() string {
 			if isNodeWrapper {
 				return "node"
 			}
@@ -429,8 +429,8 @@ func (c *Codex) parseSession(path string) codexSessionInfo {
 
 	for scanner.Scan() {
 		var entry struct {
-			Timestamp string `json:"timestamp"`
-			Type      string `json:"type"`
+			Timestamp string          `json:"timestamp"`
+			Type      string          `json:"type"`
 			Payload   json.RawMessage `json:"payload"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
@@ -693,7 +693,27 @@ func parseCodexJSONL(data string) []trace.Turn {
 	var turns []trace.Turn
 	var current *trace.Turn
 	turnNum := 0
-	pendingCalls := make(map[string]*trace.ToolSpan) // call_id -> span
+	// call_id -> index in current.Actions. An index, not a pointer: appending later calls may move the
+	// slice, and a result written through an old pointer would be lost.
+	pendingCalls := make(map[string]int)
+	startTurn := func(ts time.Time, text string) {
+		// A turn opened by the records before the first prompt holds nothing yet: the prompt takes its place.
+		if current != nil && len(current.UserLines) == 0 && len(current.Actions) == 0 && len(current.OutputLines) == 0 {
+			current = nil
+			turnNum--
+		}
+		if current != nil {
+			turns = append(turns, *current)
+		}
+		turnNum++
+		current = &trace.Turn{Number: turnNum, Timestamp: ts}
+		for _, l := range strings.Split(text, "\n") {
+			if trimmed := strings.TrimSpace(l); trimmed != "" {
+				current.UserLines = append(current.UserLines, trimmed)
+			}
+		}
+		clear(pendingCalls)
+	}
 
 	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
@@ -730,18 +750,29 @@ func parseCodexJSONL(data string) []trace.Turn {
 			_ = json.Unmarshal(raw["payload"], &payload)
 
 			if payload.Type == "user_message" && payload.Message != "" {
-				if current != nil {
-					turns = append(turns, *current)
-				}
-				turnNum++
-				current = &trace.Turn{
-					Number:    turnNum,
-					Timestamp: ts,
-				}
-				for _, l := range strings.Split(payload.Message, "\n") {
-					trimmed := strings.TrimSpace(l)
-					if trimmed != "" {
-						current.UserLines = append(current.UserLines, trimmed)
+				startTurn(ts, payload.Message)
+			}
+
+			if payload.Type == "item_completed" {
+				var it codexItem
+				if err := json.Unmarshal(raw["payload"], &struct {
+					Item *codexItem `json:"item"`
+				}{&it}); err == nil {
+					if it.Type == "UserMessage" {
+						text := it.text()
+						// A transcript with both forms of the same prompt opens one turn, not two.
+						if current == nil || len(current.Actions) > 0 || strings.Join(current.UserLines, "\n") != normalizedLines(text) {
+							startTurn(ts, text)
+						}
+					} else if span, ok := it.action(); ok {
+						if current == nil {
+							turnNum++
+							current = &trace.Turn{Number: turnNum, Timestamp: ts}
+						}
+						current.Actions = append(current.Actions, span)
+						if !ts.IsZero() {
+							current.EndTime = ts
+						}
 					}
 				}
 			}
@@ -826,13 +857,13 @@ func parseCodexJSONL(data string) []trace.Turn {
 				}
 				current.Actions = append(current.Actions, span)
 				if payload.CallID != "" {
-					idx := len(current.Actions) - 1
-					pendingCalls[payload.CallID] = &current.Actions[idx]
+					pendingCalls[payload.CallID] = len(current.Actions) - 1
 				}
 
 			case "function_call_output":
 				if payload.CallID != "" {
-					if span, ok := pendingCalls[payload.CallID]; ok {
+					if idx, ok := pendingCalls[payload.CallID]; ok {
+						span := &current.Actions[idx]
 						output := payload.Output
 						if strings.Contains(strings.ToLower(output), "error") ||
 							strings.Contains(output, "Process exited with code 1") {
@@ -888,4 +919,81 @@ func codexToolName(name string) string {
 // price table charges the two apart, so each token is charged once.
 func codexSessionCost(model string, tokensIn, tokensOut, cachedIn int64) float64 {
 	return cost.Calculate(model, max(tokensIn-cachedIn, 0), tokensOut, cachedIn, 0)
+}
+
+// codexItem is an item_completed record's item: the kinds a trace shows. Codex runs commands from one
+// `exec` script tool (custom_tool_call), and each command it ran arrives as a CommandExecution item, so
+// the trace shows the commands, not the script around them.
+type codexItem struct {
+	Type    string `json:"type"`
+	Content []struct {
+		Text string `json:"text"`
+	} `json:"content"`
+	Command          []string        `json:"command"`
+	Status           string          `json:"status"`
+	ExitCode         *int            `json:"exit_code"`
+	AggregatedOutput string          `json:"aggregated_output"`
+	Server           string          `json:"server"`
+	Tool             string          `json:"tool"`
+	Arguments        json.RawMessage `json:"arguments"`
+	Result           *struct {
+		IsError bool `json:"isError"`
+	} `json:"result"`
+}
+
+func (it codexItem) text() string {
+	var parts []string
+	for _, c := range it.Content {
+		parts = append(parts, c.Text)
+	}
+	return strings.Join(parts, "\n")
+}
+
+// action is the step an item shows in the trace; false for items that are not one.
+func (it codexItem) action() (trace.ToolSpan, bool) {
+	switch it.Type {
+	case "CommandExecution":
+		cmd := shellCommand(it.Command)
+		snippet := cmd
+		if len(snippet) > 60 {
+			snippet = snippet[:57] + "..."
+		}
+		span := trace.ToolSpan{Name: "Bash", Snippet: "$ " + snippet, Input: cmd, Success: true}
+		if it.Status == "failed" || (it.ExitCode != nil && *it.ExitCode != 0) {
+			span.Success = false
+			span.ErrorMsg = it.AggregatedOutput
+			if len(span.ErrorMsg) > 200 {
+				span.ErrorMsg = span.ErrorMsg[:200]
+			}
+		}
+		return span, true
+	case "McpToolCall":
+		input := strings.TrimSpace(string(it.Arguments))
+		snippet := input
+		if len(snippet) > 60 {
+			snippet = snippet[:57] + "..."
+		}
+		ok := it.Status != "failed" && (it.Result == nil || !it.Result.IsError)
+		return trace.ToolSpan{Name: it.Server + "." + it.Tool, Snippet: snippet, Input: input, Success: ok}, true
+	}
+	return trace.ToolSpan{}, false
+}
+
+// shellCommand is the command a user would type: the script of a `<shell> -lc <script>` run, else the words joined.
+func shellCommand(argv []string) string {
+	if len(argv) == 3 && (argv[1] == "-lc" || argv[1] == "-c") {
+		return argv[2]
+	}
+	return strings.Join(argv, " ")
+}
+
+// normalizedLines is a prompt as a turn stores it: trimmed, non-empty lines.
+func normalizedLines(text string) string {
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		if t := strings.TrimSpace(l); t != "" {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, "\n")
 }
