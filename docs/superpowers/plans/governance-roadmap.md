@@ -43,7 +43,7 @@ Two sessions share the work (agreed 2026-12-04): **the driver** (this programme'
 | **In progress** | 4d's live checks, with the entrance on: a Wingman turn through the entrance (slice 3), and a host and a sandbox session from `aimux spawn --profile`, both in `aimux timeline` (4d's done-when) | driver; fork-aimux-upgrade |
 | **Next** | The Vertex engine: the spec with Codex's review folded in, shown to the owner once, then built; `claude-vertex` and `claude-sub` then go away | fork-aimux-upgrade |
 | Then | Stage 6, prices first (which also finishes 4c), then per-call routing and the eval engine; then 5d | whoever is free |
-| After 5b | 5c, from findings to actions (design #250, agreed 2026-12-05): each item on the System overview's "needs you" list carries its insight, its evidence and an action previewed and taken on one key; the first set of actions without the subagent-role action (stage 6); a macOS notification only when a new item needs the owner, linking to the System overview | driver |
+| After 5b | 5c, from findings to actions (design #250, agreed 2026-12-05): each item on the System overview's "needs you" list carries its insight, its evidence and an action previewed and taken on one key; the first set of actions without the subagent-role action (stage 6) or the unused-MCP-server action (later: skip does not stop a server); one ID per NeedsYou item, so a stale service is one item, not three; a macOS notification only when a new item needs the owner, linking to the System overview | driver |
 | Left in 5b | The Timeline-to-Trace jump on the dashboard; the harnesses and sandboxes on the dashboard's System tab | driver |
 | Parked | Interactive-sandbox follow-ups (folder copy, resume by id, `aimux sandbox diff/apply`) until after stage 6; engine budgets (spec reviewed, review to fold in); 4b, 7, 8; the managed-sessions design | |
 | Done | Stages 0, 1, 2, 3, 4, 5 | |
@@ -198,6 +198,7 @@ Base items from the product-shape draft: B1 the registry of parts, B2 the servic
 | 2026-12-05 | After 4d: the Vertex engine, then stage 6 with prices first (which finishes 4c); the interactive-sandbox follow-ups wait until after stage 6 | The owner's order |
 | 2026-12-04 | Profiles start through `aimux spawn --profile` for host and sandbox alike; `aimux claude` takes no `--profile` | The owner agreed after a Codex review: one command for both kinds, and no clash with Codex CLI's own `--profile` |
 | 2026-12-05 | 5c: the first set of actions stands, without the subagent-role action until stage 6; the digest is a macOS notification only when a new item needs the owner, linking to the System overview, with no daily ping and no second page | The owner's answers to #250 |
+| 2026-12-05 | 5c: "stop proxying an unused MCP server" leaves the first set for later; each NeedsYou item gets an ID | A review of the spec against the code: `--skip` keeps a server direct, so Claude Code still starts it, and `unused-servers` is a note that never reaches "needs you"; one stale service showed as three items |
 | 2026-12-05 | The sandbox entrance is on (`sandbox_entrance: true`) | The owner turned it on for 4d's live checks |
 
 
