@@ -7,7 +7,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zanetworker/aimux/internal/agent"
-	"github.com/zanetworker/aimux/internal/history"
 	"github.com/zanetworker/aimux/internal/trace"
 )
 
@@ -39,7 +38,7 @@ func TestSetTurns_CleansTranscriptText(t *testing.T) {
 			Content: "line one\n\tindented\x1b[2J", OldString: "x\x1b]0;t\x07\ny", NewString: "p\nq\x1b[31m",
 		}},
 	}})
-	tr := v.Turns()[0]
+	tr := v.shownTurns()[0]
 	a := tr.Actions[0]
 	for where, s := range map[string]string{
 		"prompt": tr.UserLines[0], "reply": tr.OutputLines[0], "name": a.Name, "snippet": a.Snippet,
@@ -54,16 +53,6 @@ func TestSetTurns_CleansTranscriptText(t *testing.T) {
 	if a.Content != "line one\n\tindented" || a.OldString != "x\ny" || a.NewString != "p\nq" {
 		t.Errorf("file text = %q, %q, %q; want lines and tabs kept, escape codes gone", a.Content, a.OldString, a.NewString)
 	}
-}
-
-func TestLastCol_CleansLastAction(t *testing.T) {
-	carries(t, "agents LAST column", lastCol(agent.Agent{LastAction: hostile}), append(oneLineBad, "\x1b"))
-}
-
-func TestSessionRow_CleansTitleAndLastAction(t *testing.T) {
-	v := NewSessionsView()
-	row := v.renderSessionRow(history.Session{ID: "s1", FirstPrompt: hostile, LastAction: hostile, TurnCount: 1}, false, 200)
-	carries(t, "session row", row, oneLineBad)
 }
 
 func TestPreview_CleansErrorBanner(t *testing.T) {

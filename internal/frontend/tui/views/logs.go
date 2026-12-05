@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -120,7 +119,8 @@ var ErrLiveTrace = errors.New("trace turns are not from the session file")
 // Each turn shows INPUT (user), ACTIONS (tools), and OUTPUT (assistant)
 // sections inspired by MLflow/Braintrust trace UIs.
 type LogsView struct {
-	turns           []TraceTurn
+	turns           []TraceTurn // what is drawn: raw with every text field made safe (shownCopy)
+	raw             []TraceTurn // as parsed, for export and annotations
 	filePath        string
 	parser          TraceParser
 	sessionCost     float64 // session-level cost from agent.EstCostUSD
@@ -211,8 +211,13 @@ func (v *LogsView) SetSize(w, h int) {
 	v.height = h
 }
 
-// Turns returns the parsed trace turns for export.
+// Turns returns the trace turns as parsed, for export and annotations.
 func (v *LogsView) Turns() []TraceTurn {
+	return v.raw
+}
+
+// shownTurns returns the turns as drawn: every text field safe for the terminal.
+func (v *LogsView) shownTurns() []TraceTurn {
 	return v.turns
 }
 
@@ -319,7 +324,7 @@ func (v *LogsView) SetAnnotations(a map[int]string) {
 // the file changing) is never trusted that way.
 func (v *LogsView) Reload() {
 	if v.parser == nil {
-		v.turns = nil
+		v.turns, v.raw = nil, nil
 		return
 	}
 
@@ -331,7 +336,7 @@ func (v *LogsView) Reload() {
 	turns, err := v.parser(v.filePath)
 	live := errors.Is(err, ErrLiveTrace)
 	if err != nil && !live {
-		v.turns = nil
+		v.turns, v.raw = nil, nil
 		v.stampPath = ""
 		return
 	}
@@ -350,7 +355,8 @@ func (v *LogsView) SetTurns(turns []trace.Turn) {
 	prevCursor := v.cursor
 	atBottom := prevCursor >= prevCount-1
 
-	v.turns = cleanTurns(turns)
+	v.raw = turns
+	v.turns, _ = shownCopy(turns).([]trace.Turn)
 
 	if len(v.turns) == 0 {
 		v.cursor = 0
@@ -1139,63 +1145,4 @@ func formatTokenCount(n int64) string {
 		return fmt.Sprintf("%.1fk", float64(n)/1000)
 	}
 	return fmt.Sprintf("%d", n)
-}
-
-// shownText is transcript text made safe to put on one terminal line: its escape codes removed, so a
-// command's output cannot recolor, clear or retitle the terminal, and every control character (a
-// newline, tab, bell) turned into a space.
-func shownText(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, ansi.Strip(s))
-}
-
-// shownBlock is shownText for text whose lines matter (a file's content, an edit's old and new text):
-// newlines and tabs stay, escape codes and every other control character do not.
-func shownBlock(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, ansi.Strip(s))
-}
-
-// cleanTurns is a copy of turns with all transcript text made safe to draw, so every view that shows
-// them (the trace, the preview) draws only what the transcript said, never what it would do to a terminal.
-func cleanTurns(turns []trace.Turn) []trace.Turn {
-	if turns == nil {
-		return nil
-	}
-	out := make([]trace.Turn, len(turns))
-	for i, t := range turns {
-		t.UserLines = cleanLines(t.UserLines)
-		t.OutputLines = cleanLines(t.OutputLines)
-		if t.Actions != nil {
-			acts := make([]trace.ToolSpan, len(t.Actions))
-			for j, a := range t.Actions {
-				a.Name, a.Snippet, a.Input = shownText(a.Name), shownText(a.Snippet), shownText(a.Input)
-				a.ErrorMsg, a.FilePath = shownText(a.ErrorMsg), shownText(a.FilePath)
-				a.Content, a.OldString, a.NewString = shownBlock(a.Content), shownBlock(a.OldString), shownBlock(a.NewString)
-				acts[j] = a
-			}
-			t.Actions = acts
-		}
-		out[i] = t
-	}
-	return out
-}
-
-func cleanLines(lines []string) []string {
-	if lines == nil {
-		return nil
-	}
-	out := make([]string, len(lines))
-	for i, l := range lines {
-		out[i] = shownText(l)
-	}
-	return out
 }

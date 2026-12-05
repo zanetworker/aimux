@@ -122,7 +122,8 @@ func NewAgentsView() *AgentsView {
 func (v *AgentsView) SetAgents(agents []agent.Agent) {
 	// Sort with stable sort to prevent flickering between ticks.
 	controller.SortAgents(agents, v.sortField)
-	v.agents = agents
+	// Names, branches, models and last actions come from transcripts and git: drawn, never run.
+	v.agents, _ = shownCopy(agents).([]agent.Agent)
 	v.buildTreeRows()
 
 	// Restore cursor to the same PID if it still exists
@@ -536,7 +537,7 @@ func lastCol(a agent.Agent) string {
 	if a.Activity == string(sessionstate.NeedsYou) {
 		return agentWaitingIcon.Render(padRight(sessionstate.NeedsYou.Label(), colLast))
 	}
-	return padRight(truncate(shownText(a.LastAction), colLast), colLast)
+	return padRight(truncate(a.LastAction, colLast), colLast)
 }
 
 // renderAgentROI computes and renders the ROI value for an active agent.

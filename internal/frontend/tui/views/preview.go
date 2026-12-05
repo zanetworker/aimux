@@ -595,7 +595,7 @@ func (p *PreviewPane) renderRecentActions() string {
 	if p.logsView == nil {
 		return ""
 	}
-	turns := p.logsView.Turns()
+	turns := p.logsView.shownTurns()
 	if len(turns) == 0 {
 		return ""
 	}
