@@ -1,7 +1,7 @@
 # A Vertex engine
 
-Status: reviewed by Codex (gpt-6.2-astra, 2026-12-05, on main 278682b): sound, with the changes folded in below
-("After the review"). For the owner's approval before building. Stage: the Vertex engine row of the roadmap
+Status: approved by the owner on 2026-12-05, after Codex's review (gpt-6.2-astra, on main 278682b: sound, with
+the changes folded in below, "After the review"); his answers are under "Decided". Stage: the Vertex engine row of the roadmap
 (owner's order of 2026-12-05: after 4d, before stage 6). Budgets are not part of the first build.
 
 <!-- no-images: the request path fits in a text block -->
@@ -110,8 +110,7 @@ or lease granted that engine by name, checked before the key is added.
 subagent stays on its engine, an unpinned one follows the subagent default, and background calls follow their
 own rules ([roles evidence](2026-11-26-roles-and-limits-evidence.md)). Before `claude-vertex` is retired, one real
 session is checked call by call: the first prompt, a tool continuation, a subagent, compaction and the
-background calls. If a work session must send everything to the corporate project, the session pins it (open
-question for the owner below). A Vertex model that does not answer gives an error that says so; aimux never
+background calls. A session started on `vertex:` keeps every call it makes on that engine (decided below). A Vertex model that does not answer gives an error that says so; aimux never
 moves a call to another payer by itself.
 
 **The picker.** A model configured for the Vertex engine gets its row on first launch, with the context window
@@ -122,8 +121,9 @@ drops unused models, `internal/controller/picker.go:62`). The proxy's health lis
 model the answer names, the project and the endpoint location (`global` names the endpoint, not where it ran),
 session, role, outcome and known usage. A failed token refresh is an attempt with an outcome and no served
 model. Two fixes come first: `ledgerModel` erases a whole name that contains `@` (`ledgerline.go:68`), and an
-empty served name passes as a match in doctor (`served.go:18`). Since every call must be recorded, the proxy
-refuses Vertex calls while its ledger writer is known to be off, and doctor reports any later gap.
+empty served name passes as a match in doctor (`served.go:18`). A proxy whose ledger is off (it could not open its file
+at start: another proxy holds it, or the folder cannot be written) still answers Vertex calls; health and doctor
+already say the ledger is off, and doctor reports any later gap (decided below).
 
 **Doctor.** Checks, without a model call, that the running proxy (in its launchd context) gets and refreshes a
 token, and shows the project and location; then the last successful inference for that target, or "model access
@@ -163,10 +163,15 @@ must still count. Until then the `budget` key is refused, not ignored.
 4. **Doctor.**
 5. Later: a sandbox granted the engine; budgets enforced (with the budgets work).
 
-## Open for the owner
+## Decided (the owner, 2026-12-05)
 
-1. A session started on `vertex:`: should every call it makes (subagents, background, compaction) go to Vertex
-   too, unless the owner picks otherwise? Recommended: yes, the payer stays the same within a session.
-2. Refuse Vertex calls while the ledger is off? Recommended: yes.
-3. Host only at first, sandboxes later by explicit grant? Recommended: yes.
-4. The replay check makes a few small calls on the corporate project. Recommended: yes.
+1. **One payer per session.** A session started on `vertex:` keeps every call it makes on that engine:
+   subagents, background calls and compaction, unless the owner picks another model himself.
+2. **Vertex calls are not refused while the ledger is off.** The ledger is off only when the proxy could not
+   open its file at start; health and doctor say so, which is where it is caught.
+3. **On this machine first.** Sessions started on the Mac (a terminal, the TUI, the dashboard) can pick
+   `vertex:` models. A sandboxed session cannot: its calls come through the entrance, which refuses `vertex:`,
+   so it uses Claude on the owner's own login or `codex:`. Google credentials stay on the Mac, and no sandbox can
+   spend the corporate project by default. Later, a profile can be granted the engine by name, checked before
+   the call leaves the proxy.
+4. **The replay check** may make a few small calls on the corporate project.
