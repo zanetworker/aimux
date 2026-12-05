@@ -69,3 +69,12 @@ func notifierArgs(title, body, url string) []string {
 	}
 	return args
 }
+
+// CanLink says whether a notification here can open a link when clicked (terminal-notifier is installed).
+func CanLink() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	_, err := exec.LookPath("terminal-notifier")
+	return err == nil
+}

@@ -2,7 +2,10 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"github.com/zanetworker/aimux/internal/config"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/zanetworker/aimux/internal/controller"
@@ -18,22 +21,37 @@ const needsYouEvery = 5 * time.Minute
 // systemURL, when a dashboard runs in this process, is its System tab, which a click opens; without it the
 // note says where to look.
 func NeedsYouWatcher(home, version, cwd, systemURL string) func(context.Context) {
-	read := func(ctx context.Context) controller.Overview {
-		return controller.SystemOverview(SystemReader(home, version, cwd)(ctx))
+	read := func(ctx context.Context) (controller.Overview, error) {
+		snap := SystemReader(home, version, cwd)(ctx)
+		// A part that could not be read hides its items; such a reading is not taken as what is there.
+		for _, e := range []string{snap.DoctorErr, snap.FindingsErr} {
+			if e != "" {
+				return controller.Overview{}, errors.New(e)
+			}
+		}
+		return controller.SystemOverview(snap), nil
 	}
 	return func(ctx context.Context) {
+		if runtime.GOOS != "darwin" {
+			return // the notifications are macOS's
+		}
 		controller.WatchNeedsYou(ctx, read, filepath.Join(home, ".aimux", "needs-you-seen.json"), needsYouEvery,
 			func(items []controller.NeedsYou) {
-				title, body := needsYouNote(items, systemURL)
+				// The owner's switch for aimux's notifications, read when there is something to say.
+				if cfg, err := config.Load(config.DefaultPath()); err == nil && !cfg.Notifications.Enabled {
+					return
+				}
+				title, body := needsYouNote(items, systemURL, notify.CanLink())
 				notify.SendWithURL(title, body, systemURL)
 			})
 	}
 }
 
-// needsYouNote is the notification for new items; without a dashboard to open, it says where to look.
-func needsYouNote(items []controller.NeedsYou, systemURL string) (title, body string) {
+// needsYouNote is the notification for new items; when it cannot open the dashboard (none in this process, or
+// nothing installed that makes a note a link), it says where to look.
+func needsYouNote(items []controller.NeedsYou, systemURL string, canLink bool) (title, body string) {
 	title, body = controller.NeedsYouNote(items)
-	if systemURL == "" {
+	if systemURL == "" || !canLink {
 		body += " · System view: M in aimux"
 	}
 	return title, body

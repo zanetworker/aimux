@@ -71,13 +71,16 @@ func NeedsYouNote(items []NeedsYou) (title, body string) {
 }
 
 // WatchNeedsYou reads the overview every interval and sends what became new since the last reading (NewItems),
-// one call per batch, until ctx ends. A reading that fails to record sends nothing.
-func WatchNeedsYou(ctx context.Context, read func(context.Context) Overview, statePath string, every time.Duration, send func([]NeedsYou)) {
+// one call per batch, until ctx ends. A reading that failed in part (read's error) records nothing: what it could
+// not see is not taken as gone, so it does not come back as new once the reading works.
+func WatchNeedsYou(ctx context.Context, read func(context.Context) (Overview, error), statePath string, every time.Duration, send func([]NeedsYou)) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if fresh, err := NewItems(statePath, read(ctx)); err == nil && len(fresh) > 0 && ctx.Err() == nil {
-			send(fresh)
+		if o, err := read(ctx); err == nil {
+			if fresh, err := NewItems(statePath, o); err == nil && len(fresh) > 0 && ctx.Err() == nil {
+				send(fresh)
+			}
 		}
 		select {
 		case <-ctx.Done():

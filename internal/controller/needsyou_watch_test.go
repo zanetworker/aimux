@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"context"
 	"os"
 	"path/filepath"
@@ -110,14 +111,14 @@ func TestWatchNeedsYou(t *testing.T) {
 	var mu sync.Mutex
 	reads := 0
 	var sent [][]NeedsYou
-	read := func(context.Context) Overview {
+	read := func(context.Context) (Overview, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		reads++
 		if reads == 1 {
-			return items("a")
+			return items("a"), nil
 		}
-		return items("a", "b")
+		return items("a", "b"), nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -136,5 +137,46 @@ func TestWatchNeedsYou(t *testing.T) {
 	defer mu.Unlock()
 	if len(sent) != 1 || ids(sent[0]) != "b" {
 		t.Errorf("sent = %v; want one note, for b", sent)
+	}
+}
+
+// A reading that failed records nothing: what it could not see is not taken as gone, so it does not arrive as new
+// when the reading works again.
+func TestWatchNeedsYou_FailedReadingRecordsNothing(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "seen.json")
+	if _, err := NewItems(state, items("a", "b")); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	reads := 0
+	var sent []string
+	read := func(context.Context) (Overview, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		switch reads {
+		case 1:
+			return items("a"), errors.New("findings: timed out") // b not seen because the read failed
+		default:
+			return items("a", "b"), nil
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		WatchNeedsYou(ctx, read, state, 10*time.Millisecond, func(n []NeedsYou) {
+			mu.Lock()
+			sent = append(sent, ids(n))
+			mu.Unlock()
+		})
+		close(done)
+	}()
+	time.Sleep(60 * time.Millisecond)
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sent) != 0 {
+		t.Errorf("sent %v after a failed reading; b never left", sent)
 	}
 }
