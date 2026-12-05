@@ -79,9 +79,9 @@ func (v *SystemView) confirmPanel() string {
 	}
 	switch {
 	case c.Result != "" && c.Failed:
-		b.WriteString(indent(healthFailStyle.Render(wrap("Not done: "+c.Result))) + healthDimStyle.Render("   Esc closes") + "\n")
+		b.WriteString(indent(healthFailStyle.Render(wrap("Not done: "+c.Result))) + "\n  " + healthDimStyle.Render("Esc closes") + "\n")
 	case c.Result != "":
-		b.WriteString(indent(healthOKStyle.Render(wrap("Done: "+c.Result))) + healthDimStyle.Render("   Esc closes") + "\n")
+		b.WriteString(indent(healthOKStyle.Render(wrap("Done: "+c.Result))) + "\n  " + healthDimStyle.Render("Esc closes") + "\n")
 	case c.Busy:
 		b.WriteString("  " + healthDimStyle.Render("Doing it...") + "\n")
 	case c.Second:

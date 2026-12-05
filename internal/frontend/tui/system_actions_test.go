@@ -254,3 +254,20 @@ func TestSystemView_QuitGuardCountsApplies(t *testing.T) {
 		t.Errorf("hint = %q", m.(App).statusHint)
 	}
 }
+
+// Once every apply has finished, quitting is allowed again; a result for a panel that was closed is said in the
+// status line.
+func TestSystemView_QuitAllowedAfterApplies(t *testing.T) {
+	a := NewApp()
+	a.actionBusy = 1
+	m, _ := a.showSystemActionDone(systemActionDoneMsg{seq: 99, out: "one done"})
+	a = m.(App)
+	if a.actionBusy != 0 || !strings.Contains(a.statusHint, "The action finished: one done") {
+		t.Fatalf("busy %d, hint %q", a.actionBusy, a.statusHint)
+	}
+	if _, cmd := a.Update(key("q")); cmd == nil {
+		t.Fatal("q did not quit once nothing was being applied")
+	} else if _, quit := cmd().(tea.QuitMsg); !quit {
+		t.Error("q did not quit once nothing was being applied")
+	}
+}
