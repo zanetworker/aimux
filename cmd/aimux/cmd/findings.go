@@ -20,6 +20,7 @@ import (
 
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/environment"
 )
 
 // findingNameWidth is the room a finding's row gives its name: enough for what a service needs, said in full.
@@ -177,15 +178,33 @@ func openShellSandboxes() ([]controller.SandboxState, error) {
 	if err != nil {
 		return nil, fmt.Errorf("openshell gateway list: %w", err)
 	}
-	gateway := activeGateway(string(list))
+	gateway, endpoint := activeGateway(string(list))
 	if gateway == "" {
 		return nil, errors.New("openshell has no active gateway")
 	}
 	out, err := exec.CommandContext(ctx, "openshell", "-g", gateway, "sandbox", "list", "-o", "json").Output() // #nosec G204 -- the gateway is a name openshell listed
 	if err != nil {
-		return nil, fmt.Errorf("openshell -g %s sandbox list: %w", gateway, err)
+		// An openshell without JSON output: its table gives names and phases but no ids, which the
+		// findings can use and the delete action refuses to act on.
+		var states []controller.SandboxState
+		sandboxes, derr := environment.NewOpenShellEnvironment("openshell", environment.OpenShellConfig{Gateway: gateway}).Discover()
+		if derr != nil {
+			return nil, fmt.Errorf("openshell -g %s sandbox list: %w", gateway, err)
+		}
+		for _, s := range sandboxes {
+			phase := s.Status.String()
+			if s.LastAction != "" {
+				phase = s.LastAction
+			}
+			states = append(states, controller.SandboxState{Name: s.SandboxName, Phase: phase, Gateway: gateway, Endpoint: endpoint})
+		}
+		return states, nil
 	}
-	return parseSandboxesJSON(out, gateway)
+	states, err := parseSandboxesJSON(out, gateway)
+	for i := range states {
+		states[i].Endpoint = endpoint
+	}
+	return states, err
 }
 
 // parseSandboxesJSON reads `openshell sandbox list -o json`: each sandbox's name, phase and id, on gateway.
@@ -207,12 +226,18 @@ func parseSandboxesJSON(data []byte, gateway string) ([]controller.SandboxState,
 	return out, nil
 }
 
-// activeGateway is the gateway `openshell gateway list` marks active (a leading *), "" when none is.
-func activeGateway(list string) string {
+// activeGateway is the gateway `openshell gateway list` marks active (a leading *) and its endpoint, empty when
+// none is.
+func activeGateway(list string) (name, endpoint string) {
 	for _, line := range strings.Split(list, "\n") {
-		if f := strings.Fields(line); len(f) >= 2 && f[0] == "*" {
-			return f[1]
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "*" {
+			continue
 		}
+		if len(f) >= 3 {
+			endpoint = f[2]
+		}
+		return f[1], endpoint
 	}
-	return ""
+	return "", ""
 }

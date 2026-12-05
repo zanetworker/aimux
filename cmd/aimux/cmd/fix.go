@@ -90,8 +90,16 @@ func sandboxDeleter(list func() ([]controller.SandboxState, error), del func(ctx
 		default:
 			return "", fmt.Errorf("sandbox %s is no longer in Error (%s); nothing to do", name, sb.Phase)
 		}
+		if sb.ID == "" {
+			return "", fmt.Errorf("this openshell does not say sandbox ids, so aimux cannot be sure it deletes the sandbox you saw; "+
+				"delete it yourself with: openshell -g %s sandbox delete %s", sb.Gateway, name)
+		}
 		if dryRun {
-			return fmt.Sprintf("sandbox %s (%s) on gateway %s is in Error\nopenshell -g %s sandbox delete %s", name, sb.ID, sb.Gateway, sb.Gateway, name), nil
+			gw := sb.Gateway
+			if sb.Endpoint != "" {
+				gw += " (" + sb.Endpoint + ")"
+			}
+			return fmt.Sprintf("sandbox %s (%s) on gateway %s is in Error\nopenshell -g %s sandbox delete %s", name, sb.ID, gw, sb.Gateway, name), nil
 		}
 		if err := del(ctx, sb.Gateway, name); err != nil {
 			return "", err

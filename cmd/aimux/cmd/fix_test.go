@@ -199,7 +199,7 @@ func TestRunFix_FailureAndLedgerFailureSaysBoth(t *testing.T) {
 // differ and the delete is refused. Only a sandbox still in Error is deleted, on the gateway it was listed on.
 func TestSandboxDeleter(t *testing.T) {
 	list := []controller.SandboxState{
-		{Name: "dev-1", Phase: "Error", ID: "id-1", Gateway: "local"},
+		{Name: "dev-1", Phase: "Error", ID: "id-1", Gateway: "local", Endpoint: "http://127.0.0.1:8090"},
 		{Name: "dev-2", Phase: "Deleting", ID: "id-2", Gateway: "local"},
 		{Name: "dev-3", Phase: "Ready", ID: "id-3", Gateway: "local"},
 	}
@@ -211,7 +211,7 @@ func TestSandboxDeleter(t *testing.T) {
 		})
 	ctx := context.Background()
 	text, err := run(ctx, "dev-1", true)
-	if err != nil || text != "sandbox dev-1 (id-1) on gateway local is in Error\nopenshell -g local sandbox delete dev-1" || len(deleted) != 0 {
+	if err != nil || text != "sandbox dev-1 (id-1) on gateway local (http://127.0.0.1:8090) is in Error\nopenshell -g local sandbox delete dev-1" || len(deleted) != 0 {
 		t.Errorf("preview = %q, %v; deleted %v", text, err, deleted)
 	}
 	for name, want := range map[string]string{"dev-2": "already being deleted", "dev-3": "no longer in Error (Ready)", "gone": "no sandbox named gone"} {
@@ -226,6 +226,14 @@ func TestSandboxDeleter(t *testing.T) {
 	}
 	if out, err := run(ctx, "dev-1", false); err != nil || out != "deleted sandbox dev-1 on gateway local" || strings.Join(deleted, ",") != "local/dev-1" {
 		t.Errorf("apply = %q, %v; deleted %v", out, err, deleted)
+	}
+	// An openshell that gives no ids (an older one, listed from its table) cannot be told apart from a
+	// sandbox recreated under the name: no delete, and how to do it by hand.
+	noIDs := sandboxDeleter(func() ([]controller.SandboxState, error) {
+		return []controller.SandboxState{{Name: "dev-1", Phase: "Error", Gateway: "local"}}, nil
+	}, nil)
+	if _, err := noIDs(ctx, "dev-1", true); err == nil || !strings.Contains(err.Error(), "openshell -g local sandbox delete dev-1") {
+		t.Errorf("without ids: %v", err)
 	}
 	unreachable := sandboxDeleter(func() ([]controller.SandboxState, error) { return nil, errors.New("gateway not answering") }, nil)
 	if _, err := unreachable(ctx, "dev-1", true); err == nil || !strings.Contains(err.Error(), "gateway not answering") {
@@ -253,10 +261,13 @@ func TestParseSandboxesJSON(t *testing.T) {
 
 func TestActiveGateway(t *testing.T) {
 	list := "  NAME           ENDPOINT                 TYPE    SOURCE  AUTH\n* local          http://127.0.0.1:8090    local   user    plaintext\n  remote-1       https://x                remote  user    oidc\n"
-	if got := activeGateway(list); got != "local" {
-		t.Errorf("active = %q, want local", got)
+	if name, endpoint := activeGateway(list); name != "local" || endpoint != "http://127.0.0.1:8090" {
+		t.Errorf("active = %q %q, want local http://127.0.0.1:8090", name, endpoint)
 	}
-	if got := activeGateway("  NAME  ENDPOINT\n  a  http://x\n"); got != "" {
-		t.Errorf("none marked: %q, want empty", got)
+	if name, endpoint := activeGateway("* only\n"); name != "only" || endpoint != "" {
+		t.Errorf("a line with a name and no endpoint = %q %q", name, endpoint)
+	}
+	if name, _ := activeGateway("  NAME  ENDPOINT\n  a  http://x\n*\n"); name != "" {
+		t.Errorf("none marked: %q, want empty", name)
 	}
 }
