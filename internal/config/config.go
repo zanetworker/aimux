@@ -382,8 +382,17 @@ func Load(path string) (Config, error) {
 	// sets e.g. notifications: { enabled: false } will also get on_waiting: false
 	// etc. This is acceptable — if the section is present, the user is explicitly
 	// configuring it.
-	if fileCfg.Notifications != (NotificationsConfig{}) {
-		cfg.Notifications = fileCfg.Notifications
+	// The notifications section is decoded on top of the defaults, so it changes only what it names: a section
+	// of all-false values (enabled: false alone) is not taken as absent, and one field set leaves the others at
+	// their defaults.
+	var sections map[string]yaml.Node
+	if yaml.Unmarshal(data, &sections) == nil {
+		if node, ok := sections["notifications"]; ok {
+			n := cfg.Notifications
+			if err := node.Decode(&n); err == nil {
+				cfg.Notifications = n
+			}
+		}
 	}
 	if fileCfg.Kubernetes.Enabled {
 		cfg.Kubernetes = fileCfg.Kubernetes

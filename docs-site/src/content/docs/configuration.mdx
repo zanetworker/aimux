@@ -180,11 +180,11 @@ At most 500 characters per session go to Anthropic for an automatic name (1,200 
 
 ## Notifications
 
-macOS notification settings. All default to sensible values.
+macOS notification settings. Each field you leave out keeps its default, so `enabled: false` alone turns notifications off, and setting one field changes only that one.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `enabled` | bool | `true` | Master switch for all notifications |
+| `enabled` | bool | `true` | Master switch for all notifications, the note that something new needs you included |
 | `on_waiting` | bool | `true` | Notify when agent needs permission |
 | `on_error` | bool | `true` | Notify when agent crashes |
 | `on_idle` | bool | `false` | Notify when agent finishes a turn |

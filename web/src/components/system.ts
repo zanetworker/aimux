@@ -222,3 +222,9 @@ export function pageForKey(doc: OverviewDoc | null, key: string, typing: boolean
   if (typing || !doc) return null;
   return doc.pages.find(p => p.key === key)?.id ?? null;
 }
+
+// tabFromHash is the tab a link opens: #system (aimux's notification of a new item that needs you) opens the
+// System tab; anything else, fallback.
+export function tabFromHash(hash: string, fallback: string): string {
+  return hash === '#system' ? 'system' : fallback;
+}

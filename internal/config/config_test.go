@@ -851,3 +851,30 @@ func TestNamingDailyLimit_DefaultAndOverride(t *testing.T) {
 		}
 	}
 }
+
+// The notifications section changes only what it names: enabled: false alone turns them off, and one field
+// set leaves the others at their defaults.
+func TestLoad_NotificationsOnTopOfDefaults(t *testing.T) {
+	load := func(yamlText string) NotificationsConfig {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(p, []byte(yamlText), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Notifications
+	}
+	def := Default().Notifications
+	if n := load("notifications:\n  enabled: false\n"); n.Enabled || n.OnWaiting != def.OnWaiting || n.Bell != def.Bell {
+		t.Errorf("enabled: false alone = %+v", n)
+	}
+	if n := load("notifications:\n  sound: true\n"); !n.Sound || !n.Enabled || n.OnWaiting != def.OnWaiting || n.Desktop != def.Desktop {
+		t.Errorf("sound: true alone = %+v; want sound on and the rest at their defaults", n)
+	}
+	if n := load("shell: /bin/zsh\n"); n != def {
+		t.Errorf("no section = %+v, want the defaults", n)
+	}
+}

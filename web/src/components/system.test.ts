@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, applyBody, meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc } from './system.ts';
+import { actionFor, applyBody, tabFromHash, meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc } from './system.ts';
 
 test('token counts are shortened to what a table can hold', () => {
   assert.equal(shortTokens(0), '0');
@@ -131,4 +131,10 @@ test('an apply carries the preview it was shown, and an irreversible one only af
   assert.deepEqual(applyBody(once, p, false), { digest: p.digest, confirm_undo: false });
   assert.equal(applyBody(twice, p, false), null);
   assert.deepEqual(applyBody(twice, p, true), { digest: p.digest, confirm_undo: true });
+});
+
+test('a link that names the System tab opens it; anything else opens the default', () => {
+  assert.equal(tabFromHash('#system', 'agents'), 'system');
+  assert.equal(tabFromHash('', 'agents'), 'agents');
+  assert.equal(tabFromHash('#nonsense', 'agents'), 'agents');
 });
