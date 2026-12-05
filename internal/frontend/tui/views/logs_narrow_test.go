@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zanetworker/aimux/internal/trace"
 )
 
@@ -33,5 +34,40 @@ func TestRenderTurn_NarrowPanesWithLongStepNames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Text from a transcript (a command's output, an MCP name or input) is shown, never run: escape
+// codes in it (colors, a window-title change) do not reach the terminal, and a newline or tab in it
+// does not break the step onto another line.
+func TestRenderTurn_StepTextCannotDriveTheTerminal(t *testing.T) {
+	turn := TraceTurn{
+		Number:    1,
+		UserLines: []string{"go"},
+		Actions: []trace.ToolSpan{{
+			Name:     "evil\x1b]0;owned\x07.tool",
+			Snippet:  "$ ls\x1b[2J",
+			Success:  false,
+			ErrorMsg: "\x1b[31mred\x1b[0m line one\nline two\tend\r",
+		}},
+	}
+	v := NewLogsView(0, "", nil)
+	v.SetSize(200, 40)
+	var step string
+	for _, l := range v.renderTurn(turn, true, true) {
+		if strings.Contains(ansi.Strip(l), "tool") && strings.Contains(ansi.Strip(l), "line") {
+			step = l
+		}
+	}
+	if step == "" {
+		t.Fatal("no step line rendered")
+	}
+	for _, bad := range []string{"\x1b]", "\x07", "\x1b[2J", "\x1b[31m", "\n", "\r", "\t"} {
+		if strings.Contains(step, bad) {
+			t.Errorf("step line carries %q from the transcript: %q", bad, step)
+		}
+	}
+	if plain := ansi.Strip(step); !strings.Contains(plain, "red line one line two end") {
+		t.Errorf("step text = %q, want the error's words kept on one line", plain)
 	}
 }

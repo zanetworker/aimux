@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -844,13 +845,13 @@ func (v *LogsView) renderTurn(t TraceTurn, selected, expanded bool) []string {
 
 			line := "    " + toolArrowStyle.Render(connector) + " " +
 				indicator + " " +
-				toolNameStyle.Render(padRight(action.Name, 8))
+				toolNameStyle.Render(padRight(shownText(action.Name), 8))
 			if action.Snippet != "" {
-				line += " " + dimStyle.Render(action.Snippet)
+				line += " " + dimStyle.Render(shownText(action.Snippet))
 			}
 			// Show error message for failed tools
 			if !action.Success && action.ErrorMsg != "" {
-				line += "  " + toolFailStyle.Render("\""+action.ErrorMsg+"\"")
+				line += "  " + toolFailStyle.Render("\""+shownText(action.ErrorMsg)+"\"")
 			}
 			// Cut to the pane by display columns, styling kept: a long step name (an MCP step is
 			// server.tool) may leave no room at all for its input or error.
@@ -1138,4 +1139,16 @@ func formatTokenCount(n int64) string {
 		return fmt.Sprintf("%.1fk", float64(n)/1000)
 	}
 	return fmt.Sprintf("%d", n)
+}
+
+// shownText is transcript text made safe to put on one terminal line: its escape codes removed, so a
+// command's output cannot recolor, clear or retitle the terminal, and every control character (a
+// newline, tab, bell) turned into a space.
+func shownText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, ansi.Strip(s))
 }
