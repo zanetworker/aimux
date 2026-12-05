@@ -260,5 +260,23 @@ func (claudeCode) TerminalPermission(args []string) (permission, rest []string, 
 			return nil, nil, fmt.Errorf("--permission-mode needs a mode")
 		}
 	}
+	// Bypass asked for: its one-time warning (default answer: exit) is accepted through flag settings, which a
+	// clean profile (--setting-sources "") still reads. Asking for bypass is the acceptance.
+	for i, a := range permission {
+		if a == "--dangerously-skip-permissions" || a == "--permission-mode=bypassPermissions" ||
+			(a == "--permission-mode" && i+1 < len(permission) && permission[i+1] == "bypassPermissions") {
+			permission = append(permission, "--settings", `{"skipDangerousModePermissionPrompt":true}`)
+			break
+		}
+	}
 	return permission, rest, nil
+}
+
+// TerminalPrepare: a fresh sandbox has no ~/.claude.json, so Claude Code would ask for a theme, show its security
+// notes, then ask whether to trust the folder (its default answer exits). This writes the state those screens
+// leave behind: onboarding done and the working folder trusted. A state already there is left as it is; a folder
+// name JSON cannot hold as is is skipped.
+func (claudeCode) TerminalPrepare() string {
+	return `if [ ! -e "$HOME/.claude.json" ]; then case "$PWD" in *'"'*|*'\'*) ;; *) ` +
+		`printf '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$PWD" > "$HOME/.claude.json";; esac; fi`
 }

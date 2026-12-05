@@ -1,7 +1,11 @@
 package harnessconfig
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -117,9 +121,10 @@ func TestClaudeCode_TerminalPermission(t *testing.T) {
 		{nil, nil, nil, false},
 		{[]string{"--permission-mode", "default"}, []string{"--permission-mode", "default"}, nil, false},
 		{[]string{"--permission-mode=plan"}, []string{"--permission-mode=plan"}, nil, false},
-		{[]string{"--dangerously-skip-permissions"}, []string{"--dangerously-skip-permissions"}, nil, false},
+		// Bypass asked for: its one-time warning is accepted through flag settings, which a clean profile still reads.
+		{[]string{"--dangerously-skip-permissions"}, []string{"--dangerously-skip-permissions", "--settings", `{"skipDangerousModePermissionPrompt":true}`}, nil, false},
 		{[]string{"--allow-dangerously-skip-permissions", "--permission-mode", "bypassPermissions", "-c"},
-			[]string{"--allow-dangerously-skip-permissions", "--permission-mode", "bypassPermissions"}, []string{"-c"}, false},
+			[]string{"--allow-dangerously-skip-permissions", "--permission-mode", "bypassPermissions", "--settings", `{"skipDangerousModePermissionPrompt":true}`}, []string{"-c"}, false},
 		// --settings names a file on this machine, which the sandbox does not have: not a permission it passes on.
 		{[]string{"--settings", "/x.json"}, nil, []string{"--settings", "/x.json"}, false},
 		{[]string{"--permission-mode"}, nil, nil, true},
@@ -137,5 +142,41 @@ func TestClaudeCode_TerminalPermission(t *testing.T) {
 		if (err != nil) != c.err || !slices.Equal(perm, c.perm) || !slices.Equal(rest, c.rest) {
 			t.Errorf("%q: perm %q rest %q err %v", c.args, perm, rest, err)
 		}
+	}
+}
+
+// TerminalPrepare writes Claude Code's first-run state in a fresh sandbox (onboarding done, the working folder
+// trusted), so a session opens at its prompt; a state already there is left alone.
+func TestClaudeCode_TerminalPrepare(t *testing.T) {
+	run := func(home, dir string) map[string]any {
+		t.Helper()
+		cmd := exec.Command("/bin/sh", "-c", claudeCode{}.TerminalPrepare()) // #nosec G204 -- the script under test
+		cmd.Dir, cmd.Env = dir, []string{"HOME=" + home, "PWD=" + dir, "PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		b, err := os.ReadFile(filepath.Join(home, ".claude.json")) // #nosec G304 -- a test temp folder
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state map[string]any
+		if err := json.Unmarshal(b, &state); err != nil {
+			t.Fatalf("%v: %s", err, b)
+		}
+		return state
+	}
+	home, dir := t.TempDir(), t.TempDir()
+	dir, _ = filepath.EvalSymlinks(dir)
+	state := run(home, dir)
+	trusted, _ := state["projects"].(map[string]any)[dir].(map[string]any)
+	if state["hasCompletedOnboarding"] != true || trusted["hasTrustDialogAccepted"] != true {
+		t.Errorf("state %v", state)
+	}
+	// Already there: left alone.
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mine":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state := run(home, dir); state["mine"] != true || state["hasCompletedOnboarding"] != nil {
+		t.Errorf("an existing state was replaced: %v", state)
 	}
 }

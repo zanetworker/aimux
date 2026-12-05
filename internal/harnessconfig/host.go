@@ -31,6 +31,10 @@ type TerminalStarter interface {
 	// TerminalPermission splits the caller's arguments into the harness's permission flags, which a sandbox
 	// session passes on to the harness, and the rest, which it refuses. An error: a permission flag is malformed.
 	TerminalPermission(args []string) (permission, rest []string, err error)
+	// TerminalPrepare is POSIX sh, run in the sandbox's working folder before the harness starts: what a fresh
+	// sandbox needs so the session opens at its prompt (first-run state). It never removes or replaces what is
+	// already there.
+	TerminalPrepare() string
 }
 
 // hosts is every harness a profile can start on the host. Adding one is a type in this package and a line here,

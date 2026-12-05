@@ -213,6 +213,11 @@ swaps for the real one only on the way to the entrance.
   starts.
 - **When you leave Claude Code**, aimux ends the pass and deletes the sandbox. Your folder is not copied in yet,
   and a session cannot be resumed after you leave; both come with the next change.
+- **It opens at its prompt.** The sandbox is new each time, so before Claude Code starts aimux writes the state
+  its first run would leave (onboarding done, the working folder trusted): no theme picker, security notes or
+  "trust this folder" question. With `--mode bypass`, Claude Code's one-time bypass warning is accepted for the
+  session (through `--settings`), since asking for bypass is the acceptance; the session shows "bypass
+  permissions on".
 - **What Claude Code gets** is what the profile allows: `research`'s web tools and no others, no MCP server from
   any configuration, none of your settings unless the profile loads them, and its model. A profile with tool sets
   (`work-readonly`) is refused for now: its tools need the gateway's token, which a terminal session does not get yet.
