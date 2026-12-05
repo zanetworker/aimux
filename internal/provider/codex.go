@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/cost"
@@ -696,15 +697,22 @@ func parseCodexJSONL(data string) []trace.Turn {
 	// call_id -> index in current.Actions. An index, not a pointer: appending later calls may move the
 	// slice, and a result written through an old pointer would be lost.
 	pendingCalls := make(map[string]int)
-	startTurn := func(ts time.Time, text string) {
-		// A turn opened by the records before the first prompt holds nothing yet: the prompt takes its place.
-		if current != nil && len(current.UserLines) == 0 && len(current.Actions) == 0 && len(current.OutputLines) == 0 {
+	// Codex reports running token totals; each turn holds the share since the previous turn ended.
+	var totalIn, totalOut, baseIn, baseOut int64
+	openedByEvent := false // the turn was opened by a user_message event, which a UserMessage item may repeat
+	startTurn := func(ts time.Time, text string, fromItem bool) {
+		// In the item form, a turn opened by the records before the first prompt holds nothing yet: the
+		// prompt takes its place. The older form keeps that turn, so its turn numbers, which saved labels
+		// and notes are found by, stay the same.
+		if fromItem && current != nil && len(current.UserLines) == 0 && len(current.Actions) == 0 && len(current.OutputLines) == 0 {
 			current = nil
 			turnNum--
 		}
 		if current != nil {
 			turns = append(turns, *current)
 		}
+		baseIn, baseOut = totalIn, totalOut
+		openedByEvent = !fromItem
 		turnNum++
 		current = &trace.Turn{Number: turnNum, Timestamp: ts}
 		for _, l := range strings.Split(text, "\n") {
@@ -750,7 +758,7 @@ func parseCodexJSONL(data string) []trace.Turn {
 			_ = json.Unmarshal(raw["payload"], &payload)
 
 			if payload.Type == "user_message" && payload.Message != "" {
-				startTurn(ts, payload.Message)
+				startTurn(ts, payload.Message, false)
 			}
 
 			if payload.Type == "item_completed" {
@@ -760,10 +768,13 @@ func parseCodexJSONL(data string) []trace.Turn {
 				}{&it}); err == nil {
 					if it.Type == "UserMessage" {
 						text := it.text()
-						// A transcript with both forms of the same prompt opens one turn, not two.
-						if current == nil || len(current.Actions) > 0 || strings.Join(current.UserLines, "\n") != normalizedLines(text) {
-							startTurn(ts, text)
+						// The item that repeats the user_message event just before it is the same prompt.
+						same := current != nil && openedByEvent && len(current.Actions) == 0 && len(current.OutputLines) == 0 &&
+							strings.Join(current.UserLines, "\n") == normalizedLines(text)
+						if !same {
+							startTurn(ts, text, true)
 						}
+						openedByEvent = false
 					} else if span, ok := it.action(); ok {
 						if current == nil {
 							turnNum++
@@ -778,8 +789,10 @@ func parseCodexJSONL(data string) []trace.Turn {
 			}
 
 			if payload.Type == "token_count" && payload.Info != nil && payload.Info.TotalTokenUsage != nil && current != nil {
-				current.TokensIn = payload.Info.TotalTokenUsage.InputTokens
-				current.TokensOut = payload.Info.TotalTokenUsage.OutputTokens
+				totalIn = payload.Info.TotalTokenUsage.InputTokens
+				totalOut = payload.Info.TotalTokenUsage.OutputTokens
+				current.TokensIn = totalIn - baseIn
+				current.TokensOut = totalOut - baseOut
 			}
 
 		case "response_item":
@@ -799,7 +812,9 @@ func parseCodexJSONL(data string) []trace.Turn {
 				current = &trace.Turn{Number: turnNum, Timestamp: ts}
 			}
 
-			if !ts.IsZero() {
+			// The owner's and the developer's messages belong to the next prompt, so they do not stretch
+			// this turn to when the owner came back.
+			if !ts.IsZero() && (payload.Type != "message" || payload.Role == "assistant") {
 				current.EndTime = ts
 			}
 
@@ -938,6 +953,9 @@ type codexItem struct {
 	Arguments        json.RawMessage `json:"arguments"`
 	Result           *struct {
 		IsError bool `json:"isError"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
 	} `json:"result"`
 }
 
@@ -954,37 +972,78 @@ func (it codexItem) action() (trace.ToolSpan, bool) {
 	switch it.Type {
 	case "CommandExecution":
 		cmd := shellCommand(it.Command)
-		snippet := cmd
-		if len(snippet) > 60 {
-			snippet = snippet[:57] + "..."
-		}
-		span := trace.ToolSpan{Name: "Bash", Snippet: "$ " + snippet, Input: cmd, Success: true}
-		if it.Status == "failed" || (it.ExitCode != nil && *it.ExitCode != 0) {
-			span.Success = false
-			span.ErrorMsg = it.AggregatedOutput
-			if len(span.ErrorMsg) > 200 {
-				span.ErrorMsg = span.ErrorMsg[:200]
+		span := trace.ToolSpan{Name: "Bash", Snippet: "$ " + shorten(cmd, 60), Input: cmd}
+		// Passed only when it ran to the end with exit 0; declined, failed or interrupted is not a pass.
+		span.Success = it.Status == "completed" && (it.ExitCode == nil || *it.ExitCode == 0)
+		if !span.Success {
+			span.ErrorMsg = cutRunes(it.AggregatedOutput, 200)
+			if strings.TrimSpace(span.ErrorMsg) == "" {
+				span.ErrorMsg = it.Status
 			}
 		}
 		return span, true
 	case "McpToolCall":
 		input := strings.TrimSpace(string(it.Arguments))
-		snippet := input
-		if len(snippet) > 60 {
-			snippet = snippet[:57] + "..."
+		span := trace.ToolSpan{Name: it.Server + "." + it.Tool, Snippet: shorten(input, 60), Input: input}
+		span.Success = it.Status != "failed" && (it.Result == nil || !it.Result.IsError)
+		if !span.Success {
+			var parts []string
+			if it.Result != nil {
+				for _, c := range it.Result.Content {
+					parts = append(parts, c.Text)
+				}
+			}
+			span.ErrorMsg = cutRunes(strings.Join(parts, "\n"), 200)
+			if span.ErrorMsg == "" {
+				span.ErrorMsg = it.Status
+			}
 		}
-		ok := it.Status != "failed" && (it.Result == nil || !it.Result.IsError)
-		return trace.ToolSpan{Name: it.Server + "." + it.Tool, Snippet: snippet, Input: input, Success: ok}, true
+		return span, true
 	}
 	return trace.ToolSpan{}, false
 }
 
-// shellCommand is the command a user would type: the script of a `<shell> -lc <script>` run, else the words joined.
+// shellCommand is the command a user would type: the script of a `<shell> -c|-lc <script>` run, else the
+// words, each quoted when it would otherwise read as more than one.
 func shellCommand(argv []string) string {
 	if len(argv) == 3 && (argv[1] == "-lc" || argv[1] == "-c") {
-		return argv[2]
+		switch filepath.Base(argv[0]) {
+		case "sh", "bash", "zsh", "dash", "ksh", "fish":
+			return argv[2]
+		}
 	}
-	return strings.Join(argv, " ")
+	words := make([]string, len(argv))
+	for i, w := range argv {
+		words[i] = shellWord(w)
+	}
+	return strings.Join(words, " ")
+}
+
+// shellWord quotes a word in single quotes when a shell would not read it as one word as it stands.
+func shellWord(w string) string {
+	if w != "" && !strings.ContainsAny(w, " \t\n'\"\\$`;&|<>()*?[]{}~#!") {
+		return w
+	}
+	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+}
+
+// shorten cuts s to at most n bytes on a character boundary, marking the cut with "...".
+func shorten(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return cutRunes(s, n-3) + "..."
+}
+
+// cutRunes is s cut to at most n bytes, never inside a character.
+func cutRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // normalizedLines is a prompt as a turn stores it: trimmed, non-empty lines.

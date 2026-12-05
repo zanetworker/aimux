@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zanetworker/aimux/internal/agent"
 )
@@ -602,6 +604,14 @@ func TestParseCodexTrace_Items_TurnsAndActions(t *testing.T) {
 	if len(two.Actions) != 1 || two.Actions[0].Input != "git status" || !two.Actions[0].Success {
 		t.Errorf("turn 2 actions = %+v, want one passing `git status` (a command not run through a shell)", two.Actions)
 	}
+	// Codex reports running totals; a turn holds its own share.
+	if two.TokensIn != 300 || two.TokensOut != 60 {
+		t.Errorf("turn 2 tokens = %d in, %d out; want 300, 60 (1500-1200, 400-340)", two.TokensIn, two.TokensOut)
+	}
+	// The next prompt's records do not stretch the previous turn to when the owner came back.
+	if want := time.Date(2026, 12, 4, 10, 0, 9, 100_000_000, time.UTC); one.EndTime.After(want) {
+		t.Errorf("turn 1 ends at %v, after its last record at %v", one.EndTime, want)
+	}
 }
 
 // A result that arrives after later calls were added to the turn still lands on its own call.
@@ -658,5 +668,70 @@ func TestParseCodexTrace_MCPCallOutcome(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, []bool{false, false, true}) {
 		t.Errorf("outcomes = %v, want [false false true] (error result, failed status, passed)", got)
+	}
+}
+
+// A transcript in the older form, with records before its first prompt, keeps the turn numbers it
+// always had: saved labels and notes are found by turn number (evaluation.Store.GetForTurn).
+func TestParseCodexTrace_OlderFormKeepsItsTurnNumbers(t *testing.T) {
+	data := `{"timestamp":"2026-01-01T10:00:00Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"rules"}]}}
+{"timestamp":"2026-01-01T10:00:01Z","type":"event_msg","payload":{"type":"user_message","message":"first"}}
+{"timestamp":"2026-01-01T10:00:02Z","type":"event_msg","payload":{"type":"user_message","message":"second"}}`
+	turns := parseCodexJSONL(data)
+	var got []string
+	for _, tr := range turns {
+		got = append(got, fmt.Sprintf("%d:%s", tr.Number, strings.Join(tr.UserLines, " ")))
+	}
+	if want := []string{"1:", "2:first", "3:second"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("turns = %v, want %v", got, want)
+	}
+}
+
+func TestParseCodexTrace_CommandOutcomeAndInput(t *testing.T) {
+	long := "echo x" + strings.Repeat("é", 40) // two bytes each: byte 57 falls inside one
+	item := func(cmd, status, exit string) string {
+		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":` + cmd + `,"status":"` + status + `"` + exit + `}}}`
+	}
+	data := strings.Join([]string{
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"go"}]}}}`,
+		item(`["/bin/zsh","-lc","ls"]`, "declined", ""),
+		item(`["python3","-c","print(1)"]`, "completed", `,"exit_code":0`),
+		item(`["cat","my file.txt"]`, "completed", `,"exit_code":0`),
+		item(`["/bin/bash","-c",`+strconv.Quote(long)+`]`, "completed", `,"exit_code":0`),
+	}, "\n")
+	acts := parseCodexJSONL(data)[0].Actions
+	if len(acts) != 4 {
+		t.Fatalf("got %d actions, want 4", len(acts))
+	}
+	if acts[0].Success || !strings.Contains(acts[0].ErrorMsg, "declined") {
+		t.Errorf("declined command: success %v, error %q; want failed, saying declined", acts[0].Success, acts[0].ErrorMsg)
+	}
+	if acts[1].Input != "python3 -c 'print(1)'" {
+		t.Errorf("python -c input = %q, want the whole command (only shells are unwrapped)", acts[1].Input)
+	}
+	if acts[2].Input != "cat 'my file.txt'" {
+		t.Errorf("argument with a space = %q, want it quoted", acts[2].Input)
+	}
+	if acts[3].Input != long || !utf8.ValidString(acts[3].Snippet) || !strings.HasSuffix(acts[3].Snippet, "...") {
+		t.Errorf("long command: input %q, snippet %q; want the full input and a valid, shortened snippet", acts[3].Input, acts[3].Snippet)
+	}
+}
+
+func TestParseCodexTrace_MCPErrorKeepsItsText(t *testing.T) {
+	data := `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"go"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","server":"jira","tool":"get_issue","status":"completed","result":{"content":[{"type":"text","text":"issue ABC-1 not found"}],"isError":true}}}}`
+	a := parseCodexJSONL(data)[0].Actions[0]
+	if a.Success || a.ErrorMsg != "issue ABC-1 not found" {
+		t.Errorf("got success %v, error %q; want failed with the server's text", a.Success, a.ErrorMsg)
+	}
+}
+
+// The same words asked twice are two turns when an answer came between them.
+func TestParseCodexTrace_RepeatedPromptAfterAReplyIsANewTurn(t *testing.T) {
+	data := `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"continue"}]}}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done one"}]}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"continue"}]}}}`
+	if n := len(parseCodexJSONL(data)); n != 2 {
+		t.Errorf("turns = %d, want 2", n)
 	}
 }
