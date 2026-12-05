@@ -171,9 +171,9 @@ func TestStatusOverview_AttentionPrefixesName(t *testing.T) {
 		{Name: "mcp proxy", Attention: []Attention{{Problem: "no answer"}}},
 	}}
 	want := []Attention{
-		{Problem: "tool gateway: 1 of 5 backends down (slack)", Fix: "aimux mcp proxy status"},
-		{Problem: "tool gateway: no leases"},
-		{Problem: "mcp proxy: no answer"},
+		{Problem: "tool gateway: 1 of 5 backends down (slack)", Fix: "aimux mcp proxy status", ID: "service:tool gateway:1-of-5-backends-down-slack"},
+		{Problem: "tool gateway: no leases", ID: "service:tool gateway:no-leases"},
+		{Problem: "mcp proxy: no answer", ID: "service:mcp proxy:no-answer"},
 	}
 	if got := overview.Attention(); !slices.Equal(got, want) {
 		t.Errorf("attention = %+v, want %+v", got, want)
@@ -279,5 +279,35 @@ func TestServicesOverview_IDAndOlderBuildKind(t *testing.T) {
 	items := o.Attention()
 	if len(items) == 0 || items[0].Service != "model-proxy" {
 		t.Errorf("flattened attention = %+v, want each naming its service", items)
+	}
+}
+
+// A row that does not name its service gets the probe's ID; one that does keeps its own.
+func TestServicesOverview_RowIDFromProbe(t *testing.T) {
+	probes := []StatusProbe{
+		{ID: "mcp-proxy", Name: "mcp proxy", Run: func(context.Context) ServiceStatus { return ServiceStatus{Name: "mcp proxy", State: ServiceOK} }},
+		{ID: "probe-id", Name: "x", Run: func(context.Context) ServiceStatus { return ServiceStatus{ID: "own-id", Name: "x", State: ServiceOK} }},
+	}
+	o := ServicesOverview(context.Background(), "", probes, time.Second)
+	if o.Services[0].ID != "mcp-proxy" || o.Services[1].ID != "own-id" {
+		t.Errorf("IDs = %q, %q; want mcp-proxy, own-id", o.Services[0].ID, o.Services[1].ID)
+	}
+}
+
+// Every flattened attention item names its problem: by kind when it has one, else by its own words, so two
+// problems of one service never share an ID; a service with no registry ID is named by its name.
+func TestStatusOverview_AttentionIDs(t *testing.T) {
+	o := StatusOverview{Services: []ServiceStatus{
+		{ID: "model-proxy", Name: "model proxy", Attention: []Attention{
+			{Problem: "degraded"}, {Problem: "the ledger is off"}, {Problem: "build 1 is older than the CLI (2)", Kind: AttentionOlderBuild}}},
+		{Name: "tool gateway", Attention: []Attention{{Problem: "not running"}}},
+	}}
+	var ids []string
+	for _, a := range o.Attention() {
+		ids = append(ids, a.ID)
+	}
+	want := []string{"service:model-proxy:degraded", "service:model-proxy:the-ledger-is-off", "service:model-proxy:older-build", "service:tool gateway:not-running"}
+	if strings.Join(ids, " | ") != strings.Join(want, " | ") {
+		t.Errorf("attention IDs:\n got  %v\n want %v", ids, want)
 	}
 }

@@ -88,7 +88,7 @@ func SystemOverview(s SystemSnapshot) Overview {
 			if key == "" {
 				key = svc.Name
 			}
-			add(NeedsYou{ID: AttentionID(key, a.Kind), Text: svc.Name + ": " + a.Problem, Level: level, Page: PageServices,
+			add(NeedsYou{ID: AttentionID(key, a.Kind, a.Problem), Text: svc.Name + ": " + a.Problem, Level: level, Page: PageServices,
 				Fix: a.Fix, Kind: a.Kind, Service: svc.ID})
 		}
 	}
@@ -115,7 +115,7 @@ func SystemOverview(s SystemSnapshot) Overview {
 		if f.Level == FindingFail || f.Level == FindingWarn {
 			n := NeedsYou{ID: "proxy:" + f.ID, Text: "model proxy: " + f.Detail, Level: f.Level, Page: PageProxy, Fix: f.Fix}
 			if f.ID == "build" { // the proxy's build is the service's older-build problem
-				n.ID, n.Kind, n.Service = AttentionID("model-proxy", AttentionOlderBuild), AttentionOlderBuild, "model-proxy"
+				n.ID, n.Kind, n.Service = AttentionID("model-proxy", AttentionOlderBuild, ""), AttentionOlderBuild, "model-proxy"
 			}
 			add(n)
 			proxyLevel = worse(proxyLevel, f.Level)

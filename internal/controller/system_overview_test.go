@@ -210,7 +210,24 @@ func TestSystemOverview_ServiceWithoutIDUsesItsName(t *testing.T) {
 	s.Services.Services = []ServiceStatus{{Name: "tool gateway", State: ServiceDown, Attention: []Attention{{Problem: "not running"}}}}
 	s.Findings.Findings = nil
 	o := SystemOverview(s)
-	if len(o.NeedsYou) != 1 || o.NeedsYou[0].ID != "service:tool gateway" || o.NeedsYou[0].Level != FindingFail {
+	if len(o.NeedsYou) != 1 || o.NeedsYou[0].ID != "service:tool gateway:not-running" || o.NeedsYou[0].Level != FindingFail {
 		t.Errorf("items = %+v", o.NeedsYou)
+	}
+}
+
+// Two problems of one service are two items; a services row no other source owns is an item of its own.
+func TestSystemOverview_DistinctProblemsStayDistinct(t *testing.T) {
+	s := overviewSnapshot()
+	s.Services.Services = []ServiceStatus{{ID: "model-proxy", Name: "model proxy", State: ServiceDegraded,
+		Attention: []Attention{{Problem: "degraded"}, {Problem: "the ledger is off"}}}}
+	s.Findings.Findings = []UsageFinding{{ID: "services", Level: FindingWarn, Title: "1 service needs attention",
+		Rows: []FindingRow{{Name: "elsewhere: down", Value: "fix it"}}}}
+	var ids []string
+	for _, n := range SystemOverview(s).NeedsYou {
+		ids = append(ids, n.ID)
+	}
+	want := []string{"service:model-proxy:degraded", "service:model-proxy:the-ledger-is-off", "services:elsewhere: down"}
+	if strings.Join(ids, " | ") != strings.Join(want, " | ") {
+		t.Errorf("item IDs:\n got  %v\n want %v", ids, want)
 	}
 }

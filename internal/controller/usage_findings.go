@@ -125,11 +125,7 @@ func UsageFindings(in FindingsInputs) (FindingsReport, error) {
 	// What the caller already knows needs something.
 	var services, broken []FindingRow
 	for _, item := range in.Attention {
-		row := FindingRow{Name: item.Problem, Value: item.Fix}
-		if item.Service != "" {
-			row.Ref = AttentionID(item.Service, item.Kind)
-		}
-		services = append(services, row)
+		services = append(services, FindingRow{Name: item.Problem, Value: item.Fix, Ref: item.ID})
 	}
 	add(UsageFinding{ID: "services", Level: FindingWarn, Title: countWord(len(services), "service needs", "services need") + " attention", Rows: services})
 	for _, s := range in.Sandboxes {

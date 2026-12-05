@@ -6,8 +6,10 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type ServiceState string
@@ -25,8 +27,10 @@ type Attention struct {
 	// Kind says what sort of problem it is when an action can be offered for it (AttentionOlderBuild,
 	// AttentionFormerLabel); empty otherwise.
 	Kind string `json:"kind,omitempty"`
-	// Service is the ID of the service it is about, set when the overview's attention list is flattened.
+	// Service is the ID of the service it is about, and ID the problem's (AttentionID), both set when the
+	// overview's attention list is flattened.
 	Service string `json:"service,omitempty"`
+	ID      string `json:"id,omitempty"`
 }
 
 // The kinds of attention an action can be offered for.
@@ -35,13 +39,28 @@ const (
 	AttentionFormerLabel = "former-label" // the service's launchd job is still under a name it had before
 )
 
-// AttentionID is the ID of the problem an attention item names: service:<service>[:<kind>]. The overview,
-// the services finding and the actions all use it, so one problem is one item wherever it was seen.
-func AttentionID(service, kind string) string {
-	if kind == "" {
-		return "service:" + service
+// AttentionID is the ID of the problem an attention item names: service:<service>:<kind>, or for a problem
+// with no kind service:<service>:<its words> (lower case, runs of other characters a hyphen), so two problems of
+// one service never share an ID. The overview, the services finding and the actions all use it, so one problem
+// is one item wherever it was seen.
+func AttentionID(service, kind, problem string) string {
+	if kind != "" {
+		return "service:" + service + ":" + kind
 	}
-	return "service:" + service + ":" + kind
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(problem) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r)
+			dash = false
+		} else {
+			dash = true
+		}
+	}
+	return "service:" + service + ":" + b.String()
 }
 
 type ServiceStatus struct {
@@ -179,6 +198,11 @@ func (o StatusOverview) Attention() []Attention {
 	var items []Attention
 	for _, service := range o.Services {
 		for _, item := range service.Attention {
+			key := service.ID
+			if key == "" {
+				key = service.Name
+			}
+			item.ID = AttentionID(key, item.Kind, item.Problem)
 			item.Problem = service.Name + ": " + item.Problem
 			item.Service = service.ID
 			items = append(items, item)

@@ -138,7 +138,7 @@ func TestUsageFindings_SayNothingTheyCannotKnow(t *testing.T) {
 
 // A services row refers to the service it is about, so the overview folds it into that service's item.
 func TestUsageFindings_ServicesRowsReferToTheirService(t *testing.T) {
-	r, err := UsageFindings(FindingsInputs{Attention: []Attention{{Problem: "model proxy: old", Fix: "x", Service: "model-proxy", Kind: AttentionOlderBuild}, {Problem: "other: down"}}})
+	r, err := UsageFindings(FindingsInputs{Attention: []Attention{{Problem: "model proxy: old", Fix: "x", ID: "service:model-proxy:older-build"}, {Problem: "other: down"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
