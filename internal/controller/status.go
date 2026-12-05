@@ -6,8 +6,10 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type ServiceState string
@@ -22,9 +24,47 @@ const (
 type Attention struct {
 	Problem string `json:"problem"`
 	Fix     string `json:"fix"`
+	// Kind says what sort of problem it is when an action can be offered for it (AttentionOlderBuild,
+	// AttentionFormerLabel); empty otherwise.
+	Kind string `json:"kind,omitempty"`
+	// Service is the ID of the service it is about, and ID the problem's (AttentionID), both set when the
+	// overview's attention list is flattened.
+	Service string `json:"service,omitempty"`
+	ID      string `json:"id,omitempty"`
+}
+
+// The kinds of attention an action can be offered for.
+const (
+	AttentionOlderBuild  = "older-build"  // the service runs an older build than the CLI
+	AttentionFormerLabel = "former-label" // the service's launchd job is still under a name it had before
+)
+
+// AttentionID is the ID of the problem an attention item names: service:<service>:<kind>, or for a problem
+// with no kind service:<service>:<its words> (lower case, runs of other characters a hyphen), so two problems of
+// one service never share an ID. The overview, the services finding and the actions all use it, so one problem
+// is one item wherever it was seen.
+func AttentionID(service, kind, problem string) string {
+	if kind != "" {
+		return "service:" + service + ":" + kind
+	}
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(problem) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r)
+			dash = false
+		} else {
+			dash = true
+		}
+	}
+	return "service:" + service + ":" + b.String()
 }
 
 type ServiceStatus struct {
+	ID           string       `json:"id,omitempty"` // the service's ID in the parts registry
 	Name         string       `json:"name"`
 	State        ServiceState `json:"state"`
 	Reason       string       `json:"reason,omitempty"`
@@ -39,6 +79,7 @@ type ServiceStatus struct {
 }
 
 type StatusProbe struct {
+	ID   string // the service's ID in the parts registry; the row carries it
 	Name string
 	// Address and RestartFix fill the row when the probe gives no answer in time.
 	Address    string
@@ -66,7 +107,7 @@ func ServicesOverview(ctx context.Context, cliBuild string, probes []StatusProbe
 		service := &overview.Services[i]
 		addReasonItem(service)
 		if problem, older := olderBuild(service, cliBuild); older {
-			service.Attention = append(slices.Clone(service.Attention), Attention{Problem: problem, Fix: service.RestartFix})
+			service.Attention = append(slices.Clone(service.Attention), Attention{Problem: problem, Fix: service.RestartFix, Kind: AttentionOlderBuild})
 		}
 	}
 	return overview
@@ -126,6 +167,9 @@ func runStatusProbe(ctx context.Context, probe StatusProbe, limit time.Duration)
 	result := make(chan ServiceStatus, 1)
 	go func() {
 		row := probe.Run(ctx)
+		if row.ID == "" {
+			row.ID = probe.ID
+		}
 		// A probe unblocked by cancellation must not win the race with the timeout.
 		if ctx.Err() == nil {
 			result <- row
@@ -142,7 +186,7 @@ func runStatusProbe(ctx context.Context, probe StatusProbe, limit time.Duration)
 			return row
 		default:
 			return ServiceStatus{
-				Name: probe.Name, State: ServiceDown, Reason: fmt.Sprintf("no answer in %s", limit),
+				ID: probe.ID, Name: probe.Name, State: ServiceDown, Reason: fmt.Sprintf("no answer in %s", limit),
 				Address: probe.Address, RestartFix: probe.RestartFix,
 			}
 		}
@@ -154,7 +198,13 @@ func (o StatusOverview) Attention() []Attention {
 	var items []Attention
 	for _, service := range o.Services {
 		for _, item := range service.Attention {
+			key := service.ID
+			if key == "" {
+				key = service.Name
+			}
+			item.ID = AttentionID(key, item.Kind, item.Problem)
 			item.Problem = service.Name + ": " + item.Problem
+			item.Service = service.ID
 			items = append(items, item)
 		}
 	}

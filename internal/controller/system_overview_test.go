@@ -60,7 +60,8 @@ func TestSystemOverview(t *testing.T) {
 	if len(o.NeedsYou) != 2 {
 		t.Fatalf("needs you: %+v", o.NeedsYou)
 	}
-	if o.NeedsYou[0].Page != PageFindings || o.NeedsYou[1].Session != "0fd19e22-3d75-4a7e-9c1f-111111111111" {
+	// A sandbox in Error is an item of its own, on the Machine page where sandboxes are listed.
+	if o.NeedsYou[0].Page != PageMachine || o.NeedsYou[1].Session != "0fd19e22-3d75-4a7e-9c1f-111111111111" {
 		t.Errorf("needs you items: %+v", o.NeedsYou)
 	}
 
@@ -142,5 +143,91 @@ func TestSystemOverview_UnreadCallsWarn(t *testing.T) {
 	}
 	if o := SystemOverview(SystemSnapshot{At: time.Now()}); o.Pages[4].Level != FindingOK {
 		t.Errorf("an empty ledger is not a warning: %+v", o.Pages[4])
+	}
+}
+
+// Each problem is one item with one ID (service:<id>[:<kind>], proxy:<check>, <finding>[:<row>]), wherever it
+// was seen: a stale model proxy is the service's own
+// attention, the proxy doctor's build check and a row of the services finding, and shows once, owned by
+// the service, with the other two as its evidence. A sandbox in Error is an item of its own.
+func TestSystemOverview_OneItemPerProblem(t *testing.T) {
+	s := overviewSnapshot()
+	s.Services.Services = []ServiceStatus{
+		{ID: "model-proxy", Name: "model proxy", State: ServiceOK, Build: "v0.14.0-450",
+			Attention: []Attention{{Problem: "build 450 is older than the CLI (457)", Fix: "aimux upgrade model-proxy", Kind: AttentionOlderBuild}}},
+		{ID: "collector", Name: "collector", State: ServiceOK,
+			Attention: []Attention{{Problem: "its job is still named com.azaalouk.aimux-collect", Fix: "aimux setup --apply", Kind: AttentionFormerLabel}}},
+	}
+	s.Doctor.Findings = []ProxyFinding{
+		{ID: "build", Level: FindingWarn, Detail: "its build 450 is older than the CLI (457), so it lacks what was fixed since", Fix: "aimux upgrade model-proxy"},
+		{ID: "served", Level: FindingWarn, Detail: "3 calls answered by another model"},
+	}
+	s.Findings.Findings = []UsageFinding{
+		{ID: "services", Level: FindingWarn, Title: "2 services need attention", Rows: []FindingRow{
+			{Name: "model proxy: build 450 is older than the CLI (457)", Value: "aimux upgrade model-proxy", Ref: "service:model-proxy:older-build"},
+			{Name: "collector: its job is still named com.azaalouk.aimux-collect", Value: "aimux setup --apply", Ref: "service:collector:former-label"},
+		}},
+		{ID: "sandboxes", Level: FindingWarn, Title: "2 sandboxes are in Error", Fix: "openshell sandbox get <name>",
+			Rows: []FindingRow{{Name: "dev-1", Value: "in Error"}, {Name: "dev-2", Value: "in Error"}}},
+		{ID: "failing-tools", Level: FindingWarn, Title: "2 tools fail often", Fix: "aimux timeline 0fd19e22"},
+	}
+	o := SystemOverview(s)
+
+	byID := map[string]NeedsYou{}
+	var ids []string
+	for _, n := range o.NeedsYou {
+		if _, dup := byID[n.ID]; dup {
+			t.Errorf("two items with ID %q", n.ID)
+		}
+		byID[n.ID] = n
+		ids = append(ids, n.ID)
+	}
+	want := []string{"service:model-proxy:older-build", "service:collector:former-label", "proxy:served", "sandboxes:dev-1", "sandboxes:dev-2", "failing-tools"}
+	if strings.Join(ids, " ") != strings.Join(want, " ") {
+		t.Fatalf("item IDs %v, want %v", ids, want)
+	}
+	stale := byID["service:model-proxy:older-build"]
+	if stale.Text != "model proxy: build 450 is older than the CLI (457)" || stale.Kind != AttentionOlderBuild || stale.Service != "model-proxy" {
+		t.Errorf("stale proxy item = %+v; want the service's own words, kind and service", stale)
+	}
+	if len(stale.Evidence) != 2 || !strings.Contains(stale.Evidence[0], "its build 450") || !strings.Contains(stale.Evidence[1], "older than the CLI") {
+		t.Errorf("stale proxy evidence = %q; want the doctor's check and the services row", stale.Evidence)
+	}
+	if c := byID["service:collector:former-label"]; c.Kind != AttentionFormerLabel || c.Service != "collector" || len(c.Evidence) != 1 {
+		t.Errorf("collector item = %+v", c)
+	}
+	if d := byID["sandboxes:dev-1"]; d.Text != "sandbox dev-1 is in Error" || d.Row != "dev-1" || d.Page != PageMachine {
+		t.Errorf("sandbox item = %+v; want its own sentence, its row and the Machine page", d)
+	}
+	if n := byID["proxy:served"]; n.Page != PageProxy {
+		t.Errorf("doctor item = %+v", n)
+	}
+}
+
+// A service with no ID (an older reader) still gets a stable item ID from its name.
+func TestSystemOverview_ServiceWithoutIDUsesItsName(t *testing.T) {
+	s := overviewSnapshot()
+	s.Services.Services = []ServiceStatus{{Name: "tool gateway", State: ServiceDown, Attention: []Attention{{Problem: "not running"}}}}
+	s.Findings.Findings = nil
+	o := SystemOverview(s)
+	if len(o.NeedsYou) != 1 || o.NeedsYou[0].ID != "service:tool gateway:not-running" || o.NeedsYou[0].Level != FindingFail {
+		t.Errorf("items = %+v", o.NeedsYou)
+	}
+}
+
+// Two problems of one service are two items; a services row no other source owns is an item of its own.
+func TestSystemOverview_DistinctProblemsStayDistinct(t *testing.T) {
+	s := overviewSnapshot()
+	s.Services.Services = []ServiceStatus{{ID: "model-proxy", Name: "model proxy", State: ServiceDegraded,
+		Attention: []Attention{{Problem: "degraded"}, {Problem: "the ledger is off"}}}}
+	s.Findings.Findings = []UsageFinding{{ID: "services", Level: FindingWarn, Title: "1 service needs attention",
+		Rows: []FindingRow{{Name: "elsewhere: down", Value: "fix it"}}}}
+	var ids []string
+	for _, n := range SystemOverview(s).NeedsYou {
+		ids = append(ids, n.ID)
+	}
+	want := []string{"service:model-proxy:degraded", "service:model-proxy:the-ledger-is-off", "services:elsewhere: down"}
+	if strings.Join(ids, " | ") != strings.Join(want, " | ") {
+		t.Errorf("item IDs:\n got  %v\n want %v", ids, want)
 	}
 }

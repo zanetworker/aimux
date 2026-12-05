@@ -230,4 +230,4 @@ Worth a look, from the last 7d
 | Where tool time goes | always, when durations are known | see the tools table |
 | What subagents spent | always, when subagents ran | runs that only read or gather are candidates for a cheaper model |
 
-A line marked `!` can break or cost now; the rest is good to know. It says only what the record shows: a server is called unused against the days the ledger covers, and not at all before it covers a week. `--since` sets how far back to look (`7d` when left out), `--json` prints the report, and the dashboard's server gives it at `GET /api/findings`. It exits 0 whether or not there are findings.
+A line marked `!` can break or cost now; the rest is good to know. It says only what the record shows: a server is called unused against the days the ledger covers, and not at all before it covers a week. `--since` sets how far back to look (`7d` when left out), `--json` prints the report (a services row has `ref`, the ID of the service problem it repeats, so the System overview shows it once), and the dashboard's server gives it at `GET /api/findings`. It exits 0 whether or not there are findings.

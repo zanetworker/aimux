@@ -220,7 +220,7 @@ func TestStatus_JSONCarriesAttentionAndUTC(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []controller.Attention{{Problem: "collector: no health answer", Fix: "aimux collect restart"}}
+	want := []controller.Attention{{Problem: "collector: no health answer", Fix: "aimux collect restart", ID: "service:collector:no-health-answer"}}
 	if !reflect.DeepEqual(got.Attention, want) {
 		t.Errorf("attention = %+v, want %+v", got.Attention, want)
 	}

@@ -28,11 +28,20 @@ type OverviewPage struct {
 
 // NeedsYou is one thing that needs the owner, with where its details are and what to do.
 type NeedsYou struct {
+	// ID names the problem, not where it was seen: service:<service>[:<kind>] (AttentionID),
+	// proxy:<check> for the model proxy's diagnosis, <finding> or <finding>:<row> for a finding. One problem
+	// seen by several sources is one item; the others are its Evidence.
+	ID      string `json:"id"`
 	Text    string `json:"text"`
 	Level   string `json:"level"` // FindingWarn or FindingFail
 	Page    string `json:"page"`  // the page that holds its details
 	Session string `json:"session,omitempty"`
 	Fix     string `json:"fix,omitempty"`
+	Kind    string `json:"kind,omitempty"`    // what sort of problem, when an action can be offered (Attention kinds)
+	Service string `json:"service,omitempty"` // the service it is about
+	Row     string `json:"row,omitempty"`     // the finding row it is about (a sandbox's name)
+	// Evidence is what other sources said of the same problem, in the order they said it.
+	Evidence []string `json:"evidence,omitempty"`
 }
 
 // Overview is the System screen on one screen: a verdict, what needs the owner, and a line per page.
@@ -47,13 +56,18 @@ type Overview struct {
 // snapshot the pages are drawn from, so the overview and the pages never disagree. It reads only the snapshot.
 func SystemOverview(s SystemSnapshot) Overview {
 	o := Overview{Level: FindingOK, NeedsYou: []NeedsYou{}}
-	var fails, warns []NeedsYou
+	// Items in the order they were first seen; a later source naming the same problem adds its words as
+	// evidence, and the worse level wins. Services are read first, so a service's problem is owned by it.
+	var items []NeedsYou
+	seen := map[string]int{}
 	add := func(n NeedsYou) {
-		if n.Level == FindingFail {
-			fails = append(fails, n)
-		} else {
-			warns = append(warns, n)
+		if i, ok := seen[n.ID]; ok {
+			items[i].Evidence = append(items[i].Evidence, n.Text)
+			items[i].Level = worse(items[i].Level, n.Level)
+			return
 		}
+		seen[n.ID] = len(items)
+		items = append(items, n)
 	}
 
 	// Services.
@@ -70,7 +84,12 @@ func SystemOverview(s SystemSnapshot) Overview {
 			if svc.State == ServiceDown {
 				level = FindingFail
 			}
-			add(NeedsYou{Text: svc.Name + ": " + a.Problem, Level: level, Page: PageServices, Fix: a.Fix})
+			key := svc.ID
+			if key == "" {
+				key = svc.Name
+			}
+			add(NeedsYou{ID: AttentionID(key, a.Kind, a.Problem), Text: svc.Name + ": " + a.Problem, Level: level, Page: PageServices,
+				Fix: a.Fix, Kind: a.Kind, Service: svc.ID})
 		}
 	}
 	total := len(s.Services.Services)
@@ -94,7 +113,11 @@ func SystemOverview(s SystemSnapshot) Overview {
 	}
 	for _, f := range s.Doctor.Findings {
 		if f.Level == FindingFail || f.Level == FindingWarn {
-			add(NeedsYou{Text: "model proxy: " + f.Detail, Level: f.Level, Page: PageProxy, Fix: f.Fix})
+			n := NeedsYou{ID: "proxy:" + f.ID, Text: "model proxy: " + f.Detail, Level: f.Level, Page: PageProxy, Fix: f.Fix}
+			if f.ID == "build" { // the proxy's build is the service's older-build problem
+				n.ID, n.Kind, n.Service = AttentionID("model-proxy", AttentionOlderBuild, ""), AttentionOlderBuild, "model-proxy"
+			}
+			add(n)
 			proxyLevel = worse(proxyLevel, f.Level)
 		}
 	}
@@ -111,7 +134,7 @@ func SystemOverview(s SystemSnapshot) Overview {
 	notes := 0
 	for _, f := range s.Findings.Findings {
 		if f.Level == FindingWarn {
-			add(NeedsYou{Text: f.Title, Level: FindingWarn, Page: PageFindings, Session: f.Session, Fix: f.Fix})
+			addFinding(add, f)
 			findingsLevel = FindingWarn
 		} else {
 			notes++
@@ -180,7 +203,14 @@ func SystemOverview(s SystemSnapshot) Overview {
 		}
 	}
 
-	o.NeedsYou = append(append(o.NeedsYou, fails...), warns...)
+	// Failures first, then warnings, each in the order first seen.
+	for _, level := range []string{FindingFail, FindingWarn} {
+		for _, n := range items {
+			if n.Level == level {
+				o.NeedsYou = append(o.NeedsYou, n)
+			}
+		}
+	}
 	for _, n := range o.NeedsYou {
 		o.Level = worse(o.Level, n.Level)
 	}
@@ -241,4 +271,27 @@ func dash0(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// addFinding adds a warning finding's items. A row another source owns (a services row is a service's
+// attention) joins that item as evidence; a sandbox in Error is an item of its own, since each has its own
+// action; any other finding is one item.
+func addFinding(add func(NeedsYou), f UsageFinding) {
+	switch f.ID {
+	case "services":
+		for _, r := range f.Rows {
+			id := r.Ref
+			if id == "" {
+				id = f.ID + ":" + r.Name
+			}
+			add(NeedsYou{ID: id, Text: r.Name, Level: FindingWarn, Page: PageServices, Fix: r.Value})
+		}
+	case "sandboxes":
+		for _, r := range f.Rows {
+			add(NeedsYou{ID: f.ID + ":" + r.Name, Text: "sandbox " + r.Name + " is " + r.Value, Level: FindingWarn,
+				Page: PageMachine, Row: r.Name, Fix: strings.ReplaceAll(f.Fix, "<name>", r.Name)})
+		}
+	default:
+		add(NeedsYou{ID: f.ID, Text: f.Title, Level: FindingWarn, Page: PageFindings, Session: f.Session, Fix: f.Fix})
+	}
 }
