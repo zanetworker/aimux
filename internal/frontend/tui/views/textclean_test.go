@@ -171,3 +171,24 @@ func TestSetAgentsAndSessions_ActOnTheDataGiven(t *testing.T) {
 		t.Errorf("selected session = %+v, want the data as given", got)
 	}
 }
+
+// TerminalSafe keeps what a frame needs (colours, line breaks) and drops everything else a terminal
+// would act on: titles, clipboard writes, hyperlinks, cursor moves, screen clears, other controls.
+func TestTerminalSafe(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"plain text stays", "hello\nworld", "hello\nworld"},
+		{"colours stay", "\x1b[31mred\x1b[0m \x1b[38;2;1;2;3mrgb\x1b[m", "\x1b[31mred\x1b[0m \x1b[38;2;1;2;3mrgb\x1b[m"},
+		{"window title goes (BEL)", "a\x1b]0;owned\x07b", "ab"},
+		{"clipboard write goes (ST)", "a\x1b]52;c;aGk=\x1b\\b", "ab"},
+		{"hyperlink goes, its text stays", "\x1b]8;;https://x\x1b\\link\x1b]8;;\x1b\\", "link"},
+		{"screen clear and cursor moves go", "a\x1b[2Jb\x1b[1;1Hc\x1b[?25ld", "abcd"},
+		{"other escapes go", "a\x1b7b\x1bPq#0\x1b\\c", "abc"},
+		{"8-bit CSI introducer goes (its parameters are plain text then)", "a\u009b2Jb", "a2Jb"},
+		{"controls go, tab is a space", "a\rb\x07c\td\x00e", "abc de"},
+		{"a cut-off escape at the end goes", "ok\x1b]0;tit", "ok"},
+	} {
+		if got := TerminalSafe(c.in); got != c.want {
+			t.Errorf("%s: TerminalSafe(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}
