@@ -43,8 +43,10 @@ type FindingsReport struct {
 
 // SandboxState is one sandbox as its gateway lists it.
 type SandboxState struct {
-	Name  string `json:"name"`
-	Phase string `json:"phase"`
+	Name    string `json:"name"`
+	Phase   string `json:"phase"`
+	ID      string `json:"id,omitempty"`      // OpenShell's id for this sandbox: a sandbox recreated under its name has another
+	Gateway string `json:"gateway,omitempty"` // the gateway it was listed on
 }
 
 // FindingsInputs is what the findings are worked out from. The ledger is read here; what lives outside it (the

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -193,38 +194,69 @@ func TestRunFix_FailureAndLedgerFailureSaysBoth(t *testing.T) {
 	}
 }
 
-// The sandbox deleter previews from the sandboxes as listed now, so a sandbox that changed state (or went)
-// makes the preview differ and the delete is refused; one already being deleted is not deleted again.
+// The sandbox deleter previews from the sandboxes as listed now, naming the gateway and the sandbox's id: a
+// sandbox that changed state, went, was recreated under its name, or a gateway switched makes the preview
+// differ and the delete is refused. Only a sandbox still in Error is deleted, on the gateway it was listed on.
 func TestSandboxDeleter(t *testing.T) {
-	phases := map[string]string{"dev-1": "Error", "dev-2": "Deleting"}
+	list := []controller.SandboxState{
+		{Name: "dev-1", Phase: "Error", ID: "id-1", Gateway: "local"},
+		{Name: "dev-2", Phase: "Deleting", ID: "id-2", Gateway: "local"},
+		{Name: "dev-3", Phase: "Ready", ID: "id-3", Gateway: "local"},
+	}
 	var deleted []string
-	run := sandboxDeleter(func() []controller.SandboxState {
-		var out []controller.SandboxState
-		for n, p := range phases {
-			out = append(out, controller.SandboxState{Name: n, Phase: p})
-		}
-		return out
-	}, func(_ context.Context, name string) error {
-		deleted = append(deleted, name)
-		delete(phases, name)
-		return nil
-	})
+	run := sandboxDeleter(func() ([]controller.SandboxState, error) { return list, nil },
+		func(_ context.Context, gateway, name string) error {
+			deleted = append(deleted, gateway+"/"+name)
+			return nil
+		})
 	ctx := context.Background()
-	if text, err := run(ctx, "dev-1", true); err != nil || text != "sandbox dev-1 is Error\nopenshell sandbox delete dev-1" || len(deleted) != 0 {
+	text, err := run(ctx, "dev-1", true)
+	if err != nil || text != "sandbox dev-1 (id-1) on gateway local is in Error\nopenshell -g local sandbox delete dev-1" || len(deleted) != 0 {
 		t.Errorf("preview = %q, %v; deleted %v", text, err, deleted)
 	}
-	if _, err := run(ctx, "dev-2", true); err == nil || !strings.Contains(err.Error(), "already being deleted") {
-		t.Errorf("deleting one: %v", err)
+	for name, want := range map[string]string{"dev-2": "already being deleted", "dev-3": "no longer in Error (Ready)", "gone": "no sandbox named gone"} {
+		if _, err := run(ctx, name, true); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
 	}
-	if _, err := run(ctx, "gone", true); err == nil || !strings.Contains(err.Error(), "no sandbox named gone") {
-		t.Errorf("missing one: %v", err)
+	// Recreated under its name: same text but for the id, so an old preview no longer matches.
+	list[0].ID = "id-9"
+	if again, _ := run(ctx, "dev-1", true); again == text {
+		t.Errorf("a recreated sandbox previews the same: %q", again)
 	}
-	if text, err := run(ctx, "dev-1", false); err != nil || text != "deleted sandbox dev-1" || len(deleted) != 1 {
-		t.Errorf("apply = %q, %v; deleted %v", text, err, deleted)
+	if out, err := run(ctx, "dev-1", false); err != nil || out != "deleted sandbox dev-1 on gateway local" || strings.Join(deleted, ",") != "local/dev-1" {
+		t.Errorf("apply = %q, %v; deleted %v", out, err, deleted)
 	}
-	failing := sandboxDeleter(func() []controller.SandboxState { return []controller.SandboxState{{Name: "x", Phase: "Error"}} },
-		func(context.Context, string) error { return errors.New("gateway down") })
-	if _, err := failing(ctx, "x", false); err == nil || !strings.Contains(err.Error(), "gateway down") {
+	unreachable := sandboxDeleter(func() ([]controller.SandboxState, error) { return nil, errors.New("gateway not answering") }, nil)
+	if _, err := unreachable(ctx, "dev-1", true); err == nil || !strings.Contains(err.Error(), "gateway not answering") {
+		t.Errorf("an unreachable gateway is not a missing sandbox: %v", err)
+	}
+	failing := sandboxDeleter(func() ([]controller.SandboxState, error) { return list, nil },
+		func(context.Context, string, string) error { return errors.New("gateway down") })
+	if _, err := failing(ctx, "dev-1", false); err == nil || !strings.Contains(err.Error(), "gateway down") {
 		t.Errorf("failed delete: %v", err)
+	}
+}
+
+func TestParseSandboxesJSON(t *testing.T) {
+	data := `{"next_page_token":"","sandboxes":[{"id":"6023a731","name":"wingman-work","phase":"Error","created_at":"2026-11-10 11:10:34","labels":{}},
+		{"id":"77","name":"ops-agent","phase":"Ready"}]}`
+	got, err := parseSandboxesJSON([]byte(data), "local")
+	want := []controller.SandboxState{{Name: "wingman-work", Phase: "Error", ID: "6023a731", Gateway: "local"}, {Name: "ops-agent", Phase: "Ready", ID: "77", Gateway: "local"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := parseSandboxesJSON([]byte("not json"), "local"); err == nil {
+		t.Error("bad JSON parsed")
+	}
+}
+
+func TestActiveGateway(t *testing.T) {
+	list := "  NAME           ENDPOINT                 TYPE    SOURCE  AUTH\n* local          http://127.0.0.1:8090    local   user    plaintext\n  remote-1       https://x                remote  user    oidc\n"
+	if got := activeGateway(list); got != "local" {
+		t.Errorf("active = %q, want local", got)
+	}
+	if got := activeGateway("  NAME  ENDPOINT\n  a  http://x\n"); got != "" {
+		t.Errorf("none marked: %q, want empty", got)
 	}
 }

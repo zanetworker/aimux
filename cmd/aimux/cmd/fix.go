@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
-	"github.com/zanetworker/aimux/internal/environment"
 	"github.com/zanetworker/aimux/internal/parts"
 )
 
@@ -58,33 +58,45 @@ func ActionRunners(home, version string) controller.ActionDeps {
 			}
 			return strings.TrimSpace(out.String()), err
 		},
-		DeleteSandbox: sandboxDeleter(openShellSandboxes, func(ctx context.Context, name string) error {
-			return environment.NewOpenShellEnvironment("openshell", environment.OpenShellConfig{}).DeleteSandbox(ctx, name)
+		DeleteSandbox: sandboxDeleter(openShellSandboxes, func(ctx context.Context, gateway, name string) error {
+			out, err := exec.CommandContext(ctx, "openshell", "-g", gateway, "sandbox", "delete", name).CombinedOutput() // #nosec G204 -- names openshell listed
+			if err != nil {
+				return fmt.Errorf("openshell -g %s sandbox delete %s: %s", gateway, name, strings.TrimSpace(string(out)))
+			}
+			return nil
 		}),
 	}
 }
 
 // sandboxDeleter is the sandbox delete action's runner over list (the sandboxes as they are now) and del. Its
-// dry run says the sandbox's phase, so a sandbox that changed state or went makes the preview differ and the
-// delete is refused; a sandbox already being deleted, or not there, is an error.
-func sandboxDeleter(list func() []controller.SandboxState, del func(ctx context.Context, name string) error) controller.ServiceRunner {
+// dry run names the sandbox, its id and its gateway, so a sandbox that changed state, went or was recreated
+// under its name, or a switch of gateway, makes the preview differ and the delete is refused. Only a sandbox
+// still in Error is deleted, on the gateway it was listed on.
+func sandboxDeleter(list func() ([]controller.SandboxState, error), del func(ctx context.Context, gateway, name string) error) controller.ServiceRunner {
 	return func(ctx context.Context, name string, dryRun bool) (string, error) {
-		sandboxes := list() // read once: a second read could list them in another order, or differently
-		i := slices.IndexFunc(sandboxes, func(s controller.SandboxState) bool { return s.Name == name })
-		if i < 0 {
-			return "", fmt.Errorf("no sandbox named %s on the default gateway", name)
-		}
-		phase := sandboxes[i].Phase
-		if phase == "Deleting" {
-			return "", fmt.Errorf("sandbox %s is already being deleted", name)
-		}
-		if dryRun {
-			return "sandbox " + name + " is " + phase + "\nopenshell sandbox delete " + name, nil
-		}
-		if err := del(ctx, name); err != nil {
+		sandboxes, err := list() // read once: a second read could list them in another order, or differently
+		if err != nil {
 			return "", err
 		}
-		return "deleted sandbox " + name, nil
+		i := slices.IndexFunc(sandboxes, func(s controller.SandboxState) bool { return s.Name == name })
+		if i < 0 {
+			return "", fmt.Errorf("no sandbox named %s on the active gateway", name)
+		}
+		sb := sandboxes[i]
+		switch sb.Phase {
+		case "Error":
+		case "Deleting":
+			return "", fmt.Errorf("sandbox %s is already being deleted", name)
+		default:
+			return "", fmt.Errorf("sandbox %s is no longer in Error (%s); nothing to do", name, sb.Phase)
+		}
+		if dryRun {
+			return fmt.Sprintf("sandbox %s (%s) on gateway %s is in Error\nopenshell -g %s sandbox delete %s", name, sb.ID, sb.Gateway, sb.Gateway, name), nil
+		}
+		if err := del(ctx, sb.Gateway, name); err != nil {
+			return "", err
+		}
+		return "deleted sandbox " + name + " on gateway " + sb.Gateway, nil
 	}
 }
 
