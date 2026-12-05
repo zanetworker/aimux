@@ -120,3 +120,17 @@ export function noRecordNote(sandbox: string): string {
   if (sandbox) return `The ledger has no record of this session: it runs in sandbox ${sandbox}, whose model calls do not go through the model proxy yet.`;
   return 'The ledger has no record of this session: its calls did not go through the model proxy.';
 }
+
+// turnAt is the index of the trace turn a moment falls in: the last turn that started at or before it, the
+// first when it is before them all, -1 with no turns. The rule of controller.TurnAt, which the TUI uses.
+export function turnAt(turns: { timestamp: string }[], at: string): number {
+  if (turns.length === 0) return -1;
+  const moment = Date.parse(at);
+  let found = 0;
+  turns.forEach((turn, i) => {
+    const started = Date.parse(turn.timestamp);
+    // Go's zero time (0001-01-01) is how the server sends a turn with no time: untimed, like NaN.
+    if (!Number.isNaN(started) && started > 0 && started <= moment) found = i;
+  });
+  return found;
+}

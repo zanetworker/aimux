@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
 import type { Turn, ToolSpan, Annotation } from '../types';
+import { turnAt } from './timeline';
 import { Markdown } from './Markdown';
 
 interface TraceViewProps {
   turns: Turn[];
+  // focusAt, when set, opens the turn that moment falls in (a call chosen on the Timeline); n changes on each ask.
+  focusAt?: { at: string; n: number };
   sessionId: string;
   sessionFile?: string;
   provider?: string;
@@ -16,8 +19,25 @@ const labels = [
   { key: 'error', text: 'Error', color: 'var(--purple)', dim: 'var(--purple-dim)' },
 ];
 
-export function TraceView({ turns, sessionId, sessionFile, provider }: TraceViewProps) {
+export function TraceView({ turns, sessionId, sessionFile, provider, focusAt }: TraceViewProps) {
   const [expandedTurns, setExpandedTurns] = useState<Set<number>>(new Set());
+  // A new ask to show a moment opens its turn: state adjusted while rendering, as React does for a changed prop.
+  const [seenFocus, setSeenFocus] = useState(0);
+  // It waits for the trace to arrive, so a jump made while it loads is not lost.
+  if (focusAt && focusAt.n !== seenFocus && turns.length > 0) {
+    setSeenFocus(focusAt.n);
+    const i = turnAt(turns, focusAt.at);
+    if (i >= 0) setExpandedTurns(prev => new Set(prev).add(turns[i].number));
+  }
+  // Then the view moves to it, once the tab is shown and the turn is open.
+  useEffect(() => {
+    if (!focusAt || seenFocus === 0) return;
+    const i = turnAt(turns, focusAt.at);
+    if (i < 0) return;
+    const number = turns[i].number;
+    requestAnimationFrame(() => document.getElementById(`trace-turn-${number}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a handled ask moves the view, not new turns arriving
+  }, [seenFocus]);
   const [annotations, setAnnotations] = useState<Map<number, Annotation>>(new Map());
   const [notePopover, setNotePopover] = useState<{ turn: number; text: string } | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
@@ -309,7 +329,7 @@ export function TraceView({ turns, sessionId, sessionFile, provider }: TraceView
           const ann = annotations.get(turn.number);
 
           return (
-            <div key={turn.number} className="trace-turn" style={{ position: 'relative' }}>
+            <div key={turn.number} id={`trace-turn-${turn.number}`} className="trace-turn" style={{ position: 'relative' }}>
               {/* Summary row */}
               <div
                 onClick={() => toggleTurn(turn.number)}

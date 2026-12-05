@@ -74,7 +74,7 @@ It opens on the latest turn and follows it while the session runs, refreshing ev
 
 ## On a clock, in the dashboard
 
-Open a session in the dashboard and choose the **Timeline** tab, beside Trace. It draws the same waterfall from the same data: the agents table, then a bar per call, model calls in blue, tool calls in green, failures in red. It follows the latest turn, refreshing every 2 seconds; `‹ turn` and `turn ›` step through turns and `whole session` puts everything on one axis. Clicking a row shows the call's id, what asked for it and its tokens. Where each bar sits is worked out by the server (`left` and `width`, as fractions of the window), the same placement the TUI rounds to columns, so the two screens cannot disagree.
+Open a session in the dashboard and choose the **Timeline** tab, beside Trace. It draws the same waterfall from the same data: the agents table, then a bar per call, model calls in blue, tool calls in green, failures in red. It follows the latest turn, refreshing every 2 seconds; `‹ turn` and `turn ›` step through turns and `whole session` puts everything on one axis. Clicking a row shows the call's id, what asked for it and its tokens, and **Show in Trace**, which opens the Trace tab at the turn the call falls in (the last turn that started at or before it, the rule the TUI's `Enter` follows). Where each bar sits is worked out by the server (`left` and `width`, as fractions of the window), the same placement the TUI rounds to columns, so the two screens cannot disagree.
 
 ## From the dashboard and from other tools
 

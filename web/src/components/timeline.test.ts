@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { barStyle, failed, reasonedText, unavailableNote, noRecordNote, shownAgents, spanName, spanTook, stepTurn, took, toolTimeText, windowTitle } from './timeline.ts';
+import { barStyle, failed, reasonedText, unavailableNote, noRecordNote, turnAt, shownAgents, spanName, spanTook, stepTurn, took, toolTimeText, windowTitle } from './timeline.ts';
 import type { Sums, TimelineWindow } from './timeline.ts';
 
 const sums = (over: Partial<Sums>): Sums => ({
@@ -95,4 +95,23 @@ test('a row the Timeline cannot open says why, as the TUI says it (controller.Ti
 test('a session the ledger has no record of names its sandbox (controller.TimelineNoRecord)', () => {
   assert.equal(noRecordNote(''), 'The ledger has no record of this session: its calls did not go through the model proxy.');
   assert.match(noRecordNote('eng-coding'), /sandbox eng-coding/);
+});
+
+test('a moment opens the turn the TUI opens: the last one that started at or before it (controller.TurnAt)', () => {
+  const turns = [
+    { timestamp: '2026-12-05T10:00:00Z' },
+    { timestamp: '' }, // a turn with no time is never chosen
+    { timestamp: '2026-12-05T10:05:00Z' },
+    { timestamp: '2026-12-05T10:09:00Z' },
+  ];
+  assert.equal(turnAt(turns, '2026-12-05T10:06:30Z'), 2);
+  assert.equal(turnAt(turns, '2026-12-05T10:05:00Z'), 2);
+  assert.equal(turnAt(turns, '2026-12-05T12:00:00Z'), 3);
+  assert.equal(turnAt(turns, '2026-12-05T09:00:00Z'), 0); // before every turn: the first, as the TUI does
+  assert.equal(turnAt([], '2026-12-05T10:00:00Z'), -1);
+});
+
+test('a turn the server sent with the zero time is untimed, never chosen', () => {
+  const turns = [{ timestamp: '2026-12-05T10:00:00Z' }, { timestamp: '0001-01-01T00:00:00Z' }];
+  assert.equal(turnAt(turns, '2026-12-05T10:30:00Z'), 0);
 });

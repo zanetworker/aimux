@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Turn } from '../types';
+import { traceURL } from '../components/traceURL';
 
-export function useTraceStream(sessionId: string | null, sessionFile?: string): Turn[] {
+export function useTraceStream(sessionId: string | null, sessionFile?: string, provider?: string): Turn[] {
   const [turns, setTurns] = useState<Turn[]>([]);
 
   useEffect(() => {
@@ -14,9 +15,7 @@ export function useTraceStream(sessionId: string | null, sessionFile?: string): 
 
     async function fetchTrace() {
       try {
-        const url = sessionFile
-          ? `/api/trace?file=${encodeURIComponent(sessionFile)}&provider=claude`
-          : `/api/agents/${sessionId}/trace`;
+        const url = traceURL(sessionId ?? '', sessionFile, provider);
         const resp = await fetch(url);
         if (!resp.ok) return;
         const data = await resp.json();
@@ -45,7 +44,7 @@ export function useTraceStream(sessionId: string | null, sessionFile?: string): 
       cancelled = true;
       clearInterval(interval);
     };
-  }, [sessionId, sessionFile]);
+  }, [sessionId, sessionFile, provider]);
 
   return turns;
 }
