@@ -24,6 +24,8 @@ type namedUpstream struct {
 	engine *anthropicEngine
 	key    func(context.Context) (string, error)
 	keyAt  string // where the key is kept, in words
+	// vertex: this engine is Claude on Google Vertex AI (vertex.go), not a Messages address with a key.
+	vertex *vertexTarget
 
 	mu     sync.Mutex
 	cached string
@@ -241,6 +243,10 @@ func serveNamedUpstream(w http.ResponseWriter, r *http.Request, carried credenti
 	var request messageRequest
 	_ = json.Unmarshal(body, &request)
 	upstream := config.upstreams[name]
+	if upstream.vertex != nil {
+		serveVertex(w, r, path, body, model, request, upstream, config, message)
+		return true
+	}
 	renamed, ok := renameModel(body, model)
 	if !ok || upstream.engine.holdsProxyKey(path) || upstream.engine.holdsProxyKey(r.URL.RawQuery) {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", "the request could not be sent to "+name)

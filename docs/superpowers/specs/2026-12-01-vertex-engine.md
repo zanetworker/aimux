@@ -157,7 +157,11 @@ must still count. Until then the `budget` key is refused, not ignored.
    and back after a Codex turn, and where a subagent's call goes. Shapes, field names, statuses and counts only;
    no credentials and no conversation content. A final 200 is not enough: Claude Code may retry without the
    thinking.
-2. **One engine on this machine**: settings (`type: vertex`, project, location, models with windows), routing,
+2. **One engine on this machine**: built, apart from its last two pieces, and checked live on 2026-12-05 (a
+   session through a test proxy on the owner's project: a tool round trip, the refused beta learned, a cache
+   hit, every call under the engine's name). Left: the first-launch picker row with its window, and a
+   session's side calls and subagents kept on the engine (one payer per session).
+   As planned: settings (`type: vertex`, project, location, models with windows), routing,
    the fresh request, local counting, the ledger fixes and lines, the first-launch picker row. Tests with a fake
    Google origin that checks the path, body and headers, and that no caller credential reaches it, plus the
    credential matrix (proxy key, key in the base URL with a Claude login, a Claude login alone, a wrong key).

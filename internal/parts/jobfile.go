@@ -174,14 +174,15 @@ type proxyFlags struct {
 	entrance           bool
 	upstreams          map[string]string // name -> address
 	keys               map[string]string // name -> key reference, as JSON
+	vertex             map[string]string // name -> project/location
 }
 
 // The model proxy's flags that take a value, and the ones that may repeat.
-var proxyValueFlags = map[string]bool{"--port": true, "--service-tier": true, "--codex-command": true, "--messages-upstream": true, "--messages-upstream-key": true, "--on-limit": true}
+var proxyValueFlags = map[string]bool{"--port": true, "--service-tier": true, "--codex-command": true, "--messages-upstream": true, "--messages-upstream-key": true, "--on-limit": true, "--vertex": true}
 
 // split takes a service's arguments apart: the program, what aimux owns, and the rest in the order it was.
 func split(service Service, args []string) (program string, owned proxyFlags, other []string, err error) {
-	owned.upstreams, owned.keys = map[string]string{}, map[string]string{}
+	owned.upstreams, owned.keys, owned.vertex = map[string]string{}, map[string]string{}, map[string]string{}
 	if len(args) < 1+len(service.Serve) || !slices.Equal(args[1:1+len(service.Serve)], service.Serve) {
 		return "", owned, nil, fmt.Errorf("the job does not start the %s the way aimux starts it (%s); aimux leaves it alone", service.Name, strings.Join(service.Serve, " "))
 	}
@@ -236,8 +237,14 @@ func split(service Service, args []string) (program string, owned proxyFlags, ot
 				return "", owned, nil, fmt.Errorf("the job's %s is not name=value", flag)
 			}
 			into := owned.upstreams
-			if flag == "--messages-upstream-key" {
+			switch flag {
+			case "--messages-upstream-key":
 				into = owned.keys
+			case "--vertex":
+				if project, location, ok := strings.Cut(what, "/"); !ok || project == "" || location == "" {
+					return "", owned, nil, errors.New("the job's --vertex is not name=project/location")
+				}
+				into = owned.vertex
 			}
 			if _, twice := into[name]; twice {
 				return "", owned, nil, fmt.Errorf("the job gives %s for %q twice", flag, cutName(name))
@@ -282,6 +289,14 @@ func (f proxyFlags) args() []string {
 		if key, ok := f.keys[name]; ok {
 			out = append(out, "--messages-upstream-key", name+"="+key)
 		}
+	}
+	vertex := make([]string, 0, len(f.vertex))
+	for name := range f.vertex {
+		vertex = append(vertex, name)
+	}
+	slices.Sort(vertex)
+	for _, name := range vertex {
+		out = append(out, "--vertex", name+"="+f.vertex[name])
 	}
 	if f.onLimit != "" {
 		out = append(out, "--on-limit", f.onLimit)
@@ -349,7 +364,7 @@ func WantedArgs(service Service, current []string, settings PartSettings) ([]str
 			flags.entrance = *settings.SandboxEntrance
 		}
 		if settings.Engines != nil {
-			flags.anthropic, flags.upstreams, flags.keys = stated.anthropic, stated.upstreams, stated.keys
+			flags.anthropic, flags.upstreams, flags.keys, flags.vertex = stated.anthropic, stated.upstreams, stated.keys, stated.vertex
 		}
 	}
 	return assemble(service, program, flags, other), nil

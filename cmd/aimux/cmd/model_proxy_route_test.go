@@ -135,7 +135,7 @@ func TestProxyRoute_LastAnswerAndRefusal(t *testing.T) {
 	// The key-only shell: the model named will be refused, said in the line, and the command exits 1.
 	codexOnly := map[string]string{"ANTHROPIC_BASE_URL": fmt.Sprintf("http://127.0.0.1:%d", port), "AIMUX_MODEL_PROXY_ENV": "codex"}
 	out, err = run(codexOnly, "claude-opus-5-5", "", false)
-	if err == nil || !strings.Contains(out, "REFUSED claude-opus-5-5") || !strings.Contains(out, "only Codex") {
+	if err == nil || !strings.Contains(out, "REFUSED claude-opus-5-5") || !strings.Contains(out, "not a plain model") {
 		t.Fatalf("%q, %v", out, err)
 	}
 	if out, err = run(codexOnly, "codex:gpt-6.2-sol", "", false); err != nil || strings.Contains(out, "REFUSED") {

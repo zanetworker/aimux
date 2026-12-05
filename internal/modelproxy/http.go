@@ -100,11 +100,17 @@ func NewHandler(backend Backend, key string, options ...HandlerOption) http.Hand
 					live.Proof = LivenessProof(key, nonce, local.Port)
 				}
 			}
-			live.Engines = []string{engineCodex}
+			live.Engines, live.EngineTypes, live.EngineTargets = []string{engineCodex}, []string{EngineTypeCodex}, []string{""}
 			if config.anthropic != nil {
-				live.Engines = append(live.Engines, engineAnthropic)
+				live.Engines, live.EngineTypes, live.EngineTargets = append(live.Engines, engineAnthropic), append(live.EngineTypes, EngineTypeMessages), append(live.EngineTargets, "")
 			}
-			live.Engines = append(live.Engines, config.upstreamNames()...)
+			for _, name := range config.upstreamNames() {
+				kind, target := EngineTypeMessages, ""
+				if v := config.upstreams[name].vertex; v != nil {
+					kind, target = EngineTypeVertex, EngineTarget(v.project, v.location)
+				}
+				live.Engines, live.EngineTypes, live.EngineTargets = append(live.Engines, name), append(live.EngineTypes, kind), append(live.EngineTargets, target)
+			}
 			_ = writeJSON(w, http.StatusOK, live)
 			return
 		}

@@ -150,10 +150,11 @@ func newEngineCmdWith(env frontEnv) *cobra.Command {
 		Use:   "engine",
 		Short: "See and change which engines the inference proxy answers with",
 		Long: "An engine is what answers a model call behind the inference proxy: Codex and Anthropic, which are built\n" +
-			"in, and any other address that speaks the Messages API, such as an internal gateway. A session picks one by\n" +
-			"the model it names: a plain name for Anthropic, codex:<model>, or <name>:<model>.\n\n" +
-			"enable and disable switch an engine that exists and keep its settings. add tells aimux of a new address and\n" +
-			"remove forgets it. Each changes the parts section of ~/.aimux/config.yaml and then makes the proxy match,\n" +
+			"in, any other address that speaks the Messages API, such as an internal gateway, and Claude on Google Vertex\n" +
+			"AI (type: vertex, with a project and location). A session picks one by the model it names: a plain name for\n" +
+			"Anthropic, codex:<model>, or <name>:<model>.\n\n" +
+			"enable and disable switch an engine that exists and keep its settings. add tells aimux of a new Messages\n" +
+			"address; a Vertex engine is added in the config file itself. remove forgets an engine of either kind by name. Each changes the parts section of ~/.aimux/config.yaml and then makes the proxy match,\n" +
 			"asking before it restarts it.",
 	}
 	var noApply, yes bool
@@ -330,8 +331,10 @@ func readEngines(ctx context.Context, home, cwd string) (enginesRead, error) {
 	if cwd != "" && filepath.Join(cwd, ".claude", "agents") != dirs[0].Path {
 		dirs = append(dirs, controller.SubagentDir{Path: filepath.Join(cwd, ".claude", "agents"), Label: ".claude/agents"})
 	}
-	roles := engineRoles{Roles: controller.RolesView(proxy, live.Engines), Subagents: controller.SubagentModels(dirs, proxy)}
-	return enginesRead{rows: engineRows(views, stated, live.Engines, answer), port: port, answer: answer, roles: roles}, nil
+	// A name the proxy answers as another kind than the file says is not running as the file describes it.
+	running := sameKindEngines(live, engineWant(proxy))
+	roles := engineRoles{Roles: controller.RolesView(proxy, running), Subagents: controller.SubagentModels(dirs, proxy)}
+	return enginesRead{rows: engineRows(views, stated, running, answer), port: port, answer: answer, roles: roles}, nil
 }
 
 // enginesDocument is the list as JSON: what `aimux engine list --json` prints and the dashboard reads.
@@ -357,7 +360,8 @@ func engineRows(views []parts.EngineView, stated bool, running []string, answer 
 	var rows []engineRow
 	seen := map[string]bool{}
 	for _, v := range views {
-		row := engineRow{Name: v.Name, On: v.On, Type: v.Type, Auth: v.Auth, URL: v.URL, Stated: stated || v.Name == parts.EngineCodex}
+		row := engineRow{Name: v.Name, On: v.On, Type: v.Type, Auth: v.Auth, URL: v.URL, Project: v.Project, Location: v.Location,
+			Stated: stated || v.Name == parts.EngineCodex}
 		switch {
 		case v.KeyItem != "":
 			row.KeyAt = "secret store: " + v.KeyItem
@@ -409,13 +413,7 @@ func writeEngines(out io.Writer, rows []engineRow, port, answer int, asJSON bool
 	for _, r := range rows {
 		stated, running, rowDiffers := r.Words()
 		differs, unstated = differs || rowDiffers, unstated || stated == "not stated"
-		kind, where := r.Type, printable(r.URL)
-		if r.Name == parts.EngineCodex {
-			where = "the Codex program, on your ChatGPT plan"
-		}
-		if r.Auth == parts.AuthCaller {
-			where += " (your Claude login)"
-		}
+		kind, where := r.Type, printable(r.Where())
 		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", printable(r.Name), stated, running, kind, where, printable(r.KeyAt))
 	}
 	_ = table.Flush()

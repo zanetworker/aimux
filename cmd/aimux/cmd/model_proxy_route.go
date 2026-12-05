@@ -71,8 +71,8 @@ func newModelProxyRouteCmd() *cobra.Command {
 			"--model names the model the session is on now, which follows /model; without it the model the shell pins\n" +
 			"is used, if it pins one. --json gives the same as an object: through_proxy, port, mode (direct, engines,\n" +
 			"codex, unmarked, elsewhere), engine, model, and proxy with its state (ok, degraded, down, not aimux),\n" +
-			"build, engines and engine_on; refused, when the model named will be refused in this shell (it carries only\n" +
-			"the proxy key, so only Codex can be reached); and, with --session, last: what that session's main\n" +
+			"build, engines and engine_on; refused, when the plain model named will be refused in this shell (it carries\n" +
+			"only the proxy key, so Codex and engines named as <name>:<model>, Vertex included, can be reached, a plain Claude model cannot); and, with --session, last: what that session's main\n" +
 			"conversation last asked for and what answered it, from the ledger, with same false when they differ.\n" +
 			"--window and --used, with --session and --model, are a status line handing on what Claude Code told it of the\n" +
 			"session's context window; it is kept in ~/.aimux/windows.json, where aimux models reads it. It never prints the proxy key and sends it nowhere.\n" +
@@ -185,7 +185,7 @@ func routeLine(r routeReport) string {
 	}
 	line := fmt.Sprintf("proxy :%d %s · %s", r.Port, state, what)
 	if r.Refused {
-		line = fmt.Sprintf("proxy :%d %s · REFUSED %s: this shell reaches only Codex", r.Port, state, r.Model)
+		line = fmt.Sprintf("proxy :%d %s · REFUSED %s: this shell reaches Codex and named engines (<name>:<model>), not a plain model", r.Port, state, r.Model)
 	}
 	if r.Proxy.EngineOn != nil && !*r.Proxy.EngineOn {
 		line += fmt.Sprintf(" (the %s engine is off)", r.Engine)

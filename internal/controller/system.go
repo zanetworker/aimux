@@ -10,14 +10,17 @@ import (
 // EngineRow is one engine as every frontend lists it: what the config file states beside what the running proxy
 // answers with.
 type EngineRow struct {
-	Name    string `json:"name"`
-	On      bool   `json:"on"`
-	Type    string `json:"type"`
-	Auth    string `json:"auth,omitempty"`
-	URL     string `json:"url,omitempty"`
-	KeyAt   string `json:"key_at,omitempty"`
-	Running *bool  `json:"running,omitempty"` // what the running proxy says; absent when it does not say
-	Stated  bool   `json:"stated"`            // the file says something about this engine
+	Name string `json:"name"`
+	On   bool   `json:"on"`
+	Type string `json:"type"`
+	Auth string `json:"auth,omitempty"`
+	URL  string `json:"url,omitempty"`
+	// Project and Location: a Vertex engine's Google Cloud project and location.
+	Project  string `json:"project,omitempty"`
+	Location string `json:"location,omitempty"`
+	KeyAt    string `json:"key_at,omitempty"`
+	Running  *bool  `json:"running,omitempty"` // what the running proxy says; absent when it does not say
+	Stated   bool   `json:"stated"`            // the file says something about this engine
 }
 
 // EngineNotInFile is the Type of an engine the proxy runs and the file does not list.
@@ -121,4 +124,17 @@ func MeterNotes(r MeterReport) []string {
 		notes = append(notes, "~ marks tokens that are partly estimated.")
 	}
 	return notes
+}
+
+// Where says where the engine's calls go, and on whose account, in the words every frontend shows.
+func (r EngineRow) Where() string {
+	switch {
+	case r.Name == "codex":
+		return "the Codex program, on your ChatGPT plan"
+	case r.Type == "vertex":
+		return "Google Vertex AI, project " + r.Project + ", " + r.Location + " (your Google login)"
+	case r.Auth == "caller":
+		return r.URL + " (your Claude login)"
+	}
+	return r.URL
 }

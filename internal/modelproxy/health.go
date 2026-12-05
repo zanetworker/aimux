@@ -163,6 +163,14 @@ type Liveness struct {
 	// Engines are the engines this proxy can answer with: "codex", and "anthropic" when it was started with it.
 	// A build from before there was a second engine names none.
 	Engines []string `json:"engines,omitempty"`
+	// EngineTypes is what kind each of Engines is, in the same order: EngineTypeCodex, EngineTypeMessages or
+	// EngineTypeVertex. A reader compares it with the config file, so a name that now means another kind of
+	// engine there is not taken for this one. A build from before names none.
+	EngineTypes []string `json:"engine_types,omitempty"`
+	// EngineTargets says, in the same order, where an engine sends when its kind alone does not: a Vertex
+	// engine's EngineTarget (a digest of its project and location, so the keyless answer names neither); empty
+	// for the others.
+	EngineTargets []string `json:"engine_targets,omitempty"`
 	// Proof answers a challenge sent as ?challenge=<nonce>: LivenessProof of the proxy's key and that nonce. It
 	// shows the answer came from a process that holds the key, without the key going either way.
 	Proof string `json:"proof,omitempty"`
