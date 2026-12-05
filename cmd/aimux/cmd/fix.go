@@ -1,0 +1,108 @@
+package cmd
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/config"
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/parts"
+)
+
+// ActionRunners are what the System overview's actions are carried out by: the same functions the commands
+// use, so an action is the command it names. Upgrade is `aimux upgrade <service>` (its --dry-run as the
+// preview); Move is `aimux setup --apply` for the service's part (its --check as the preview).
+func ActionRunners(home, version string) controller.ActionDeps {
+	return controller.ActionDeps{
+		Upgrade: func(ctx context.Context, service string, dryRun bool) (string, error) {
+			var notes bytes.Buffer
+			results, off, err := runUpgrade(ctx, home, version, []string{service}, []string{service}, dryRun, &notes)
+			if err != nil {
+				return "", err
+			}
+			var out bytes.Buffer
+			if err := writeUpgrade(&out, version, filepath.Join(home, ".aimux", "services"), results, []string{service}, dryRun, false); err != nil {
+				return out.String(), err
+			}
+			text := strings.TrimSpace(notes.String() + out.String())
+			if len(off) > 0 {
+				return text, fmt.Errorf("%s is turned off; turn it on first", strings.Join(off, ", "))
+			}
+			for _, r := range results {
+				if !dryRun && r.Problem != "" {
+					return text, errors.New(r.Problem)
+				}
+			}
+			return text, nil
+		},
+		Move: func(ctx context.Context, service string, dryRun bool) (string, error) {
+			part := partOfService(service)
+			if part == "" {
+				return "", fmt.Errorf("%s belongs to no part aimux sets up", service)
+			}
+			cfg, _ := config.Load(config.DefaultPath())
+			var out bytes.Buffer
+			err := runSetupParts(ctx, filepath.Join(home, ".aimux", "config.yaml"), partServices(home, version, cfg),
+				setupPartsOpts{apply: !dryRun, yes: true, onlyPart: part}, &out)
+			if dryRun && errors.Is(err, errPartsWouldChange) {
+				err = nil // --check says there is something to do: that is the preview
+			}
+			return strings.TrimSpace(out.String()), err
+		},
+	}
+}
+
+// partOfService is the part a service belongs to, "" for none.
+func partOfService(service string) string {
+	for _, p := range parts.Parts() {
+		if slices.Contains(p.Services, service) {
+			return p.ID
+		}
+	}
+	return ""
+}
+
+// runFix finds the action id names on the overview, shows its preview, asks before applying it (twice, naming
+// what cannot be undone, for an action that is not reversible; not at all with yes), applies it against the
+// preview it showed, and writes the ledger line of what was done. Nothing is done unless the owner agreed.
+func runFix(ctx context.Context, o controller.Overview, id string, deps controller.ActionDeps, yes bool,
+	in *bufio.Reader, out io.Writer, ledgerDir string, now func() time.Time) error {
+	a, err := controller.FindAction(o, id, deps)
+	if err != nil {
+		return err
+	}
+	p, err := a.Preview(ctx)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "%s\n\n%s\n\n", a.Label, p.Text)
+	if !yes {
+		if !ask(in, out, "Apply? [y/N] ", false) {
+			_, _ = fmt.Fprintln(out, "Nothing was changed.")
+			return errNotAgreed
+		}
+		if !a.Reversible && !ask(in, out, "This cannot be undone: "+a.Undo+". Go ahead? [y/N] ", false) {
+			_, _ = fmt.Fprintln(out, "Nothing was changed.")
+			return errNotAgreed
+		}
+	}
+	result, applyErr := a.Apply(ctx, p.Digest)
+	if errors.Is(applyErr, controller.ErrStalePreview) {
+		return applyErr // nothing was done, so there is nothing to record
+	}
+	if result != "" {
+		_, _ = fmt.Fprintln(out, result)
+	}
+	if err := controller.RecordAction(ledgerDir, a.Item, a.ID, applyErr, now()); err != nil {
+		_, _ = fmt.Fprintf(out, "(the action was not written to the ledger: %v)\n", err)
+	}
+	return applyErr
+}

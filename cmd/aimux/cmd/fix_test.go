@@ -1,0 +1,128 @@
+package cmd
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/ledger"
+)
+
+type fixState struct {
+	build, to string
+	moved     bool
+	fail      bool
+}
+
+func (s *fixState) deps() controller.ActionDeps {
+	return controller.ActionDeps{
+		Upgrade: func(_ context.Context, svc string, dry bool) (string, error) {
+			if dry {
+				return svc + ": " + s.build + " -> " + s.to, nil
+			}
+			if s.fail {
+				return "", errors.New("did not come up")
+			}
+			s.build = s.to
+			return svc + ": upgraded to " + s.to, nil
+		},
+		Move: func(_ context.Context, svc string, dry bool) (string, error) {
+			if dry {
+				return svc + ": job would be moved", nil
+			}
+			s.moved = true
+			return svc + ": job moved", nil
+		},
+	}
+}
+
+func fixOverview() controller.Overview {
+	return controller.Overview{NeedsYou: []controller.NeedsYou{
+		{ID: "service:model-proxy:older-build", Kind: controller.AttentionOlderBuild, Service: "model-proxy"},
+		{ID: "service:collector:former-label", Kind: controller.AttentionFormerLabel, Service: "collector"},
+	}}
+}
+
+func runFixWith(t *testing.T, s *fixState, id string, yes bool, answers string) (string, []ledger.Line, error) {
+	t.Helper()
+	dir := t.TempDir()
+	var out bytes.Buffer
+	err := runFix(context.Background(), fixOverview(), id, s.deps(), yes, bufio.NewReader(strings.NewReader(answers)), &out, dir, time.Now)
+	lines, _, rerr := ledger.ReadDir(dir)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	return out.String(), lines, err
+}
+
+func TestRunFix_PreviewAskApplyRecord(t *testing.T) {
+	s := &fixState{build: "450", to: "457"}
+	out, lines, err := runFixWith(t, s, "service:model-proxy:older-build", false, "y\n")
+	if err != nil || s.build != "457" {
+		t.Fatalf("err %v, build %s", err, s.build)
+	}
+	for _, want := range []string{"Upgrade model-proxy to this build", "model-proxy: 450 -> 457", "Apply? [y/N]", "model-proxy: upgraded to 457"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if len(lines) != 1 || lines[0].Kind != ledger.KindAction || lines[0].Outcome != ledger.OutcomeOK ||
+		lines[0].Action != "service:model-proxy:older-build/upgrade" {
+		t.Errorf("ledger lines = %+v", lines)
+	}
+}
+
+func TestRunFix_NoMeansNothingChanges(t *testing.T) {
+	s := &fixState{build: "450", to: "457"}
+	out, lines, err := runFixWith(t, s, "service:model-proxy:older-build", false, "n\n")
+	if !errors.Is(err, errNotAgreed) || s.build != "450" || len(lines) != 0 || !strings.Contains(out, "450 -> 457") {
+		t.Errorf("err %v, build %s, lines %d, out %q", err, s.build, len(lines), out)
+	}
+}
+
+// An action that cannot be undone is asked twice, the second time naming what cannot be undone.
+func TestRunFix_IrreversibleAskedTwice(t *testing.T) {
+	s := &fixState{}
+	out, _, err := runFixWith(t, s, "service:collector:former-label", false, "y\nn\n")
+	if !errors.Is(err, errNotAgreed) || s.moved {
+		t.Fatalf("after yes then no: err %v, moved %v", err, s.moved)
+	}
+	if !strings.Contains(out, "cannot be undone: the job is not moved back to its old name") {
+		t.Errorf("second question does not name what cannot be undone:\n%s", out)
+	}
+	if _, _, err := runFixWith(t, s, "service:collector:former-label", false, "y\ny\n"); err != nil || !s.moved {
+		t.Errorf("after yes, yes: err %v, moved %v", err, s.moved)
+	}
+}
+
+// --yes answers for the owner; nothing is asked.
+func TestRunFix_YesAsksNothing(t *testing.T) {
+	s := &fixState{}
+	out, lines, err := runFixWith(t, s, "service:collector:former-label/move", true, "")
+	if err != nil || !s.moved || strings.Contains(out, "[y/N]") || len(lines) != 1 {
+		t.Errorf("err %v, moved %v, lines %d, out %q", err, s.moved, len(lines), out)
+	}
+}
+
+func TestRunFix_FailureIsRecordedAndReturned(t *testing.T) {
+	s := &fixState{build: "450", to: "457", fail: true}
+	_, lines, err := runFixWith(t, s, "service:model-proxy:older-build", true, "")
+	if err == nil || !strings.Contains(err.Error(), "did not come up") {
+		t.Errorf("err = %v", err)
+	}
+	if len(lines) != 1 || lines[0].Outcome != "failed" {
+		t.Errorf("ledger lines = %+v, want one failed", lines)
+	}
+}
+
+func TestRunFix_UnknownIDNamesTheActions(t *testing.T) {
+	_, lines, err := runFixWith(t, &fixState{}, "nope", true, "")
+	if err == nil || !strings.Contains(err.Error(), "service:collector:former-label/move") || len(lines) != 0 {
+		t.Errorf("err = %v, lines %d", err, len(lines))
+	}
+}
