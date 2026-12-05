@@ -735,3 +735,54 @@ func TestParseCodexTrace_RepeatedPromptAfterAReplyIsANewTurn(t *testing.T) {
 		t.Errorf("turns = %d, want 2", n)
 	}
 }
+
+// Found by mutation testing (gremlins) on the lines the item parser added: each case below killed a
+// mutant the earlier tests let live.
+func TestParseCodexTrace_Items_TurnNumbers(t *testing.T) {
+	turns, err := (&Codex{}).ParseTrace("testdata/codex-items.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turns[0].Number != 1 || turns[1].Number != 2 {
+		t.Errorf("turn numbers = %d, %d; want 1, 2 (the empty opening turn is replaced, not counted)", turns[0].Number, turns[1].Number)
+	}
+}
+
+func TestParseCodexTrace_StepBeforeAnyPromptOpensTurnOne(t *testing.T) {
+	data := `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["ls"],"status":"completed","exit_code":0}}}`
+	turns := parseCodexJSONL(data)
+	if len(turns) != 1 || turns[0].Number != 1 || len(turns[0].Actions) != 1 {
+		t.Fatalf("got %+v, want turn 1 holding the command", turns)
+	}
+}
+
+func TestParseCodexTrace_CompletedCommandWithoutExitCodePassed(t *testing.T) {
+	data := `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["ls"],"status":"completed"}}}`
+	if a := parseCodexJSONL(data)[0].Actions[0]; !a.Success {
+		t.Errorf("completed command with no exit code: success %v, want true", a.Success)
+	}
+}
+
+func TestShortenAndCutRunes_Limits(t *testing.T) {
+	exact := strings.Repeat("a", 60)
+	if got := shorten(exact, 60); got != exact {
+		t.Errorf("shorten of exactly 60 bytes = %q, want it unchanged", got)
+	}
+	if got := cutRunes(strings.Repeat("b", 200), 200); len(got) != 200 {
+		t.Errorf("cutRunes of exactly 200 bytes kept %d", len(got))
+	}
+	long := "x" + strings.Repeat("é", 100) // two bytes each, so an odd limit falls inside one
+	for _, n := range []int{57, 199} {
+		got := cutRunes(long, n)
+		if len(got) > n || !utf8.ValidString(got) {
+			t.Errorf("cutRunes(_, %d) = %d bytes, valid %v; want at most %d valid bytes", n, len(got), utf8.ValidString(got), n)
+		}
+	}
+	if got := shorten(long, 60); len(got) > 60 {
+		t.Errorf("shorten(_, 60) = %d bytes, want at most 60", len(got))
+	}
+	// Transcripts can hold invalid bytes; a cut never panics on them.
+	if got := cutRunes("\x80\x80\x80", 2); got != "" {
+		t.Errorf("cutRunes of continuation bytes = %q, want empty", got)
+	}
+}
