@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 	"time"
@@ -425,5 +426,77 @@ func TestPlainSnapshot_KeepsProblemIDs(t *testing.T) {
 	}
 	if o := controller.SystemOverview(p); len(o.NeedsYou) != 1 {
 		t.Errorf("TUI overview items = %d, want the one problem once: %+v", len(o.NeedsYou), o.NeedsYou)
+	}
+}
+
+func confirmView(c *SystemConfirm, width int) string {
+	v := NewSystemView()
+	v.SetSize(width, 60)
+	v.SetSnapshot(controller.SystemSnapshot{At: time.Now(), Services: controller.StatusOverview{Services: []controller.ServiceStatus{
+		{ID: "model-proxy", Name: "model proxy", State: controller.ServiceOK, Attention: []controller.Attention{{Problem: "old", Kind: controller.AttentionOlderBuild}}}}}})
+	v.SetConfirm(c)
+	return strings.Join(strings.Fields(ansi.Strip(v.View())), " ")
+}
+
+// The action panel says each stage in words: the question, the second question naming what stays, that it is
+// being done, and how it ended.
+func TestSystemView_ConfirmPanelStages(t *testing.T) {
+	act := controller.ActionInfo{ID: "x/upgrade", Label: "Upgrade model-proxy to this build", Undo: "the service stays on this build"}
+	p := controller.Preview{Text: "model-proxy: 558 -> 599\nnotes here", Digest: "d"}
+	for _, c := range []struct {
+		name string
+		conf SystemConfirm
+		want []string
+	}{
+		{"asked", SystemConfirm{Action: act, Preview: p}, []string{"ACTION Upgrade model-proxy to this build", "model-proxy: 558 -> 599", "notes here", "y apply · n cancel"}},
+		{"second", SystemConfirm{Action: act, Preview: p, Second: true}, []string{"This cannot be undone: the service stays on this build.", "y to go ahead · n cancels"}},
+		{"busy", SystemConfirm{Action: act, Preview: p, Busy: true}, []string{"Doing it..."}},
+		{"done", SystemConfirm{Action: act, Preview: p, Result: "upgraded"}, []string{"Done: upgraded", "Esc closes"}},
+		{"failed", SystemConfirm{Action: act, Preview: p, Result: "did not come up", Failed: true}, []string{"Not done: did not come up"}},
+	} {
+		out := confirmView(&c.conf, 120)
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: panel lacks %q:\n%s", c.name, w, out)
+			}
+		}
+		if c.name != "asked" && strings.Contains(out, "y apply") {
+			t.Errorf("%s: still asks to apply", c.name)
+		}
+	}
+	// Narrow: wrapped, never cut.
+	long := SystemConfirm{Action: controller.ActionInfo{Label: "L", Undo: strings.Repeat("word ", 30) + "end"}, Second: true}
+	if out := confirmView(&long, 40); !strings.Contains(out, "word end.") {
+		t.Errorf("narrow panel cut its warning:\n%s", out)
+	}
+	if out := confirmView(nil, 120); strings.Contains(out, "ACTION") {
+		t.Errorf("no confirm, but a panel: %s", out)
+	}
+}
+
+// The selected item is the one under the cursor, on the overview only.
+func TestSystemView_SelectedItem(t *testing.T) {
+	v := NewSystemView()
+	if _, ok := v.SelectedItem(); ok {
+		t.Error("an item is selected before any reading")
+	}
+	v.SetSnapshot(controller.SystemSnapshot{At: time.Now(), Services: controller.StatusOverview{Services: []controller.ServiceStatus{
+		{ID: "a", Name: "a", State: controller.ServiceOK, Attention: []controller.Attention{{Problem: "one"}}},
+		{ID: "b", Name: "b", State: controller.ServiceOK, Attention: []controller.Attention{{Problem: "two"}}}}}})
+	if n, ok := v.SelectedItem(); !ok || n.ID != "service:a:one" {
+		t.Errorf("first = %+v %v", n, ok)
+	}
+	v.Move(1)
+	if n, ok := v.SelectedItem(); !ok || n.ID != "service:b:two" {
+		t.Errorf("second = %+v %v", n, ok)
+	}
+	v.Move(1) // onto the pages
+	if _, ok := v.SelectedItem(); ok {
+		t.Error("a page line is an item")
+	}
+	v.Move(-1)
+	v.OpenPage("2")
+	if _, ok := v.SelectedItem(); ok {
+		t.Error("an item is selected while a page is open")
 	}
 }

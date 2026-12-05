@@ -271,3 +271,36 @@ func TestActiveGateway(t *testing.T) {
 		t.Errorf("none marked: %q, want empty", name)
 	}
 }
+
+// An aimux older than a service does not "upgrade" it to its own older build.
+func TestOlderTarget(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		older    bool
+	}{
+		{"v0.14.0-558-gabc", "v0.14.0-599-gdef", false},
+		{"v0.14.0-599-gdef", "v0.14.0-558-gabc", true},
+		{"", "v0.14.0-599-gdef", false},
+		{"v0.14.0-599-gdef", "v0.14.0-599-gdef", false},
+	} {
+		got := olderTarget([]controller.UpgradeResult{{Name: "collector", From: c.from, To: c.to}})
+		if (got != "") != c.older {
+			t.Errorf("%s -> %s: %q, want older=%v", c.from, c.to, got, c.older)
+		}
+	}
+}
+
+// The downgrade check comes before anything is changed: the runner's dry run is checked first.
+func TestUpgradeRunner_ChecksBeforeChanging(t *testing.T) {
+	var calls []bool
+	run := checkedUpgrade(func(_ context.Context, _ string, dry bool) ([]controller.UpgradeResult, string, error) {
+		calls = append(calls, dry)
+		return []controller.UpgradeResult{{Name: "collector", From: "v0.14.0-599-gdef", To: "v0.14.0-558-gabc"}}, "table", nil
+	})
+	if _, err := run(context.Background(), "collector", false); err == nil || !strings.Contains(err.Error(), "newer than this aimux") {
+		t.Errorf("err = %v", err)
+	}
+	if len(calls) != 1 || !calls[0] {
+		t.Errorf("calls (dry?) = %v; want one dry run and no real one", calls)
+	}
+}

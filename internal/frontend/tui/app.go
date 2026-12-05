@@ -139,7 +139,12 @@ type App struct {
 	waterfallSandbox    string               // the sandbox that session runs in, "" on this machine
 	waterfallAt         time.Time            // when the reading on the screen began
 	// systemReader reads this machine for the System view; nil when the program that built the app gave none.
-	systemReader func(context.Context) controller.SystemSnapshot
+	systemReader  func(context.Context) controller.SystemSnapshot
+	actionDeps    controller.ActionDeps // what the System overview's actions are carried out by
+	ledgerDir     string                // where an applied action is recorded
+	pendingAction *controller.Action    // the action the System view's confirm panel is for
+	actionSeq     int                   // which preview the open panel is for; a reply for another is dropped
+	actionBusy    int                   // how many actions are being applied: quitting would cut it off before it rolls back
 
 	// Layout
 	layout *Layout
@@ -754,6 +759,10 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case profilesMsg:
 		a.profilesView.SetProfiles(msg)
 		return a, nil
+	case systemActionPreviewMsg:
+		return a.showSystemActionPreview(msg)
+	case systemActionDoneMsg:
+		return a.showSystemActionDone(msg)
 	case systemMsg:
 		// Two reads can be in flight; the one taken earlier never replaces the one taken later.
 		if snap := controller.SystemSnapshot(msg); !snap.At.Before(a.systemView.ReadAt()) {
@@ -1459,6 +1468,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Clear any status hint on keypress
 	a.statusHint = ""
 
+	if a.actionBusy > 0 && (msg.String() == "q" || msg.String() == "ctrl+c") {
+		a.statusHint = "An action is being applied; quit once it has finished"
+		return a, nil
+	}
 	switch msg.String() {
 	case "q":
 		if a.currentView == viewAgents {
@@ -1646,7 +1659,13 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return a, cmd
 			}
 		}
-		// On a page of the System view, Esc goes back to its overview before it leaves the screen.
+		// On the System view, Esc closes an action panel first, then goes back from a page to the overview.
+		if a.currentView == viewSystem && a.systemView.Confirm() != nil {
+			a.systemView.SetConfirm(nil)
+			a.pendingAction = nil
+			a.actionSeq++
+			return a, nil
+		}
 		if a.currentView == viewSystem && a.systemView.Back() {
 			return a, nil
 		}
@@ -1881,6 +1900,15 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "r":
 			a.statusHint = "Reading this machine..."
 			return a, tea.Batch(a.readSystem, a.readSystemHealth())
+		case "a":
+			return a.previewSystemAction()
+		case "y":
+			return a.answerSystemAction()
+		case "n":
+			// Cancels the open panel, and a preview still on its way, which then opens nothing.
+			a.systemView.SetConfirm(nil)
+			a.pendingAction = nil
+			a.actionSeq++
 		}
 	case viewPlugin:
 		if a.pluginView != nil {
@@ -1979,6 +2007,10 @@ func (a App) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 	case "export-otel":
 		return a.exportOTEL()
 	case "quit":
+		if a.actionBusy > 0 {
+			a.statusHint = "An action is being applied; quit once it has finished"
+			return a, nil
+		}
 		return a, tea.Quit
 	}
 	return a, nil

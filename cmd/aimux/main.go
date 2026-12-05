@@ -68,6 +68,7 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
+		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
 		app.SetSandboxCommand(sandboxSessionCommand)
 		app.SetSandboxEntrance(func() bool { return cmd.SandboxEntranceOn(home) })
 		app.SetSessionSearch(sessionContentSearch)
@@ -102,6 +103,7 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
+		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
 		app.SetSandboxCommand(sandboxSessionCommand)
 		app.SetSandboxEntrance(func() bool { return cmd.SandboxEntranceOn(home) })
 		app.SetSessionSearch(sessionContentSearch)
@@ -373,6 +375,8 @@ func createWebServer(port int) *web.Server {
 		Engines:     cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
 		Findings:    cmd.FindingsReader(home, version),
 		System:      cmd.SystemReader(home, version, cwd),
+		Actions:     cmd.ActionRunners(home, version),
+		LedgerDir:   filepath.Join(home, ".aimux", "ledger"),
 	})
 	s.SetActivity(localActivity(registry, home))
 	s.SetProfiles(controller.NewSessionProfiles(home, cmd.ProfileDir()))

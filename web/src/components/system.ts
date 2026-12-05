@@ -194,7 +194,26 @@ export function toolNotes(doc: ToolDoc): string[] {
 }
 
 // The System tab's first screen, as GET /api/system/overview serves controller.SystemOverview.
-export interface OverviewItem { text: string; level: string; page: string; session?: string; fix?: string; }
+export interface OverviewItem {
+  id: string; text: string; level: string; page: string; session?: string; fix?: string;
+  kind?: string; service?: string; row?: string; evidence?: string[];
+}
+
+// An action an item on the overview offers (GET /api/actions), and the preview of what it would do.
+export interface ActionInfo { id: string; item: string; label: string; reversible: boolean; undo?: string; }
+export interface ActionPreview { text: string; digest: string; }
+
+// actionFor is the action an item offers, or null: the same list aimux findings --fix takes.
+export function actionFor(actions: ActionInfo[] | null | undefined, itemId: string): ActionInfo | null {
+  return actions?.find(a => a.item === itemId) ?? null;
+}
+
+// applyBody is the POST /api/actions/{id} body that applies an action against the preview the owner saw; null
+// while an action that cannot be undone still lacks its second confirmation.
+export function applyBody(a: ActionInfo, p: ActionPreview, undoConfirmed: boolean): { digest: string; confirm_undo: boolean } | null {
+  if (!a.reversible && !undoConfirmed) return null;
+  return { digest: p.digest, confirm_undo: !a.reversible };
+}
 export interface OverviewPage { id: string; key: string; name: string; line: string; level: string; window: string; }
 export interface OverviewDoc { verdict: string[]; level: string; needs_you: OverviewItem[]; pages: OverviewPage[]; }
 

@@ -26,6 +26,70 @@ type SystemView struct {
 	cursor        int    // the selected line of the overview: the items that need the owner, then the pages
 	cursorLine    int    // where the selected line was drawn, so View can keep it on screen
 	now           func() time.Time
+	confirm       *SystemConfirm // an action awaiting the owner's answer; nil when none
+}
+
+// SystemConfirm is an action on the overview awaiting the owner's answer, with what it would do, and then what
+// was done. The app drives it (controller.ItemActions, Action.Preview, controller.ApplyAction); the view draws it.
+type SystemConfirm struct {
+	Action  controller.ActionInfo
+	Preview controller.Preview
+	Second  bool   // asked the second time: the action cannot be undone
+	Busy    bool   // being applied
+	Result  string // what was done, or why not; "" until then
+	Failed  bool
+}
+
+// SetConfirm shows an action awaiting the owner's answer, or (nil) closes it.
+func (v *SystemView) SetConfirm(c *SystemConfirm) { v.confirm = c }
+
+// Confirm is the action awaiting the owner's answer, nil when none.
+func (v *SystemView) Confirm() *SystemConfirm { return v.confirm }
+
+// SelectedItem is the overview item the cursor is on, when it is on one (not on a page line) and the overview is shown.
+func (v *SystemView) SelectedItem() (controller.NeedsYou, bool) {
+	if v.page != "" || v.snap == nil {
+		return controller.NeedsYou{}, false
+	}
+	o := v.overview()
+	if v.cursor < shown(o) {
+		return o.NeedsYou[v.cursor], true
+	}
+	return controller.NeedsYou{}, false
+}
+
+// confirmPanel draws the action awaiting an answer: its label, what it would do, and the question or the outcome.
+func (v *SystemView) confirmPanel() string {
+	c := v.confirm
+	// wrap fits a line to the screen by wrapping it: what an action would do, and what cannot be undone, is
+	// read in full, never cut at the edge.
+	wrap := func(text string) string {
+		if v.width > 6 {
+			return lipgloss.NewStyle().Width(v.width - 4).Render(text)
+		}
+		return text
+	}
+	indent := func(text string) string { return "  " + strings.ReplaceAll(text, "\n", "\n  ") }
+	var b strings.Builder
+	b.WriteString(healthTitleStyle.Render("ACTION") + "  " + c.Action.Label + "\n")
+	for _, l := range strings.Split(strings.TrimRight(c.Preview.Text, "\n"), "\n") {
+		if l != "" {
+			b.WriteString(indent(healthDimStyle.Render(wrap(l))) + "\n")
+		}
+	}
+	switch {
+	case c.Result != "" && c.Failed:
+		b.WriteString(indent(healthFailStyle.Render(wrap("Not done: "+c.Result))) + "\n  " + healthDimStyle.Render("Esc closes") + "\n")
+	case c.Result != "":
+		b.WriteString(indent(healthOKStyle.Render(wrap("Done: "+c.Result))) + "\n  " + healthDimStyle.Render("Esc closes") + "\n")
+	case c.Busy:
+		b.WriteString("  " + healthDimStyle.Render("Doing it...") + "\n")
+	case c.Second:
+		b.WriteString(indent(systemWarnStyle.Render(wrap("This cannot be undone: "+c.Action.Undo+"."))) + "\n  y to go ahead · n cancels\n")
+	default:
+		b.WriteString("  y apply · n cancel\n")
+	}
+	return b.String() + "\n"
 }
 
 func NewSystemView() *SystemView { return &SystemView{now: time.Now} }
@@ -173,6 +237,9 @@ func (v *SystemView) overviewBody() string {
 		controller.FindingOK: healthOKStyle.Render,
 	}
 	b.WriteString(healthTitleStyle.Render("SYSTEM") + "   " + render[o.Level](strings.Join(o.Verdict, " · ")) + "\n\n")
+	if v.confirm != nil {
+		b.WriteString(v.confirmPanel())
+	}
 	// fit cuts text to room terminal cells, whole characters at a time.
 	fit := func(text string, room int) string {
 		if room > 3 && lipgloss.Width(text) > room {

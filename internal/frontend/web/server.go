@@ -104,6 +104,10 @@ type MachineReaders struct {
 	Findings func(context.Context, time.Time) (controller.FindingsReport, error)
 	// System is one reading of the whole machine, the one the TUI's System view shows; the overview is made from it.
 	System func(context.Context) controller.SystemSnapshot
+	// Actions carry out what the overview's items offer (cmd.ActionRunners), and LedgerDir is where each
+	// applied action is recorded; without them the System tab offers no actions.
+	Actions   controller.ActionDeps
+	LedgerDir string
 }
 
 func (s *Server) SetMachineReaders(m MachineReaders) { s.machine = m }
@@ -280,6 +284,8 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/timeline", s.handleTimeline)
 	mux.HandleFunc("GET /api/findings", s.handleFindings)
 	mux.HandleFunc("GET /api/system/overview", s.handleSystemOverview)
+	mux.HandleFunc("GET /api/actions", s.handleActions)
+	mux.HandleFunc("POST /api/actions/{id...}", s.handleAction)
 	mux.HandleFunc("GET /api/profiles", s.handleProfiles)
 	mux.HandleFunc("GET /api/services", s.handleServices)
 	mux.HandleFunc("GET /api/proxy/doctor", s.handleProxyDoctor)

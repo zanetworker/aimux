@@ -63,7 +63,7 @@ func (a App) mainView() string {
 		a.headerView.SetHint("j/k:scroll  d/u:page  r:refresh  Esc:back")
 	case viewSystem:
 		if a.systemView.Page() == "" {
-			a.headerView.SetHint("j/k:move  Enter:open  1-6:page  r:refresh  Esc:back")
+			a.headerView.SetHint("j/k:move  Enter:open  a:act  1-6:page  r:refresh  Esc:back")
 		} else {
 			a.headerView.SetHint("j/k:scroll  d/u:page  1-6:page  r:refresh  Esc:overview")
 		}

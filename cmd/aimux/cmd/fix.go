@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,27 +24,27 @@ import (
 // preview); Move is `aimux setup --apply` for the service's part (its --check as the preview).
 func ActionRunners(home, version string) controller.ActionDeps {
 	return controller.ActionDeps{
-		Upgrade: func(ctx context.Context, service string, dryRun bool) (string, error) {
+		Upgrade: checkedUpgrade(func(ctx context.Context, service string, dryRun bool) ([]controller.UpgradeResult, string, error) {
 			var notes bytes.Buffer
 			results, off, err := runUpgrade(ctx, home, version, []string{service}, []string{service}, dryRun, &notes)
 			if err != nil {
-				return "", err
+				return nil, "", err
 			}
 			var out bytes.Buffer
 			if err := writeUpgrade(&out, version, filepath.Join(home, ".aimux", "services"), results, []string{service}, dryRun, false); err != nil {
-				return out.String(), err
+				return results, strings.TrimSpace(notes.String() + out.String()), err
 			}
 			text := strings.TrimSpace(notes.String() + out.String())
 			if len(off) > 0 {
-				return text, fmt.Errorf("%s is turned off; turn it on first", strings.Join(off, ", "))
+				return results, text, fmt.Errorf("%s is turned off; turn it on first", strings.Join(off, ", "))
 			}
 			for _, r := range results {
 				if !dryRun && r.Problem != "" {
-					return text, errors.New(r.Problem)
+					return results, text, errors.New(r.Problem)
 				}
 			}
-			return text, nil
-		},
+			return results, text, nil
+		}),
 		Move: func(ctx context.Context, service string, dryRun bool) (string, error) {
 			part := partOfService(service)
 			if part == "" {
@@ -146,18 +147,50 @@ func runFix(ctx context.Context, o controller.Overview, id string, deps controll
 			return errFixDeclined
 		}
 	}
-	result, applyErr := a.Apply(ctx, p.Digest)
-	if errors.Is(applyErr, controller.ErrStalePreview) || errors.Is(applyErr, controller.ErrPreviewFailed) {
-		return applyErr // nothing was done, so there is nothing to record
-	}
+	// Asked twice (or --yes): the second confirmation an action that cannot be undone needs is given.
+	result, err := controller.ApplyAction(ctx, a, p.Digest, true, ledgerDir, now())
 	if result != "" {
 		_, _ = fmt.Fprintln(out, result)
 	}
-	if err := controller.RecordAction(ledgerDir, a.Item, a.ID, applyErr, now()); err != nil {
-		if applyErr != nil {
-			return fmt.Errorf("%w (and it was not recorded in the ledger: %v)", applyErr, err)
+	return err
+}
+
+// olderTarget says which service this aimux would take to an older build than it runs (a dashboard or TUI left
+// running from an older aimux): "" when none. Such an upgrade is refused; the newest aimux should do it.
+func olderTarget(results []controller.UpgradeResult) string {
+	for _, r := range results {
+		from, to := controller.BuildNumber(r.From), controller.BuildNumber(r.To)
+		if from == "" || to == "" {
+			continue
 		}
-		return fmt.Errorf("done, but not recorded in the ledger: %w", err)
+		if f, t := atoiOr(from), atoiOr(to); f > t {
+			return fmt.Sprintf("%s runs build %s, newer than this aimux (%s); upgrade it from the newest aimux", r.Name, from, to)
+		}
 	}
-	return applyErr
+	return ""
+}
+
+func atoiOr(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// checkedUpgrade is the upgrade action's runner over raw (aimux upgrade for one service, dry or not): before
+// anything is changed, a dry run says what the upgrade would do, and an upgrade to an older build than the
+// service runs (from an aimux left running at an older build) is refused there.
+func checkedUpgrade(raw func(ctx context.Context, service string, dryRun bool) ([]controller.UpgradeResult, string, error)) controller.ServiceRunner {
+	return func(ctx context.Context, service string, dryRun bool) (string, error) {
+		results, text, err := raw(ctx, service, true)
+		if older := olderTarget(results); older != "" {
+			return text, errors.New(older)
+		}
+		if dryRun || err != nil {
+			return text, err
+		}
+		_, text, err = raw(ctx, service, false)
+		return text, err
+	}
 }
