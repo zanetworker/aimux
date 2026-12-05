@@ -69,6 +69,8 @@ func main() {
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
 		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
+		cwd, _ := os.Getwd()
+		go cmd.NeedsYouWatcher(home, version, cwd, "")(context.Background()) // no dashboard here: the note says where to look
 		app.SetSandboxCommand(sandboxSessionCommand)
 		app.SetSandboxEntrance(func() bool { return cmd.SandboxEntranceOn(home) })
 		app.SetSessionSearch(sessionContentSearch)
@@ -104,6 +106,8 @@ func main() {
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
 		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
+		cwd, _ := os.Getwd()
+		go cmd.NeedsYouWatcher(home, version, cwd, fmt.Sprintf("http://127.0.0.1:%d/#system", port))(context.Background())
 		app.SetSandboxCommand(sandboxSessionCommand)
 		app.SetSandboxEntrance(func() bool { return cmd.SandboxEntranceOn(home) })
 		app.SetSessionSearch(sessionContentSearch)
@@ -141,6 +145,8 @@ func main() {
 		LiveIDs:          cmd.LiveIDsVia(disco.Discover),
 		SpawnAgent:       buildSpawnFn(disco, cfg),
 		WebServer: func(port int) error {
+			cwd, _ := os.Getwd()
+			go cmd.NeedsYouWatcher(home, version, cwd, fmt.Sprintf("http://127.0.0.1:%d/#system", port))(context.Background())
 			return createWebServer(port).Start()
 		},
 		SkipPermissions: cfg.Resume.SkipPermissions,

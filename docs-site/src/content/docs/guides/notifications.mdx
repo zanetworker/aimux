@@ -30,6 +30,10 @@ notifications:
 | Idle | Off | Agent finished a turn (noisy if on) |
 | Done | On | Agent session completed |
 
+## Something new needs you
+
+While the TUI or the dashboard runs, aimux looks at this machine every five minutes, as the System view does, and when an item on its "needs you" list is new (a service on an older build, a sandbox in Error, tools that fail often) it sends one macOS notification: `aimux: something needs you`, or `aimux: 3 things need you`, with the first item's words. With the dashboard running and `terminal-notifier` installed (`brew install terminal-notifier`), clicking it opens the dashboard's System tab (`/#system`); otherwise the note says where to look (`M` in aimux). There is no daily summary and no repeat: what already needed you when aimux started is recorded without a note, an item notifies once while it stays on the list, and again only if it leaves and comes back. Several running aimux processes share `~/.aimux/needs-you-seen.json`, so a new item is notified once.
+
 ## Muting
 
 Press `m` in the TUI to mute all notifications for the current session. This does not change the config file.

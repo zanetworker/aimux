@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { totalShowable, defaultSwitches } from './components/sessionFilter.ts';
+import { tabFromHash } from './components/system';
 import { useAgentStream } from './hooks/useAgentStream';
 import type { Agent } from './types';
 import { StatsBar } from './components/StatsBar';
@@ -24,7 +25,8 @@ type ViewTab = 'agents' | 'sessions' | string;
 
 export default function App() {
   const { agents, loading: agentsLoading, hooksHint } = useAgentStream();
-  const [activeTab, setActiveTab] = useState<ViewTab>('agents');
+  // A link to #system (aimux's notification that something needs you) opens the System tab.
+  const [activeTab, setActiveTab] = useState<ViewTab>(() => tabFromHash(window.location.hash, 'agents'));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showLaunch, setShowLaunch] = useState(false);
   const [statusFilter, setStatusFilter] = useState<number | null>(null);
