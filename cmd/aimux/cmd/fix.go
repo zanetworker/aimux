@@ -81,6 +81,9 @@ func runFix(ctx context.Context, o controller.Overview, id string, deps controll
 	}
 	p, err := a.Preview(ctx)
 	if err != nil {
+		if p.Text != "" {
+			_, _ = fmt.Fprintf(out, "%s\n\n%s\n\n", a.Label, p.Text) // what the command said is often why
+		}
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "%s\n\n%s\n\n", a.Label, p.Text)
@@ -95,14 +98,17 @@ func runFix(ctx context.Context, o controller.Overview, id string, deps controll
 		}
 	}
 	result, applyErr := a.Apply(ctx, p.Digest)
-	if errors.Is(applyErr, controller.ErrStalePreview) {
+	if errors.Is(applyErr, controller.ErrStalePreview) || errors.Is(applyErr, controller.ErrPreviewFailed) {
 		return applyErr // nothing was done, so there is nothing to record
 	}
 	if result != "" {
 		_, _ = fmt.Fprintln(out, result)
 	}
 	if err := controller.RecordAction(ledgerDir, a.Item, a.ID, applyErr, now()); err != nil {
-		_, _ = fmt.Fprintf(out, "(the action was not written to the ledger: %v)\n", err)
+		if applyErr != nil {
+			return fmt.Errorf("%w (and it was not recorded in the ledger: %v)", applyErr, err)
+		}
+		return fmt.Errorf("done, but not recorded in the ledger: %w", err)
 	}
 	return applyErr
 }

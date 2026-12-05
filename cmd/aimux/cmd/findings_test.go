@@ -77,3 +77,29 @@ func TestClaudeMCPServers_NamesOnly(t *testing.T) {
 		}
 	}
 }
+
+// --fix prints text and asks questions: with --json it refuses rather than mix the two. An unknown id is
+// said, with what there is.
+func TestFindingsFix_Command(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	saved := jsonOutput
+	defer func() { jsonOutput = saved }()
+
+	jsonOutput = true
+	c := newFindingsCmd()
+	c.SetArgs([]string{"--fix", "anything"})
+	c.SetOut(&bytes.Buffer{})
+	c.SetErr(&bytes.Buffer{})
+	if err := c.Execute(); err == nil || !strings.Contains(err.Error(), "--json") {
+		t.Errorf("--fix with --json: %v", err)
+	}
+
+	jsonOutput = false
+	c = newFindingsCmd()
+	c.SetArgs([]string{"--fix", "nope"})
+	c.SetOut(&bytes.Buffer{})
+	c.SetErr(&bytes.Buffer{})
+	if err := c.Execute(); err == nil || !strings.Contains(err.Error(), "nope:") {
+		t.Errorf("--fix nope: %v", err)
+	}
+}

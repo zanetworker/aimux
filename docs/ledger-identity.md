@@ -64,6 +64,7 @@ A reader applies these rules when it reads, so the order lines arrive in does no
 7. Two primary tool calls with the same session and call id are one invocation, and the earliest is kept. This covers a sandbox that has hooks, where the collector and the tool gateway would both report the same call.
 8. A `session` or `agent` line is a fact, not a call. One with no session is listed as unmatched. A writer's fact about a session or an agent that is written again unchanged, as a writer that restarted does, is held to one, the earliest; one that differs from the last is kept, with its time, also when it returns to an earlier value. The same fact learned another way (seen, reported) is another line.
 9. A secondary tool call that a harness reported (`aimux.learned` is `reported`), that names its session, and whose call no primary line in that session has, is an orphan: something was reported for a call nothing recorded. It is set apart, and never counted as a call. A secondary line written on the call's own path, as the MCP proxy's are, is a witness and stays under rule 4.
+10. An `action` line is something the owner had aimux do, not a call: it has no session and is neither counted nor listed as unmatched.
 
 When rules overlap they apply in this order: duplicates are removed first (rule 1), then a secondary tool call that a primary line covers is dropped (rule 2), even when it has no session, and only then are lines with no call id or no session set apart (rules 3 and 5).
 

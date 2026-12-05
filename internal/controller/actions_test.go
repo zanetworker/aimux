@@ -40,9 +40,15 @@ func TestItemActions_ByKind(t *testing.T) {
 	deps := ActionDeps{Upgrade: up.run, Move: mv.run}
 
 	acts := ItemActions(staleProxy(), deps)
-	if len(acts) != 1 || acts[0].ID != "service:model-proxy:older-build/upgrade" || !acts[0].Reversible ||
-		acts[0].Label != "Upgrade model-proxy to this build" {
-		t.Fatalf("stale proxy actions = %+v", acts)
+	// Not reversible: a failed upgrade is rolled back, but once the new build answers aimux does not go back.
+	if len(acts) != 1 || acts[0].ID != "service:model-proxy:older-build/upgrade" || acts[0].Reversible ||
+		acts[0].Label != "Upgrade model-proxy to this build" || !strings.Contains(acts[0].Undo, "stays on this build") ||
+		!strings.Contains(acts[0].Undo, "turns in flight") {
+		t.Fatalf("stale proxy actions = %+v; want not reversible, saying it stays and that turns in flight end", acts)
+	}
+	col := ItemActions(NeedsYou{ID: "service:collector:older-build", Kind: AttentionOlderBuild, Service: "collector"}, deps)
+	if len(col) != 1 || strings.Contains(col[0].Undo, "turns in flight") {
+		t.Errorf("collector upgrade = %+v; only the model proxy ends turns", col)
 	}
 
 	moved := ItemActions(NeedsYou{ID: "service:collector:former-label", Kind: AttentionFormerLabel, Service: "collector"}, deps)
@@ -89,14 +95,28 @@ func TestAction_PreviewThenApply(t *testing.T) {
 	}
 }
 
+// A preview that fails keeps what the command said and is ErrPreviewFailed, so nothing is taken as done.
 func TestAction_RunnerErrorsAreReturned(t *testing.T) {
-	boom := func(context.Context, string, bool) (string, error) { return "", errors.New("launchctl failed") }
+	boom := func(context.Context, string, bool) (string, error) { return "model-proxy: not installed", errors.New("launchctl failed") }
 	a := ItemActions(staleProxy(), ActionDeps{Upgrade: boom})[0]
-	if _, err := a.Preview(context.Background()); err == nil || !strings.Contains(err.Error(), "launchctl failed") {
-		t.Errorf("preview error = %v", err)
+	p, err := a.Preview(context.Background())
+	if !errors.Is(err, ErrPreviewFailed) || !strings.Contains(err.Error(), "launchctl failed") || p.Text != "model-proxy: not installed" {
+		t.Errorf("preview = %+v, %v", p, err)
 	}
-	if _, err := a.Apply(context.Background(), strings.Repeat("0", 64)); err == nil {
-		t.Error("apply with a failing runner returned no error")
+	if _, err := a.Apply(context.Background(), strings.Repeat("0", 64)); !errors.Is(err, ErrPreviewFailed) {
+		t.Errorf("apply over a failing preview = %v, want ErrPreviewFailed", err)
+	}
+	runFails := func(_ context.Context, _ string, dry bool) (string, error) {
+		if dry {
+			return "would", nil
+		}
+		return "half done", errors.New("did not come up")
+	}
+	b := ItemActions(staleProxy(), ActionDeps{Upgrade: runFails})[0]
+	p, _ = b.Preview(context.Background())
+	out, err := b.Apply(context.Background(), p.Digest)
+	if err == nil || errors.Is(err, ErrPreviewFailed) || out != "half done" {
+		t.Errorf("apply = %q, %v; want what it printed and the run's error", out, err)
 	}
 }
 

@@ -45,11 +45,15 @@ type Preview struct {
 // ErrStalePreview is an Apply whose preview no longer says what the action would do: nothing was done.
 var ErrStalePreview = errors.New("what this would do has changed since the preview; preview it again")
 
+// ErrPreviewFailed is a preview (or Apply's check of it) that could not be made: nothing was done.
+var ErrPreviewFailed = errors.New("could not say what it would do")
+
 // Preview says what the action would do, changing nothing.
 func (a Action) Preview(ctx context.Context) (Preview, error) {
 	text, err := a.run(ctx, true)
 	if err != nil {
-		return Preview{}, fmt.Errorf("preview %s: %w", a.ID, err)
+		// What the command said is kept: it is often why.
+		return Preview{Text: text}, fmt.Errorf("%w (%s): %w", ErrPreviewFailed, a.ID, err)
 	}
 	sum := sha256.Sum256([]byte(text))
 	return Preview{Text: text, Digest: hex.EncodeToString(sum[:])}, nil
@@ -73,8 +77,8 @@ func (a Action) Apply(ctx context.Context, digest string) (string, error) {
 }
 
 // ItemActions are the actions aimux can take on an item, by the kind of problem it is: a service on an older
-// build is upgraded (reversible: the previous build is kept, and put back if the new one does not answer); a
-// job under a former name is moved (not undone once it succeeded). An item with no action aimux can take gets
+// build is upgraded (the previous build is put back if the new one does not answer, but one that answers is not
+// undone); a job under a former name is moved (not undone once it succeeded). An item with no action aimux can take gets
 // none: its Fix says what the owner can do.
 func ItemActions(n NeedsYou, deps ActionDeps) []Action {
 	if n.Service == "" {
@@ -83,7 +87,12 @@ func ItemActions(n NeedsYou, deps ActionDeps) []Action {
 	svc := n.Service
 	switch {
 	case n.Kind == AttentionOlderBuild && deps.Upgrade != nil:
-		return []Action{{ID: n.ID + "/upgrade", Item: n.ID, Label: "Upgrade " + svc + " to this build", Reversible: true,
+		// A failed upgrade puts the previous build back; one that worked is not undone by aimux.
+		undo := "the service stays on this build; aimux does not put the previous one back"
+		if svc == "model-proxy" {
+			undo += ", and restarting the model proxy ends the turns in flight on it"
+		}
+		return []Action{{ID: n.ID + "/upgrade", Item: n.ID, Label: "Upgrade " + svc + " to this build", Undo: undo,
 			run: func(ctx context.Context, dry bool) (string, error) { return deps.Upgrade(ctx, svc, dry) }}}
 	case n.Kind == AttentionFormerLabel && deps.Move != nil:
 		return []Action{{ID: n.ID + "/move", Item: n.ID, Label: "Move " + svc + "'s job to its current name",

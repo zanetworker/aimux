@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -53,9 +56,15 @@ func newFindingsCmd() *cobra.Command {
 				return fmt.Errorf("find the home directory for the ledger: %w", err)
 			}
 			if fix != "" {
+				if jsonOutput {
+					return errors.New("--fix shows what it would do and asks before doing it: it has no --json; leave --json out")
+				}
+				// An interrupt cancels a running upgrade's wait; the controller then puts the previous program back.
+				ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+				defer stop()
 				cwd, _ := os.Getwd()
-				o := controller.SystemOverview(SystemReader(home, rootCmd.Version, cwd)(cmd.Context()))
-				return runFix(cmd.Context(), o, fix, ActionRunners(home, rootCmd.Version), yes,
+				o := controller.SystemOverview(SystemReader(home, rootCmd.Version, cwd)(ctx))
+				return runFix(ctx, o, fix, ActionRunners(home, rootCmd.Version), yes,
 					bufio.NewReader(cmd.InOrStdin()), cmd.OutOrStdout(), filepath.Join(home, ".aimux", "ledger"), time.Now)
 			}
 			report, err := FindingsReader(home, rootCmd.Version)(cmd.Context(), opts.Since)
