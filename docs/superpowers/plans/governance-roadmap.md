@@ -35,25 +35,19 @@ Three things hold on the way there:
 
 ## Now
 
-The whole list, in order. Two sessions share it, each holding its own lines (agreed 2026-12-04): **this session**
-(the programme driver) and **fork-aimux-upgrade**. Each edits only the stage rows it holds; this table is kept by
-the driver, with the other session's lines as it reports them.
+Two sessions share the work (agreed 2026-12-04): **the driver** (this programme's session) and
+**fork-aimux-upgrade**. Each edits only the stage rows it holds; the driver keeps this table.
 
-| | Stages | Held by | |
-|---|---|---|---|
-| Done | 0, 1, 2, 3, 5 | | Land what is waiting; one record; one way in; a second engine by choice; see everything (closed 2026-12-03) |
-| Ready to close? | 4 | driver | The right model per task: every piece is built and the services run current builds; the owner decided not to set the subagent role. To check with the owner |
-| In progress | 4d phase 2, slice 3 | driver | Done: the entrance (#251), its login provider (#252), the compiler (#255), the profile engine (#256), the setting `sandbox_entrance` (#257), leases by token (#260), the lease in a header with 60 s leases and a restart window (#262). Left: the live check, one Wingman turn with the entrance on (waits on the owner) |
-| In progress | 4d phase 2, slices 4 and on | fork-aimux-upgrade | Interactive sandboxes (spec: `2026-12-03-interactive-sandboxes.md`; step 0: `2026-12-04-interactive-sandbox-step0.md`, the lease travels in `X-Aimux-Lease`, [#262](https://github.com/zanetworker/aimux/pull/262)). Done: a sandbox session from a profile, live, its calls in `aimux timeline` as `sandbox ax-… · profile research` ([#263](https://github.com/zanetworker/aimux/pull/263)); the TUI's `:new` offers sandbox profiles ([#265](https://github.com/zanetworker/aimux/pull/265)); one command for both kinds, `aimux spawn --profile <name>` (a sandbox profile starts a sandbox session, a host profile a host one; `aimux claude` takes no `--profile`, agreed with the owner after a Codex review, [#268](https://github.com/zanetworker/aimux/pull/268)). 4d's done-when, a host session and a sandboxed one started from the same command and both recorded, is built and waits on the owner turning the entrance on for a live check. Next: the folder copy, then resume by id |
-| Done | host profiles | fork-aimux-upgrade | In another shape than first planned: profiles start through `aimux spawn --profile` for host and sandbox alike ([#268](https://github.com/zanetworker/aimux/pull/268)); `aimux claude` takes no `--profile`, since Codex CLI has a `--profile` of its own |
-| In progress | Vertex engine | fork-aimux-upgrade | Approved by the owner on 2026-12-03: the Codex review folded into the spec, shown to the owner once, then built; `claude-vertex` and `claude-sub` then go away |
-| In progress | 5b | driver | See it in one place. Left: the Timeline-to-Trace jump on the dashboard; the harnesses and sandboxes on the dashboard's System tab |
-| In progress | 4c | driver | A first page outside the terminal. Left: the dashboard header and the TUI cost view move to the meter, which needs prices (6) |
-| Waiting on the owner | 5c | driver | From findings to actions: draft design #250, two questions (is the first set right; the digest as a notification or a page) |
-| Designed, parked | budgets | | Engine budgets: spec written, Codex-reviewed (sound with changes); the review is to be folded into the spec |
-| Next, whoever is free first | 6, then 5d | | Numbers and "auto": prices, per-call routing, the eval engine; then one MCP proxy with trust as its feature |
-| Later | 4b, 7, 8 | | A limit continues on another engine; every session covered; the managed-sessions design (left alone by the owner's decision) |
-| Beside this list | | | Idle time and doze, designed in its own session (it will propose ledger line kinds). "Sign in with ChatGPT" for Codex, once it is open beyond launch partners |
+| | | Held by |
+|---|---|---|
+| **In progress** | 4d's live checks, with the entrance on: a Wingman turn through the entrance (slice 3), and a host and a sandbox session from `aimux spawn --profile`, both in `aimux timeline` (4d's done-when) | driver; fork-aimux-upgrade |
+| **Next** | The Vertex engine: the spec with Codex's review folded in, shown to the owner once, then built; `claude-vertex` and `claude-sub` then go away | fork-aimux-upgrade |
+| Then | Stage 6, prices first (which also finishes 4c), then per-call routing and the eval engine; then 5d | whoever is free |
+| Waiting on the owner | 5c, from findings to actions (draft #250). Recommended to him: keep the first set of actions but leave the subagent role until stage 6; the digest a notification only when a new item appears, linking to the System overview | driver |
+| Left in 5b | The Timeline-to-Trace jump on the dashboard; the harnesses and sandboxes on the dashboard's System tab | driver |
+| Parked | Interactive-sandbox follow-ups (folder copy, resume by id, `aimux sandbox diff/apply`) until after stage 6; engine budgets (spec reviewed, review to fold in); 4b, 7, 8; the managed-sessions design | |
+| Done | Stages 0, 1, 2, 3, 4, 5 | |
+| Beside this list | Idle time and doze, in its own session. "Sign in with ChatGPT" for Codex, once it is open beyond launch partners | |
 
 ## Stages
 
@@ -65,7 +59,7 @@ A stage is done when its "done when" line is true on the owner's machine, not wh
 | 1. One record | Ledger files written by the model proxy; a reader; a first meter | `aimux cost` shows requests and tokens per session and model for a day of real use, and its totals match `aimux model proxy stats` | Slice 1 | Done on the owner's machine, 2026-12-01. Built: the schema, writer and reader ([#138](https://github.com/zanetworker/aimux/pull/138)), what identifies a turn ([#139](https://github.com/zanetworker/aimux/pull/139)), the model proxy writing a line per call ([#140](https://github.com/zanetworker/aimux/pull/140)), and `aimux cost`. Checked: for every full day from 2026-11-26 to 2026-11-30 the stable proxy's ledger and its request history agree call for call and token for token (1,755 calls and 483.8 M input tokens on 2026-11-29, for one); over the whole ledger `aimux cost` counts 4,569 of 4,570 model calls, the one left out reported as `unmatched` (a call with no session), 36 input and 13 output tokens apart |
 | 2. One way in, and identity | The entry wrapper behind `claude-codex`; the registry of parts; the parts menu in `aimux setup`; `enable`, `disable`; job files generated from the registry | A background call carries its session in the ledger; the model proxy's job file is one aimux wrote | Slice 2, base items B1 and B3 | Done on the owner's machine, 2026-11-26. Both conditions hold: all 56 background and subagent calls the stable proxy recorded that day carry their session (and all 190 main ones), and the model proxy and the MCP proxy are under management, adopted through the menu in `aimux setup` with no restart, `aimux setup --check` saying "Nothing to change". One thing the owner found on that run is still to build: starting a session through the proxy takes an `eval` line nobody would guess; a launcher (`aimux claude`) is proposed and waits on his word for the name. Plan: `2026-11-25-stage-2-one-way-in.md`; settings shape: `../specs/2026-11-25-parts-settings.md` |
 | 3. A second engine, by choice | Anthropic passthrough and a sandbox entrance; switching model by hand in a session | A Claude session routed through the proxy runs a streamed tool call on Anthropic, then continues on Codex | Slice 8a | Done on the owner's machine, 2026-11-26: a Claude session through the proxy ran tool calls on Anthropic, continued on Codex and came back, in his own interactive session, and the stable proxy answers with both engines. Not built: the sandbox entrance, which moves to the profiles work after stage 4. Plan: `2026-11-25-stage-3-second-engine.md` |
-| 4. The right model per task | Roles mapped to engines; fallback on a limit error | A helper runs on another engine than its main conversation without being told to, and the ledger shows both | Slices 8b, 8c | In progress, built but for one piece. The owner approved the plan on 2026-11-26 (`2026-11-26-stage-4-right-model-per-task.md`). Done and merged: task 0, evidence; task 1, every model call has a role (`aimux cost --by role`; on the owner's ledger, 331 main and 85 subagent calls in a day); task 2, `models`, `roles` and `on_limit` in the settings, with `aimux engine model` and `aimux engine role`, and what each of his subagent definitions runs on in `aimux engine list`; task 3, the subagent role reaches a session through its shell; the first half of task 4, the plan's allowance read from each answer and shown (`aimux model proxy status`: 38% of the week used on 2026-11-26), and a limit named `short` or `plan` on the ledger line. Left for the driver: the `on_limit: report` line. Left for the owner: `aimux upgrade`, since his services run build 301 and none of this is in the running proxy until then; then set a role and see a subagent on Codex On 2026-11-27 the owner decided not to set the subagent role (see the decision log): the settings, the commands and the views stay, and choosing a model for a subagent's work moves to stage 6. |
+| 4. The right model per task | Roles mapped to engines; fallback on a limit error | A helper runs on another engine than its main conversation without being told to, and the ledger shows both | Slices 8b, 8c | Done, closed by the owner on 2026-12-05 ("let's close what's built"). Roles map to engines, `on_limit: report` records what a fallback would have done, and the services run current builds; the owner chose not to set the subagent role (2026-11-27). The fallback itself is 4b |
 | 4, in parallel. Evals resume | In the eval session: contracts, detection in shadow, migration, the review queue | A correction made in a Codex session appears in the review queue | Eval phases 0 to 3; base item B5, built in this stage | Paused by the owner. Resumes after stage 1 only on his word |
 | 4b. A limit continues on another engine | The fallback the stage 4 report prepares: decided before the first byte, only on a fresh turn, lasting the whole turn | A session that meets Claude's plan limit carries on on Codex and says so | Slice 8c | Not planned yet: waits on a captured plan limit and the owner's decision on who may be sent to a second provider |
 | 4c. A first page outside the terminal | One page in the web dashboard: the services and their health, the proxy's diagnosis, engines and roles, cost per session, engine and role; the TUI and dashboard cost views read the ledger's meter | The owner answers "is anything broken, what ran where" from a browser, and the three frontends agree on cost | New, approved by the owner on 2026-11-26 | In progress. Done: the dashboard's System tab ([#183](https://github.com/zanetworker/aimux/pull/183), [#184](https://github.com/zanetworker/aimux/pull/184)) and the TUI's System view on `M` ([#186](https://github.com/zanetworker/aimux/pull/186)): services, the proxy's diagnosis, engines and roles, model calls by role, model, session and day, read from the same functions as the commands. Left: the dashboard header and the TUI cost view still count from transcripts; they move to the meter with prices |
@@ -125,22 +119,22 @@ when the one before it is done. The Stages table above says when each is done.
 
 | Slice | What it delivers | Depends on | State |
 |---|---|---|---|
-| 0a | Passthrough test: does the Claude login work through a local address | nothing | Host half passed. Sandbox half with the Wingman session |
+| 0a | Passthrough test: does the Claude login work through a local address | nothing | Done. Host half 2026-11-24; sandbox half 2026-12-02 (step 0 of 4d phase 2): Claude Code's own login, passed through the entrance, not the owner's added by aimux |
 | 0b | `aimux status` | nothing | Done, live ([#130](https://github.com/zanetworker/aimux/pull/130)) |
 | 0c | Ledger line and the rule that counts each action once | nothing | Done ([#129](https://github.com/zanetworker/aimux/pull/129)) |
-| 1 | The ledger: lines with ids and both models; a reader; a first meter | 0c | Next |
-| 2 | Entry wrapper | 1 | Not started |
-| 3 | Reporting hook through the collector; then Codex | 1 | Not started |
-| 4 | MCP proxy and tool gateway write lines; pins in warn mode; sandbox log reader | 1 | Not started |
-| 5 | Full meter | 1 | Not started |
-| 6 | Traces produced from the ledger | 1 | Not started |
-| 7 | Rules | 1 | Not started |
-| 8a | Anthropic passthrough engine and a sandbox entrance; switching by hand | 0a | Not started |
-| 8b | Engine policies: roles mapped to engines | 8a | Not started |
-| 8c | Fallback when a limit error comes back | 8a | Not started |
-| 8d | Model catalog, `aimux models`, "auto" by rules | 8b | Not started |
+| 1 | The ledger: lines with ids and both models; a reader; a first meter | 0c | Done (stage 1) |
+| 2 | Entry wrapper | 1 | Done (stage 2: `aimux claude`) |
+| 3 | Reporting hook through the collector; then Codex | 1 | Claude Code done (stage 5, the collector's facts); Codex not started |
+| 4 | MCP proxy and tool gateway write lines; pins in warn mode; sandbox log reader | 1 | Partly: tool calls are ledger lines through the model proxy and the collector (stage 5); see the stage 5 and 5d rows |
+| 5 | Full meter | 1 | Partly: the meter by session, role, tool and subagent (stages 1, 5); prices are stage 6 |
+| 6 | Traces produced from the ledger | 1 | Partly: the timeline and the waterfall (stages 5, 5b) |
+| 7 | Rules | 1 | Not started (stage 6) |
+| 8a | Anthropic passthrough engine and a sandbox entrance; switching by hand | 0a | Done (stage 3); the sandbox entrance is 4d phase 2 |
+| 8b | Engine policies: roles mapped to engines | 8a | Done (stage 4) |
+| 8c | Fallback when a limit error comes back | 8a | Report only (`on_limit: report`, stage 4); the fallback itself is 4b |
+| 8d | Model catalog, `aimux models`, "auto" by rules | 8b | Catalog and `aimux models` done (stage 4); "auto" by rules is stage 6 |
 | 8e | Keeping both engines warm | 8a | Not started. Rests on an untested Codex ability |
-| 8f | The route function as auto's second tier | 8d | Not started |
+| 8f | The route function as auto's second tier | 8d | Not started (stage 6) |
 
 Base items from the product-shape draft: B1 the registry of parts, B2 the service contract (done by doing slices
 3 and 4), B3 generated job files, B4 sessions with triggers, B5 one shared session reader.
@@ -200,6 +194,10 @@ Base items from the product-shape draft: B1 the registry of parts, B2 the servic
 | 2026-12-02 | Sandboxes reach a model only through the model proxy's sandbox entrance; their direct egress and in-sandbox credential are dropped | The owner agreed after step 0's design; the ledger is complete by construction and a sandbox holds only a lease |
 | 2026-12-01 | Stage 0 no longer waits on a promote: `aimux upgrade` replaced the promote script for the services, and the deliberate rollback it shows covers the same risk | The owner agreed when the live rollback check ran |
 | 2026-12-01 | A budget is a setting of any engine, in money or tokens, per day, week or month; at its limit it warns by default and refuses when the owner says so ([spec](../specs/2026-12-01-engine-budgets.md)). A Vertex engine is the first to use one ([spec](../specs/2026-12-01-vertex-engine.md)). Both wait on a Codex review before a plan | A per-call backend can spend a month in a day (one heavy day measured at about $224 at Opus 5.5 prices). aimux is open source, so nothing about one person's budget or employer goes in the code; the owner chose warn as the default |
+| 2026-12-05 | Stage 4 is closed as built | The owner: "let's close what's built" |
+| 2026-12-05 | After 4d: the Vertex engine, then stage 6 with prices first (which finishes 4c); the interactive-sandbox follow-ups wait until after stage 6 | The owner's order |
+| 2026-12-04 | Profiles start through `aimux spawn --profile` for host and sandbox alike; `aimux claude` takes no `--profile` | The owner agreed after a Codex review: one command for both kinds, and no clash with Codex CLI's own `--profile` |
+
 
 ## Paused or parked
 
@@ -236,18 +234,11 @@ Base items from the product-shape draft: B1 the registry of parts, B2 the servic
 
 ## Waiting on the owner
 
-1. Stage 3's close (task 5 of its plan), in this order:
-   - Start a dev proxy with both engines (`aimux model proxy serve --port 7386 --anthropic`), and in another shell run `lines="$(aimux model proxy env --port 7386)" && eval "$lines"`, then `claude`.
-   - In that session: a prompt with a tool call on a Claude model; `/model` to a `codex:` model and a prompt that refers to the first; `/model` back and a prompt that refers to both. Expected: three answers that recall what came before, `aimux cost --session <id>` showing both engines, two `switch` lines in the ledger.
-   - Stop the dev proxy and send a prompt, to see what a dead proxy looks like; `eval "$(aimux model proxy env --off)"` returns the shell to going direct.
-   - Either accept the latency figures in the evidence note or ask for the plan's twenty-turn measure.
-   - Then add `--anthropic` to the stable proxy's job and run `aimux upgrade model-proxy`.
-2. Whether evals resume right after stage 1 for the parts that need only the turn id.
-3. Whether the hook may ever refuse a tool call. Slice 3 is report-only whatever the answer.
-4. Answered on 2026-11-26, no longer waiting: there is a source for Claude's remaining allowance. Every answer from Anthropic on the owner's login carries it in its headers (`../specs/2026-11-26-roles-and-limits-evidence.md`), so a choice at the start of a session on the allowance left needs no extra call. Stage 4 reads and shows it.
-5. What "session-to-policy" should become.
-6. Whether the Wingman writer's citation sentence should move so its prompt caches as well as the planner's.
-7. The open decisions at the end of the product-shape draft.
+1. Turning the sandbox entrance on (`sandbox_entrance: true` with the anthropic engine, then `aimux setup --apply`), for 4d's live checks: a Wingman turn through it, and a host and a sandbox session from `aimux spawn --profile`. The owner said on 2026-12-05 that he is doing it.
+2. 5c's two questions (draft #250): is the first set of actions right, and is the digest a notification or a page. Recommended: drop the subagent-role action until stage 6; a notification only when a new item appears, linking to the System overview.
+3. Whether the hook may ever refuse a tool call (stage 5 reports only).
+4. Whether the Wingman writer's citation sentence should move so its prompt caches as well as the planner's.
+5. The open decisions at the end of the product-shape draft.
 
 ## Who builds what
 
