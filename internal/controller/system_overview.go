@@ -289,7 +289,7 @@ func addFinding(add func(NeedsYou), f UsageFinding) {
 	case "sandboxes":
 		for _, r := range f.Rows {
 			add(NeedsYou{ID: f.ID + ":" + r.Name, Text: "sandbox " + r.Name + " is " + r.Value, Level: FindingWarn,
-				Page: PageMachine, Row: r.Name, Fix: strings.ReplaceAll(f.Fix, "<name>", r.Name)})
+				Page: PageMachine, Row: r.Name, Kind: AttentionSandboxError, Fix: strings.ReplaceAll(f.Fix, "<name>", r.Name)})
 		}
 	default:
 		add(NeedsYou{ID: f.ID, Text: f.Title, Level: FindingWarn, Page: PageFindings, Session: f.Session, Fix: f.Fix})

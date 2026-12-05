@@ -165,3 +165,34 @@ func TestRecordAction(t *testing.T) {
 		t.Errorf("lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A sandbox in Error can be deleted: not reversible, and the second question names the sandbox.
+func TestItemActions_SandboxDelete(t *testing.T) {
+	deleted := ""
+	del := func(_ context.Context, name string, dry bool) (string, error) {
+		if dry {
+			return "sandbox " + name + ": Error", nil
+		}
+		deleted = name
+		return "deleted " + name, nil
+	}
+	item := NeedsYou{ID: "sandboxes:dev-1", Kind: AttentionSandboxError, Row: "dev-1"}
+	acts := ItemActions(item, ActionDeps{DeleteSandbox: del})
+	if len(acts) != 1 || acts[0].ID != "sandboxes:dev-1/delete" || acts[0].Reversible ||
+		acts[0].Label != "Delete sandbox dev-1" || !strings.Contains(acts[0].Undo, "dev-1") {
+		t.Fatalf("actions = %+v", acts)
+	}
+	p, err := acts[0].Preview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := acts[0].Apply(context.Background(), p.Digest); err != nil || deleted != "dev-1" || out != "deleted dev-1" {
+		t.Errorf("apply = %q, %v; deleted %q", out, err, deleted)
+	}
+	if got := ItemActions(NeedsYou{ID: "sandboxes:x", Kind: AttentionSandboxError}, ActionDeps{DeleteSandbox: del}); len(got) != 0 {
+		t.Errorf("a sandbox item with no name got %+v", got)
+	}
+	if got := ItemActions(item, ActionDeps{}); len(got) != 0 {
+		t.Errorf("no runner, got %+v", got)
+	}
+}

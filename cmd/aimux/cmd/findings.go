@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -94,15 +95,7 @@ func FindingsReader(home, version string) func(context.Context, time.Time) (cont
 		in.Attention, _ = statusAttention(overview)
 		in.MCPServers = claudeMCPServers(filepath.Join(home, ".claude.json"))
 		if cfg.Remote.Backend == "openshell" {
-			// Discover and not ListSandboxes: it keeps a sandbox that is being deleted apart from one in Error.
-			sandboxes, _ := environment.NewOpenShellEnvironment("openshell", environment.OpenShellConfig{}).Discover()
-			for _, s := range sandboxes {
-				phase := s.Status.String()
-				if s.LastAction != "" {
-					phase = s.LastAction // "Deleting": on its way out, nothing to do
-				}
-				in.Sandboxes = append(in.Sandboxes, controller.SandboxState{Name: s.SandboxName, Phase: phase})
-			}
+			in.Sandboxes, _ = openShellSandboxes() // a gateway that cannot be asked leaves the sandboxes out
 		}
 		return controller.UsageFindings(in)
 	}
@@ -170,4 +163,81 @@ func writeFindings(out io.Writer, report controller.FindingsReport, since string
 	}
 	_, err := io.WriteString(out, text.String())
 	return err
+}
+
+// openShellSandboxes lists the sandboxes of the active OpenShell gateway, with their phase, id and that
+// gateway: what the findings and the sandbox delete action both read. A gateway that cannot be asked is an
+// error, not an empty list.
+func openShellSandboxes() ([]controller.SandboxState, error) {
+	if _, err := exec.LookPath("openshell"); err != nil {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := exec.CommandContext(ctx, "openshell", "gateway", "list").Output() // #nosec G204 -- fixed arguments
+	if err != nil {
+		return nil, fmt.Errorf("openshell gateway list: %w", err)
+	}
+	gateway, endpoint := activeGateway(string(list))
+	if gateway == "" {
+		return nil, errors.New("openshell has no active gateway")
+	}
+	out, err := exec.CommandContext(ctx, "openshell", "-g", gateway, "sandbox", "list", "-o", "json").Output() // #nosec G204 -- the gateway is a name openshell listed
+	if err != nil {
+		// An openshell without JSON output: its table gives names and phases but no ids, which the
+		// findings can use and the delete action refuses to act on.
+		var states []controller.SandboxState
+		sandboxes, derr := environment.NewOpenShellEnvironment("openshell", environment.OpenShellConfig{Gateway: gateway}).Discover()
+		if derr != nil {
+			return nil, fmt.Errorf("openshell -g %s sandbox list: %w", gateway, err)
+		}
+		for _, s := range sandboxes {
+			phase := s.Status.String()
+			if s.LastAction != "" {
+				phase = s.LastAction
+			}
+			states = append(states, controller.SandboxState{Name: s.SandboxName, Phase: phase, Gateway: gateway, Endpoint: endpoint})
+		}
+		return states, nil
+	}
+	states, err := parseSandboxesJSON(out, gateway)
+	for i := range states {
+		states[i].Endpoint = endpoint
+	}
+	return states, err
+}
+
+// parseSandboxesJSON reads `openshell sandbox list -o json`: each sandbox's name, phase and id, on gateway.
+func parseSandboxesJSON(data []byte, gateway string) ([]controller.SandboxState, error) {
+	var doc struct {
+		Sandboxes []struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Phase string `json:"phase"`
+		} `json:"sandboxes"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("read the sandbox list: %w", err)
+	}
+	out := make([]controller.SandboxState, 0, len(doc.Sandboxes))
+	for _, s := range doc.Sandboxes {
+		out = append(out, controller.SandboxState{Name: s.Name, Phase: s.Phase, ID: s.ID, Gateway: gateway})
+	}
+	return out, nil
+}
+
+// activeGateway is the gateway `openshell gateway list` marks active (a leading *) and its endpoint, empty when
+// none is.
+func activeGateway(list string) (name, endpoint string) {
+	for _, line := range strings.Split(list, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "*" {
+			continue
+		}
+		if len(f) >= 3 {
+			endpoint = f[2]
+		}
+		return f[1], endpoint
+	}
+	return "", ""
 }

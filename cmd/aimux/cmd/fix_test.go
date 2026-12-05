@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +83,7 @@ func TestRunFix_PreviewAskApplyRecord(t *testing.T) {
 func TestRunFix_NoMeansNothingChanges(t *testing.T) {
 	s := &fixState{build: "450", to: "457"}
 	out, lines, err := runFixWith(t, s, "service:model-proxy:older-build", false, "n\n")
-	if !errors.Is(err, errNotAgreed) || s.build != "450" || len(lines) != 0 || !strings.Contains(out, "450 -> 457") {
+	if !errors.Is(err, errFixDeclined) || s.build != "450" || len(lines) != 0 || !strings.Contains(out, "450 -> 457") {
 		t.Errorf("err %v, build %s, lines %d, out %q", err, s.build, len(lines), out)
 	}
 }
@@ -91,7 +92,7 @@ func TestRunFix_NoMeansNothingChanges(t *testing.T) {
 func TestRunFix_IrreversibleAskedTwice(t *testing.T) {
 	s := &fixState{}
 	out, _, err := runFixWith(t, s, "service:collector:former-label", false, "y\nn\n")
-	if !errors.Is(err, errNotAgreed) || s.moved {
+	if !errors.Is(err, errFixDeclined) || s.moved {
 		t.Fatalf("after yes then no: err %v, moved %v", err, s.moved)
 	}
 	if !strings.Contains(out, "cannot be undone: the job is not moved back to its old name") {
@@ -190,5 +191,83 @@ func TestRunFix_FailureAndLedgerFailureSaysBoth(t *testing.T) {
 	err := runFix(context.Background(), fixOverview(), "service:model-proxy:older-build", s.deps(), true, bufio.NewReader(strings.NewReader("")), &out, notADir, time.Now)
 	if err == nil || !strings.Contains(err.Error(), "did not come up") || !strings.Contains(err.Error(), "not recorded") {
 		t.Errorf("err = %v; want the failure and that it was not recorded", err)
+	}
+}
+
+// The sandbox deleter previews from the sandboxes as listed now, naming the gateway and the sandbox's id: a
+// sandbox that changed state, went, was recreated under its name, or a gateway switched makes the preview
+// differ and the delete is refused. Only a sandbox still in Error is deleted, on the gateway it was listed on.
+func TestSandboxDeleter(t *testing.T) {
+	list := []controller.SandboxState{
+		{Name: "dev-1", Phase: "Error", ID: "id-1", Gateway: "local", Endpoint: "http://127.0.0.1:8090"},
+		{Name: "dev-2", Phase: "Deleting", ID: "id-2", Gateway: "local"},
+		{Name: "dev-3", Phase: "Ready", ID: "id-3", Gateway: "local"},
+	}
+	var deleted []string
+	run := sandboxDeleter(func() ([]controller.SandboxState, error) { return list, nil },
+		func(_ context.Context, gateway, name string) error {
+			deleted = append(deleted, gateway+"/"+name)
+			return nil
+		})
+	ctx := context.Background()
+	text, err := run(ctx, "dev-1", true)
+	if err != nil || text != "sandbox dev-1 (id-1) on gateway local (http://127.0.0.1:8090) is in Error\nopenshell -g local sandbox delete dev-1" || len(deleted) != 0 {
+		t.Errorf("preview = %q, %v; deleted %v", text, err, deleted)
+	}
+	for name, want := range map[string]string{"dev-2": "already being deleted", "dev-3": "no longer in Error (Ready)", "gone": "no sandbox named gone"} {
+		if _, err := run(ctx, name, true); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+	}
+	// Recreated under its name: same text but for the id, so an old preview no longer matches.
+	list[0].ID = "id-9"
+	if again, _ := run(ctx, "dev-1", true); again == text {
+		t.Errorf("a recreated sandbox previews the same: %q", again)
+	}
+	if out, err := run(ctx, "dev-1", false); err != nil || out != "deleted sandbox dev-1 on gateway local" || strings.Join(deleted, ",") != "local/dev-1" {
+		t.Errorf("apply = %q, %v; deleted %v", out, err, deleted)
+	}
+	// An openshell that gives no ids (an older one, listed from its table) cannot be told apart from a
+	// sandbox recreated under the name: no delete, and how to do it by hand.
+	noIDs := sandboxDeleter(func() ([]controller.SandboxState, error) {
+		return []controller.SandboxState{{Name: "dev-1", Phase: "Error", Gateway: "local"}}, nil
+	}, nil)
+	if _, err := noIDs(ctx, "dev-1", true); err == nil || !strings.Contains(err.Error(), "openshell -g local sandbox delete dev-1") {
+		t.Errorf("without ids: %v", err)
+	}
+	unreachable := sandboxDeleter(func() ([]controller.SandboxState, error) { return nil, errors.New("gateway not answering") }, nil)
+	if _, err := unreachable(ctx, "dev-1", true); err == nil || !strings.Contains(err.Error(), "gateway not answering") {
+		t.Errorf("an unreachable gateway is not a missing sandbox: %v", err)
+	}
+	failing := sandboxDeleter(func() ([]controller.SandboxState, error) { return list, nil },
+		func(context.Context, string, string) error { return errors.New("gateway down") })
+	if _, err := failing(ctx, "dev-1", false); err == nil || !strings.Contains(err.Error(), "gateway down") {
+		t.Errorf("failed delete: %v", err)
+	}
+}
+
+func TestParseSandboxesJSON(t *testing.T) {
+	data := `{"next_page_token":"","sandboxes":[{"id":"6023a731","name":"wingman-work","phase":"Error","created_at":"2026-11-10 11:10:34","labels":{}},
+		{"id":"77","name":"ops-agent","phase":"Ready"}]}`
+	got, err := parseSandboxesJSON([]byte(data), "local")
+	want := []controller.SandboxState{{Name: "wingman-work", Phase: "Error", ID: "6023a731", Gateway: "local"}, {Name: "ops-agent", Phase: "Ready", ID: "77", Gateway: "local"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := parseSandboxesJSON([]byte("not json"), "local"); err == nil {
+		t.Error("bad JSON parsed")
+	}
+}
+
+func TestActiveGateway(t *testing.T) {
+	list := "  NAME           ENDPOINT                 TYPE    SOURCE  AUTH\n* local          http://127.0.0.1:8090    local   user    plaintext\n  remote-1       https://x                remote  user    oidc\n"
+	if name, endpoint := activeGateway(list); name != "local" || endpoint != "http://127.0.0.1:8090" {
+		t.Errorf("active = %q %q, want local http://127.0.0.1:8090", name, endpoint)
+	}
+	if name, endpoint := activeGateway("* only\n"); name != "only" || endpoint != "" {
+		t.Errorf("a line with a name and no endpoint = %q %q", name, endpoint)
+	}
+	if name, _ := activeGateway("  NAME  ENDPOINT\n  a  http://x\n*\n"); name != "" {
+		t.Errorf("none marked: %q, want empty", name)
 	}
 }
