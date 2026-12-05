@@ -75,12 +75,10 @@ func dirtyStrings(v reflect.Value, path string, keep bool) []string {
 
 func isControl(r rune) bool { return r < 0x20 || (r >= 0x7f && r < 0xa0) }
 
-// Every string field of what the views draw is cleaned, including any field added later: this fails
-// the day a new text field reaches a view uncleaned.
+// Every string field of a turn, the trace view's drawn copy, is cleaned, including any field added
+// later: this fails the day a new text field of a turn would reach the screen uncleaned.
 func TestShownCopy_CleansEveryStringField(t *testing.T) {
-	for name, sample := range map[string]any{
-		"trace.Turn": &trace.Turn{}, "agent.Agent": &agent.Agent{}, "history.Session": &history.Session{},
-	} {
+	for name, sample := range map[string]any{"trace.Turn": &trace.Turn{}} {
 		v := reflect.ValueOf(sample).Elem()
 		if n := fillStrings(v, hostile); n == 0 {
 			t.Fatalf("%s: no string fields filled", name)
@@ -154,5 +152,22 @@ func TestContentSearchSnippet_IsCleaned(t *testing.T) {
 	v.HandleContentSearchResult(SessionContentSearchResultMsg{Matches: []history.ContentMatch{{SessionID: "s1", Snippet: hostile}}})
 	if got := v.ContentSearchSnippet("s1"); got != "abcd e f" {
 		t.Errorf("snippet = %q, want %q", got, "abcd e f")
+	}
+}
+
+// The lists act on what they were given (resume, delete, cleanup compare prompts and paths), so only
+// the drawn text is cleaned: the selected item is the caller's, byte for byte.
+func TestSetAgentsAndSessions_ActOnTheDataGiven(t *testing.T) {
+	a := NewAgentsView()
+	a.SetAgents([]agent.Agent{{PID: 1, Name: hostile, SessionFile: "/x/\x1bodd.jsonl"}})
+	if got := a.Selected(); got == nil || got.Name != hostile || got.SessionFile != "/x/\x1bodd.jsonl" {
+		t.Errorf("selected agent = %+v, want the data as given", got)
+	}
+	s := NewSessionsView()
+	now := time.Now()
+	s.SetSessions([]history.Session{{ID: "s1", Provider: "claude", Project: "/p", StartTime: now.Add(-time.Hour), LastActive: now,
+		FirstPrompt: hostile, FilePath: "/x/\x1bodd.jsonl", TurnCount: 10}})
+	if got := s.SelectedSession(); got == nil || got.FirstPrompt != hostile || got.FilePath != "/x/\x1bodd.jsonl" {
+		t.Errorf("selected session = %+v, want the data as given", got)
 	}
 }
