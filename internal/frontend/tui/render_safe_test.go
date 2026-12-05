@@ -35,7 +35,8 @@ func TestView_SessionPaneKeepsItsHyperlinks(t *testing.T) {
 	}
 	defer func() { _ = backend.Close() }()
 	sv := views.NewSessionView()
-	if _, err := sv.Open(&agent.Agent{Name: "s", PID: 1}, backend); err != nil {
+	hostileAgent := &agent.Agent{Name: "s\x1b]0;owned\x07", WorkingDir: "/p/proj\x1b]0;owned\x07", PID: 1}
+	if _, err := sv.Open(hostileAgent, backend); err != nil {
 		t.Fatal(err)
 	}
 	sv.SetSize(80, 24)
@@ -44,8 +45,13 @@ func TestView_SessionPaneKeepsItsHyperlinks(t *testing.T) {
 	app := NewApp()
 	app.width, app.height = 80, 24
 	app.zoomed, app.sessionView = true, sv
-	if out := app.View(); !strings.Contains(out, "\x1b]8;;https://example.com") {
+	out := app.View()
+	if !strings.Contains(out, "\x1b]8;;https://example.com") {
 		t.Errorf("session pane lost its hyperlink: %q", out)
+	}
+	// The header and status bar around the terminal are aimux's, drawn from the agent: filtered.
+	if strings.Contains(out, "\x1b]0;owned") {
+		t.Errorf("the session pane's own header or status bar carries a title change: %q", out)
 	}
 }
 

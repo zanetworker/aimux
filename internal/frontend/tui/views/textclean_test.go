@@ -186,6 +186,15 @@ func TestTerminalSafe(t *testing.T) {
 		{"8-bit CSI introducer goes (its parameters are plain text then)", "a\u009b2Jb", "a2Jb"},
 		{"controls go, tab is a space", "a\rb\x07c\td\x00e", "abc de"},
 		{"a cut-off escape at the end goes", "ok\x1b]0;tit", "ok"},
+		// Boundaries, found by mutation testing:
+		{"space and tilde stay, DEL goes", "a b~\x7fc", "a b~c"},
+		{"the C1 range ends where it ends", "\u0080x\u009fy\u00a0z", "xy\u00a0z"},
+		{"a raw 8-bit byte (invalid UTF-8) goes", "a\x9b2Jb", "a2Jb"},
+		{"the lowest raw 8-bit byte goes too", "a\x80b", "ab"},
+		{"a lone ESC at the end goes", "ok\x1b", "ok"},
+		{"a CSI cut off at the end goes", "ok\x1b[31", "ok"},
+		{"private and intermediate CSI bytes are part of the sequence", "a\x1b[?25 qb\x1b[ @c", "abc"},
+		{"an OSC cut off after its ESC goes", "a\x1b]0;t\x1b", "a"},
 	} {
 		if got := TerminalSafe(c.in); got != c.want {
 			t.Errorf("%s: TerminalSafe(%q) = %q, want %q", c.name, c.in, got, c.want)

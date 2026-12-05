@@ -107,7 +107,9 @@ func TerminalSafe(s string) string {
 			i++
 		case c >= 0x80:
 			r, n := utf8.DecodeRuneInString(s[i:])
-			if r < 0x80 || r > 0x9f { // C1 controls (U+0080 to U+009F) go
+			// C1 controls (U+0080 to U+009F) go, and so does a byte that is not UTF-8: some terminals
+			// read a raw 0x9b as CSI.
+			if (r < 0x80 || r > 0x9f) && (r != utf8.RuneError || n != 1) {
 				b.WriteString(s[i : i+n])
 			}
 			i += n

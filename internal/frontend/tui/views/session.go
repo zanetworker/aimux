@@ -292,7 +292,9 @@ func (sv *SessionView) View() string {
 	var b strings.Builder
 
 	// Header bar
-	header := sv.renderHeader()
+	// The header and status bar are aimux's, drawn from the agent's fields: filtered like every other
+	// frame. The terminal body between them is another program's, passed through as rendered.
+	header := TerminalSafe(sv.renderHeader())
 	b.WriteString(header)
 	b.WriteString("\n")
 
@@ -320,7 +322,7 @@ func (sv *SessionView) View() string {
 	b.WriteString("\n")
 
 	// Status bar
-	b.WriteString(sv.renderStatusBar())
+	b.WriteString(TerminalSafe(sv.renderStatusBar()))
 
 	return b.String()
 }
