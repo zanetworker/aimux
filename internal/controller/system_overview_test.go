@@ -196,7 +196,7 @@ func TestSystemOverview_OneItemPerProblem(t *testing.T) {
 	if c := byID["service:collector:former-label"]; c.Kind != AttentionFormerLabel || c.Service != "collector" || len(c.Evidence) != 1 {
 		t.Errorf("collector item = %+v", c)
 	}
-	if d := byID["sandboxes:dev-1"]; d.Text != "sandbox dev-1 is in Error" || d.Row != "dev-1" || d.Page != PageMachine {
+	if d := byID["sandboxes:dev-1"]; d.Text != "sandbox dev-1 is in Error" || d.Row != "dev-1" || d.Page != PageMachine || d.Kind != AttentionSandboxError {
 		t.Errorf("sandbox item = %+v; want its own sentence, its row and the Machine page", d)
 	}
 	if n := byID["proxy:served"]; n.Page != PageProxy {

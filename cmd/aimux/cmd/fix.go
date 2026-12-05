@@ -14,6 +14,7 @@ import (
 
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/environment"
 	"github.com/zanetworker/aimux/internal/parts"
 )
 
@@ -57,6 +58,33 @@ func ActionRunners(home, version string) controller.ActionDeps {
 			}
 			return strings.TrimSpace(out.String()), err
 		},
+		DeleteSandbox: sandboxDeleter(openShellSandboxes, func(ctx context.Context, name string) error {
+			return environment.NewOpenShellEnvironment("openshell", environment.OpenShellConfig{}).DeleteSandbox(ctx, name)
+		}),
+	}
+}
+
+// sandboxDeleter is the sandbox delete action's runner over list (the sandboxes as they are now) and del. Its
+// dry run says the sandbox's phase, so a sandbox that changed state or went makes the preview differ and the
+// delete is refused; a sandbox already being deleted, or not there, is an error.
+func sandboxDeleter(list func() []controller.SandboxState, del func(ctx context.Context, name string) error) controller.ServiceRunner {
+	return func(ctx context.Context, name string, dryRun bool) (string, error) {
+		sandboxes := list() // read once: a second read could list them in another order, or differently
+		i := slices.IndexFunc(sandboxes, func(s controller.SandboxState) bool { return s.Name == name })
+		if i < 0 {
+			return "", fmt.Errorf("no sandbox named %s on the default gateway", name)
+		}
+		phase := sandboxes[i].Phase
+		if phase == "Deleting" {
+			return "", fmt.Errorf("sandbox %s is already being deleted", name)
+		}
+		if dryRun {
+			return "sandbox " + name + " is " + phase + "\nopenshell sandbox delete " + name, nil
+		}
+		if err := del(ctx, name); err != nil {
+			return "", err
+		}
+		return "deleted sandbox " + name, nil
 	}
 }
 
@@ -69,6 +97,9 @@ func partOfService(service string) string {
 	}
 	return ""
 }
+
+// errFixDeclined is the owner answering no: nothing was changed.
+var errFixDeclined = errors.New("nothing was changed")
 
 // runFix finds the action id names on the overview, shows its preview, asks before applying it (twice, naming
 // what cannot be undone, for an action that is not reversible; not at all with yes), applies it against the
@@ -89,12 +120,10 @@ func runFix(ctx context.Context, o controller.Overview, id string, deps controll
 	_, _ = fmt.Fprintf(out, "%s\n\n%s\n\n", a.Label, p.Text)
 	if !yes {
 		if !ask(in, out, "Apply? [y/N] ", false) {
-			_, _ = fmt.Fprintln(out, "Nothing was changed.")
-			return errNotAgreed
+			return errFixDeclined
 		}
 		if !a.Reversible && !ask(in, out, "This cannot be undone: "+a.Undo+". Go ahead? [y/N] ", false) {
-			_, _ = fmt.Fprintln(out, "Nothing was changed.")
-			return errNotAgreed
+			return errFixDeclined
 		}
 	}
 	result, applyErr := a.Apply(ctx, p.Digest)

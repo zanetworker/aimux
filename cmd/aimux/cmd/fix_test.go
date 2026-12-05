@@ -82,7 +82,7 @@ func TestRunFix_PreviewAskApplyRecord(t *testing.T) {
 func TestRunFix_NoMeansNothingChanges(t *testing.T) {
 	s := &fixState{build: "450", to: "457"}
 	out, lines, err := runFixWith(t, s, "service:model-proxy:older-build", false, "n\n")
-	if !errors.Is(err, errNotAgreed) || s.build != "450" || len(lines) != 0 || !strings.Contains(out, "450 -> 457") {
+	if !errors.Is(err, errFixDeclined) || s.build != "450" || len(lines) != 0 || !strings.Contains(out, "450 -> 457") {
 		t.Errorf("err %v, build %s, lines %d, out %q", err, s.build, len(lines), out)
 	}
 }
@@ -91,7 +91,7 @@ func TestRunFix_NoMeansNothingChanges(t *testing.T) {
 func TestRunFix_IrreversibleAskedTwice(t *testing.T) {
 	s := &fixState{}
 	out, _, err := runFixWith(t, s, "service:collector:former-label", false, "y\nn\n")
-	if !errors.Is(err, errNotAgreed) || s.moved {
+	if !errors.Is(err, errFixDeclined) || s.moved {
 		t.Fatalf("after yes then no: err %v, moved %v", err, s.moved)
 	}
 	if !strings.Contains(out, "cannot be undone: the job is not moved back to its old name") {
@@ -190,5 +190,41 @@ func TestRunFix_FailureAndLedgerFailureSaysBoth(t *testing.T) {
 	err := runFix(context.Background(), fixOverview(), "service:model-proxy:older-build", s.deps(), true, bufio.NewReader(strings.NewReader("")), &out, notADir, time.Now)
 	if err == nil || !strings.Contains(err.Error(), "did not come up") || !strings.Contains(err.Error(), "not recorded") {
 		t.Errorf("err = %v; want the failure and that it was not recorded", err)
+	}
+}
+
+// The sandbox deleter previews from the sandboxes as listed now, so a sandbox that changed state (or went)
+// makes the preview differ and the delete is refused; one already being deleted is not deleted again.
+func TestSandboxDeleter(t *testing.T) {
+	phases := map[string]string{"dev-1": "Error", "dev-2": "Deleting"}
+	var deleted []string
+	run := sandboxDeleter(func() []controller.SandboxState {
+		var out []controller.SandboxState
+		for n, p := range phases {
+			out = append(out, controller.SandboxState{Name: n, Phase: p})
+		}
+		return out
+	}, func(_ context.Context, name string) error {
+		deleted = append(deleted, name)
+		delete(phases, name)
+		return nil
+	})
+	ctx := context.Background()
+	if text, err := run(ctx, "dev-1", true); err != nil || text != "sandbox dev-1 is Error\nopenshell sandbox delete dev-1" || len(deleted) != 0 {
+		t.Errorf("preview = %q, %v; deleted %v", text, err, deleted)
+	}
+	if _, err := run(ctx, "dev-2", true); err == nil || !strings.Contains(err.Error(), "already being deleted") {
+		t.Errorf("deleting one: %v", err)
+	}
+	if _, err := run(ctx, "gone", true); err == nil || !strings.Contains(err.Error(), "no sandbox named gone") {
+		t.Errorf("missing one: %v", err)
+	}
+	if text, err := run(ctx, "dev-1", false); err != nil || text != "deleted sandbox dev-1" || len(deleted) != 1 {
+		t.Errorf("apply = %q, %v; deleted %v", text, err, deleted)
+	}
+	failing := sandboxDeleter(func() []controller.SandboxState { return []controller.SandboxState{{Name: "x", Phase: "Error"}} },
+		func(context.Context, string) error { return errors.New("gateway down") })
+	if _, err := failing(ctx, "x", false); err == nil || !strings.Contains(err.Error(), "gateway down") {
+		t.Errorf("failed delete: %v", err)
 	}
 }

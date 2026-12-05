@@ -37,6 +37,8 @@ type Attention struct {
 const (
 	AttentionOlderBuild  = "older-build"  // the service runs an older build than the CLI
 	AttentionFormerLabel = "former-label" // the service's launchd job is still under a name it had before
+	// AttentionSandboxError is a sandbox in Error (a sandboxes finding row); its item's Row is the sandbox.
+	AttentionSandboxError = "sandbox-error"
 )
 
 // AttentionID is the ID of the problem an attention item names: service:<service>:<kind>, or for a problem

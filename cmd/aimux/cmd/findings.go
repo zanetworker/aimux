@@ -94,15 +94,7 @@ func FindingsReader(home, version string) func(context.Context, time.Time) (cont
 		in.Attention, _ = statusAttention(overview)
 		in.MCPServers = claudeMCPServers(filepath.Join(home, ".claude.json"))
 		if cfg.Remote.Backend == "openshell" {
-			// Discover and not ListSandboxes: it keeps a sandbox that is being deleted apart from one in Error.
-			sandboxes, _ := environment.NewOpenShellEnvironment("openshell", environment.OpenShellConfig{}).Discover()
-			for _, s := range sandboxes {
-				phase := s.Status.String()
-				if s.LastAction != "" {
-					phase = s.LastAction // "Deleting": on its way out, nothing to do
-				}
-				in.Sandboxes = append(in.Sandboxes, controller.SandboxState{Name: s.SandboxName, Phase: phase})
-			}
+			in.Sandboxes = openShellSandboxes()
 		}
 		return controller.UsageFindings(in)
 	}
@@ -170,4 +162,20 @@ func writeFindings(out io.Writer, report controller.FindingsReport, since string
 	}
 	_, err := io.WriteString(out, text.String())
 	return err
+}
+
+// openShellSandboxes lists the sandboxes of the default gateway with their phase: what the findings and the
+// sandbox delete action both read. Discover and not ListSandboxes: it keeps a sandbox that is being deleted apart
+// from one in Error. None when openshell cannot be asked.
+func openShellSandboxes() []controller.SandboxState {
+	var out []controller.SandboxState
+	sandboxes, _ := environment.NewOpenShellEnvironment("openshell", environment.OpenShellConfig{}).Discover()
+	for _, s := range sandboxes {
+		phase := s.Status.String()
+		if s.LastAction != "" {
+			phase = s.LastAction // "Deleting": on its way out, nothing to do
+		}
+		out = append(out, controller.SandboxState{Name: s.SandboxName, Phase: phase})
+	}
+	return out
 }

@@ -23,6 +23,8 @@ type ServiceRunner func(ctx context.Context, service string, dryRun bool) (strin
 type ActionDeps struct {
 	Upgrade ServiceRunner // bring a service to this build (aimux upgrade <service>)
 	Move    ServiceRunner // move a service's job to its current name (aimux setup --apply, for its part)
+	// DeleteSandbox deletes a sandbox by name (openshell sandbox delete); its dry run says the sandbox's state.
+	DeleteSandbox ServiceRunner
 }
 
 // Action is what aimux can do about one item on the System overview: previewed first, then applied.
@@ -81,6 +83,13 @@ func (a Action) Apply(ctx context.Context, digest string) (string, error) {
 // undone); a job under a former name is moved (not undone once it succeeded). An item with no action aimux can take gets
 // none: its Fix says what the owner can do.
 func ItemActions(n NeedsYou, deps ActionDeps) []Action {
+	if n.Kind == AttentionSandboxError && n.Row != "" && deps.DeleteSandbox != nil {
+		name := n.Row
+		// OpenShell has no gateway restart, so a sandbox's other remedy stays in the item's Fix.
+		return []Action{{ID: n.ID + "/delete", Item: n.ID, Label: "Delete sandbox " + name,
+			Undo: "sandbox " + name + " and everything in it are gone",
+			run:  func(ctx context.Context, dry bool) (string, error) { return deps.DeleteSandbox(ctx, name, dry) }}}
+	}
 	if n.Service == "" {
 		return nil
 	}
