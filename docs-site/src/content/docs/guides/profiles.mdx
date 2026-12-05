@@ -187,7 +187,7 @@ aimux spawn --profile research --mode plan --dry-run   # what would start; nothi
 Code's. A short alias of your own (`alias sbx='aimux spawn --profile'`) keeps it quick to type.
 
 From the TUI: `:new`, choose an openshell environment, and the Profile row offers the profiles a session can start
-in a sandbox (`research`); the right pane runs `aimux spawn --profile research` for you. The session ends, with its
+in a sandbox (`research`). The TUI first runs the start's checks as a dry run (`aimux spawn --profile research --dry-run`), so a refusal such as the entrance being off stays in the status line; then the right pane runs `aimux spawn --profile research` for you, with `--mode` when you chose a permission mode in the launcher. A model chosen there is refused: the profile chooses its own. The session ends, with its
 pass and its sandbox, when Claude Code exits, when you leave the pane, or when you quit the TUI. It is not listed
 as a row to reopen, and its sandbox opens no plain shell (the dashboard refuses one too): start a new session
 instead. The permission toggle (`Ctrl+B`) is refused there, since it restarts a session on this machine. Sandbox

@@ -591,12 +591,20 @@ func localActivity(registry *provider.Registry, home string) *controller.LocalAc
 	return l
 }
 
-// sandboxSessionCommand is the command the TUI runs in a pane for a session of a sandbox profile: this binary's
-// aimux spawn --profile, which owns the sandbox and the session's pass.
-func sandboxSessionCommand(profile string) []string {
+// sandboxSessionCommand is the command the TUI runs for a session of a sandbox profile: this binary's aimux spawn
+// --profile, which owns the sandbox and the session's pass; --in-sandbox refuses a profile that runs anywhere
+// else. mode, when chosen, is spawn's --mode; dryRun runs the start's checks and makes nothing.
+func sandboxSessionCommand(profile, mode string, dryRun bool) []string {
 	exe, err := os.Executable()
 	if err != nil {
 		exe = "aimux"
 	}
-	return []string{exe, "spawn", "--profile", profile, "--in-sandbox"}
+	argv := []string{exe, "spawn", "--profile", profile, "--in-sandbox"}
+	if mode != "" {
+		argv = append(argv, "--mode", mode)
+	}
+	if dryRun {
+		argv = append(argv, "--dry-run")
+	}
+	return argv
 }

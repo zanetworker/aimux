@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,8 +15,8 @@ import (
 	"github.com/zanetworker/aimux/internal/debuglog"
 	"github.com/zanetworker/aimux/internal/evaluation"
 	"github.com/zanetworker/aimux/internal/frontend/tui/views"
-	"github.com/zanetworker/aimux/internal/jump"
 	"github.com/zanetworker/aimux/internal/harnessconfig"
+	"github.com/zanetworker/aimux/internal/jump"
 	"github.com/zanetworker/aimux/internal/sandboxattach"
 	"github.com/zanetworker/aimux/internal/terminal"
 	"github.com/zanetworker/aimux/internal/trace"
@@ -765,6 +767,52 @@ func (a App) openProfileSession(msg views.LaunchMsg) (tea.Model, tea.Cmd) {
 		a.statusHint = fmt.Sprintf("Launch refused: profile %s starts %s, not %s", msg.Profile, want, msg.Provider)
 		return a, nil
 	}
+	if msg.Model != "" {
+		a.statusHint = fmt.Sprintf("Launch refused: profile %s chooses its own model; pick default in the Model row", msg.Profile)
+		a.stickyHint = true
+		return a, nil
+	}
+	// The start's own checks first (entrance, profile, flags), as a dry run that makes nothing, so what they
+	// refuse stays in the status line instead of in a pane that opens and closes.
+	argv := a.sandboxCommand(msg.Profile, profileMode(msg), true)
+	a.statusHint = fmt.Sprintf("Checking the %s sandbox session...", msg.Profile)
+	a.profileCheckSeq++
+	seq := a.profileCheckSeq
+	return a, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), profileCheckLimit)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput() // #nosec G204 -- this aimux's own command
+		if err != nil {
+			return profileCheckedMsg{launch: msg, seq: seq, err: checkError(out, err)}
+		}
+		return profileCheckedMsg{launch: msg, seq: seq}
+	}
+}
+
+// profileCheckLimit bounds a sandbox profile's dry run.
+const profileCheckLimit = 30 * time.Second
+
+// profileMode is the mode the launcher passes on: the one chosen there, else none (the profile's own).
+func profileMode(msg views.LaunchMsg) string {
+	if msg.ModeChosen {
+		return msg.Mode
+	}
+	return ""
+}
+
+// checkError is the dry run's own reason: its last "Error: " line, else the exit status.
+func checkError(out []byte, err error) error {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if reason, ok := strings.CutPrefix(strings.TrimSpace(lines[i]), "Error: "); ok {
+			return errors.New(reason)
+		}
+	}
+	return err
+}
+
+// openCheckedProfileSession opens the pane of a sandbox profile's session once its dry run passed.
+func (a App) openCheckedProfileSession(msg views.LaunchMsg) (tea.Model, tea.Cmd) {
 	rightW := a.width * 60 / 100
 	a.sessionView.SetSize(rightW, a.height)
 	contentW, contentH := rightW, a.height-2
@@ -774,7 +822,7 @@ func (a App) openProfileSession(msg views.LaunchMsg) (tea.Model, tea.Cmd) {
 	if contentH < 1 {
 		contentH = 24
 	}
-	backend, err := terminal.NewSessionCommand(msg.Profile, a.sandboxCommand(msg.Profile), contentW, contentH)
+	backend, err := terminal.NewSessionCommand(msg.Profile, a.sandboxCommand(msg.Profile, profileMode(msg), false), contentW, contentH)
 	if err != nil {
 		a.statusHint = fmt.Sprintf("Cannot start a %s sandbox session: %v", msg.Profile, err)
 		return a, nil
@@ -792,6 +840,7 @@ func (a App) openProfileSession(msg views.LaunchMsg) (tea.Model, tea.Cmd) {
 		Profile:      msg.Profile,
 	}
 	teaCmd, err := a.sessionView.Open(ag, backend)
+	a.sessionView.SetPermMode(profileMode(msg)) // the mode the session was started in, shown in its status bar
 	if err != nil {
 		_ = backend.Close()
 		a.statusHint = fmt.Sprintf("Cannot open the %s sandbox session: %v", msg.Profile, err)
