@@ -3,6 +3,7 @@ package views
 import (
 	"errors"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"os"
 	"strings"
 	"time"
@@ -118,30 +119,30 @@ var ErrLiveTrace = errors.New("trace turns are not from the session file")
 // Each turn shows INPUT (user), ACTIONS (tools), and OUTPUT (assistant)
 // sections inspired by MLflow/Braintrust trace UIs.
 type LogsView struct {
-	turns        []TraceTurn
-	filePath     string
-	parser       TraceParser
-	sessionCost  float64 // session-level cost from agent.EstCostUSD
-	width        int
-	height       int
-	cursor       int
-	expanded     map[int]bool
-	pid          int
-	filterText   string
-	filterMode   bool
-	filterInput  TextInput
-	annotations  map[int]string
-	notes        map[int]string // free-text notes per turn
-	noteMode     bool           // true when typing a note
-	noteInput    TextInput
-	noteTurn     int            // which turn the note is for
-	compact      bool           // when true, hides the interactive status bar (for preview pane)
-	scrollOffset int            // line-level scroll offset within the rendered view
-	warning      string         // provider-specific warning shown above turns
-	showCostPerTurn bool        // when true, shows cost/tokens inline after each turn
-	partial         bool        // turns are the end of the session only (a tail read)
-	stamp           fileStamp   // the file as it was when turns were parsed
-	stampPath       string      // the path stamp belongs to; "" when turns may be stale
+	turns           []TraceTurn
+	filePath        string
+	parser          TraceParser
+	sessionCost     float64 // session-level cost from agent.EstCostUSD
+	width           int
+	height          int
+	cursor          int
+	expanded        map[int]bool
+	pid             int
+	filterText      string
+	filterMode      bool
+	filterInput     TextInput
+	annotations     map[int]string
+	notes           map[int]string // free-text notes per turn
+	noteMode        bool           // true when typing a note
+	noteInput       TextInput
+	noteTurn        int       // which turn the note is for
+	compact         bool      // when true, hides the interactive status bar (for preview pane)
+	scrollOffset    int       // line-level scroll offset within the rendered view
+	warning         string    // provider-specific warning shown above turns
+	showCostPerTurn bool      // when true, shows cost/tokens inline after each turn
+	partial         bool      // turns are the end of the session only (a tail read)
+	stamp           fileStamp // the file as it was when turns were parsed
+	stampPath       string    // the path stamp belongs to; "" when turns may be stale
 }
 
 // fileStamp is a file's size and modification time: Claude Code and the
@@ -845,23 +846,15 @@ func (v *LogsView) renderTurn(t TraceTurn, selected, expanded bool) []string {
 				indicator + " " +
 				toolNameStyle.Render(padRight(action.Name, 8))
 			if action.Snippet != "" {
-				remaining := innerW - lipgloss.Width(line) - 1
-				snippet := action.Snippet
-				if remaining > 0 && len(snippet) > remaining {
-					snippet = snippet[:remaining-3] + "..."
-				}
-				line += " " + dimStyle.Render(snippet)
+				line += " " + dimStyle.Render(action.Snippet)
 			}
 			// Show error message for failed tools
 			if !action.Success && action.ErrorMsg != "" {
-				errMsg := action.ErrorMsg
-				maxErr := innerW - 16
-				if maxErr > 0 && len(errMsg) > maxErr {
-					errMsg = errMsg[:maxErr-3] + "..."
-				}
-				line += "  " + toolFailStyle.Render("\""+errMsg+"\"")
+				line += "  " + toolFailStyle.Render("\""+action.ErrorMsg+"\"")
 			}
-			lines = append(lines, line)
+			// Cut to the pane by display columns, styling kept: a long step name (an MCP step is
+			// server.tool) may leave no room at all for its input or error.
+			lines = append(lines, ansi.Truncate(line, w, "..."))
 		}
 		lines = append(lines, "") // spacer
 	}
