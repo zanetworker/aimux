@@ -144,7 +144,7 @@ type App struct {
 	ledgerDir     string                // where an applied action is recorded
 	pendingAction *controller.Action    // the action the System view's confirm panel is for
 	actionSeq     int                   // which preview the open panel is for; a reply for another is dropped
-	actionBusy    bool                  // an action is being applied: quitting would cut it off before it rolls back
+	actionBusy    int                   // how many actions are being applied: quitting would cut it off before it rolls back
 
 	// Layout
 	layout *Layout
@@ -1468,7 +1468,7 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Clear any status hint on keypress
 	a.statusHint = ""
 
-	if a.actionBusy && (msg.String() == "q" || msg.String() == "ctrl+c") {
+	if a.actionBusy > 0 && (msg.String() == "q" || msg.String() == "ctrl+c") {
 		a.statusHint = "An action is being applied; quit once it has finished"
 		return a, nil
 	}
@@ -2007,7 +2007,7 @@ func (a App) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 	case "export-otel":
 		return a.exportOTEL()
 	case "quit":
-		if a.actionBusy {
+		if a.actionBusy > 0 {
 			a.statusHint = "An action is being applied; quit once it has finished"
 			return a, nil
 		}

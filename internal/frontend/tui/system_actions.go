@@ -52,6 +52,9 @@ func (a App) previewSystemAction() (tea.Model, tea.Cmd) {
 	}
 	act := acts[0]
 	a.statusHint = "Working out what it would do..."
+	// The panel shown before is closed at once: y must never apply an action other than the one on screen.
+	a.systemView.SetConfirm(nil)
+	a.pendingAction = nil
 	a.actionSeq++
 	seq := a.actionSeq
 	return a, func() tea.Msg {
@@ -91,7 +94,7 @@ func (a App) answerSystemAction() (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	c.Busy = true
-	a.actionBusy = true
+	a.actionBusy++
 	act, digest, dir, seq := *a.pendingAction, c.Preview.Digest, a.ledgerDir, a.actionSeq
 	return a, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), actionLimit)
@@ -103,7 +106,7 @@ func (a App) answerSystemAction() (tea.Model, tea.Cmd) {
 
 // showSystemActionDone shows what was done and reads the machine again, so the item it fixed leaves the list.
 func (a App) showSystemActionDone(msg systemActionDoneMsg) (tea.Model, tea.Cmd) {
-	a.actionBusy = false
+	a.actionBusy = max(0, a.actionBusy-1)
 	result := msg.out
 	if msg.err != nil {
 		result = msg.err.Error()

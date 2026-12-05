@@ -220,3 +220,37 @@ func TestSystemView_NarrowWarningIsWhole(t *testing.T) {
 }
 
 func ansiStrip(s string) string { return ansi.Strip(s) }
+
+// a again closes the open panel at once: the action shown before is no longer the one y would apply.
+func TestSystemView_NewPreviewDisarmsTheOld(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 140)
+	a = press(t, a, "a")
+	m, _ := a.Update(key("a")) // a second preview asked for; it has not come back
+	a = m.(App)
+	if a.systemView.Confirm() != nil || a.pendingAction != nil {
+		t.Fatal("the old panel stays armed while a new preview is on its way")
+	}
+	m, cmd := a.Update(key("y"))
+	_ = run(t, m.(App), cmd)
+	if ran != 0 {
+		t.Errorf("y applied %d times with no panel", ran)
+	}
+}
+
+// Two applies in flight: quitting stays refused until both have finished.
+func TestSystemView_QuitGuardCountsApplies(t *testing.T) {
+	a := NewApp()
+	a.actionBusy = 2
+	m, _ := a.showSystemActionDone(systemActionDoneMsg{out: "one done"})
+	a = m.(App)
+	m, cmd := a.Update(key("q"))
+	if cmd != nil {
+		if _, quit := cmd().(tea.QuitMsg); quit {
+			t.Fatal("quit with an apply still running")
+		}
+	}
+	if !strings.Contains(m.(App).statusHint, "being applied") {
+		t.Errorf("hint = %q", m.(App).statusHint)
+	}
+}

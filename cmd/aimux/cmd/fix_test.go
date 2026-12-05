@@ -289,3 +289,18 @@ func TestOlderTarget(t *testing.T) {
 		}
 	}
 }
+
+// The downgrade check comes before anything is changed: the runner's dry run is checked first.
+func TestUpgradeRunner_ChecksBeforeChanging(t *testing.T) {
+	var calls []bool
+	run := checkedUpgrade(func(_ context.Context, _ string, dry bool) ([]controller.UpgradeResult, string, error) {
+		calls = append(calls, dry)
+		return []controller.UpgradeResult{{Name: "collector", From: "v0.14.0-599-gdef", To: "v0.14.0-558-gabc"}}, "table", nil
+	})
+	if _, err := run(context.Background(), "collector", false); err == nil || !strings.Contains(err.Error(), "newer than this aimux") {
+		t.Errorf("err = %v", err)
+	}
+	if len(calls) != 1 || !calls[0] {
+		t.Errorf("calls (dry?) = %v; want one dry run and no real one", calls)
+	}
+}
