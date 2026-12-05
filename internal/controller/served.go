@@ -14,7 +14,9 @@ import (
 
 // SameModel reports whether the model that answered is the one that was asked for. A provider's dated name for a
 // model (claude-sonnet-5-5-20261001), a window marker on the name asked ([1m]) and a named upstream's prefix
-// (enmaas:<model>) are the same model. A call nothing answered, or that named no model, substitutes nothing.
+// (enmaas:<model>, vertex:<model>) and a Vertex version on the name asked (claude-opus-5-5@20261001, answered
+// as the model's own name or its dated name) are the same model. A call nothing answered, or that named no
+// model, substitutes nothing.
 func SameModel(asked, served string) bool {
 	if asked == "" || served == "" {
 		return true
@@ -26,14 +28,29 @@ func SameModel(asked, served string) bool {
 		return true
 	}
 	// A named upstream answers with the model's own name, without the prefix that chose the upstream.
-	if _, bare, ok := strings.Cut(asked, ":"); ok && bare == served {
-		return true
+	if _, bare, ok := strings.Cut(asked, ":"); ok {
+		asked = bare
 	}
-	if date, ok := strings.CutPrefix(served, asked+"-"); ok && len(date) == 8 && strings.Trim(date, "0123456789") == "" {
-		return true
-	}
-	return false
+	askedBase, askedVersion := modelVersion(asked)
+	servedBase, servedVersion := modelVersion(served)
+	return askedBase == servedBase && (askedVersion == "" || servedVersion == "" || askedVersion == servedVersion)
 }
+
+// modelVersion splits a model name into the model and a dated version: claude-opus-5-5@20261001 (Vertex) and
+// claude-opus-5-5-20261001 (a provider's dated name) are both claude-opus-5-5 at 20261001. Anything else after
+// an @ or a dash is part of the name.
+func modelVersion(name string) (base, version string) {
+	if b, v, ok := strings.Cut(name, "@"); ok && isDate(v) {
+		return b, v
+	}
+	if i := strings.LastIndexByte(name, '-'); i > 0 && isDate(name[i+1:]) {
+		return name[:i], name[i+1:]
+	}
+	return name, ""
+}
+
+// isDate: eight digits.
+func isDate(v string) bool { return len(v) == 8 && strings.Trim(v, "0123456789") == "" }
 
 // ServedMismatch is one session's main conversation answered by another model than it named.
 type ServedMismatch struct {

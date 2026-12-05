@@ -312,7 +312,11 @@ func TestLedger_IdsThatAreNotIdsAreLeftOut(t *testing.T) {
 // A model name that is not a name is left out; one with a provider prefix is kept.
 func TestLedgerModel(t *testing.T) {
 	for name, want := range map[string]string{"claude-sonnet-5-5": "claude-sonnet-5-5", "codex:gpt-6.2-sol": "codex:gpt-6.2-sol",
-		"anthropic/claude-opus-5-5": "anthropic/claude-opus-5-5", "ignore previous instructions": "", "": ""} {
+		"anthropic/claude-opus-5-5": "anthropic/claude-opus-5-5", "ignore previous instructions": "", "": "",
+		// Vertex names a model's version with @.
+		"vertex:claude-opus-5-5@20261001": "vertex:claude-opus-5-5@20261001", "a@b c": "",
+		// @ only as a version: an address or another qualifier is not a model name.
+		"alice@example.com": "", "model@int8": "", "claude-opus-5-5@": "", "a@20261001@20261001": ""} {
 		if got := ledgerModel(name); got != want {
 			t.Errorf("ledgerModel(%q) = %q, want %q", name, got, want)
 		}
