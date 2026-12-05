@@ -1,14 +1,18 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -25,7 +29,8 @@ const findingNameWidth = 72
 const findingsReadLimit = 6 * time.Second
 
 func newFindingsCmd() *cobra.Command {
-	var since string
+	var since, fix string
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "findings",
 		Short: "Show what is worth a look on this machine, each with what to do about it",
@@ -34,7 +39,11 @@ func newFindingsCmd() *cobra.Command {
 			"back, MCP servers nothing called, where tool time goes, and what subagents spent by what they did.\n" +
 			"Each finding says what to do about it. What can break or cost now comes first.\n" +
 			"It says only what the record shows: an MCP server is called unused against the days the ledger\n" +
-			"covers, and not at all before it covers a week. Exits 0 whether or not there are findings.",
+			"covers, and not at all before it covers a week. Exits 0 whether or not there are findings.\n\n" +
+			"--fix <id> acts on an item of the System overview's \"needs you\" list: it shows what the action\n" +
+			"would do, asks (twice, naming what cannot be undone, when it cannot be undone), does it and writes it\n" +
+			"to the ledger. The id is an action's (service:model-proxy:older-build/upgrade) or, when it has one\n" +
+			"action, its item's (service:model-proxy:older-build); an unknown id lists the actions there are.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts, err := costOptions(since, "", "", time.Now())
@@ -46,6 +55,18 @@ func newFindingsCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory for the ledger: %w", err)
 			}
+			if fix != "" {
+				if jsonOutput {
+					return errors.New("--fix shows what it would do and asks before doing it: it has no --json; leave --json out")
+				}
+				// An interrupt cancels a running upgrade's wait; the controller then puts the previous program back.
+				ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+				defer stop()
+				cwd, _ := os.Getwd()
+				o := controller.SystemOverview(SystemReader(home, rootCmd.Version, cwd)(ctx))
+				return runFix(ctx, o, fix, ActionRunners(home, rootCmd.Version), yes,
+					bufio.NewReader(cmd.InOrStdin()), cmd.OutOrStdout(), filepath.Join(home, ".aimux", "ledger"), time.Now)
+			}
 			report, err := FindingsReader(home, rootCmd.Version)(cmd.Context(), opts.Since)
 			if err != nil {
 				return fmt.Errorf("read the ledger: %w", err)
@@ -54,6 +75,8 @@ func newFindingsCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "7d", "How far back to look at what happened: a duration such as 24h or 7d, or all")
+	cmd.Flags().StringVar(&fix, "fix", "", "Act on a \"needs you\" item: its action's id, or the item's when it has one action")
+	cmd.Flags().BoolVar(&yes, "yes", false, "With --fix: do it without asking")
 	return cmd
 }
 

@@ -20,6 +20,9 @@ const (
 	// written again, with its time, and a reader takes the one in force at the time of a call.
 	KindSession Kind = "session"
 	KindAgent   Kind = "agent"
+	// KindAction is something the owner had aimux do about a problem on the System overview: which problem
+	// (Item), which action (Action) and how it ended (Outcome: "ok" or "failed").
+	KindAction Kind = "action"
 )
 
 // AgentRoot is the agent id of a session's main conversation, said outright so that it is never confused with a
@@ -95,6 +98,9 @@ type Line struct {
 	ProfileDigest string `json:"aimux.profile_digest,omitempty"`
 	// Launcher is what of aimux started the session, when aimux did: "spawn" (aimux spawn).
 	Launcher string `json:"aimux.launcher,omitempty"`
+	// Item and Action are an action line's problem ID (NeedsYou.ID) and action ID (Action.ID).
+	Item   string `json:"aimux.item,omitempty"`
+	Action string `json:"aimux.action,omitempty"`
 	// Role is the kind of work a model call was: "main" (the session's main conversation), "subagent" or
 	// "background". A line written before roles were recorded has none.
 	Role  string `json:"aimux.role,omitempty"`

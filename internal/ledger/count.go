@@ -85,6 +85,9 @@ func Count(lines []Line) Counted {
 	lastFact := map[factOf]fact{}
 	countedCalls := map[callKey]bool{}
 	for _, l := range kept {
+		if l.Kind == KindAction {
+			continue // something the owner had aimux do: not a call, so neither counted nor unmatched
+		}
 		if l.Kind == KindSession || l.Kind == KindAgent {
 			if l.Session == "" {
 				out.Unmatched = append(out.Unmatched, l) // a fact that cannot be tied to a session

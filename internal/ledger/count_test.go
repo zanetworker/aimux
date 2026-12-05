@@ -275,3 +275,15 @@ func TestCount_UnmatchedPrimaryDoesNotHideAnMCPLine(t *testing.T) {
 		t.Fatalf("Lines = %+v, Unmatched = %+v, want the MCP line counted and the hook line unmatched", got.Lines, got.Unmatched)
 	}
 }
+
+// An action line (something the owner had aimux do) is not a call: it is neither counted nor unmatched.
+func TestCount_ActionLinesAreNotCalls(t *testing.T) {
+	at := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	out := Count([]Line{
+		{Schema: Schema, At: at, Kind: KindAction, Writer: "actions", Seq: 1, Item: "service:model-proxy:older-build", Action: "service:model-proxy:older-build/upgrade", Outcome: OutcomeOK},
+		{Schema: Schema, At: at, Kind: KindModelCall, Writer: "model-proxy", Seq: 1, Session: "s1", Call: "c1"},
+	})
+	if len(out.Lines) != 1 || out.Lines[0].Kind != KindModelCall || len(out.Unmatched) != 0 {
+		t.Errorf("counted %d lines (%v), %d unmatched; want only the model call", len(out.Lines), out.Lines, len(out.Unmatched))
+	}
+}

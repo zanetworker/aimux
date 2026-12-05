@@ -26,6 +26,7 @@ A session is the parent of everything. Inside it, agents form a tree: the main c
 | `session` | who and where a session is | its harness and version, where it runs (`aimux.place`: `host` or `sandbox`, written only on evidence, with `aimux.sandbox`), the session that started it when something says so (`aimux.started_by`), and the profile it was started from with that profile's digest then (`aimux.profile`, `aimux.profile_digest`), and what of aimux started it (`aimux.launcher`: `spawn` for the command, `tui` for the TUI's launcher, `dashboard` for the dashboard's), written by the `launcher` writer when one of them starts it on this machine, with or without a profile, under a harness that takes a session id at start (Claude Code today) |
 | `agent` | who an agent is | its parent (`aimux.agent_parent`) and its kind (`aimux.agent_type`) |
 | `model_call`, `tool_call` | what happened | the session, the agent, and ids. Nothing about who or where |
+| `action` | what the owner had aimux do about a problem on the System overview | the problem's id (`aimux.item`, such as `service:model-proxy:older-build`), the action's (`aimux.action`) and how it ended (`aimux.outcome`: `ok` or `failed`); written by `aimux findings --fix` (writer `actions`) |
 
 A fact of a session or an agent is written once on its own line, and again, with its time, when it changes; a reader takes the one in force at the time of a call. So a fact that arrives later, an identity among them, reaches every call without a call line changing. A line never has a field only one harness can fill: what a harness cannot supply is left out.
 
@@ -58,11 +59,12 @@ A reader applies these rules when it reads, so the order lines arrive in does no
 2. A secondary tool call is dropped when a primary tool call has the same call id. The primary line is the record; the secondary one is only a cross-check. A secondary line that names its session is matched within that session only, and lends the record what the record lacks: a duration, a class of failure, the harness's own turn id. What the record already says is never replaced.
 3. A secondary tool call with no call id is listed as unmatched. It is never counted and never silently dropped.
 4. A secondary tool call whose call id no primary line has is counted, once, unless rule 9 sets it apart. It is then the only record of that call. It counts even without a session, which the MCP proxy never has today: the call happened, and who made it is unknown.
-5. Any line with no session is listed as unmatched, except a line written by the tool gateway, because an admin-token caller has no session and its calls and verdicts are still real.
+5. Any line with no session is listed as unmatched, except a line written by the tool gateway, because an admin-token caller has no session and its calls and verdicts are still real. (An `action` line is the exception, rule 10.)
 6. The order of the input lines does not change the result.
 7. Two primary tool calls with the same session and call id are one invocation, and the earliest is kept. This covers a sandbox that has hooks, where the collector and the tool gateway would both report the same call.
 8. A `session` or `agent` line is a fact, not a call. One with no session is listed as unmatched. A writer's fact about a session or an agent that is written again unchanged, as a writer that restarted does, is held to one, the earliest; one that differs from the last is kept, with its time, also when it returns to an earlier value. The same fact learned another way (seen, reported) is another line.
 9. A secondary tool call that a harness reported (`aimux.learned` is `reported`), that names its session, and whose call no primary line in that session has, is an orphan: something was reported for a call nothing recorded. It is set apart, and never counted as a call. A secondary line written on the call's own path, as the MCP proxy's are, is a witness and stays under rule 4.
+10. An `action` line is something the owner had aimux do, not a call: it has no session and is neither counted nor listed as unmatched.
 
 When rules overlap they apply in this order: duplicates are removed first (rule 1), then a secondary tool call that a primary line covers is dropped (rule 2), even when it has no session, and only then are lines with no call id or no session set apart (rules 3 and 5).
 

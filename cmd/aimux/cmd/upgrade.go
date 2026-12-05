@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,54 +102,12 @@ func newUpgradeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory for the services' folders: %w", err)
 			}
-			source, err := os.Executable()
-			if err == nil {
-				source, err = filepath.EvalSymlinks(source)
-			}
-			if err != nil {
-				return fmt.Errorf("find this aimux program to copy: %w", err)
-			}
 			version := cmd.Root().Version
-			cfg, _ := config.Load(config.DefaultPath())
-			probes := defaultStatusProbes(defaultStatusEnv(home, version, cfg))
 			servicesDir := filepath.Join(home, ".aimux", "services")
-			var services []controller.UpgradeService
-			var offNamed []string // asked for by name and turned off: the others are still upgraded
-			for _, svc := range upgradeServices {
-				if !slices.Contains(ids, svc.id) {
-					continue
-				}
-				// A job still under a name the service had before is upgraded where it is; setup moves it.
-				if label, former := jobLabel(filepath.Join(home, "Library", "LaunchAgents"), svc.service); former {
-					svc.label = label
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s: its job is still named %s; aimux setup --apply moves it to %s\n", svc.name, label, svc.service.Label)
-				}
-				// A service that was turned off is kept off by launchd, and an upgrade would have to start it.
-				// It is left as it is, and said to be.
-				if off, err := launchdKeptOff(runLaunchctl, os.Getuid(), svc.label); err == nil && off {
-					if slices.Contains(args, svc.id) {
-						offNamed = append(offNamed, svc.name)
-					}
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s: turned off, so left as it is; it is upgraded once it is turned on again\n", svc.name)
-					continue
-				}
-				probe := probes[slices.IndexFunc(probes, func(p controller.StatusProbe) bool { return p.Name == svc.name })]
-				var hold func() (func(), error)
-				if svc.id == "model-proxy" {
-					hold = func() (func(), error) { return holdPromotionLock(home) }
-				}
-				services = append(services, controller.UpgradeService{
-					ID: svc.id, Name: svc.name, Dir: filepath.Join(servicesDir, svc.id), Probe: probe, Hold: hold,
-					Job: launchdJob{agent: mcpproxy.Agent{
-						Label:     svc.label,
-						PlistPath: filepath.Join(home, "Library", "LaunchAgents", svc.label+".plist"),
-						Run:       runLaunchctl, UID: os.Getuid(),
-					}},
-				})
+			results, offNamed, err := runUpgrade(ctx, home, version, ids, args, dryRun, cmd.ErrOrStderr())
+			if err != nil {
+				return err
 			}
-			results := controller.UpgradeServices(ctx, services, controller.UpgradeOptions{
-				Source: source, Build: version, DryRun: dryRun,
-			})
 			if err := writeUpgrade(cmd.OutOrStdout(), version, servicesDir, results, args, dryRun, jsonOutput); err != nil {
 				return err
 			}
@@ -361,4 +320,57 @@ func upgradeBuild(version string) string {
 		return "-"
 	}
 	return shortVersion(controller.BuildNumber(version))
+}
+
+// runUpgrade is what `aimux upgrade` does for the services ids names (named: those asked for by name, so a
+// turned-off one among them is an error): it copies this build into each one's folder, restarts it and waits
+// for it, or with dryRun says what it would do. Notes go to errOut. The System overview's upgrade action runs
+// it too, so the action and the command are the same thing.
+func runUpgrade(ctx context.Context, home, version string, ids, named []string, dryRun bool, errOut io.Writer) ([]controller.UpgradeResult, []string, error) {
+	source, err := os.Executable()
+	if err == nil {
+		source, err = filepath.EvalSymlinks(source)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("find this aimux program to copy: %w", err)
+	}
+	cfg, _ := config.Load(config.DefaultPath())
+	probes := defaultStatusProbes(defaultStatusEnv(home, version, cfg))
+	servicesDir := filepath.Join(home, ".aimux", "services")
+	var services []controller.UpgradeService
+	var offNamed []string // asked for by name and turned off: the others are still upgraded
+	for _, svc := range upgradeServices {
+		if !slices.Contains(ids, svc.id) {
+			continue
+		}
+		// A job still under a name the service had before is upgraded where it is; setup moves it.
+		if label, former := jobLabel(filepath.Join(home, "Library", "LaunchAgents"), svc.service); former {
+			svc.label = label
+			_, _ = fmt.Fprintf(errOut, "%s: its job is still named %s; aimux setup --apply moves it to %s\n", svc.name, label, svc.service.Label)
+		}
+		// A service that was turned off is kept off by launchd, and an upgrade would have to start it.
+		// It is left as it is, and said to be.
+		if off, err := launchdKeptOff(runLaunchctl, os.Getuid(), svc.label); err == nil && off {
+			if slices.Contains(named, svc.id) {
+				offNamed = append(offNamed, svc.name)
+			}
+			_, _ = fmt.Fprintf(errOut, "%s: turned off, so left as it is; it is upgraded once it is turned on again\n", svc.name)
+			continue
+		}
+		probe := probes[slices.IndexFunc(probes, func(p controller.StatusProbe) bool { return p.Name == svc.name })]
+		var hold func() (func(), error)
+		if svc.id == "model-proxy" {
+			hold = func() (func(), error) { return holdPromotionLock(home) }
+		}
+		services = append(services, controller.UpgradeService{
+			ID: svc.id, Name: svc.name, Dir: filepath.Join(servicesDir, svc.id), Probe: probe, Hold: hold,
+			Job: launchdJob{agent: mcpproxy.Agent{
+				Label:     svc.label,
+				PlistPath: filepath.Join(home, "Library", "LaunchAgents", svc.label+".plist"),
+				Run:       runLaunchctl, UID: os.Getuid(),
+			}},
+		})
+	}
+	results := controller.UpgradeServices(ctx, services, controller.UpgradeOptions{Source: source, Build: version, DryRun: dryRun})
+	return results, offNamed, nil
 }
