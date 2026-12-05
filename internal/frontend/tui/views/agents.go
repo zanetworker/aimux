@@ -435,7 +435,7 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 		starPrefix = lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B")).Render("★")
 	}
 
-	name := a.Name
+	name := shownText(a.Name) // transcript and git text: drawn, never run
 	if name == "" {
 		name = a.ShortProject()
 	}
@@ -495,7 +495,7 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 		loc = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Render(padRight(locTrunc, colLoc))
 	}
 
-	branchDisplay := truncate(a.GitBranch, colBranch)
+	branchDisplay := truncate(shownText(a.GitBranch), colBranch)
 	if branchDisplay == "" {
 		branchDisplay = padRight("", colBranch)
 	} else if a.GitBranch == "main" || a.GitBranch == "master" {
@@ -509,7 +509,7 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 
 	row := " " + padRight(nameCol, colName) + " " +
 		padRight(truncate(a.ProviderName, colAgent), colAgent) + " " +
-		padRight(truncate(a.ShortModel(), colModel), colModel) + " " +
+		padRight(truncate(shownText(a.ShortModel()), colModel), colModel) + " " +
 		loc + " " +
 		padRight(truncate(a.ShortDir(), colDir), colDir) + " " +
 		branchDisplay + " " +
@@ -536,7 +536,7 @@ func lastCol(a agent.Agent) string {
 	if a.Activity == string(sessionstate.NeedsYou) {
 		return agentWaitingIcon.Render(padRight(sessionstate.NeedsYou.Label(), colLast))
 	}
-	return padRight(truncate(a.LastAction, colLast), colLast)
+	return padRight(truncate(shownText(a.LastAction), colLast), colLast)
 }
 
 // renderAgentROI computes and renders the ROI value for an active agent.

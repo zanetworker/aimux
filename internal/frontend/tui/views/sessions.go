@@ -589,7 +589,7 @@ func (v *SessionsView) HandleContentSearchResult(msg SessionContentSearchResultM
 	v.contentSearchIDs = make(map[string]string)
 	v.contentSearchRank = make(map[string]int)
 	for i, m := range msg.Matches {
-		v.contentSearchIDs[m.SessionID] = m.Snippet
+		v.contentSearchIDs[m.SessionID] = shownText(m.Snippet) // transcript text: drawn, never run
 		v.contentSearchRank[m.SessionID] = i
 	}
 	v.cursor = 0
@@ -1301,7 +1301,7 @@ func (v *SessionsView) View() string {
 	if v.deleteMode {
 		s := v.SelectedSession()
 		if s != nil {
-			title := history.ShownTitle(*s)
+			title := shownText(history.ShownTitle(*s))
 			if r := []rune(title); len(r) > 50 {
 				title = string(r[:47]) + "..."
 			}
@@ -1405,7 +1405,7 @@ func (v *SessionsView) renderSessionRow(s history.Session, selected bool, w int)
 	age := formatAge(ageTime)
 
 	// The one title rule: meta title, then Claude Code's ai-title, then the first message
-	prompt := history.ShownTitle(s)
+	prompt := shownText(history.ShownTitle(s)) // transcript text: drawn, never run
 	if prompt == "" {
 		prompt = "(no prompt)"
 	}
@@ -1443,7 +1443,7 @@ func (v *SessionsView) renderSessionRow(s history.Session, selected bool, w int)
 	b.WriteString("   ")
 
 	// Branch column
-	branch := s.GitBranch
+	branch := shownText(s.GitBranch)
 	branchStr := fmt.Sprintf("%-*s", cols.branch, truncate(branch, cols.branch))
 	switch branch {
 	case "":
@@ -1508,7 +1508,7 @@ func (v *SessionsView) renderSessionRow(s history.Session, selected bool, w int)
 	b.WriteString("   ")
 
 	// Last action column
-	actionStr := fmt.Sprintf("%-*s", cols.action, truncate(s.LastAction, cols.action))
+	actionStr := fmt.Sprintf("%-*s", cols.action, truncate(shownText(s.LastAction), cols.action))
 	if s.LastAction == "" || isEmpty {
 		b.WriteString(sessDimStyle.Render(actionStr))
 	} else {
