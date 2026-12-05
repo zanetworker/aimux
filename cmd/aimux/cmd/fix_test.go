@@ -178,3 +178,17 @@ func TestActionRunners_DryRunsOverAFreshHome(t *testing.T) {
 		t.Errorf("move of a service in no part: %v", err)
 	}
 }
+
+// An action that failed and could not be recorded says both.
+func TestRunFix_FailureAndLedgerFailureSaysBoth(t *testing.T) {
+	notADir := t.TempDir() + "/file"
+	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &fixState{build: "450", to: "457", fail: true}
+	var out bytes.Buffer
+	err := runFix(context.Background(), fixOverview(), "service:model-proxy:older-build", s.deps(), true, bufio.NewReader(strings.NewReader("")), &out, notADir, time.Now)
+	if err == nil || !strings.Contains(err.Error(), "did not come up") || !strings.Contains(err.Error(), "not recorded") {
+		t.Errorf("err = %v; want the failure and that it was not recorded", err)
+	}
+}
