@@ -24,10 +24,10 @@ func NewItems(statePath string, o Overview) ([]NeedsYou, error) {
 		return nil, err
 	}
 	defer func() { _ = lock.Close() }()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor fits an int
 		return nil, fmt.Errorf("lock %s: %w", statePath, err)
 	}
-	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }()
+	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }() // #nosec G115 -- a file descriptor fits an int
 
 	var seen struct {
 		IDs []string `json:"ids"`
