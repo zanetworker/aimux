@@ -1,6 +1,6 @@
 # From findings to actions (stage 5c)
 
-Status: draft for the owner's review.
+Status: agreed by the owner on 2026-12-05, with the changes under Decided. Built after 5b.
 
 ## The problem
 
@@ -59,7 +59,9 @@ Later, with their own data:
 - Acting without the owner: no auto-fix, not even for reversible ones, until the owner asks for it.
 - Actions that edit a repository or the owner's own files beyond aimux's own keys.
 
-## Open for the owner
+## Decided (2026-12-05)
 
-- Is the first set right, or is one of them not worth it?
-- Is the daily digest a notification (macOS or phone) or a page you open?
+- The first set of actions stands, without "put the subagent role on a cheaper engine": that waits for stage 6,
+  where cost to performance is measured.
+- The digest is a macOS notification, sent only when a new item needs the owner, linking to the System overview.
+  No daily ping, and no second page.
