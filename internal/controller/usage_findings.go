@@ -16,6 +16,9 @@ const FindingNote = "note"
 type FindingRow struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	// Ref is the ID of the problem the row is about when another source owns it (a services row is a
+	// service's attention), so the overview shows that problem once.
+	Ref string `json:"ref,omitempty"`
 }
 
 // UsageFinding is one thing worth a look, with what to do about it. A screen shows findings; it does not work
@@ -122,7 +125,11 @@ func UsageFindings(in FindingsInputs) (FindingsReport, error) {
 	// What the caller already knows needs something.
 	var services, broken []FindingRow
 	for _, item := range in.Attention {
-		services = append(services, FindingRow{Name: item.Problem, Value: item.Fix})
+		row := FindingRow{Name: item.Problem, Value: item.Fix}
+		if item.Service != "" {
+			row.Ref = AttentionID(item.Service, item.Kind)
+		}
+		services = append(services, row)
 	}
 	add(UsageFinding{ID: "services", Level: FindingWarn, Title: countWord(len(services), "service needs", "services need") + " attention", Rows: services})
 	for _, s := range in.Sandboxes {

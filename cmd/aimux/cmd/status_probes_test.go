@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/parts"
 	"github.com/zanetworker/aimux/internal/mcpproxy"
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/otel"
@@ -278,7 +279,7 @@ func TestProbe_CollectorJobUnderItsFormerName(t *testing.T) {
 	assertProbeRow(t, statusEnv{collectorAddr: addr, plistDir: plists}, controller.ServiceStatus{
 		Name: "collector", Address: addr, RestartFix: "aimux upgrade collector",
 		State: controller.ServiceDegraded, Reason: "no health answer",
-		Attention: []controller.Attention{{Problem: "its job is still named com.azaalouk.aimux-collect; it is moved to com.aimux.collector", Fix: "aimux setup --apply"}},
+		Attention: []controller.Attention{{Problem: "its job is still named com.azaalouk.aimux-collect; it is moved to com.aimux.collector", Fix: "aimux setup --apply", Kind: controller.AttentionFormerLabel}},
 	})
 }
 
@@ -398,5 +399,20 @@ func TestProbe_ModelProxyLedgerProblems(t *testing.T) {
 			RestartFix: "aimux upgrade model-proxy",
 			Attention:  []controller.Attention{{Problem: tc.problem, Fix: "aimux model proxy status"}},
 		})
+	}
+}
+
+// Each probe carries its service's ID from the registry, so the overview can name the problem and offer an
+// action for that service.
+func TestDefaultStatusProbes_CarryRegistryIDs(t *testing.T) {
+	var got []string
+	for _, probe := range defaultStatusProbes(statusEnv{}) {
+		if s, ok := parts.ServiceByID(probe.ID); !ok || s.Name != probe.Name {
+			t.Errorf("probe %q has ID %q, not its registry service", probe.Name, probe.ID)
+		}
+		got = append(got, probe.ID)
+	}
+	if want := []string{"model-proxy", "mcp-proxy", "tool-gateway", "collector"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("probe IDs = %v, want %v", got, want)
 	}
 }

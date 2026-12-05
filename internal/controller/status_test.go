@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"strings"
 	"context"
 	"reflect"
 	"slices"
@@ -92,7 +93,7 @@ func TestServicesOverview_FlagsOlderBuild(t *testing.T) {
 		want  []Attention
 	}{
 		{"v0.14.0-128-gd7cf3658", []Attention{{
-			Problem: "build 128 is older than the CLI (184)",
+			Problem: "build 128 is older than the CLI (184)", Kind: AttentionOlderBuild,
 			Fix:     "aimux mcp proxy restart",
 		}}},
 		{"v0.14.0-184-gd7cf3658", nil},
@@ -185,7 +186,7 @@ func TestStatusOverview_AttentionPrefixesName(t *testing.T) {
 func TestServicesOverview_UnhealthyReasonIsAnAttentionItem(t *testing.T) {
 	const cliBuild = "v0.14.0-184-g398934a7"
 	const fix = "aimux mcp proxy restart"
-	older := Attention{Problem: "build 128 is older than the CLI (184)", Fix: fix}
+	older := Attention{Problem: "build 128 is older than the CLI (184)", Fix: fix, Kind: AttentionOlderBuild}
 	backends := Attention{Problem: "1 of 5 backends down (slack)", Fix: "aimux mcp proxy status"}
 	for _, tt := range []struct {
 		name string
@@ -248,5 +249,35 @@ func TestServicesOverview_ComparesCountsOnlyUnderTheSameTag(t *testing.T) {
 				t.Errorf("flagged = %v (attention %+v), want %v", flagged, got.Services[0].Attention, tt.flagged)
 			}
 		})
+	}
+}
+
+// A service's row carries its registry ID, also when its probe timed out, and an older build is
+// marked as such so an action can be offered for it.
+func TestServicesOverview_IDAndOlderBuildKind(t *testing.T) {
+	probes := []StatusProbe{
+		{ID: "model-proxy", Name: "model proxy", RestartFix: "aimux upgrade model-proxy", Run: func(context.Context) ServiceStatus {
+			return ServiceStatus{ID: "model-proxy", Name: "model proxy", State: ServiceOK, Build: "v0.14.0-450-gdef", RestartFix: "aimux upgrade model-proxy"}
+		}},
+		{ID: "collector", Name: "collector", Run: func(ctx context.Context) ServiceStatus {
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond)
+			return ServiceStatus{}
+		}},
+	}
+	o := ServicesOverview(context.Background(), "v0.14.0-457-gabc", probes, 20*time.Millisecond)
+	if o.Services[0].ID != "model-proxy" || o.Services[1].ID != "collector" {
+		t.Fatalf("IDs = %q, %q", o.Services[0].ID, o.Services[1].ID)
+	}
+	var kinds []string
+	for _, a := range o.Services[0].Attention {
+		kinds = append(kinds, a.Kind)
+	}
+	if strings.Join(kinds, ",") != AttentionOlderBuild {
+		t.Errorf("model proxy attention kinds = %v, want [%s]", kinds, AttentionOlderBuild)
+	}
+	items := o.Attention()
+	if len(items) == 0 || items[0].Service != "model-proxy" {
+		t.Errorf("flattened attention = %+v, want each naming its service", items)
 	}
 }

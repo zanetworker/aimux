@@ -54,13 +54,18 @@ func defaultStatusProbes(env statusEnv) []controller.StatusProbe {
 	// the order of the table. Where each is found and how it is asked stays its own: a service's address is not
 	// always the registry's default port.
 	model, mcp, gateway, collector := parts.MustService("model-proxy"), parts.MustService("mcp-proxy"), parts.MustService("tool-gateway"), parts.MustService("collector")
-	return []controller.StatusProbe{
+	probes := []controller.StatusProbe{
 		env.probe(model.Name, env.modelAddr, model.Label, model.Update, env.readModelStatus),
 		env.probe(mcp.Name, env.mcpAddr, mcp.Label, mcp.Update, env.readMCPStatus),
 		// Its update command rewrites the worker's launchd job and restarts it, waiting until it answers.
 		env.probe(gateway.Name, env.gatewayAddr, gateway.Label, gateway.Update, env.readGatewayStatus),
 		env.formerNamed(collector, env.probe(collector.Name, env.collectorAddr, env.label(collector), collector.Update, env.readCollectorStatus)),
 	}
+	// Each row carries its service's ID, so the overview names the problem and can offer an action for it.
+	for i, s := range []parts.Service{model, mcp, gateway, collector} {
+		probes[i].ID = s.ID
+	}
+	return probes
 }
 
 // label is the label a service's job has on this machine: its own, or a name it had before and still has.
@@ -77,7 +82,8 @@ func (env statusEnv) formerNamed(s parts.Service, probe controller.StatusProbe) 
 		row := run(ctx)
 		if label, former := jobLabel(env.plistDir, s); former {
 			row.Attention = append(row.Attention, controller.Attention{
-				Problem: "its job is still named " + label + "; it is moved to " + s.Label, Fix: "aimux setup --apply"})
+				Problem: "its job is still named " + label + "; it is moved to " + s.Label, Fix: "aimux setup --apply",
+				Kind: controller.AttentionFormerLabel})
 		}
 		return row
 	}
