@@ -82,38 +82,48 @@ func (c *handlerConfig) upstreamNames() []string {
 // prefix and a codex: name are not named models: name is empty. A prefix nobody knows is an error that says
 // which there are, whether or not any upstream is configured.
 func namedModel(model string, names []string) (name, rest string, err error) {
-	others := "no other engine is on"
-	if len(names) > 0 {
-		others = "or as <name>:<model> for one of: " + strings.Join(names, ", ")
-	}
 	prefix, rest, found := strings.Cut(model, ":")
-	if !found {
-		// No engine here answers a plain name with a slash (a gateway's name, such as rits/zai-org/glm-5-3);
-		// sent on, Anthropic answers each call with a 404.
-		gateway, after, slash := strings.Cut(model, "/")
-		if !slash {
-			return "", "", nil
-		}
-		if slices.Contains(names, gateway) && after != "" {
-			shown := after // repeated only when each part is a plain name, as cutID does for one
-			if cutID(strings.ReplaceAll(after, "/", "_")) == "?" {
-				shown = "<model>"
-			}
-			return "", "", fmt.Errorf("no engine here answers a model named with a slash; for the upstream %s, name it %s:%s", gateway, gateway, shown)
-		}
-		return "", "", fmt.Errorf("no engine here answers a model named with a slash; a model can be named plainly, as codex:<model>, %s", others)
-	}
-	if prefix == engineCodex {
+	if !found || prefix == engineCodex {
 		return "", "", nil
 	}
 	if !slices.Contains(names, prefix) {
 		// Never another engine's to answer: a name that was not added, or is switched off, is said to be so.
-		return "", "", fmt.Errorf("no engine called %q is on here; a model can be named plainly, as codex:<model>, %s", cutID(prefix), others)
+		return "", "", fmt.Errorf("no engine called %q is on here; a model can be named plainly, as codex:<model>, %s", cutID(prefix), otherEngines(names))
 	}
 	if rest == "" {
 		return "", "", fmt.Errorf("the model name gives the upstream %s and no model after it", prefix)
 	}
 	return prefix, rest, nil
+}
+
+// slashModel refuses a plain model name with a slash (a gateway's name, such as rits/zai-org/glm-5-3) that is
+// about to go to Anthropic, which answers each such call with a 404. When the part before the slash is an
+// upstream that is on, the error gives the <name>:<model> form. Any other name is nil. Codex is not asked:
+// it answers a plain name it does not know, a subagent's say, with its default model.
+func slashModel(model string, names []string) error {
+	if strings.Contains(model, ":") {
+		return nil
+	}
+	gateway, after, slash := strings.Cut(model, "/")
+	if !slash {
+		return nil
+	}
+	if slices.Contains(names, gateway) && after != "" {
+		shown := after // repeated only when each part is a plain name, as cutID does for one
+		if cutID(strings.ReplaceAll(after, "/", "_")) == "?" {
+			shown = "<model>"
+		}
+		return fmt.Errorf("a model named with a slash is not answered by Anthropic; for the upstream %s, name it %s:%s", gateway, gateway, shown)
+	}
+	return fmt.Errorf("a model named with a slash is not answered by Anthropic; a model can be named as codex:<model>, %s", otherEngines(names))
+}
+
+// otherEngines says, for an error, which named upstreams there are.
+func otherEngines(names []string) string {
+	if len(names) == 0 {
+		return "no other engine is on"
+	}
+	return "or as <name>:<model> for one of: " + strings.Join(names, ", ")
 }
 
 // cutID is text from a request as it may be repeated in an error: a plain name, or nothing.
@@ -213,6 +223,14 @@ func serveNamedUpstream(w http.ResponseWriter, r *http.Request, carried credenti
 	case err != nil:
 		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return true
+	case name == "" && carried.own && config.anthropic != nil:
+		// A login of its own sends a plain name to Anthropic (chooseEngine).
+		if err := slashModel(named.Model, config.upstreamNames()); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return true
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		return false
 	case name == "":
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		return false

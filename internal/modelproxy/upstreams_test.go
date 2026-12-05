@@ -52,22 +52,27 @@ func TestNamedModel(t *testing.T) {
 }
 
 // A gateway's model name such as rits/zai-org/glm-5-3 was sent to Anthropic, which answered 404 for each
-// call. No engine here answers a plain name with a slash, so it is refused, and the colon form is suggested
-// when the part before the slash is an upstream that is on.
-func TestNamedModel_SlashName(t *testing.T) {
-	_, _, err := namedModel("lab/zai-org/glm-5-3", []string{"enmaas", "lab"})
+// call. It is refused before Anthropic, with the colon form suggested when the part before the slash is an
+// upstream that is on.
+func TestSlashModel(t *testing.T) {
+	err := slashModel("lab/zai-org/glm-5-3", []string{"enmaas", "lab"})
 	if err == nil || !strings.Contains(err.Error(), "lab:zai-org/glm-5-3") {
 		t.Errorf("a configured name before the slash: %v, want the colon form suggested", err)
 	}
-	_, _, err = namedModel("rits/zai-org/glm-5-3", []string{"enmaas"})
+	err = slashModel("rits/zai-org/glm-5-3", []string{"enmaas"})
 	if err == nil || !strings.Contains(err.Error(), "enmaas") || strings.Contains(err.Error(), "rits:") {
 		t.Errorf("an unknown name before the slash: %v, want the upstreams there are and no rits: suggestion", err)
 	}
-	if _, _, err = namedModel("rits/x", nil); err == nil || !strings.Contains(err.Error(), "codex:") {
+	if err = slashModel("rits/x", nil); err == nil || !strings.Contains(err.Error(), "codex:") {
 		t.Errorf("no upstreams: %v, want a refusal naming codex:", err)
 	}
-	if name, rest, err := namedModel("lab:rits/deepseek", []string{"lab"}); name != "lab" || rest != "rits/deepseek" || err != nil {
-		t.Errorf("a slash after the upstream's prefix stays valid: %q, %q, %v", name, rest, err)
+	for _, model := range []string{"lab:rits/deepseek", "codex:a/b", "claude-sonnet-5-5", ""} {
+		if err := slashModel(model, []string{"lab"}); err != nil {
+			t.Errorf("%q: %v, want no refusal", model, err)
+		}
+	}
+	if err := slashModel("lab/x\n", []string{"lab"}); err == nil || strings.Contains(err.Error(), "\n") {
+		t.Errorf("text that is not a plain name is not repeated: %v", err)
 	}
 }
 
@@ -473,6 +478,19 @@ func TestHandler_SlashModelIsRefusedBeforeAnthropic(t *testing.T) {
 	p := newTwoEngines(t)
 	res := p.send(t, "/v1/messages", "rits/zai-org/glm-5-3", "0b61f1d5-slash", "hello", map[string]string{"Authorization": callersLogin})
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "slash") {
+		t.Fatalf("HTTP %d: %s", res.Code, res.Body)
+	}
+	if n := len(p.anthropic()); n != 0 {
+		t.Errorf("Anthropic got %d requests, want none", n)
+	}
+}
+
+// With the proxy key and no login of its own a call is Codex's, which answers a plain name it does not
+// know (a subagent's, say) with its default model; a slash in that name changes nothing.
+func TestHandler_SlashModelWithTheProxyKeyStaysWithCodex(t *testing.T) {
+	p := newTwoEngines(t)
+	res := p.send(t, "/v1/messages", "rits/zai-org/glm-5-3", "0b61f1d5-slashkey", "hello", map[string]string{"x-api-key": testKey})
+	if res.Code != http.StatusOK {
 		t.Fatalf("HTTP %d: %s", res.Code, res.Body)
 	}
 	if n := len(p.anthropic()); n != 0 {
