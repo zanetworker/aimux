@@ -27,10 +27,16 @@ func SameModel(asked, served string) bool {
 	if asked == served {
 		return true
 	}
-	// A named upstream answers with the model's own name, without the prefix that chose the upstream.
-	if _, bare, ok := strings.Cut(asked, ":"); ok {
-		asked = bare
+	if sameVersioned(asked, served) {
+		return true
 	}
+	// A named upstream may answer with the model's own name, without the prefix that chose the upstream.
+	_, bare, ok := strings.Cut(asked, ":")
+	return ok && sameVersioned(bare, served)
+}
+
+// sameVersioned: the same model, at the same version when both name one.
+func sameVersioned(asked, served string) bool {
 	askedBase, askedVersion := modelVersion(asked)
 	servedBase, servedVersion := modelVersion(served)
 	return askedBase == servedBase && (askedVersion == "" || servedVersion == "" || askedVersion == servedVersion)

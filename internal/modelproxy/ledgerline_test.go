@@ -316,7 +316,7 @@ func TestLedgerModel(t *testing.T) {
 		// Vertex names a model's version with @.
 		"vertex:claude-opus-5-5@20261001": "vertex:claude-opus-5-5@20261001", "a@b c": "",
 		// @ only as a version: an address or another qualifier is not a model name.
-		"alice@example.com": "", "model@int8": "", "claude-opus-5-5@": "", "a@20261001@20261001": ""} {
+		"alice@example.com": "", "model@int8": "", strings.Repeat("a", 125) + "@20261001": "", "claude-opus-5-5@": "", "a@20261001@20261001": ""} {
 		if got := ledgerModel(name); got != want {
 			t.Errorf("ledgerModel(%q) = %q, want %q", name, got, want)
 		}

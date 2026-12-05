@@ -35,6 +35,8 @@ func TestSameModel(t *testing.T) {
 		{"vertex:claude-opus-5-5", "claude-opus-5-5-20261001", true},
 		// @ that is not a Vertex version keeps names apart.
 		{"enmaas:model@int8", "model", false},
+		// A gateway that keeps its prefix on its dated answer.
+		{"gateway:model", "gateway:model-20261001", true},
 		{"vertex:claude-opus-5-5@", "claude-opus-5-5", false},
 	} {
 		if got := SameModel(c.asked, c.served); got != c.same {
