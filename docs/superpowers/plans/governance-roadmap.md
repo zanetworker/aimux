@@ -43,7 +43,7 @@ Two sessions share the work (agreed 2026-12-04): **the driver** (this programme'
 | **In progress** | 4d's live checks, with the entrance on: a Wingman turn through the entrance (slice 3), and a host and a sandbox session from `aimux spawn --profile`, both in `aimux timeline` (4d's done-when) | driver; fork-aimux-upgrade |
 | **Next** | The Vertex engine: the spec with Codex's review folded in, shown to the owner once, then built; `claude-vertex` and `claude-sub` then go away | fork-aimux-upgrade |
 | Then | Stage 6, prices first (which also finishes 4c), then per-call routing and the eval engine; then 5d | whoever is free |
-| Waiting on the owner | 5c, from findings to actions (draft #250). Recommended to him: keep the first set of actions but leave the subagent role until stage 6; the digest a notification only when a new item appears, linking to the System overview | driver |
+| After 5b | 5c, from findings to actions (design #250, agreed 2026-12-05): each item on the System overview's "needs you" list carries its insight, its evidence and an action previewed and taken on one key; the first set of actions without the subagent-role action (stage 6); a macOS notification only when a new item needs the owner, linking to the System overview | driver |
 | Left in 5b | The Timeline-to-Trace jump on the dashboard; the harnesses and sandboxes on the dashboard's System tab | driver |
 | Parked | Interactive-sandbox follow-ups (folder copy, resume by id, `aimux sandbox diff/apply`) until after stage 6; engine budgets (spec reviewed, review to fold in); 4b, 7, 8; the managed-sessions design | |
 | Done | Stages 0, 1, 2, 3, 4, 5 | |
@@ -197,6 +197,8 @@ Base items from the product-shape draft: B1 the registry of parts, B2 the servic
 | 2026-12-05 | Stage 4 is closed as built | The owner: "let's close what's built" |
 | 2026-12-05 | After 4d: the Vertex engine, then stage 6 with prices first (which finishes 4c); the interactive-sandbox follow-ups wait until after stage 6 | The owner's order |
 | 2026-12-04 | Profiles start through `aimux spawn --profile` for host and sandbox alike; `aimux claude` takes no `--profile` | The owner agreed after a Codex review: one command for both kinds, and no clash with Codex CLI's own `--profile` |
+| 2026-12-05 | 5c: the first set of actions stands, without the subagent-role action until stage 6; the digest is a macOS notification only when a new item needs the owner, linking to the System overview, with no daily ping and no second page | The owner's answers to #250 |
+| 2026-12-05 | The sandbox entrance is on (`sandbox_entrance: true`) | The owner turned it on for 4d's live checks |
 
 
 ## Paused or parked
@@ -234,11 +236,10 @@ Base items from the product-shape draft: B1 the registry of parts, B2 the servic
 
 ## Waiting on the owner
 
-1. Turning the sandbox entrance on (`sandbox_entrance: true` with the anthropic engine, then `aimux setup --apply`), for 4d's live checks: a Wingman turn through it, and a host and a sandbox session from `aimux spawn --profile`. The owner said on 2026-12-05 that he is doing it.
-2. 5c's two questions (draft #250): is the first set of actions right, and is the digest a notification or a page. Recommended: drop the subagent-role action until stage 6; a notification only when a new item appears, linking to the System overview.
-3. Whether the hook may ever refuse a tool call (stage 5 reports only).
-4. Whether the Wingman writer's citation sentence should move so its prompt caches as well as the planner's.
-5. The open decisions at the end of the product-shape draft.
+1. Restarting remote serve (started by hand on 2026-11-07, so it runs code from before 4d phase 2), for slice 3's live check: a Wingman turn through the entrance. The entrance itself is on since 2026-12-05.
+2. Whether the hook may ever refuse a tool call (stage 5 reports only).
+3. Whether the Wingman writer's citation sentence should move so its prompt caches as well as the planner's.
+4. The open decisions at the end of the product-shape draft.
 
 ## Who builds what
 
