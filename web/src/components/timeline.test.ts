@@ -110,3 +110,8 @@ test('a moment opens the turn the TUI opens: the last one that started at or bef
   assert.equal(turnAt(turns, '2026-12-05T09:00:00Z'), 0); // before every turn: the first, as the TUI does
   assert.equal(turnAt([], '2026-12-05T10:00:00Z'), -1);
 });
+
+test('a turn the server sent with the zero time is untimed, never chosen', () => {
+  const turns = [{ timestamp: '2026-12-05T10:00:00Z' }, { timestamp: '0001-01-01T00:00:00Z' }];
+  assert.equal(turnAt(turns, '2026-12-05T10:30:00Z'), 0);
+});

@@ -129,7 +129,8 @@ export function turnAt(turns: { timestamp: string }[], at: string): number {
   let found = 0;
   turns.forEach((turn, i) => {
     const started = Date.parse(turn.timestamp);
-    if (!Number.isNaN(started) && started <= moment) found = i;
+    // Go's zero time (0001-01-01) is how the server sends a turn with no time: untimed, like NaN.
+    if (!Number.isNaN(started) && started > 0 && started <= moment) found = i;
   });
   return found;
 }

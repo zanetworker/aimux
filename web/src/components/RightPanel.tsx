@@ -43,7 +43,7 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  const turns = useTraceStream(agent.SessionID, agent.SessionFile);
+  const turns = useTraceStream(agent.SessionID, agent.SessionFile, agent.ProviderName);
 
   useEffect(() => {
     if (defaultTab === 'session') {
@@ -365,7 +365,7 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
           <TraceView turns={turns} sessionId={agent.SessionID} sessionFile={agent.SessionFile} provider={agent.ProviderName} focusAt={traceFocus} />
         </div>
         <div style={{ flex: 1, display: activeTab === 'timeline' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>
-          <TimelineView sessionId={agent.SessionID} sandbox={agent.SandboxName || ''} active={activeTab === 'timeline'}
+          <TimelineView key={agent.SessionID} sessionId={agent.SessionID} sandbox={agent.SandboxName || ''} active={activeTab === 'timeline'}
             onShowInTrace={at => { setTraceFocus(f => ({ at, n: (f?.n ?? 0) + 1 })); setActiveTab('trace'); }} />
         </div>
         <div style={{ flex: 1, display: activeTab === 'diffs' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0 }}>

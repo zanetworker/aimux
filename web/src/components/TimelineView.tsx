@@ -137,7 +137,9 @@ function Row({ span, selected, onSelect }: { span: Span; selected: boolean; onSe
   const color = bad ? colors.fail : span.kind === 'tool_call' ? colors.tool : colors.model;
   const bar = barStyle(span);
   return (
-    <div onClick={onSelect} title={`${spanName(span)} · ${spanTook(span)}`} style={{
+    <div onClick={onSelect} role="button" tabIndex={0} aria-pressed={selected}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}
+      title={`${spanName(span)} · ${spanTook(span)}`} style={{
       display: 'flex', alignItems: 'center', height: 20, cursor: 'pointer', borderBottom: `1px solid ${colors.line}`,
       background: selected ? '#101826' : 'transparent',
     }}>
