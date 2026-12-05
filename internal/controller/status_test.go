@@ -311,3 +311,9 @@ func TestStatusOverview_AttentionIDs(t *testing.T) {
 		t.Errorf("attention IDs:\n got  %v\n want %v", ids, want)
 	}
 }
+
+func TestAttentionID_LeadingPunctuationMakesNoLeadingDash(t *testing.T) {
+	if got := AttentionID("x", "", "(2) servers down"); got != "service:x:2-servers-down" {
+		t.Errorf("got %q", got)
+	}
+}

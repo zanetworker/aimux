@@ -541,7 +541,9 @@ func plainSnapshot(s controller.SystemSnapshot) controller.SystemSnapshot {
 		svc.Address, svc.ActivityNote, svc.State = plain(svc.Address), plain(svc.ActivityNote), controller.ServiceState(plain(string(svc.State)))
 		attention := make([]controller.Attention, len(svc.Attention))
 		for j, a := range svc.Attention {
-			attention[j] = controller.Attention{Problem: plain(a.Problem), Fix: plain(a.Fix)}
+			// The whole item is kept (its kind, service and ID name the problem); only its text is made plain.
+			a.Problem, a.Fix = plain(a.Problem), plain(a.Fix)
+			attention[j] = a
 		}
 		svc.Attention = attention
 		services[i] = svc
@@ -582,7 +584,8 @@ func plainSnapshot(s controller.SystemSnapshot) controller.SystemSnapshot {
 		f.ID, f.Level, f.Title, f.Fix = plain(f.ID), plain(f.Level), plain(f.Title), plain(f.Fix)
 		rows := make([]controller.FindingRow, len(f.Rows))
 		for j, r := range f.Rows {
-			rows[j] = controller.FindingRow{Name: plain(r.Name), Value: plain(r.Value)}
+			r.Name, r.Value = plain(r.Name), plain(r.Value) // its Ref names the problem it repeats: kept
+			rows[j] = r
 		}
 		f.Rows = rows
 		found[i] = f

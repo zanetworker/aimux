@@ -401,3 +401,29 @@ func TestSystemView_SelectionStaysVisibleAndValid(t *testing.T) {
 		t.Errorf("after a reading with fewer items, Enter opened nothing (page %q)", v.Page())
 	}
 }
+
+// Making a snapshot plain keeps what names a problem (a service's ID, an attention item's kind, service and
+// ID, a finding row's reference), so the TUI's overview folds one problem into one item as the dashboard's does.
+func TestPlainSnapshot_KeepsProblemIDs(t *testing.T) {
+	s := controller.SystemSnapshot{
+		Services: controller.StatusOverview{Services: []controller.ServiceStatus{{ID: "model-proxy", Name: "model proxy",
+			Attention: []controller.Attention{{Problem: "old\x07", Fix: "x", Kind: controller.AttentionOlderBuild, Service: "model-proxy", ID: "service:model-proxy:older-build"}}}}},
+		Findings: controller.FindingsReport{Findings: []controller.UsageFinding{{ID: "services", Rows: []controller.FindingRow{
+			{Name: "model proxy: old", Value: "x", Ref: "service:model-proxy:older-build"}}}}},
+	}
+	p := plainSnapshot(s)
+	svc := p.Services.Services[0]
+	a := svc.Attention[0]
+	if svc.ID != "model-proxy" || a.Kind != controller.AttentionOlderBuild || a.Service != "model-proxy" || a.ID != "service:model-proxy:older-build" {
+		t.Errorf("service %q, attention %+v; want its ID, kind, service and ID kept", svc.ID, a)
+	}
+	if a.Problem != "old " && a.Problem != "old" {
+		t.Errorf("problem %q, want its text made plain", a.Problem)
+	}
+	if r := p.Findings.Findings[0].Rows[0]; r.Ref != "service:model-proxy:older-build" {
+		t.Errorf("finding row %+v, want its reference kept", r)
+	}
+	if o := controller.SystemOverview(p); len(o.NeedsYou) != 1 {
+		t.Errorf("TUI overview items = %d, want the one problem once: %+v", len(o.NeedsYou), o.NeedsYou)
+	}
+}
