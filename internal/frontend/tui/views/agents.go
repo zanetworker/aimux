@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/sessionstate"
@@ -28,6 +29,77 @@ const (
 	colCostA  = 8
 	colROIA   = 8
 )
+
+// tableColumn is one column of the agents table: its id and its width.
+type tableColumn struct {
+	id    string
+	width int
+}
+
+// tableColumns are the agents table's columns, in the order they are drawn.
+var tableColumns = []tableColumn{
+	{"name", colName}, {"agent", colAgent}, {"model", colModel}, {"loc", colLoc},
+	{"dir", colDir}, {"branch", colBranch}, {"last", colLast}, {"cpu", colCPU},
+	{"mem", colMem}, {"age", colAge}, {"cost", colCostA}, {"roi", colROIA},
+}
+
+// dropFirst is the order columns are given up in when the table is wider than
+// its width: the least used first. Then NAME narrows (to 6), and only then is
+// LAST, where "needs you" shows, given up. NAME is never dropped.
+var dropFirst = []string{"roi", "mem", "cpu", "loc", "dir", "agent", "branch", "age", "cost", "model"}
+
+// tableWidth is a row's width with these columns: a leading space, the
+// columns, and one space between each two.
+func tableWidth(cols []tableColumn) int {
+	w := 1 + len(cols) - 1
+	for _, c := range cols {
+		w += c.width
+	}
+	return w
+}
+
+// layoutColumns returns the columns that fit width, in table order, with the
+// name column narrowed (to 6 at least) when every other column is gone. With
+// no width set (0) every column is drawn.
+func layoutColumns(width int) []tableColumn {
+	cols := append([]tableColumn(nil), tableColumns...)
+	if width <= 0 {
+		return cols
+	}
+	for _, id := range dropFirst {
+		if tableWidth(cols) <= width {
+			break
+		}
+		for i, c := range cols {
+			if c.id == id {
+				cols = append(cols[:i], cols[i+1:]...)
+				break
+			}
+		}
+	}
+	// What still does not fit: the name gives it up, down to 6; then LAST goes
+	// and the name takes the room back.
+	over := max(tableWidth(cols)-width, 0)
+	cols[0].width = max(cols[0].width-over, 6)
+	if tableWidth(cols) > width { // with NAME alone left this changes nothing
+		cols = cols[:1]
+		cols[0].width = max(width-1, 6)
+	}
+	return cols
+}
+
+// joinCells draws one row: each column's cell, cut or padded to its width.
+func joinCells(cols []tableColumn, cells map[string]string) string {
+	var b strings.Builder
+	b.WriteString(" ")
+	for i, c := range cols {
+		if i > 0 {
+			b.WriteString(" ")
+		}
+		b.WriteString(padRight(ansi.Truncate(cells[c.id], c.width, ""), c.width))
+	}
+	return b.String()
+}
 
 var (
 	// Table header: blue text on dark blue background.
@@ -432,20 +504,15 @@ func (v *AgentsView) View() string {
 		costHeader = "COST \u25bc"
 	}
 
-	// Header row: blue on dark blue — plain ASCII, so padRight
-	// and fmt produce the same result, but we use padRight for consistency.
-	header := " " + padRight(nameHeader, colName) + " " +
-		padRight("AGENT", colAgent) + " " +
-		padRight(modelHeader, colModel) + " " +
-		padRight("LOC", colLoc) + " " +
-		padRight("DIR", colDir) + " " +
-		padRight("BRANCH", colBranch) + " " +
-		padRight("LAST", colLast) + " " +
-		padRight(cpuHeader, colCPU) + " " +
-		padRight(memHeader, colMem) + " " +
-		padRight(ageHeader, colAge) + " " +
-		padRight(costHeader, colCostA) + " " +
-		padRight("ROI", colROIA)
+	// The columns that fit this width (the least used go first).
+	cols := layoutColumns(v.width)
+
+	// Header row: blue on dark blue.
+	header := joinCells(cols, map[string]string{
+		"name": nameHeader, "agent": "AGENT", "model": modelHeader, "loc": "LOC", "dir": "DIR",
+		"branch": "BRANCH", "last": "LAST", "cpu": cpuHeader, "mem": memHeader, "age": ageHeader,
+		"cost": costHeader, "roi": "ROI",
+	})
 	// Pad header to full width
 	if lipgloss.Width(header) < v.width {
 		header += strings.Repeat(" ", v.width-lipgloss.Width(header))
@@ -477,9 +544,12 @@ func (v *AgentsView) View() string {
 		var row string
 
 		if r.isChild {
-			row = v.renderChildRow(r)
+			row = v.renderChildRow(r, cols)
 		} else {
-			row = v.renderParentRow(r)
+			row = v.renderParentRow(r, cols)
+		}
+		if v.width > 0 {
+			row = ansi.Truncate(row, v.width, "") // a process row is free text: never wider than the table
 		}
 
 		if idx == v.cursor {
@@ -497,8 +567,9 @@ func (v *AgentsView) View() string {
 }
 
 // renderParentRow renders a session row with status icon, name, and columns.
-func (v *AgentsView) renderParentRow(r treeRow) string {
+func (v *AgentsView) renderParentRow(r treeRow, cols []tableColumn) string {
 	a := r.agent
+	nameW := cols[0].width // the name column, narrowed in a narrow table
 	icon := v.renderStatusIcon(a.Status, a.LastActivity)
 
 	starPrefix := " "
@@ -519,7 +590,12 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 	case a.Launcher != "":
 		profileTag = " ‹" + truncate(a.Launcher, 10) + "›"
 	}
-	room := colName - lipgloss.Width(profileTag)
+	// A name column too narrow for the marks, 4 letters of the name and the
+	// tag (a narrow terminal) keeps the name and drops the tag.
+	if lipgloss.Width(starPrefix+"▸"+icon+" ")+4+lipgloss.Width(profileTag) > nameW {
+		profileTag = ""
+	}
+	room := nameW - lipgloss.Width(profileTag)
 	if a.GroupCount > 1 {
 		badge := agentMutedIcon.Render(fmt.Sprintf("x%d", a.GroupCount))
 		name = truncate(name, max(room-7, 4)) + " " + badge
@@ -529,7 +605,8 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 	nameCol := starPrefix + "▸" + icon + " " + name
 	if profileTag != "" {
 		// Whatever the marks before the name take, the name gives up, so the tag is never the part cut off.
-		if over := lipgloss.Width(nameCol) + lipgloss.Width(profileTag) - colName; over > 0 && a.GroupCount <= 1 {
+		if a.GroupCount <= 1 {
+			over := max(lipgloss.Width(nameCol)+lipgloss.Width(profileTag)-nameW, 0)
 			name = truncate(name, max(lipgloss.Width(name)-over, 4))
 			nameCol = starPrefix + "▸" + icon + " " + name
 		}
@@ -547,10 +624,9 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 	}
 	nameCol += badgeStr
 
-	// Clamp nameCol to colName visual width so subsequent columns align.
-	if lipgloss.Width(nameCol) > colName {
-		nameCol = lipgloss.NewStyle().MaxWidth(colName).Render(nameCol)
-	}
+	// Clamp nameCol to the name column's width so subsequent columns align
+	// (MaxWidth leaves a narrower one as it is).
+	nameCol = lipgloss.NewStyle().MaxWidth(nameW).Render(nameCol)
 
 	costRendered := costColor(a.EstCostUSD).Render(a.FormatCost())
 
@@ -578,18 +654,20 @@ func (v *AgentsView) renderParentRow(r treeRow) string {
 	cpuRendered := cpuColor(a.CPUPercent).Render(a.FormatCPU())
 	memRendered := memColor(a.MemoryMB).Render(a.FormatMemory())
 
-	row := " " + padRight(nameCol, colName) + " " +
-		padRight(truncate(a.ProviderName, colAgent), colAgent) + " " +
-		padRight(truncate(shownText(a.ShortModel()), colModel), colModel) + " " +
-		loc + " " +
-		padRight(truncate(a.ShortDir(), colDir), colDir) + " " +
-		branchDisplay + " " +
-		lastCol(a) + " " +
-		padRight(cpuRendered, colCPU) + " " +
-		padRight(memRendered, colMem) + " " +
-		padRight(a.FormatAge(), colAge) + " " +
-		padRight(costRendered, colCostA) + " " +
-		padRight(v.renderAgentROI(a), colROIA)
+	row := joinCells(cols, map[string]string{
+		"name":   nameCol,
+		"agent":  truncate(a.ProviderName, colAgent),
+		"model":  truncate(shownText(a.ShortModel()), colModel),
+		"loc":    loc,
+		"dir":    truncate(a.ShortDir(), colDir),
+		"branch": branchDisplay,
+		"last":   lastCol(a),
+		"cpu":    cpuRendered,
+		"mem":    memRendered,
+		"age":    a.FormatAge(),
+		"cost":   costRendered,
+		"roi":    v.renderAgentROI(a),
+	})
 
 	// Apply dim styling if this agent is stale (from cache)
 	if v.stalePIDs[a.PID] {
@@ -638,7 +716,7 @@ func (v *AgentsView) renderAgentROI(a agent.Agent) string {
 }
 
 // renderChildRow renders a sub-process row with tree glyphs and process info.
-func (v *AgentsView) renderChildRow(r treeRow) string {
+func (v *AgentsView) renderChildRow(r treeRow, cols []tableColumn) string {
 	glyph := "├─"
 	if r.isLast {
 		glyph = "└─"
@@ -649,13 +727,16 @@ func (v *AgentsView) renderChildRow(r treeRow) string {
 		if label == "" {
 			label = "subagent"
 		}
-		// Use the same column layout as parent but indented with glyph
-		status := r.agent.Status.Icon()
-		model := r.agent.ShortModel()
-		age := r.agent.FormatAge()
-		cost := r.agent.FormatCost()
-		return fmt.Sprintf("     %s %s  %s  %s  %s  %s",
-			glyph, label, model, status, age, cost)
+		// The session row's columns, so the cells line up under the header;
+		// the name column holds the tree glyph, the status icon and the type.
+		a := r.agent
+		return joinCells(cols, map[string]string{
+			"name":  "  " + glyph + " " + a.Status.Icon() + " " + shownText(label), // 2: "general-purpose" fits the 22 columns
+			"agent": truncate(a.ProviderName, colAgent),
+			"model": truncate(shownText(a.ShortModel()), colModel),
+			"age":   a.FormatAge(),
+			"cost":  a.FormatCost(),
+		})
 	}
 
 	treeGlyph := agentMutedIcon.Render("   " + glyph + " ")

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zanetworker/aimux/internal/frontend/tui/views"
 )
 
@@ -76,17 +77,20 @@ func (a App) mainView() string {
 	}
 
 	header := a.headerView.View()
-	headerHeight := a.headerView.Height()
+	headerHeight := lipgloss.Height(header) // what is drawn: narrow terminals get a one-line header
 	contentHeight := a.layout.ContentHeight(headerHeight)
 
 	var content string
 	switch a.currentView {
 	case viewAgents:
-		leftW, rightW := a.layout.SplitVertical(35)
-		a.agentsView.SetSize(leftW, contentHeight)
-		a.previewPane.SetSize(rightW, contentHeight)
+		tableW, previewW := a.layout.AgentsSplit()
+		a.agentsView.SetSize(tableW, contentHeight)
 		// The preview follows the selection in Update; View has no side effects.
-
+		if previewW == 0 { // a narrow terminal: the table alone
+			content = a.agentsView.View()
+			break
+		}
+		a.previewPane.SetSize(previewW, contentHeight)
 		content = lipgloss.JoinHorizontal(lipgloss.Top,
 			a.agentsView.View(),
 			a.previewPane.View(),
@@ -98,6 +102,7 @@ func (a App) mainView() string {
 			content = "  No logs available"
 		}
 	case viewCosts:
+		a.costsView.SetSize(a.width, contentHeight)
 		content = a.costsView.View()
 	case viewTeams:
 		content = a.teamsView.View()
@@ -330,32 +335,32 @@ func (a App) renderStatusBar() string {
 		return lipgloss.NewStyle().
 			Background(lipgloss.Color("#111827")).
 			Width(a.width).
-			Render(lipgloss.NewStyle().
-				Foreground(colorLogo).
-				Bold(true).
-				Render(" :") + a.commandInput.BeforeCursor() + lipgloss.NewStyle().
-				Foreground(colorLogo).Render("█") + a.commandInput.AfterCursor())
+			Render(fitEnd(lipgloss.NewStyle(). // keeps the end, where the cursor is
+								Foreground(colorLogo).
+								Bold(true).
+								Render(" :")+a.commandInput.BeforeCursor()+lipgloss.NewStyle().
+								Foreground(colorLogo).Render("█")+a.commandInput.AfterCursor(), a.width))
 	}
 	if a.filterMode {
 		return lipgloss.NewStyle().
 			Background(lipgloss.Color("#111827")).
 			Width(a.width).
-			Render(lipgloss.NewStyle().
+			Render(fitEnd(lipgloss.NewStyle().
 				Foreground(colorWaiting).
 				Bold(true).
-				Render(" /") + a.filterInput.BeforeCursor() + lipgloss.NewStyle().
-				Foreground(colorWaiting).Render("█") + a.filterInput.AfterCursor())
+				Render(" /")+a.filterInput.BeforeCursor()+lipgloss.NewStyle().
+				Foreground(colorWaiting).Render("█")+a.filterInput.AfterCursor(), a.width))
 	}
 	if a.currentView == viewLogs && a.logsView != nil && a.logsView.NoteMode() {
 		noteText, noteTurn := a.logsView.NoteInput()
 		return lipgloss.NewStyle().
 			Background(lipgloss.Color("#111827")).
 			Width(a.width).
-			Render(lipgloss.NewStyle().
+			Render(fitEnd(lipgloss.NewStyle().
 				Foreground(lipgloss.Color("#F59E0B")).
 				Bold(true).
-				Render(fmt.Sprintf(" Note [Turn %d]: ", noteTurn)) + noteText + lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#F59E0B")).Render("|"))
+				Render(fmt.Sprintf(" Note [Turn %d]: ", noteTurn))+noteText+lipgloss.NewStyle().
+				Foreground(lipgloss.Color("#F59E0B")).Render("|"), a.width))
 	}
 
 	var hints string
@@ -364,7 +369,8 @@ func (a App) renderStatusBar() string {
 		if strings.Contains(a.statusHint, "failed") || strings.Contains(a.statusHint, "Error") {
 			hintColor = lipgloss.Color("#EF4444") // red for errors
 		}
-		hints = " " + lipgloss.NewStyle().Foreground(hintColor).Bold(true).Render(a.statusHint)
+		// Cut in the middle: a prompt's choices ("y:confirm  n:cancel") are at its end.
+		hints = " " + lipgloss.NewStyle().Foreground(hintColor).Bold(true).Render(fitMiddle(a.statusHint, a.width-1))
 	} else if a.currentView == viewLogs {
 		hints = " j/k:turns  Enter:expand  a:annotate  N:note  $:costs  /:filter  :export  :export-otel  Esc:back"
 	} else if a.currentView == viewSessions {
@@ -383,16 +389,45 @@ func (a App) renderStatusBar() string {
 		} else {
 			hints = " j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit"
 		}
-		if a.filterInput.Value() != "" {
-			hints += fmt.Sprintf("  [filter: %s]", a.filterInput.Value())
+		if a.filterInput.Value() != "" { // first, so a narrow terminal cuts hints, not the filter
+			hints = fmt.Sprintf(" [filter: %s] ", a.filterInput.Value()) + hints
 		}
 	}
 	return lipgloss.NewStyle().
 		Foreground(colorIdle).
 		Background(lipgloss.Color("#111827")).
 		Width(a.width).
-		Render(hints)
+		Render(ansi.Truncate(hints, a.width, "…")) // one line: Width would wrap it
 }
 
 // activeTraceTurns returns turns from whichever trace view is active:
 // standalone logs view (via `l`) or split trace pane (via Enter).
+
+// previewShown reports whether the agents view draws the preview (from 100
+// columns wide; Layout.AgentsSplit).
+func (a App) previewShown() bool {
+	_, preview := a.layout.AgentsSplit()
+	return preview > 0
+}
+
+// fitMiddle cuts a message to width in the middle, keeping its start and its
+// end (a prompt's choices, "y:confirm  n:cancel", are at its end).
+func fitMiddle(s string, width int) string {
+	w := ansi.StringWidth(s)
+	if w <= width {
+		return s
+	}
+	tail := min(width/2, 24)
+	head := width - tail - 1
+	return ansi.Truncate(s, head, "") + "…" + ansi.TruncateLeft(s, w-tail, "")
+}
+
+// fitEnd cuts a line being typed to width from the left, keeping its end,
+// where the cursor is.
+func fitEnd(s string, width int) string {
+	w := ansi.StringWidth(s)
+	if w <= width {
+		return s
+	}
+	return "…" + ansi.TruncateLeft(s, w-width+1, "")
+}

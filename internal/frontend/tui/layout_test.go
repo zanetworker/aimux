@@ -92,3 +92,22 @@ func TestWidthHeight(t *testing.T) {
 		t.Errorf("Height() = %d, want 50", l.Height())
 	}
 }
+
+// TestAgentsSplit: the preview takes 40% of the width, at least 40 columns;
+// below 100 columns there is no preview and the table takes the whole width.
+func TestAgentsSplit(t *testing.T) {
+	for _, tc := range []struct{ width, table, preview int }{
+		{240, 144, 96},
+		{160, 96, 64},
+		{120, 72, 48},
+		{100, 60, 40}, // 40% is exactly the minimum
+		{99, 99, 0},
+		{80, 80, 0},
+		{0, 0, 0},
+	} {
+		table, preview := NewLayout(tc.width, 30).AgentsSplit()
+		if table != tc.table || preview != tc.preview {
+			t.Errorf("AgentsSplit at %d = (%d, %d), want (%d, %d)", tc.width, table, preview, tc.table, tc.preview)
+		}
+	}
+}

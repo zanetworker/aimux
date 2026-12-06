@@ -763,6 +763,16 @@ func truncatePreview(s string, maxLen int) string {
 // ToggleDiff cycles through diff states: trace -> file picker -> trace.
 // When in file picker, Enter selects a file. When viewing a file diff, Esc
 // returns to file picker.
+// CloseDiff closes the file picker or a file's diff, whichever is open; with
+// neither open it does nothing (unlike ToggleDiff, it never opens one).
+func (p *PreviewPane) CloseDiff() {
+	p.diffMu.Lock()
+	defer p.diffMu.Unlock()
+	p.diffExpanded = false
+	p.diffPickerMode = false
+	p.diffScroll = 0
+}
+
 func (p *PreviewPane) ToggleDiff() {
 	p.diffMu.Lock()
 	defer p.diffMu.Unlock()

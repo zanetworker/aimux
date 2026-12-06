@@ -3,6 +3,7 @@ package views
 import (
 	"cmp"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"time"
 
@@ -156,7 +157,15 @@ func fit(text string, n int) string {
 // View renders the screen within its width and height.
 func (v *WaterfallView) View() string {
 	if v.err != "" {
-		return healthDimStyle.Render("  " + v.err)
+		// Wrapped, not cut: it says why there is no timeline.
+		lines := []string{v.err}
+		if v.width > 12 {
+			lines = strings.Split(ansi.Wordwrap(v.err, v.width-2, ""), "\n")
+		}
+		for i, l := range lines {
+			lines[i] = healthDimStyle.Render("  " + l)
+		}
+		return strings.Join(lines, "\n")
 	}
 	if v.act == nil {
 		return healthDimStyle.Render("  Reading the ledger...")
