@@ -71,6 +71,11 @@ Every change must pass all applicable tiers before merge:
 - Every new API endpoint MUST have a corresponding handler test AND a smoke test entry
 - Catches: route registration, handler wiring, response format
 
+**TUI screens** (`go test ./internal/frontend/tui/ -run TestScreen`, on TUI changes)
+- `harness_test.go` builds the app through `newApp` (what `NewApp` builds, from a temp home, without its side effects), sends refreshes and keys, compares the screen (clipped as Bubble Tea's renderer clips it) with `testdata/screens/*.golden`; `-update` rewrites them
+- A new view or a changed layout gets a golden screen; a refresh that changes nothing must draw the same screen (`TestScreen_SameRefreshSameScreen`)
+- The package's `TestMain` gives every test a temp `HOME`: never read or write the owner's `~/.aimux` or `~/.claude` from a TUI test
+
 **Endpoint coverage rule:** Before merging any PR that adds or modifies a web API endpoint:
 1. Add a handler test in `handlers_test.go` (tests the handler logic)
 2. Add the endpoint to the smoke test in `smoke_test.go` (tests the wiring)

@@ -1,0 +1,40 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮                                                                                                                             _
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │                                                                                                                        __ _(_)_ __ _  ___ __
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │                                                                                                                       / _` | | '  \ || \ \ /
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯                                                                                                                       \__,_|_|_|_|_\_,_/_\_\
+ Agents                                                                                                                                                                                     Permission alerts need `aimux remote hooks install`
+ ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T tasks  S sessions  P plugins  M system  R profiles  C copy-id  F focus-tab  d diff  :new:launch  x kill  s sort  / filter  ? help
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ NAME                   AGENT    MODEL        LOC      DIR      BRANCH       LAST           CPU   MEM    AGE    COST     ROI     │ docs
+  ▸▶ api                claude   sonnet-4.6   local    src      feat/auth                   0%    0M     2h     $0.00    --      │ Provider: codex  Model: gpt-5
+  ▸■ web                claude   opus-4.6     local    src      main                        0%    0M     3h     $0.00    --      │ Dir: /src/docs
+  ▸⏸ docs               codex    gpt-5        local    src                                  0%    0M     4h     $0.00    --      │ ⏸ Waiting  Age: 4h  Cost: $0.00
+                                                                                                                                 │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                 │ No conversation data
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+                                                                                                                                 │
+ j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit

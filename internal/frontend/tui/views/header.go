@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -245,10 +246,15 @@ func (h *HeaderView) renderInfoBoxes() string {
 			costStyled,
 	)
 
-	// Provider box
+	// Provider box, in name order: map order would reshuffle it on every redraw.
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	var providerLines []string
-	for name, count := range providers {
-		providerLines = append(providerLines, fmt.Sprintf("%s:%d", name, count))
+	for _, name := range names {
+		providerLines = append(providerLines, fmt.Sprintf("%s:%d", name, providers[name]))
 	}
 	providerStr := "-"
 	if len(providerLines) > 0 {
