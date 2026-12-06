@@ -85,6 +85,13 @@ type TimelineEntry struct {
 	InputTokens  int64 `json:"input_tokens,omitempty"`
 	CachedTokens int64 `json:"cached_input_tokens,omitempty"`
 	OutputTokens int64 `json:"output_tokens,omitempty"`
+	// Why a failed model call failed: the HTTP status the session was given, the kind of limit met.
+	Status int    `json:"http_status,omitempty"`
+	Limit  string `json:"limit,omitempty"`
+	// Asked is the model the client named, when another one answered or none did.
+	Asked     string `json:"asked,omitempty"`
+	RequestID string `json:"request_id,omitempty"` // the engine's id for the request
+	TTFBMs    int64  `json:"ttfb_ms,omitempty"`    // time to the first byte of the answer
 }
 
 // TimelineReport is everything that happened in one session, in order: each model call, and under it the tool
@@ -212,7 +219,8 @@ func readSession(dir, given string) (sessionData, error) {
 		return d, err
 	}
 	if err := each(db, `SELECT call, agent, role, side, at, turn, engine, request_model, response_model, effort, reasoned, input_tokens,
-			cached_tokens, output_tokens, usage_unknown, duration_ms, outcome, learned FROM model_calls WHERE session = ? ORDER BY at, writer, seq`, []any{id},
+			cached_tokens, output_tokens, usage_unknown, duration_ms, outcome, learned, status, limit_kind, request, ttfb_ms FROM model_calls
+			WHERE session = ? ORDER BY at, writer, seq`, []any{id},
 		func(scan func(...any) error) error {
 			e := TimelineEntry{Kind: TimelineModel}
 			var agent, role, asked, served string
@@ -220,8 +228,12 @@ func readSession(dir, given string) (sessionData, error) {
 			var at, input int64
 			var reasoned sql.NullBool
 			if err := scan(&e.Call, &agent, &role, &side, &at, &e.Turn, &e.Engine, &asked, &served, &e.Effort, &reasoned, &input,
-				&e.CachedTokens, &e.OutputTokens, &e.UsageUnknown, &e.DurationMs, &e.Outcome, &e.Learned); err != nil {
+				&e.CachedTokens, &e.OutputTokens, &e.UsageUnknown, &e.DurationMs, &e.Outcome, &e.Learned, &e.Status, &e.Limit, &e.RequestID,
+				&e.TTFBMs); err != nil {
 				return err
+			}
+			if served != "" && asked != served {
+				e.Asked = asked // another model answered than the one asked for
 			}
 			e.At, e.Agent, e.What = time.UnixMilli(at).UTC(), rowAgent(agent, role, side), cmp.Or(served, asked)
 			e.InputTokens, e.DurationKnown = max(input-e.CachedTokens, 0), e.DurationMs > 0

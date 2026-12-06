@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { barStyle, failed, reasonedText, unavailableNote, noRecordNote, turnAt, shownAgents, spanName, spanTook, stepTurn, took, toolTimeText, windowTitle } from './timeline.ts';
+import { barStyle, failed, failureText, fewCallsLine, spanDetail, reasonedText, unavailableNote, noRecordNote, turnAt, shownAgents, spanName, spanTook, stepTurn, took, toolTimeText, windowTitle } from './timeline.ts';
 import type { Sums, TimelineWindow } from './timeline.ts';
 
 const sums = (over: Partial<Sums>): Sums => ({
@@ -114,4 +114,37 @@ test('a moment opens the turn the TUI opens: the last one that started at or bef
 test('a turn the server sent with the zero time is untimed, never chosen', () => {
   const turns = [{ timestamp: '2026-12-05T10:00:00Z' }, { timestamp: '0001-01-01T00:00:00Z' }];
   assert.equal(turnAt(turns, '2026-12-05T10:30:00Z'), 0);
+});
+
+// A failed call says why, the way the TUI does: the reason the controller wrote, else the tool's class of
+// failure, else the raw outcome.
+test('failureText', () => {
+  assert.equal(failureText({ outcome: 'upstream_error', reason: '429 rate limited (short-term limit)' }), '429 rate limited (short-term limit)');
+  assert.equal(failureText({ outcome: 'error', error_type: 'ShellError' }), 'ShellError');
+  assert.equal(failureText({ outcome: 'upstream_error' }), 'upstream_error');
+  assert.equal(failureText({ outcome: 'ok' }), '');
+});
+
+// A model that did not answer is named by what was asked for.
+test('spanName uses the model asked for when none answered', () => {
+  assert.equal(spanName({ kind: 'model_call', name: '', asked: 'claude-opus-5-5' }), 'claude-opus-5-5');
+});
+
+test('spanDetail', () => {
+  assert.deepEqual(spanDetail({ engine: 'anthropic', name: '', asked: 'claude-opus-5-5', reason: '429 rate limited', ttfb_ms: 163, request_id: 'req_1' }),
+    ['anthropic', '429 rate limited', 'first byte 163ms', 'req_1']);
+  // The model asked for is named only when another one answered.
+  assert.deepEqual(spanDetail({ engine: 'codex', name: 'codex:gpt-6.2-sol', asked: 'claude-sonnet-5-5' }), ['codex', 'asked for claude-sonnet-5-5']);
+  assert.deepEqual(spanDetail({ name: 'Bash' }), []);
+});
+
+// One or two bars tell nothing alone: a line says what the session is.
+test('fewCallsLine', () => {
+  const bad = { kind: 'model_call', outcome: 'upstream_error', reason: '429 rate limited (short-term limit)' };
+  const good = { kind: 'model_call', outcome: 'ok' };
+  assert.equal(fewCallsLine([bad], 1), '1 model call, failed: 429 rate limited (short-term limit)');
+  assert.equal(fewCallsLine([good, { kind: 'tool_call', outcome: 'ok' }, bad], 2), '2 model calls; the last, failed: 429 rate limited (short-term limit)');
+  assert.equal(fewCallsLine([good], 1), '1 model call, answered');
+  assert.equal(fewCallsLine([good, good, good], 3), '');
+  assert.equal(fewCallsLine([], 0), '');
 });

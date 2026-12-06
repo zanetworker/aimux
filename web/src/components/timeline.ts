@@ -19,6 +19,9 @@ export interface Span {
   outcome?: string; error_type?: string; learned?: string; effort?: string;
   reasoned?: boolean; usage_unknown?: boolean;
   input_tokens?: number; cached_input_tokens?: number; output_tokens?: number;
+  // Why a failed call failed (controller.FailureReason) and the facts it is said from.
+  reason?: string; http_status?: number; limit?: string; asked?: string; request_id?: string; ttfb_ms?: number;
+  engine?: string;
   left: number; width: number;
 }
 
@@ -48,12 +51,42 @@ export function spanTook(s: Pick<Span, 'start' | 'end' | 'timed'>): string {
 }
 
 // What a row is called: the model with "reasoned" when its answer held reasoning, or the tool with its MCP server.
-export function spanName(s: Pick<Span, 'kind' | 'name' | 'server' | 'reasoned'>): string {
+export function spanName(s: Pick<Span, 'kind' | 'name' | 'server' | 'reasoned' | 'asked'>): string {
   if (s.kind === 'tool_call') {
     const name = s.name || '(tool not named)';
     return s.server ? `${s.server}: ${name}` : name;
   }
-  return (s.name || '(model not named)') + (s.reasoned ? ' · reasoned' : '');
+  return (s.name || s.asked || '(model not named)') + (s.reasoned ? ' · reasoned' : '');
+}
+
+// Why a failed call failed, as the TUI says it: the controller's reason, else the tool's class of failure, else
+// the raw outcome. Empty for an answered call.
+export function failureText(s: Pick<Span, 'outcome' | 'reason' | 'error_type'>): string {
+  if (!failed(s)) return '';
+  return s.reason || s.error_type || s.outcome || '';
+}
+
+// The chosen call's facts beyond its id and tokens: the engine, the model asked for when another answered, why it
+// failed, the time to its first byte and the engine's request id.
+export function spanDetail(s: Pick<Span, 'engine' | 'name' | 'asked' | 'reason' | 'ttfb_ms' | 'request_id'>): string[] {
+  const out: string[] = [];
+  if (s.engine) out.push(s.engine);
+  if (s.asked && s.name) out.push(`asked for ${s.asked}`);
+  if (s.reason) out.push(s.reason);
+  if (s.ttfb_ms && s.ttfb_ms > 0) out.push(`first byte ${took(s.ttfb_ms)}`);
+  if (s.request_id) out.push(s.request_id);
+  return out;
+}
+
+// What a session with one or two model calls is, since a bar or two tell nothing alone; empty for a longer one.
+// modelCalls is the session's count; spans holds its calls.
+export function fewCallsLine(spans: Pick<Span, 'kind' | 'outcome' | 'reason' | 'error_type'>[], modelCalls: number): string {
+  if (modelCalls < 1 || modelCalls > 2) return '';
+  const models = spans.filter(s => s.kind === 'model_call');
+  const last = models[models.length - 1];
+  if (!last) return '';
+  const what = modelCalls === 1 ? '1 model call' : '2 model calls; the last';
+  return failed(last) ? `${what}, failed: ${failureText(last)}` : `${what}, answered`;
 }
 
 export function failed(s: Pick<Span, 'outcome'>): boolean {

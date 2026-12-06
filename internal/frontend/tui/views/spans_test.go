@@ -1,6 +1,7 @@
 package views
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -175,5 +176,78 @@ func TestWaterfallView_ManyAgentsDoNotPushTheCallsOff(t *testing.T) {
 	}
 	if n := len(strings.Split(strings.TrimRight(view, "\n"), "\n")); n > 30 {
 		t.Errorf("%d lines on a 30-line screen", n)
+	}
+}
+
+// A session whose only call failed: the row says why, the detail line says with what, and a line over the table
+// says what the session is, since one red bar alone tells nothing.
+func TestWaterfallView_AFailedCallSaysWhy(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 11, 53, 24, 0, time.Local)
+	act := controller.Waterfall{
+		Session: controller.TimelineSession{ID: "ec124601-8ba6", Harness: "claude-code", Place: "host"},
+		Agents:  []controller.WaterfallAgent{{ID: "root", Total: controller.ProfileSums{ModelCalls: 1}}},
+		Spans: []controller.WaterfallSpan{{ID: "mc_DCXG", Kind: controller.TimelineModel, Agent: "root", Turn: "1", Start: t0,
+			End: t0.Add(163 * time.Millisecond), Timed: true, Outcome: "upstream_error", UsageUnknown: true, Engine: "anthropic",
+			Asked: "claude-opus-5-5", Status: 429, Limit: "short", RequestID: "req_011Chk", TTFBMs: 163,
+			Reason: "429 rate limited (short-term limit)"}},
+		Turns: []controller.WaterfallTurn{{Turn: "1", Start: t0, End: t0.Add(163 * time.Millisecond), Spans: 1}},
+		Start: t0, End: t0.Add(163 * time.Millisecond), NotSeen: []string{}, NotReturned: []string{},
+	}
+	v := NewWaterfallView()
+	v.SetSize(160, 30)
+	v.SetWaterfall(act)
+	out := v.View()
+	for _, want := range []string{
+		"claude-opus-5-5",                     // the row names the model asked for when none answered
+		"429 rate limited (short-term limit)", // why, on the row
+		"anthropic",                           // the detail line: which engine
+		"req_011Chk",                          // and the engine's request id
+		"1 model call, failed: 429 rate limited (short-term limit)", // what the session is
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "upstream_error") {
+		t.Errorf("the raw outcome is shown where the reason should be:\n%s", out)
+	}
+}
+
+// A list longer than the screen says how many rows are above and below, so a cut-off list does not look like an
+// axis with nothing on its right.
+func TestWaterfallView_SaysWhatIsOffTheScreen(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 17, 19, 28, 0, time.Local)
+	act := controller.Waterfall{Session: controller.TimelineSession{ID: "b70a5086"},
+		Agents:  []controller.WaterfallAgent{{ID: "root", Total: controller.ProfileSums{ModelCalls: 40}}},
+		NotSeen: []string{}, NotReturned: []string{}}
+	for i := range 40 {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		act.Spans = append(act.Spans, controller.WaterfallSpan{ID: fmt.Sprintf("m%02d", i), Kind: controller.TimelineModel, Agent: "root",
+			Name: "claude-opus-5-5", Turn: "1", Start: at, End: at.Add(30 * time.Second), Timed: true, Outcome: "ok"})
+	}
+	act.Turns = []controller.WaterfallTurn{{Turn: "1", Start: t0, End: t0.Add(40 * time.Minute), Spans: 40}}
+	act.Start, act.End = t0, t0.Add(40*time.Minute)
+	v := NewWaterfallView()
+	v.SetSize(140, 24)
+	v.SetWaterfall(act)
+	if out := v.View(); !strings.Contains(out, "more below") || strings.Contains(out, "above") {
+		t.Errorf("at the top: want a count below and none above:\n%s", out)
+	}
+	v.Move(39)
+	if out := v.View(); !strings.Contains(out, "above") || strings.Contains(out, "more below") {
+		t.Errorf("at the bottom: want a count above and none below:\n%s", out)
+	}
+	if lines := strings.Split(strings.TrimRight(v.View(), "\n"), "\n"); len(lines) > 24 {
+		t.Errorf("%d lines on a 24-line screen", len(lines))
+	}
+}
+
+// A session with three model calls or more needs no line saying what it is.
+func TestWaterfallView_NoFewCallsLineForALongerSession(t *testing.T) {
+	v := NewWaterfallView()
+	v.SetSize(140, 40)
+	v.SetWaterfall(testWaterfall()) // three model calls
+	if out := v.View(); strings.Contains(out, "model call,") || strings.Contains(out, "model calls;") {
+		t.Errorf("a three-call session got the few-calls line:\n%s", out)
 	}
 }

@@ -1,6 +1,7 @@
 package views
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -172,6 +173,9 @@ func (v *WaterfallView) View() string {
 		head += " · " + plain(a.Session.Place)
 	}
 	top = append(top, healthTitleStyle.Render(fit(head, width)))
+	if line := fewCallsLine(a.Spans); line != "" {
+		top = append(top, healthDimStyle.Render(fit("  "+line, width)))
+	}
 
 	if len(a.NotSeen) > 0 && len(a.Spans) == 0 {
 		top = append(top, "", healthDimStyle.Render(fit("  The model proxy has no record of this session's "+strings.Join(a.NotSeen, " or ")+".", width)),
@@ -250,6 +254,21 @@ func (v *WaterfallView) View() string {
 		if sel.AskedBy != "" {
 			detail += " · asked by " + shortID(sel.AskedBy, 28)
 		}
+		if sel.Engine != "" {
+			detail += " · " + plain(sel.Engine)
+		}
+		if sel.Asked != "" && sel.Name != "" {
+			detail += " · asked for " + plain(sel.Asked)
+		}
+		if sel.Reason != "" {
+			detail += " · " + plain(sel.Reason)
+		}
+		if sel.TTFBMs > 0 {
+			detail += " · first byte " + spanTook(time.Duration(sel.TTFBMs)*time.Millisecond)
+		}
+		if sel.RequestID != "" {
+			detail += " · " + plain(sel.RequestID)
+		}
 		if sel.Kind == controller.TimelineModel && !sel.UsageUnknown {
 			detail += fmt.Sprintf(" · %s in, %s cached, %s out", formatTokens(sel.InputTokens), formatTokens(sel.CachedTokens), formatTokens(sel.OutputTokens))
 		}
@@ -273,6 +292,10 @@ func (v *WaterfallView) View() string {
 		rowsRoom++
 	}
 	rowsRoom = max(rowsRoom, 1)
+	cut := len(spans) > rowsRoom && rowsRoom > 1
+	if cut {
+		rowsRoom-- // one line says what is above and below
+	}
 	first := 0
 	if v.cursor >= rowsRoom {
 		first = v.cursor - rowsRoom + 1
@@ -294,6 +317,9 @@ func (v *WaterfallView) View() string {
 			}
 		} else {
 			if name == "" {
+				name = plain(s.Asked)
+			}
+			if name == "" {
 				name = "(model not named)"
 			}
 			if s.Reasoned != nil && *s.Reasoned {
@@ -308,10 +334,7 @@ func (v *WaterfallView) View() string {
 		note := ""
 		if failed {
 			style = spanFailStyle
-			note = "  " + plain(s.Outcome)
-			if s.ErrorType != "" {
-				note = "  " + plain(s.ErrorType)
-			}
+			note = "  " + plain(cmp.Or(s.Reason, s.ErrorType, s.Outcome))
 		}
 		agentW := 9
 		nameW := max(labelW-agentW-9, 8)
@@ -327,8 +350,41 @@ func (v *WaterfallView) View() string {
 		bar := strings.Repeat(" ", bars[i].From) + style.Render(strings.Repeat(mark, bars[i].Len))
 		out = append(out, " "+label+"  "+bar)
 	}
+	if cut {
+		var parts []string
+		if first > 0 {
+			parts = append(parts, fmt.Sprintf("↑ %d above", first))
+		}
+		if below := len(spans) - last; below > 0 {
+			parts = append(parts, fmt.Sprintf("↓ %d more below", below))
+		}
+		out = append(out, healthDimStyle.Render(fit("  "+strings.Join(parts, " · ")+" (j/k)", width)))
+	}
 	if len(spans) == 0 {
 		out = append(out, healthDimStyle.Render("  No calls in this turn."))
 	}
 	return strings.Join(append(out, bottom...), "\n")
+}
+
+// fewCallsLine says what a session with one or two model calls is, since a bar or two tell nothing alone: how
+// many, and whether the last was answered or why it failed. Empty for a longer session.
+func fewCallsLine(spans []controller.WaterfallSpan) string {
+	var models []controller.WaterfallSpan
+	for _, s := range spans {
+		if s.Kind == controller.TimelineModel {
+			models = append(models, s)
+		}
+	}
+	if len(models) == 0 || len(models) > 2 {
+		return ""
+	}
+	last := models[len(models)-1]
+	what := "1 model call"
+	if len(models) == 2 {
+		what = "2 model calls; the last"
+	}
+	if last.Outcome != "" && last.Outcome != "ok" {
+		return what + ", failed: " + plain(cmp.Or(last.Reason, last.ErrorType, last.Outcome))
+	}
+	return what + ", answered"
 }
