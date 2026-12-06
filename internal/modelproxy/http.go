@@ -25,6 +25,7 @@ type handlerConfig struct {
 	ledger    *ledger.Writer
 	ledgerOff bool
 	turns     *turns
+	payers    *payers // each session's main engine and model, for one payer per session
 	// identity is what has been written of each session's facts, agents and returned tool calls.
 	identity  *identity
 	anthropic *anthropicEngine // nil: every request is answered by Codex, as before there was a second engine
@@ -51,7 +52,7 @@ func WithRequestLog(log *RequestLog) HandlerOption {
 }
 
 func NewHandler(backend Backend, key string, options ...HandlerOption) http.Handler {
-	config := handlerConfig{turns: &turns{}, identity: &identity{}, allowances: &allowances{}}
+	config := handlerConfig{turns: &turns{}, identity: &identity{}, allowances: &allowances{}, payers: &payers{}}
 	for _, option := range options {
 		option(&config)
 	}

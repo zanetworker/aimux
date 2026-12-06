@@ -539,3 +539,204 @@ func TestVertexTarget_WhatATokenServed(t *testing.T) {
 		t.Errorf("%d tokens remembered, want at most %d", kept, vertexTokensKept)
 	}
 }
+
+// One payer per session: a session whose main conversation is on a Vertex engine keeps its side calls and its
+// subagents there. A plain model they name stays on Vertex, except a Haiku, which takes the session's own model
+// (the owner's choice: no Haiku). The main conversation is never moved: a plain model the owner picks there goes
+// where he pointed it, and from then on the session's side calls follow it. Sessions not on Vertex, and calls with
+// no session, are as they were.
+func TestVertex_OnePayerPerSession(t *testing.T) {
+	p := newVertexProxy(t, macToken)
+	session := "0b61f1d5-vertex"
+	sendAny := func(model string, headers map[string]string, inBody bool, lease *Lease) *httptest.ResponseRecorder {
+		t.Helper()
+		body := `{"model":"` + model + `","stream":true,"messages":[{"role":"user","content":"hello"}]}`
+		if inBody {
+			// A conversation's own call offers tools; a title or summary request names the session and offers none.
+			tools := `,"tools":[{"name":"Bash","input_schema":{"type":"object"}}]`
+			if headers["no-tools"] == "1" {
+				tools = ""
+				delete(headers, "no-tools")
+			}
+			body = `{"model":"` + model + `","stream":true,"metadata":{"user_id":"{\"session_id\":\"` + session + `\"}"}` + tools + `,"messages":[{"role":"user","content":"hello"}]}`
+		}
+		req := httptest.NewRequest(http.MethodPost, "/k/"+testKey+"/v1/messages", strings.NewReader(body))
+		req.Header.Set("Authorization", callersLogin)
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		if lease != nil {
+			req = req.WithContext(context.WithValue(req.Context(), leaseKey{}, *lease))
+		}
+		res := httptest.NewRecorder()
+		p.handler.ServeHTTP(res, req)
+		return res
+	}
+	send := func(model string, headers map[string]string, inBody bool) *httptest.ResponseRecorder {
+		t.Helper()
+		res := sendAny(model, headers, inBody, nil)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d %s", model, res.Code, res.Body)
+		}
+		return res
+	}
+	lastGoogle := func() string {
+		seen := p.google()
+		if len(seen) == 0 {
+			return ""
+		}
+		path := seen[len(seen)-1].Path
+		return path[strings.LastIndex(path, "/")+1:]
+	}
+	google, anthropic := 0, 0
+	expect := func(what string, wantGoogle, wantAnthropic int, wantPath string) {
+		t.Helper()
+		if g, a := len(p.google()), len(p.anthropic()); g != google+wantGoogle || a != anthropic+wantAnthropic {
+			t.Fatalf("%s: Google got %d more, Anthropic %d more; want %d and %d", what, g-google, a-anthropic, wantGoogle, wantAnthropic)
+		}
+		if wantPath != "" && lastGoogle() != wantPath {
+			t.Fatalf("%s: sent to Vertex as %s, want %s", what, lastGoogle(), wantPath)
+		}
+		google, anthropic = len(p.google()), len(p.anthropic())
+	}
+
+	send("corp:claude-opus-5-5", nil, true)
+	expect("the main conversation on Vertex", 1, 0, "claude-opus-5-5:streamRawPredict")
+	send("claude-haiku-5-5", map[string]string{"X-Claude-Code-Session-Id": session}, false)
+	expect("a background call on Haiku", 1, 0, "claude-opus-5-5:streamRawPredict")
+	send("claude-haiku-5-5", map[string]string{"X-Claude-Code-Agent-Id": "a1"}, true)
+	expect("a subagent on Haiku", 1, 0, "claude-opus-5-5:streamRawPredict")
+	send("claude-sonnet-5-5", map[string]string{"X-Claude-Code-Agent-Id": "a2"}, true)
+	expect("a subagent pinned to Sonnet", 1, 0, "claude-sonnet-5-5:streamRawPredict")
+	// A dated pin goes in Vertex's spelling of the same release.
+	send("claude-sonnet-5-5-20261001", map[string]string{"X-Claude-Code-Agent-Id": "a4"}, true)
+	expect("a subagent pinned to a dated Sonnet", 1, 0, "claude-sonnet-5-5@20261001:streamRawPredict")
+	// A title request names the session and offers no tools: it is side work, follows the session to Vertex, and
+	// does not change where the session's next calls go.
+	send("claude-haiku-5-5", map[string]string{"no-tools": "1"}, true)
+	expect("the session's title", 1, 0, "claude-opus-5-5:streamRawPredict")
+	send("claude-haiku-5-5", map[string]string{"X-Claude-Code-Agent-Id": "a5"}, true)
+	expect("a subagent after the title", 1, 0, "claude-opus-5-5:streamRawPredict")
+	// A count is not a model call: it never changes the session's engine.
+	countReq := httptest.NewRequest(http.MethodPost, "/k/"+testKey+"/v1/messages/count_tokens", strings.NewReader(`{"model":"claude-opus-5-5","metadata":{"user_id":"{\"session_id\":\"`+session+`\"}"},"tools":[{"name":"Bash"}],"messages":[{"role":"user","content":"hello"}]}`))
+	countReq.Header.Set("Authorization", callersLogin)
+	p.handler.ServeHTTP(httptest.NewRecorder(), countReq)
+	google, anthropic = len(p.google()), len(p.anthropic())
+	send("claude-haiku-5-5", map[string]string{"X-Claude-Code-Session-Id": session}, false)
+	expect("a background call after a count", 1, 0, "claude-opus-5-5:streamRawPredict")
+	// A side call the session would send to Vertex without the proxy key is refused, never sent to Anthropic on
+	// the caller's login instead.
+	noKey := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-haiku-5-5","stream":true,"messages":[{"role":"user","content":"hello"}]}`))
+	noKey.Header.Set("Authorization", callersLogin)
+	noKey.Header.Set("X-Claude-Code-Session-Id", session)
+	refused := httptest.NewRecorder()
+	p.handler.ServeHTTP(refused, noKey)
+	if refused.Code != http.StatusUnauthorized {
+		t.Fatalf("a Vertex-bound side call without the proxy key: HTTP %d %s", refused.Code, refused.Body)
+	}
+	expect("a Vertex-bound side call without the proxy key", 0, 0, "")
+	// A main call refused here (a model Vertex cannot be asked for) does not change the session's engine.
+	if res := sendAny("corp:not a model", nil, true, nil); res.Code != http.StatusBadRequest {
+		t.Fatalf("an invalid Vertex model: HTTP %d", res.Code)
+	}
+	send("claude-haiku-5-5", map[string]string{"X-Claude-Code-Session-Id": session}, false)
+	expect("a background call after a refused main call", 1, 0, "claude-opus-5-5:streamRawPredict")
+	// A gateway's slash name is not a Claude model id: it is not moved.
+	if res := sendAny("rits/claude-haiku", map[string]string{"X-Claude-Code-Agent-Id": "a6"}, true, nil); res.Code == http.StatusOK {
+		t.Fatalf("a slash name was answered: %s", res.Body)
+	}
+	expect("a slash name", 0, 0, "")
+	// A subagent pinned to a Codex model keeps it: only a plain name follows the session.
+	if res := sendAny("codex:gpt-6.2-sol", map[string]string{"X-Claude-Code-Agent-Id": "a3"}, true, nil); res.Code != http.StatusOK || !p.codexStarted() {
+		t.Fatalf("a subagent pinned to Codex: HTTP %d, Codex answered %v: %s", res.Code, p.codexStarted(), res.Body)
+	}
+	expect("a subagent pinned to Codex", 0, 0, "")
+	// A call from a sandbox is never sent to Vertex, whatever session its lease names: no sandbox spends the
+	// project by default.
+	sendAny("claude-haiku-5-5", map[string]string{"X-Claude-Code-Session-Id": session}, false, &Lease{Session: session, Sandbox: "aimux-research"})
+	expect("a sandbox's call for the same session", 0, 1, "")
+	send("claude-haiku-5-5", map[string]string{"X-Claude-Code-Session-Id": "another-session"}, false)
+	expect("another session's background call", 0, 1, "")
+	send("claude-haiku-5-5", nil, false)
+	expect("a call with no session", 0, 1, "")
+
+	// The owner moves the session to a plain Claude model himself: the main call goes there, and the session's
+	// side calls follow it.
+	send("claude-opus-5-5", nil, true)
+	expect("the main conversation moved by the owner", 0, 1, "")
+	send("claude-haiku-5-5", map[string]string{"X-Claude-Code-Session-Id": session}, false)
+	expect("a background call after the move", 0, 1, "")
+
+	// The ledger says what was asked for and which engine answered.
+	var moved int
+	for _, l := range p.lines(t) {
+		if l.Engine == "corp" && l.RequestModel == "claude-haiku-5-5" {
+			moved++
+		}
+	}
+	if moved != 6 {
+		t.Errorf("%d Haiku requests recorded as answered by corp, want 6", moved)
+	}
+}
+
+// The session's payer is known from the moment its main call is sent, not from its ledger line: with the ledger
+// off, the side calls of a Vertex session still go to Vertex.
+func TestVertex_OnePayerWithTheLedgerOff(t *testing.T) {
+	google, seenGoogle := anthropicStandIn(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", sseType)
+		_, _ = w.Write(anthropicFixture(t, "stream.sse"))
+	})
+	anthropic, seenAnthropic := anthropicStandIn(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", sseType)
+		_, _ = w.Write(anthropicFixture(t, "stream.sse"))
+	})
+	backend, _ := newFakeBackend(t)
+	second, _ := WithAnthropic(anthropic.URL)
+	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: macToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(backend, testKey, WithLedgerOff(), second, vertex)
+	for _, c := range []struct{ body, session string }{
+		{`{"model":"corp:claude-opus-5-5","stream":true,"metadata":{"user_id":"{\"session_id\":\"s-off\"}"},"tools":[{"name":"Bash"}],"messages":[{"role":"user","content":"hello"}]}`, ""},
+		{`{"model":"claude-haiku-5-5","stream":true,"messages":[{"role":"user","content":"hello"}]}`, "s-off"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/k/"+testKey+"/v1/messages", strings.NewReader(c.body))
+		req.Header.Set("Authorization", callersLogin)
+		if c.session != "" {
+			req.Header.Set("X-Claude-Code-Session-Id", c.session)
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("HTTP %d %s", res.Code, res.Body)
+		}
+	}
+	if g, a := len(seenGoogle()), len(seenAnthropic()); g != 2 || a != 0 {
+		t.Fatalf("with the ledger off: Google got %d, Anthropic %d; want 2 and 0", g, a)
+	}
+}
+
+// A Vertex model id is kept for the session up to 128 characters; a longer one is sent as asked but not kept, so
+// the table never holds a long string from a request.
+func TestVertex_OnePayerKeepsIdsUpTo128(t *testing.T) {
+	for _, c := range []struct {
+		length int
+		kept   bool
+	}{{128, true}, {129, false}} {
+		p := newVertexProxy(t, macToken)
+		id := "claude-" + strings.Repeat("a", c.length-len("claude-"))
+		for _, call := range []struct{ model, body string }{
+			{"corp:" + id, `,"metadata":{"user_id":"{\"session_id\":\"s-long\"}"},"tools":[{"name":"Bash"}]`},
+			{"claude-haiku-5-5", ""},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/k/"+testKey+"/v1/messages", strings.NewReader(`{"model":"`+call.model+`","stream":true`+call.body+`,"messages":[{"role":"user","content":"hello"}]}`))
+			req.Header.Set("Authorization", callersLogin)
+			req.Header.Set("X-Claude-Code-Session-Id", "s-long")
+			p.handler.ServeHTTP(httptest.NewRecorder(), req)
+		}
+		if kept := len(p.google()) == 2; kept != c.kept {
+			t.Errorf("a %d-character id: the side call went to Vertex %v, want %v", c.length, kept, c.kept)
+		}
+	}
+}

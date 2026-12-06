@@ -215,12 +215,29 @@ func serveNamedUpstream(w http.ResponseWriter, r *http.Request, carried credenti
 	if !ok {
 		return true
 	}
-	// Only the model's name is read here. Every model call passes this point, and most name no upstream.
+	// Only the model's name, the metadata and the tools offered are read here, in one pass: every model call
+	// passes this point, and most name no upstream.
 	var named struct {
-		Model string `json:"model"`
+		Model    string            `json:"model"`
+		Metadata json.RawMessage   `json:"metadata"`
+		Tools    []json.RawMessage `json:"tools"`
 	}
 	_ = json.Unmarshal(body, &named)
 	name, model, err := namedModel(named.Model, config.upstreamNames())
+	// One payer per session: a side call of a session on Vertex is sent to the same engine.
+	var call payerCall
+	if message && config.payers != nil {
+		call = payerCallOf(r, named.Metadata, len(named.Tools) > 0)
+		if moved, as := sessionsVertex(call, named.Model, config); err == nil && moved != "" {
+			// Without the proxy key it is refused below, never sent to another payer in its place.
+			name, model = moved, as
+		}
+		// A main call sent anywhere but a Vertex engine ends the session's payer there; one sent to Vertex sets
+		// it below, once it has passed the checks.
+		if err == nil && call.main && !call.inside && call.session != "" && (config.upstreams[name] == nil || config.upstreams[name].vertex == nil) {
+			config.payers.forget(call.session)
+		}
+	}
 	switch {
 	case err != nil:
 		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -244,6 +261,9 @@ func serveNamedUpstream(w http.ResponseWriter, r *http.Request, carried credenti
 	_ = json.Unmarshal(body, &request)
 	upstream := config.upstreams[name]
 	if upstream.vertex != nil {
+		if call.main && !call.inside && call.session != "" && vertexModel.MatchString(model) && len(model) <= 128 {
+			config.payers.note(call.session, name, model)
+		}
 		serveVertex(w, r, path, body, model, request, upstream, config, message)
 		return true
 	}
