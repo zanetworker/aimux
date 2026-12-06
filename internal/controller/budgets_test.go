@@ -1,0 +1,151 @@
+package controller
+
+import (
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/ledger"
+	"github.com/zanetworker/aimux/internal/parts"
+)
+
+func vertexCall(at time.Time, input, output int64) ledger.Line {
+	l := modelCall("s", at, "vertex:claude-opus-5-5", "claude-opus-5-5", input, 0, output, ledger.OutcomeOK)
+	l.Engine = "vertex"
+	return l
+}
+
+// The month is counted from the 1st at local midnight: November's calls and another engine's are not in
+// December's Vertex budget; a call with no session is.
+func TestBudgets_MonthOnOneEngine(t *testing.T) {
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	now := time.Date(2026, 12, 6, 18, 0, 0, 0, berlin)
+	other := vertexCall(now.Add(-time.Hour), 1_000_000, 0)
+	other.Engine = "anthropic"
+	noSession := vertexCall(now.Add(-2*time.Hour), 1_000_000, 0)
+	noSession.Session = ""
+	dir := meterLedger(t,
+		vertexCall(time.Date(2026, 12, 1, 0, 30, 0, 0, berlin), 10_000_000, 0),   // just after the month began here
+		vertexCall(time.Date(2026, 11, 30, 23, 30, 0, 0, berlin), 50_000_000, 0), // November
+		noSession,
+		other,
+	)
+	got, err := Budgets(dir, map[string]parts.Budget{"vertex": {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("budgets %+v", got)
+	}
+	b := got[0]
+	wantSpent := 11_000_000 * 4.00 / 1e6 // $44: 11M input tokens of Opus 5.5
+	if b.Engine != "vertex" || b.Unit != BudgetMoney || !near(b.Spent, wantSpent) || b.Limit != 300 || b.State != BudgetOK || b.Calls != 2 {
+		t.Fatalf("budget %+v; want $%v of $300, ok, 2 calls", b, wantSpent)
+	}
+	if !b.PeriodStart.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, berlin)) || !b.ResetsAt.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, berlin)) {
+		t.Fatalf("period %v to %v", b.PeriodStart, b.ResetsAt)
+	}
+	if !near(b.Share, wantSpent/300) {
+		t.Fatalf("share %v", b.Share)
+	}
+}
+
+// The state follows the unrounded spend: warn from the warning share, reached from the limit.
+func TestBudgets_States(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	dir := meterLedger(t, vertexCall(now.Add(-time.Hour), 10_000_000, 0)) // $40
+	for _, c := range []struct {
+		limit float64
+		want  string
+	}{
+		{100, BudgetOK},     // 40%
+		{50, BudgetWarn},    // exactly 80%
+		{50.01, BudgetOK},   // just under 80%
+		{40, BudgetReached}, // exactly the limit
+		{30, BudgetReached},
+	} {
+		got, err := Budgets(dir, map[string]parts.Budget{"vertex": {Limit: c.limit, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[0].State != c.want {
+			t.Errorf("$40 of $%v: %s, want %s", c.limit, got[0].State, c.want)
+		}
+	}
+}
+
+// A week starts on Monday at local midnight, a day at midnight.
+func TestBudgets_WeekAndDay(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) // a Sunday
+	dir := meterLedger(t,
+		vertexCall(time.Date(2026, 11, 30, 1, 0, 0, 0, time.UTC), 1_000_000, 0),  // Monday of this week
+		vertexCall(time.Date(2026, 11, 29, 23, 0, 0, 0, time.UTC), 1_000_000, 0), // Sunday before
+		vertexCall(time.Date(2026, 12, 6, 0, 30, 0, 0, time.UTC), 1_000_000, 0),  // today
+	)
+	got, err := Budgets(dir, map[string]parts.Budget{
+		"vertex": {Limit: 100, Currency: "USD", Per: parts.PerWeek, WarnAt: 0.8},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Calls != 2 || !got[0].PeriodStart.Equal(time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)) || !got[0].ResetsAt.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("week: %+v", got[0])
+	}
+	got, _ = Budgets(dir, map[string]parts.Budget{"vertex": {Limit: 100, Currency: "USD", Per: parts.PerDay, WarnAt: 0.8}}, now)
+	if got[0].Calls != 1 || !got[0].ResetsAt.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("day: %+v", got[0])
+	}
+}
+
+// A budget in another currency is the dollars at the owner's rate; a token budget counts input and output.
+func TestBudgets_CurrencyAndTokens(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	dir := meterLedger(t, vertexCall(now.Add(-time.Hour), 10_000_000, 500_000)) // $40 + $10
+	got, err := Budgets(dir, map[string]parts.Budget{
+		"vertex": {Limit: 100, Currency: "EUR", USDRate: 0.9, Per: parts.PerMonth, WarnAt: 0.8},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got[0]; b.Currency != "EUR" || !near(b.Spent, 50*0.9) {
+		t.Errorf("euros: %+v; want 45 EUR", b)
+	}
+	got, _ = Budgets(dir, map[string]parts.Budget{"vertex": {Tokens: 20_000_000, Per: parts.PerMonth, WarnAt: 0.8}}, now)
+	if b := got[0]; b.Unit != BudgetTokens || b.Spent != 10_500_000 || b.Limit != 20_000_000 || b.State != BudgetOK {
+		t.Errorf("tokens: %+v", b)
+	}
+}
+
+// Spend that may be short says so: a call priced at the cheap end of a guess, or one with no price.
+func TestBudgets_FloorAndNoLedger(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	guessed := vertexCall(now.Add(-time.Hour), 1000, 0)
+	guessed.CacheWrite = 1000 // lifetime not recorded
+	got, err := Budgets(meterLedger(t, guessed), map[string]parts.Budget{"vertex": {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}}, now)
+	if err != nil || !got[0].Floor {
+		t.Fatalf("%+v %v; want a floor", got, err)
+	}
+	// No ledger yet: the budget is there, nothing spent.
+	got, err = Budgets(t.TempDir()+"/none", map[string]parts.Budget{"vertex": {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}}, now)
+	if err != nil || len(got) != 1 || got[0].Spent != 0 || got[0].State != BudgetOK {
+		t.Fatalf("no ledger: %+v %v", got, err)
+	}
+	// No budgets: nothing to say.
+	if got, err := Budgets(t.TempDir(), nil, now); err != nil || len(got) != 0 {
+		t.Fatalf("no budgets: %+v %v", got, err)
+	}
+}
+
+// A call after the period's end is not in it (a reading taken earlier than a call the ledger holds).
+func TestBudgets_CallAfterThePeriodIsLeftOut(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	dir := meterLedger(t,
+		vertexCall(time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC), 1_000_000, 0),
+		vertexCall(time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC), 50_000_000, 0))
+	got, err := Budgets(dir, map[string]parts.Budget{"vertex": {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Calls != 1 || !near(got[0].Spent, 4) {
+		t.Fatalf("%+v; want November's one call, $4", got[0])
+	}
+}

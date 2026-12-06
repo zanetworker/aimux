@@ -101,6 +101,8 @@ type MachineReaders struct {
 	// Models is the report `aimux models --json` prints: every model a session can name, with its engine, window,
 	// price, the owner's names for it and how much it answered.
 	Models func(context.Context) (any, error)
+	// Budgets is each budgeted engine's spend this period, as aimux engine list shows it.
+	Budgets func(context.Context) (any, error)
 	// Findings is the report `aimux findings --json` prints: what is worth a look since a time, and what to do.
 	Findings func(context.Context, time.Time) (controller.FindingsReport, error)
 	// System is one reading of the whole machine, the one the TUI's System view shows; the overview is made from it.
@@ -298,6 +300,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/services", s.handleServices)
 	mux.HandleFunc("GET /api/proxy/doctor", s.handleProxyDoctor)
 	mux.HandleFunc("GET /api/engines", s.handleEngines)
+	mux.HandleFunc("GET /api/budgets", s.handleBudgets)
 	mux.HandleFunc("GET /api/models", s.handleModels)
 	mux.HandleFunc("GET /api/agents", s.handleAgents)
 	mux.HandleFunc("GET /api/agent-configs", s.handleAgentConfigs)

@@ -1450,6 +1450,11 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the engines", s.machine.Engines)
 }
 
+// handleBudgets serves each budgeted engine's spend this period (controller.Budgets), as aimux engine list shows it.
+func (s *Server) handleBudgets(w http.ResponseWriter, r *http.Request) {
+	writeMachine(w, r, "the budgets", s.machine.Budgets)
+}
+
 // handleModels serves the report `aimux models --json` prints.
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the models", s.machine.Models)

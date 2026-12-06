@@ -105,6 +105,7 @@ type Engine struct {
 	Binary      string
 	// Project and Location: a Vertex engine's Google Cloud project and location.
 	Project, Location string
+	Budget            *Budget // what it may spend per period; nil: no budget
 }
 
 // EngineView is an engine with what the file left out filled in.
@@ -115,6 +116,7 @@ type EngineView struct {
 	Key                   *secretref.Ref // where a key engine's key is kept
 	KeyItem               string         // the Keychain item, when that is where
 	ServiceTier, Binary   string
+	Budget                *Budget // nil: no budget
 }
 
 // Problem is one thing wrong with the section, said so the owner can find and fix it. It never repeats a value
@@ -144,7 +146,7 @@ func (s Settings) Validate() []Problem { return slices.Clone(s.problems) }
 func (p PartSettings) Engine(name string) EngineView {
 	stated, listed := p.Engines[name]
 	view := EngineView{Name: name, Type: stated.Type, Auth: stated.Auth, URL: stated.URL, ServiceTier: stated.ServiceTier, Binary: stated.Binary,
-		Project: stated.Project, Location: stated.Location}
+		Project: stated.Project, Location: stated.Location, Budget: stated.Budget}
 	view.On = listed && (stated.Enabled == nil || *stated.Enabled)
 	switch name {
 	case EngineCodex:
@@ -549,6 +551,8 @@ func (s *Settings) engine(path, name string, key, node *yaml.Node) Engine {
 			case "location":
 				out.Location = text
 			}
+		case "budget":
+			out.Budget = s.budget(at, value)
 		case "key":
 			ref, ok := keyReference(value)
 			if !ok {

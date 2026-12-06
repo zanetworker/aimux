@@ -49,6 +49,18 @@ func ProxyDoctorReader(home, version string) func(context.Context) (controller.P
 	}
 }
 
+// BudgetsReader reads each budgeted engine's spend this period: {"schema_version": 1, "budgets": [...]}, the
+// budgets of `aimux engine list --json`.
+func BudgetsReader(home string) func(context.Context) (any, error) {
+	return func(context.Context) (any, error) {
+		budgets, err := readBudgets(home, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"schema_version": 1, "budgets": budgets}, nil
+	}
+}
+
 // EnginesReader reads the engines, the roles and the subagent definitions under home and, when cwd is named,
 // under that folder: the document `aimux engine list --json` prints when run there.
 func EnginesReader(home, cwd string) func(context.Context) (any, error) {
