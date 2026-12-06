@@ -1616,9 +1616,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		if a.currentView == viewAgents {
-			idx := controller.NextAttend(a.instances, a.agentsView.Cursor())
-			if idx >= 0 {
-				a.agentsView.SetCursor(idx)
+			// NextAttend walks the agent list; the rows on screen are ordered
+			// differently (subagents under their parent), so translate both ways.
+			idx := controller.NextAttend(a.instances, a.agentsView.IndexOfSelected(a.instances))
+			if idx >= 0 && a.agentsView.SelectAgent(a.instances[idx]) {
 				ag := a.instances[idx]
 				a.statusHint = fmt.Sprintf("Attend: %s (%s)", ag.ShortProject(), ag.Status)
 			} else {

@@ -137,3 +137,25 @@ func TestSubagentsBySession_EachFieldFromItsEarliestSpan(t *testing.T) {
 		t.Errorf("got %+v, want Type Explore and ParentID p2 (the +2s span)", got)
 	}
 }
+
+func TestSubagentsBySession_SameStartTieBrokenBySpanID(t *testing.T) {
+	// Two spans of one subagent start together with different types. The
+	// answer must not depend on which batch arrived first.
+	base := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	for _, order := range [][]string{{"span-1", "span-2"}, {"span-2", "span-1"}} {
+		ss := NewSpanStore()
+		ss.Add(&Span{TraceID: "t", SpanID: "root", Start: base,
+			Attrs: map[string]any{"gen_ai.conversation.id": "s1"}})
+		types := map[string]string{"span-1": "Explore", "span-2": "Plan"}
+		parents := map[string]string{"span-1": "p1", "span-2": "p2"}
+		for _, id := range order {
+			ss.Add(&Span{TraceID: "t", SpanID: id, Start: base.Add(time.Second),
+				Attrs:    map[string]any{"gen_ai.conversation.id": "s1"},
+				Subagent: subagent.Info{ID: "a", Type: types[id], ParentID: parents[id]}})
+		}
+		got := ss.SubagentsBySession("s1")
+		if len(got) != 1 || got[0].Type != "Explore" || got[0].ParentID != "p1" {
+			t.Errorf("arrival %v: got %+v, want Explore/p1 (lower span ID wins a tie)", order, got)
+		}
+	}
+}

@@ -288,19 +288,24 @@ func (ss *SpanStore) SubagentsBySession(sessionID string) []subagent.Info {
 
 	// Order is by a subagent's earliest span; each field comes from the
 	// earliest span that has it (the type may only arrive on a later event),
-	// so batches arriving out of order give the same answer.
+	// the lower span ID breaking a tie, so batches arriving out of order give
+	// the same answer.
 	type field struct {
 		value string
 		at    time.Time
+		span  string
 	}
 	type firstSeen struct {
 		id               string
 		start            time.Time
 		typ, parentAgent field
 	}
-	earliest := func(f *field, value string, at time.Time) {
-		if value != "" && (f.value == "" || at.Before(f.at)) {
-			*f = field{value: value, at: at}
+	earliest := func(f *field, value string, s *Span) {
+		if value == "" {
+			return
+		}
+		if f.value == "" || s.Start.Before(f.at) || (s.Start.Equal(f.at) && s.SpanID < f.span) {
+			*f = field{value: value, at: s.Start, span: s.SpanID}
 		}
 	}
 	seen := make(map[string]*firstSeen)
@@ -315,8 +320,8 @@ func (ss *SpanStore) SubagentsBySession(sessionID string) []subagent.Info {
 		} else if s.Start.Before(f.start) {
 			f.start = s.Start
 		}
-		earliest(&f.typ, s.Subagent.Type, s.Start)
-		earliest(&f.parentAgent, s.Subagent.ParentID, s.Start)
+		earliest(&f.typ, s.Subagent.Type, s)
+		earliest(&f.parentAgent, s.Subagent.ParentID, s)
 	}
 	check(root)
 	for _, child := range root.Children {

@@ -135,10 +135,50 @@ func (v *AgentsView) SetAgents(agents []agent.Agent) {
 			}
 		}
 	}
-	// Row gone or no previous selection - clamp cursor
+	// Row gone or no previous selection - clamp cursor, and make the row now
+	// under it the selection, so the next refresh follows that row.
 	if v.cursor >= len(v.rows) {
 		v.cursor = max(0, len(v.rows)-1)
 	}
+	if v.cursor >= 0 && v.cursor < len(v.rows) {
+		v.selectedKey = rowKey(v.rows[v.cursor])
+	}
+}
+
+// SelectAgent moves the cursor to the row of the given agent (matched as a
+// row key, so a subagent row and its parent are told apart) and reports
+// whether it is shown.
+func (v *AgentsView) SelectAgent(a agent.Agent) bool {
+	key := rowKey(treeRow{agent: a, isSubagent: a.IsSubagent()})
+	if key == "" {
+		return false
+	}
+	for i, r := range v.rows {
+		if rowKey(r) == key {
+			v.SetCursor(i)
+			return true
+		}
+	}
+	return false
+}
+
+// IndexOfSelected returns the index in agents of the selected row's agent, or
+// -1. Callers that work on the agent list (not the rows on screen) use it to
+// start from the selection.
+func (v *AgentsView) IndexOfSelected(agents []agent.Agent) int {
+	if v.cursor < 0 || v.cursor >= len(v.rows) {
+		return -1
+	}
+	key := rowKey(v.rows[v.cursor])
+	if key == "" {
+		return -1
+	}
+	for i, a := range agents {
+		if rowKey(treeRow{agent: a, isSubagent: a.IsSubagent()}) == key {
+			return i
+		}
+	}
+	return -1
 }
 
 // buildTreeRows builds the flat list of treeRows from the filtered agents.

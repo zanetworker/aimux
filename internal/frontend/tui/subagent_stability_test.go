@@ -89,7 +89,9 @@ func TestRefresh_VirtualSubagentNoFalseFinish(t *testing.T) {
 
 // privateTmux points tmux at a server of the test's own (TMUX_TMPDIR, TMUX
 // unset) holding the given sessions, so nothing reaches the owner's server.
-// The socket directory is short: macOS limits socket paths to 104 bytes.
+// The server starts with no config (-f /dev/null: none of the owner's hooks or
+// plugins) and each session runs a plain sleep. The socket directory is short:
+// macOS limits socket paths to 104 bytes.
 func privateTmux(t *testing.T, sessions ...string) (alive func(name string) bool) {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
@@ -106,7 +108,7 @@ func privateTmux(t *testing.T, sessions ...string) (alive func(name string) bool
 		_ = os.RemoveAll(dir)
 	})
 	for _, name := range sessions {
-		if out, err := exec.Command("tmux", "new-session", "-d", "-s", name).CombinedOutput(); err != nil { // #nosec G204 -- fixed tmux argv; names are the test's own constants
+		if out, err := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-s", name, "sleep", "600").CombinedOutput(); err != nil { // #nosec G204 -- fixed tmux argv; names are the test's own constants
 			t.Fatalf("start tmux session %s: %v: %s", name, err, out)
 		}
 	}
@@ -231,5 +233,77 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestAttendKey_SelectsTheAgentItNames: the list a sorts (active subagent
+// first) and the rows on screen (parent above its subagents) differ, so a
+// must select the agent by identity, not by its index in the list.
+func TestAttendKey_SelectsTheAgentItNames(t *testing.T) {
+	app := newTestAppForPending(nil)
+	app.agentsView.SetSize(160, 30)
+	base := time.Now().Add(-time.Hour)
+	app.otelStore.Add(&aimuxotel.Span{TraceID: "t", SpanID: "root", Start: base,
+		Attrs: map[string]any{"gen_ai.conversation.id": "s1"}})
+	app.otelStore.Add(&aimuxotel.Span{TraceID: "t", SpanID: "sub", Start: base.Add(time.Second),
+		Attrs:    map[string]any{"gen_ai.conversation.id": "s1"},
+		Subagent: subagent.Info{ID: "id-explore", Type: "Explore"}})
+	m, _ := app.Update(instancesMsg{{PID: 100, Name: "alpha", WorkingDir: "/x/alpha", SessionID: "s1", Status: agent.StatusIdle, LastActivity: base}})
+	app = m.(App)
+	app.agentsView.SetCursor(1) // the subagent row, so a must move
+
+	m, _ = app.Update(keyMsg("a"))
+	app = m.(App)
+
+	got := app.agentsView.Selected()
+	if got == nil || got.PID != 100 || got.IsSubagent() {
+		t.Errorf("a selected %+v, want the idle session alpha (PID 100)", got)
+	}
+}
+
+// TestAttendKey_CyclesFromTheSelection: with two idle sessions, a moves from
+// the selected one to the other, counting from the selection's place in the
+// agent list rather than its row on screen.
+func TestAttendKey_CyclesFromTheSelection(t *testing.T) {
+	app := newTestAppForPending(nil)
+	app.agentsView.SetSize(160, 30)
+	base := time.Now().Add(-time.Hour)
+	app.otelStore.Add(&aimuxotel.Span{TraceID: "t", SpanID: "root", Start: base,
+		Attrs: map[string]any{"gen_ai.conversation.id": "s1"}})
+	app.otelStore.Add(&aimuxotel.Span{TraceID: "t", SpanID: "sub", Start: base.Add(time.Second),
+		Attrs:    map[string]any{"gen_ai.conversation.id": "s1"},
+		Subagent: subagent.Info{ID: "id-explore", Type: "Explore"}})
+	m, _ := app.Update(instancesMsg{
+		{PID: 100, Name: "alpha", WorkingDir: "/x/alpha", SessionID: "s1", Status: agent.StatusIdle, LastActivity: base},
+		{PID: 200, Name: "beta", WorkingDir: "/x/beta", Status: agent.StatusIdle, LastActivity: base},
+	})
+	app = m.(App)
+	app.agentsView.SetCursor(0) // alpha; rows: alpha, its subagent, beta
+
+	for i, want := range []int{200, 100, 200} {
+		m, _ = app.Update(keyMsg("a"))
+		app = m.(App)
+		if got := app.agentsView.Selected(); got == nil || got.PID != want {
+			t.Fatalf("press %d selected %+v, want PID %d", i+1, got, want)
+		}
+	}
+}
+
+// TestAttendKey_TargetFirstInList: the agent a picks may be the first in the
+// agent list.
+func TestAttendKey_TargetFirstInList(t *testing.T) {
+	app := newTestAppForPending(nil)
+	app.agentsView.SetSize(160, 30)
+	m, _ := app.Update(instancesMsg{
+		{PID: 100, Name: "alpha", WorkingDir: "/x/alpha", Status: agent.StatusIdle},
+		{PID: 200, Name: "beta", WorkingDir: "/x/beta", Status: agent.StatusIdle},
+	})
+	app = m.(App)
+	app.agentsView.SetCursor(1) // beta; the next idle one wraps to alpha, index 0
+
+	m, _ = app.Update(keyMsg("a"))
+	app = m.(App)
+	if got := app.agentsView.Selected(); got == nil || got.PID != 100 {
+		t.Errorf("a selected %+v, want alpha (PID 100)", got)
 	}
 }
