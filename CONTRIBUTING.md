@@ -28,7 +28,7 @@ make lint-linux         # golangci-lint with GOOS=linux, as CI lints (new issues
 
 ### TUI screens
 
-The TUI is tested without a terminal. `internal/frontend/tui/harness_test.go` builds the app as `NewApp` does (through `newApp`, with an empty temp `HOME`, no tmux cleanup, no startup cache, no telemetry receiver), sends it refreshes and keys, and compares the screen with a golden file in `internal/frontend/tui/testdata/screens/`. The screen is what a terminal shows: the last lines that fit the height, each cut to the width, without colours. `screens_test.go` has the screens; `TestScreen_SameRefreshSameScreen` fails when the same refresh draws a different screen.
+The TUI is tested without a terminal. `internal/frontend/tui/harness_test.go` builds the app as `NewApp` does (through `newApp`, with an empty temp `HOME`, no tmux cleanup, no startup cache, no telemetry receiver, no notifications or bell, and the preview's automatic `git diff --stat` stubbed; the diff picker (`d`) still reads the selected folder), sends it refreshes and keys, and compares the screen with a golden file in `internal/frontend/tui/testdata/screens/`. The screen is what a terminal shows: the last lines that fit the height, each cut to the width, without colours. `screens_test.go` has the screens; `TestScreen_SameRefreshSameScreen` fails when the same refresh draws a different screen.
 
 ```sh
 go test ./internal/frontend/tui/ -run TestScreen            # compare with the golden screens

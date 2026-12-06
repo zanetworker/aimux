@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,7 +40,8 @@ type harness struct {
 	app           App
 	home          string
 	width, height int
-	sent          []tea.Msg // every message delivered, in order
+	sent          []tea.Msg    // every message delivered, in order
+	diffReads     atomic.Int32 // preview diff reads the harness's stub served
 }
 
 // newHarness builds the app as NewApp does, from the default config and an
@@ -49,7 +51,13 @@ func newHarness(t *testing.T, width, height int) *harness {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("AIMUX_PROFILE_DIR", "") // the owner's profiles would show on the profiles screen
-	h := &harness{t: t, app: newApp(config.Default(), home, home, nil), home: home, width: width, height: height}
+	cfg := config.Default()
+	cfg.Notifications.Enabled = false // a status change would show a desktop alert
+	cfg.Notifications.Bell = false    // and ring the terminal bell
+	h := &harness{t: t, app: newApp(cfg, home, home, nil), home: home, width: width, height: height}
+	// The preview reads git diff --stat of the selected folder; a screen must
+	// not depend on whether a fixture path is a dirty checkout.
+	h.app.previewPane.SetDiffStatReader(func(string) (string, error) { h.diffReads.Add(1); return "", nil })
 	h.send(tea.WindowSizeMsg{Width: width, Height: height})
 	return h
 }
@@ -188,11 +196,14 @@ func (h *harness) screen() string {
 // cut to width, then without colours and trailing spaces.
 func clip(view string, width, height int) string {
 	lines := strings.Split(view, "\n")
-	if len(lines) > height {
+	if height > 0 && len(lines) > height { // the renderer guards on a known size
 		lines = lines[len(lines)-height:]
 	}
 	for i, l := range lines {
-		lines[i] = strings.TrimRight(ansi.Strip(ansi.Truncate(l, width, "")), " ")
+		if width > 0 {
+			l = ansi.Truncate(l, width, "")
+		}
+		lines[i] = strings.TrimRight(ansi.Strip(l), " ")
 	}
 	return strings.Join(lines, "\n")
 }
@@ -213,6 +224,11 @@ func (h *harness) overflow() (extraLines, widest int) {
 // running -update and committing the file.
 func (h *harness) golden(name string) {
 	h.t.Helper()
+	// x/ansi reads RUNEWIDTH_EASTASIAN once at start; in that mode box
+	// borders measure two cells and every screen lays out differently.
+	if ea, err := strconv.ParseBool(os.Getenv("RUNEWIDTH_EASTASIAN")); err == nil && ea {
+		h.t.Skip("golden screens are recorded with RUNEWIDTH_EASTASIAN unset")
+	}
 	path := filepath.Join("testdata", "screens", name+".golden")
 	got := h.screen() + "\n" // a text file ends with a newline (and pre-commit adds one)
 	if *updateGolden {
@@ -247,7 +263,7 @@ func lineDiff(want, got string) string {
 	w, g := strings.Split(want, "\n"), strings.Split(got, "\n")
 	var b strings.Builder
 	for i := 0; i < max(len(w), len(g)); i++ {
-		var wl, gl string
+		wl, gl := "(no line)", "(no line)"
 		if i < len(w) {
 			wl = w[i]
 		}
@@ -329,4 +345,29 @@ func TestSettle_DeliversChainsAndDropsTimers(t *testing.T) {
 	if !isTimer(tickMsg(time.Now())) || !isTimer(sessionFilePollMsg{}) || isTimer(instancesMsg(nil)) {
 		t.Error("isTimer does not tell the app's timers from other messages")
 	}
+}
+
+func TestClip_UnknownSizeKeepsTheFrame(t *testing.T) {
+	// Before the first WindowSizeMsg the renderer clips nothing (it guards on
+	// positive sizes), so the startup frame is shown whole.
+	if got := clip("Loading...", 0, 0); got != "Loading..." {
+		t.Errorf("clip at 0x0 = %q, want the frame unchanged", got)
+	}
+}
+
+func TestLineDiff_ShowsAMissingLine(t *testing.T) {
+	d := lineDiff("a\nb\n", "a\nb")
+	if !strings.Contains(d, "line 3") || !strings.Contains(d, "(no line)") {
+		t.Errorf("lineDiff of a dropped final line = %q, want line 3 marked as missing", d)
+	}
+}
+
+func TestHarness_NoNotificationsOrGitReads(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	if h.app.cfg.Notifications.Enabled || h.app.cfg.Notifications.Bell {
+		t.Errorf("notifications %+v: a status change in a test would ring the bell or show a desktop alert", h.app.cfg.Notifications)
+	}
+	h.refresh(agent.Agent{PID: 1, Name: "here", WorkingDir: "/x/here", Status: agent.StatusIdle})
+	// The preview's diff read goes to the harness's stub, not to git.
+	waitFor(t, "the preview's diff read served by the harness stub", func() bool { return h.diffReads.Load() > 0 })
 }
