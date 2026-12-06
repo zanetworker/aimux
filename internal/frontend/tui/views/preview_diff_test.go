@@ -108,24 +108,24 @@ func TestSetAgent_NoDiffReadForKubernetes(t *testing.T) {
 	}
 }
 
-// dirtyRepo is a git repository with a committed file changed since. Its git
-// commands run without the caller's GIT_* variables, which would otherwise
-// point them at another repository or index.
+// dirtyRepo is a git repository with a committed file changed since. The
+// caller's GIT_* variables are unset for the test (they would point git, the
+// fixture's and the pane's, at another repository or index), and the
+// fixture's commit runs no git hooks.
 func dirtyRepo(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	dir := t.TempDir()
-	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
-			env = append(env, kv)
+		if name, value, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "GIT_") {
+			t.Setenv(name, value) // restores it after the test
+			_ = os.Unsetenv(name)
 		}
 	}
+	dir := t.TempDir()
 	git := func(args ...string) {
-		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...) // #nosec G204 -- fixed git argv in a temp repo
-		cmd.Env = env
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...) // #nosec G204 -- fixed git argv in a temp repo
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
