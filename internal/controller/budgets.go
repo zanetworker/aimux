@@ -37,6 +37,8 @@ type BudgetState struct {
 	Calls       int       `json:"calls"`
 	// Floor: part of the spend was priced at the cheap end of a guess or not at all, so it may be higher.
 	Floor bool `json:"floor"`
+	// Incomplete: the ledger has lines missing or torn, so calls may be left out (it is then a floor too).
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // Budgets is each budgeted engine's spend in its current period, read from the ledger's index: every call on the
@@ -63,7 +65,7 @@ func Budgets(ledgerDir string, budgets map[string]parts.Budget, now time.Time) (
 		byEngine[out[i].Engine] = &out[i]
 	}
 	if err := addBudgetSpend(ledgerDir, budgets, byEngine); err != nil {
-		return out, err
+		return nil, err // never half-summed budgets
 	}
 	for i := range out {
 		st := &out[i]
@@ -98,6 +100,11 @@ func addBudgetSpend(ledgerDir string, budgets map[string]parts.Budget, byEngine 
 		return err
 	}
 	defer func() { _ = rows.Close() }()
+	if stats := ix.Stats(); stats.Torn > 0 || stats.Missing > 0 {
+		for _, st := range byEngine {
+			st.Incomplete, st.Floor = true, true
+		}
+	}
 	for rows.Next() {
 		var l ledger.Line
 		var at int64

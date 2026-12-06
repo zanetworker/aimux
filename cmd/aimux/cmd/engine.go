@@ -336,7 +336,9 @@ func readEngines(ctx context.Context, home, cwd string) (enginesRead, error) {
 	running := sameKindEngines(live, engineWant(proxy))
 	roles := engineRoles{Roles: controller.RolesView(proxy, running), Subagents: controller.SubagentModels(dirs, proxy)}
 	// A budget that cannot be read is left out here: the list is about the engines; aimux cost says why.
-	roles.Budgets, _ = readBudgets(home, time.Now())
+	if budgets, err := readBudgets(home, time.Now()); err == nil {
+		roles.Budgets = budgets
+	}
 	return enginesRead{rows: engineRows(views, stated, running, answer), port: port, answer: answer, roles: roles}, nil
 }
 

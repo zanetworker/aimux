@@ -191,3 +191,14 @@ func TestBudgetsReader(t *testing.T) {
 		t.Fatal("no home folder read nothing and said nothing")
 	}
 }
+
+// A budget with a mistake in the file is an error, never left out as if there were none.
+func TestReadBudgets_ABrokenBudgetIsAnError(t *testing.T) {
+	home, config := budgetHome(t)
+	if err := os.WriteFile(config, []byte(budgetConfig+"        budget: {limit: 280, per: month, currency: EUR}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readBudgets(home, time.Now()); err == nil || !strings.Contains(err.Error(), "budget") {
+		t.Fatalf("%+v %v; want an error naming the budget", got, err)
+	}
+}

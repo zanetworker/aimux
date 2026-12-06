@@ -25,6 +25,12 @@ func readBudgets(home string, now time.Time) ([]controller.BudgetState, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A budget with a mistake is not dropped as if there were none: it is the error.
+	for _, p := range s.Validate() {
+		if strings.Contains(p.Path, ".budget") {
+			return nil, fmt.Errorf("line %d: %s: %s", p.Line, p.Path, p.Message)
+		}
+	}
 	budgets := map[string]parts.Budget{}
 	proxy := s.Parts["inference-proxy"]
 	for name := range proxy.Engines {
@@ -85,7 +91,7 @@ func newEngineBudgetCmd(env frontEnv) *cobra.Command {
 		Long: "A budget says what an engine may spend in a calendar period on this machine's clock: a day from midnight,\n" +
 			"a week from Monday, a month from the 1st. The amount is US dollars at list prices unless --currency says\n" +
 			"another (then --usd-rate, what one dollar is in it, is required), or tokens with --tokens (50M, 250k).\n" +
-			"It warns at --warn-at percent (80 when left out): aimux cost, aimux engine list and the System screens\n" +
+			"It warns at --warn-at percent (80 when left out): aimux cost, aimux engine list and GET /api/budgets\n" +
 			"say so. It never stops a call. It counts what passed the model proxy, the spend through this engine; the\n" +
 			"provider's own bill can count more. The config file is changed and nothing restarts.",
 		Args: cobra.RangeArgs(1, 2),

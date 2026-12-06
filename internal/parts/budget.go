@@ -2,6 +2,7 @@ package parts
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ func (s *Settings) budget(path string, node *yaml.Node) *Budget {
 		switch field {
 		case "limit":
 			n, err := strconv.ParseFloat(text, 64)
-			if err != nil || n <= 0 {
+			if err != nil || n <= 0 || math.IsInf(n, 0) || math.IsNaN(n) {
 				s.problem(at, value, "a limit is an amount of money above zero, such as 300")
 				continue
 			}
@@ -87,7 +88,7 @@ func (s *Settings) budget(path string, node *yaml.Node) *Budget {
 			out.Currency = text
 		case "usd_rate":
 			n, err := strconv.ParseFloat(text, 64)
-			if err != nil || n <= 0 {
+			if err != nil || n <= 0 || math.IsInf(n, 0) || math.IsNaN(n) {
 				s.problem(at, value, "usd_rate is what one US dollar is in the budget's currency, above zero")
 				continue
 			}
@@ -140,7 +141,7 @@ func TokenCount(text string) (int64, bool) {
 		scale, text = 1_000, strings.TrimSuffix(text, "k")
 	}
 	n, err := strconv.ParseFloat(text, 64)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || math.IsInf(n, 0) || math.IsNaN(n) || n*float64(scale) > math.MaxInt64/2 {
 		return 0, false
 	}
 	return int64(n * float64(scale)), true
@@ -151,7 +152,7 @@ func TokenCount(text string) (int64, bool) {
 func SetBudget(file, engine string, b Budget) error {
 	return change(file, func(s Settings) ([]step, error) {
 		e, stated := s.Parts[proxyPart].Engines[engine]
-		if !stated {
+		if !stated && engine != EngineCodex && engine != EngineAnthropic {
 			return nil, fmt.Errorf("the file has no engine called %s", plain(engine))
 		}
 		var steps []step

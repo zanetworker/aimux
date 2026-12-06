@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -147,5 +149,36 @@ func TestBudgets_CallAfterThePeriodIsLeftOut(t *testing.T) {
 	}
 	if got[0].Calls != 1 || !near(got[0].Spent, 4) {
 		t.Fatalf("%+v; want November's one call, $4", got[0])
+	}
+}
+
+// A ledger with lines missing or torn may be short, so every budget is a floor and says it is incomplete.
+func TestBudgets_LedgerGapsMakeItIncomplete(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	dir := meterLedger(t, vertexCall(now.Add(-time.Hour), 1_000_000, 0))
+	f, err := os.OpenFile(filepath.Join(dir, "model-proxy.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600) // #nosec G304 -- the test's own ledger
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("{not json}\n")
+	_ = f.Close()
+	got, err := Budgets(dir, map[string]parts.Budget{"vertex": {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got[0].Incomplete || !got[0].Floor {
+		t.Fatalf("%+v; want incomplete and a floor", got[0])
+	}
+}
+
+// A read that fails returns no budgets, never half-summed ones.
+func TestBudgets_FailedReadReturnsNone(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "index-v8.db"), 0o700); err != nil { // a folder where the index should be
+		t.Fatal(err)
+	}
+	got, err := Budgets(dir, map[string]parts.Budget{"vertex": {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}}, time.Now())
+	if err == nil || got != nil {
+		t.Fatalf("%+v %v; want no budgets and the error", got, err)
 	}
 }

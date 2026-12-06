@@ -59,6 +59,10 @@ func TestEngineBudget_Problems(t *testing.T) {
 		"refusing, not built":    {"{limit: 300, per: month, at_limit: refuse}", at + ".at_limit"},
 		"an unknown setting":     {"{limit: 300, per: month, colour: red}", at + ".colour"},
 		"not a mapping":          {"300", at},
+		"an infinite limit":      {"{limit: .inf, per: month}", at + ".limit"},
+		"not a number":           {"{limit: .nan, per: month}", at + ".limit"},
+		"Inf as text":            {"{limit: Inf, per: month}", at + ".limit"},
+		"an infinite rate":       {"{limit: 3, per: month, currency: EUR, usd_rate: Inf}", at + ".usd_rate"},
 	} {
 		s, _ := parseProxy(t, vertexEngine+"        budget: "+c.budget+"\n")
 		probs := s.Validate()
@@ -114,5 +118,22 @@ func TestSetAndClearBudget(t *testing.T) {
 	}
 	if err := ClearBudget(file, "vertex"); err == nil {
 		t.Fatal("clearing a budget that is not there said nothing")
+	}
+}
+
+// The built-in engines take a budget though the file states nothing else about them.
+func TestSetBudget_BuiltInEngines(t *testing.T) {
+	file := writeConfig(t, "parts:\n  inference-proxy:\n    enabled: true\n")
+	for _, engine := range []string{EngineCodex, EngineAnthropic} {
+		if err := SetBudget(file, engine, Budget{Tokens: 50_000_000, Per: PerDay}); err != nil {
+			t.Fatalf("%s: %v", engine, err)
+		}
+	}
+	s, err := Load(file)
+	if err != nil || len(s.Validate()) != 0 {
+		t.Fatalf("%v %+v", err, s.Validate())
+	}
+	if b := s.Parts["inference-proxy"].Engine(EngineCodex).Budget; b == nil || b.Tokens != 50_000_000 {
+		t.Fatalf("codex budget %+v", b)
 	}
 }

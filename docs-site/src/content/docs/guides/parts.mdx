@@ -223,9 +223,11 @@ vertex:
   project: my-project
   location: global
   budget: {limit: 300, per: month}   # currency USD when left out; usd_rate required for any other
+codex:
+  budget: {tokens: 50M, per: day, warn_at: 90%}   # tokens (M and k allowed); warn_at, 80% when left out
 ```
 
-A budget in another currency needs `usd_rate`, what one US dollar is in it, set by you and never fetched. A token budget has no currency. `at_limit` is not accepted yet: refusing calls at the limit is not built. Each mistake is named at its line, as the rest of the section is.
+The keys are `limit` (money) or `tokens`, `per`, and optionally `warn_at`, `currency` and `usd_rate`. The built-in `codex` and `anthropic` engines take one though the file states nothing else about them. A budget in another currency needs `usd_rate`, what one US dollar is in it, set by you and never fetched. A token budget has no currency. `at_limit` is not accepted yet: refusing calls at the limit is not built. Each mistake is named at its line, as the rest of the section is, and a budget with a mistake is an error in `aimux cost` rather than left out. When the ledger has lines missing or torn, every budget is marked `≥` (`incomplete` in the JSON). A proxy that ran with its ledger off left no record of those calls, which the figure cannot show yet.
 
 Where it stands shows in `aimux cost` (above the table, whatever `--since` says), in `aimux engine list` (and its JSON, `budgets`), in the answer of `aimux engine budget`, and at `GET /api/budgets`:
 
