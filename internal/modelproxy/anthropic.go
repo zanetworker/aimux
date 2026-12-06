@@ -49,6 +49,8 @@ type forwardResult struct {
 	// KeyRefused: the upstream refused a credential that was the proxy's own, and the client was told so in the
 	// proxy's words.
 	KeyRefused bool
+	// UpstreamStatus is the status the upstream refused the credential with (401 or 403), when KeyRefused.
+	UpstreamStatus int
 	// Allowance is what the answer said of the plan behind the credential; AllowanceKnown is false when it said
 	// nothing. Limit is the kind of limit a failed call met, if it met one.
 	Allowance      Allowance
@@ -128,7 +130,7 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 			writeError(w, http.StatusBadGateway, "api_error", e.refusalNote)
-			return forwardResult{Status: http.StatusBadGateway, Outcome: forwardUpstreamErr, KeyRefused: true}
+			return forwardResult{Status: http.StatusBadGateway, Outcome: forwardUpstreamErr, KeyRefused: true, UpstreamStatus: resp.StatusCode}
 		case resp.StatusCode >= 300 && resp.StatusCode < 400:
 			// A client that followed it would take the conversation to an address nobody configured.
 			writeError(w, http.StatusBadGateway, "api_error", "the upstream answered with a redirect, which is not followed or passed on")

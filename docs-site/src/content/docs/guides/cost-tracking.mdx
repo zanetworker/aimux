@@ -78,7 +78,7 @@ aimux models --json    # the same as JSON (the dashboard serves it at /api/model
 |---|---|
 | `MODEL` | Codex's own list of its models (`~/.codex/models_cache.json`), less the ones Codex hides there (a reserve, its own review model), the models you named in `parts.inference-proxy.models`, every model that answered a call in the last 7 days, and every Claude model a status line reported a window for (kept until the file is deleted, whatever its calls). `(default)` marks the model a plain Codex session uses. |
 | `ENGINE` | The engine in front of the model's name, or `anthropic` for a Claude model. `(off)` when the running model proxy does not answer with it. |
-| `WINDOW` | The tokens of conversation the model takes. A Codex model's comes from Codex's list. A Claude model's is the one a session on it last reported (below); `not known` until one has. |
+| `WINDOW` | The tokens of conversation the model takes. A Codex model's comes from Codex's list. A Claude model's is the one a session on it last reported (below); `not known` until one has. A model on a Vertex engine takes the one reported for its own route, else the one reported for the same Claude model (of the same release, for a dated name), shown as `the same Claude model, from a session`. |
 | `PRICED` | Whether aimux's price table has the model. With `no`, its calls and tokens are counted and no cost is put on them. |
 | `YOUR NAMES` | Your names for it in the settings, and in brackets the kinds of work that use it. |
 | `CALLS 7D`, `LAST` | How many calls it answered in the last 7 days and when last, from the ledger. |
@@ -90,7 +90,12 @@ session's window and how much of it is used. A status line that asks aimux for t
 aimux model proxy route --json --model <id> --session <id> --window <tokens> --used <tokens>
 ```
 
-aimux keeps the last window seen per model, and how full each session was, in `~/.aimux/windows.json`. The
+aimux keeps the last window seen per model, and how full each session was, in `~/.aimux/windows.json`. A model on
+a Vertex engine (`vertex:claude-opus-5-5`) is the same Claude model on Google's servers, so it takes the window
+reported for that Claude model (`window from` reads `the same Claude model, from a session`) and the `/model`
+picker can offer it; one whose Claude model no session has reported yet stays out of the picker until one does.
+If Vertex holds less than that, the session is told its prompt is too long, which Claude Code answers by
+compacting. The
 claude-hud fork (branch `report-window` and later) does this on every draw for a session in a shell that goes through the proxy. `aimux models` then
 shows the window as a number, a row for a variant such as `claude-opus-5-5[1m]`, and under the table the sessions
 seen in the last hour, the fullest first:

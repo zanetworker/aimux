@@ -43,8 +43,8 @@ func readLineup(ctx context.Context, home string, getenv func(string) string, al
 		return controller.Lineup{}, "this shell's sessions do not go through the model proxy (" + route.Mode + "), so Claude Code keeps its own picker", nil
 	}
 	// A pane can use a different listener than the installed service. Offer only its engines.
-	report, err := readModels(ctx, home, getenv, func(ctx context.Context, _ int) []string {
-		return proxyEngines(ctx, route.Port)
+	report, err := readModels(ctx, home, getenv, func(ctx context.Context, _ int) modelproxy.Liveness {
+		return proxyLiveness(ctx, route.Port)
 	}, time.Now())
 	if err != nil {
 		return controller.Lineup{}, "", err

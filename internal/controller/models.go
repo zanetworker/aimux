@@ -15,6 +15,9 @@ import (
 const (
 	WindowFromCodex   = "Codex's list"
 	WindowFromSession = "a session" // what a session's status line reported; the only way a Claude model's is known
+	// WindowFromSameClaudeModel: a model on an engine that serves Claude models elsewhere (Vertex) takes the window
+	// a session reported for the same Claude model.
+	WindowFromSameClaudeModel = "the same Claude model, from a session"
 )
 
 // CodexModelInfo is a model from Codex's own list, with the tokens of conversation it takes.
@@ -43,6 +46,9 @@ type ModelSources struct {
 	EnginesOn       []string // the engines the proxy answers with; nil when it did not say
 	Priced          func(model string) bool
 	Used            []ModelUse
+	// ClaudeEngines are the engines that serve Claude models under their own names (a Vertex engine): a model on
+	// one is named <engine>:<Claude model>.
+	ClaudeEngines []string
 	// Seen is the window last reported for a model by a session's status line. Only a model no other source
 	// gives a window for takes it: Codex's models keep Codex's.
 	Seen map[string]ModelWindow
@@ -84,6 +90,25 @@ func engineOfModel(name string) string {
 		return prefix
 	}
 	return "anthropic"
+}
+
+// sameClaudeRelease is the window seen for the Claude model named bare: the same name, or for a dated name
+// (claude-opus-5-5@20261001) the same base and date in either spelling. A dated name never takes an undated
+// report, or another date's.
+func sameClaudeRelease(seen map[string]ModelWindow, bare string) ModelWindow {
+	if w, ok := seen[bare]; ok {
+		return w
+	}
+	base, version := modelVersion(bare)
+	if version == "" {
+		return ModelWindow{}
+	}
+	for name, w := range seen {
+		if b, v := modelVersion(name); b == base && v == version {
+			return w
+		}
+	}
+	return ModelWindow{}
 }
 
 // Models joins the sources into one row per model: every model Codex lists, every model the settings name, the
@@ -151,6 +176,27 @@ func Models(src ModelSources) ModelsReport {
 		r.Calls += u.Calls
 		if u.LastAt.After(r.LastAt) {
 			r.LastAt = u.LastAt
+		}
+	}
+	// A model on an engine that serves Claude models is the same model a Claude session runs. A window a session
+	// reported for the route itself counts first; otherwise it inherits the one reported for that Claude model,
+	// of the same release when the name carries a date. Done once every row is in, so a model only the ledger
+	// knows inherits too. If the engine holds less, the session is told its prompt is too long, which Claude Code
+	// answers by compacting, so a wrong guess costs a compaction, not the session.
+	for _, r := range rows {
+		engine, bare, ok := strings.Cut(r.Name, ":")
+		if !ok || r.Window > 0 || !slices.Contains(src.ClaudeEngines, engine) {
+			continue
+		}
+		if !strings.HasPrefix(bare, "claude-") || strings.ContainsAny(bare, ":/ ") {
+			continue // not a Claude model id: the engine refuses it before it reaches Google
+		}
+		if w := src.Seen[r.Name]; w.Window > 0 {
+			r.Window, r.WindowFrom = w.Window, WindowFromSession
+			continue
+		}
+		if w := sameClaudeRelease(src.Seen, bare); w.Window > 0 {
+			r.Window, r.WindowFrom = w.Window, WindowFromSameClaudeModel
 		}
 	}
 	for _, r := range rows {

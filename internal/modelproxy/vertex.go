@@ -26,7 +26,16 @@ type vertexTarget struct {
 
 	mu      sync.Mutex
 	refused map[string]bool // betas Vertex refused, by name: left out of every later request
+
+	// served is, for the last few tokens, the models Vertex answered with each; order is those tokens, oldest
+	// first.
+	served map[string]map[string]bool
+	order  []string
 }
+
+// vertexTokensKept is how many tokens' answers are remembered: a token lasts an hour, so this covers the ones
+// still in use by streams that started before a refresh.
+const vertexTokensKept = 4
 
 // The kinds of engine the keyless answer names (Liveness.EngineTypes), as the config file names them.
 const (
@@ -147,7 +156,8 @@ func serveVertex(w http.ResponseWriter, r *http.Request, path string, body []byt
 	}
 	target := "/v1/projects/" + u.vertex.project + "/locations/" + u.vertex.location + "/publishers/anthropic/models/" + model + ":" + method
 
-	attempt := func(w http.ResponseWriter) forwardResult {
+	attempt := func(w http.ResponseWriter) (forwardResult, *holdRefusal) {
+		h := &holdRefusal{w: w}
 		out := r.Clone(r.Context())
 		out.URL.RawQuery = ""
 		out.Header = http.Header{}
@@ -162,20 +172,69 @@ func serveVertex(w http.ResponseWriter, r *http.Request, path string, body []byt
 			out.Header.Set("Anthropic-Beta", betas)
 		}
 		out.Header.Set("Authorization", "Bearer "+token)
-		return serveForwardedMessage(w, r, out, target, sent, request, u.name, u.engine, config, true)
+		return serveForwardedMessage(h, r, out, target, sent, request, u.name, u.engine, config, true), h
 	}
-	first := &holdRefusal{w: w}
-	result := attempt(first)
-	if first.held && u.vertex.learn(first.body.Bytes(), r.Header.Values("Anthropic-Beta")) {
+	result, held := attempt(w)
+	if held.status == http.StatusBadRequest && u.vertex.learn(held.body.Bytes(), r.Header.Values("Anthropic-Beta")) {
 		// A beta Vertex does not take: sent again once without it, and left out from now on.
-		result = attempt(w)
-	} else if first.held {
-		first.release()
+		result, held = attempt(w)
 	}
-	if result.KeyRefused && u.vertex.login.Forget != nil {
-		// The client was told to log in again; the next request then uses that login, not this one.
-		u.vertex.login.Forget(token)
+	switch {
+	case result.KeyRefused:
+		// Vertex refused the token. A 403 on a token it has answered another call with is about this model; any
+		// other refusal may be the login's, which is then dropped so the next call uses a new one.
+		modelOnly := result.UpstreamStatus == http.StatusForbidden && u.vertex.modelRefused(token, model)
+		if !modelOnly && u.vertex.login.Forget != nil {
+			u.vertex.login.Forget(token)
+		}
+		writeError(w, http.StatusBadGateway, "api_error", u.vertex.refusal(u.name, model, result.UpstreamStatus, modelOnly))
+	case held.held:
+		held.release()
 	}
+	if result.Outcome == forwardOK {
+		u.vertex.serve(token, model)
+	}
+}
+
+// modelRefused says whether a 403 for model on token is the model's: Vertex answered another model with that
+// token and never this one. A token that served this very model before has lost access, which is the login's or
+// the project's; a token nothing was answered with says nothing.
+func (v *vertexTarget) modelRefused(token, model string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	models := v.served[token]
+	return token != "" && len(models) > 0 && !models[model]
+}
+
+// serve records that Vertex answered model with token. Each token keeps its own record, so a stream on an older
+// token that ends late adds to that token's and leaves a newer one's alone; only the last few are kept.
+func (v *vertexTarget) serve(token, model string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.served == nil {
+		v.served = map[string]map[string]bool{}
+	}
+	if v.served[token] == nil {
+		v.served[token] = map[string]bool{}
+		v.order = append(v.order, token)
+		for len(v.order) > vertexTokensKept {
+			delete(v.served, v.order[0])
+			v.order = v.order[1:]
+		}
+	}
+	v.served[token][model] = true
+}
+
+// refusal is what a session is told when Vertex refused its call with status: about the model when another
+// call was answered with the same login, about the login when the refusal was a 401, and both otherwise.
+func (v *vertexTarget) refusal(name, model string, status int, modelOnly bool) string {
+	switch {
+	case modelOnly:
+		return fmt.Sprintf("Vertex will not serve %s in project %s, though it answers other models with the same Google login: enable the model for the project in Vertex AI Model Garden and accept its terms, or choose another model", model, v.project)
+	case status == http.StatusUnauthorized:
+		return fmt.Sprintf("Vertex did not accept the Mac's Google login for %s (project %s): run gcloud auth application-default login", name, v.project)
+	}
+	return fmt.Sprintf("Vertex refused %s in project %s: the model may not be enabled for the project in Vertex AI Model Garden, or the Mac's Google login may not call Vertex there; check Model Garden, and gcloud auth application-default login", model, v.project)
 }
 
 // vertexBody is body as Vertex takes it: the model out (it is in the path) and anthropic_version in. Every
@@ -247,7 +306,8 @@ func (v *vertexTarget) Refused() []string {
 }
 
 // holdRefusal passes an answer on as it comes, except a 400, which it holds so the engine can read it and try
-// again; release then writes it as it came.
+// again, and a 502, which may be the proxy's word for a refused login that the engine words for itself; release
+// then writes it as it came.
 type holdRefusal struct {
 	w      http.ResponseWriter
 	header http.Header
@@ -268,7 +328,7 @@ func (h *holdRefusal) WriteHeader(status int) {
 		return
 	}
 	h.status = status
-	if status == http.StatusBadRequest {
+	if status == http.StatusBadRequest || status == http.StatusBadGateway {
 		h.held = true
 		return
 	}

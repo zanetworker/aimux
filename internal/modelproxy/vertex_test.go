@@ -445,3 +445,97 @@ func TestVertex_ASlowLoginIsNotAMissingOne(t *testing.T) {
 		}
 	}
 }
+
+// A 403 for one model on a login that Vertex just answered for another is the model's, not the login's: the
+// login is kept and the session is told the model may not be enabled for the project. A 401, or a 403 on a login
+// nothing has been answered with, drops the login and asks for a new one.
+func TestVertex_AModelRefusalIsNotALoginRefusal(t *testing.T) {
+	refuse := map[string]int{"claude-fable-5-2": http.StatusForbidden, "claude-gone-1": http.StatusUnauthorized}
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for model, status := range refuse {
+			if strings.Contains(r.URL.Path, "/models/"+model+":") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"error":{"message":"denied","status":"PERMISSION_DENIED"}}`))
+				return
+			}
+		}
+		w.Header().Set("Content-Type", sseType)
+		_, _ = w.Write(anthropicFixture(t, "stream.sse"))
+	}))
+	t.Cleanup(google.Close)
+	forgot := 0
+	backend, _ := newFakeBackend(t)
+	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: macToken, Forget: func(string) { forgot++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewServer(NewHandler(backend, testKey, vertex))
+	t.Cleanup(proxy.Close)
+	call := func(model string) (int, string) {
+		t.Helper()
+		body := strings.Replace(vertexRequest, "corp:claude-opus-5-5", "corp:"+model, 1)
+		req, _ := http.NewRequest(http.MethodPost, proxy.URL+"/k/"+testKey+"/v1/messages", strings.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(got)
+	}
+
+	// Nothing answered yet with this login: a 403 cannot be told apart, so the login is dropped and both causes said.
+	status, body := call("claude-fable-5-2")
+	if status != http.StatusBadGateway || forgot != 1 || !strings.Contains(body, "claude-fable-5-2") || !strings.Contains(body, "Model Garden") || !strings.Contains(body, "gcloud auth application-default login") {
+		t.Fatalf("a 403 before any answer: %d, forgot %d, %s", status, forgot, body)
+	}
+	// Another model answers with the same login.
+	if status, body := call("claude-opus-5-5"); status != http.StatusOK {
+		t.Fatalf("opus: %d %s", status, body)
+	}
+	// Now a 403 for Fable is Fable's: the login is kept and the session told to enable the model.
+	status, body = call("claude-fable-5-2")
+	if status != http.StatusBadGateway || forgot != 1 || !strings.Contains(body, "claude-fable-5-2") || !strings.Contains(body, "Model Garden") || strings.Contains(body, "gcloud auth") {
+		t.Fatalf("a 403 for one model after another answered: %d, forgot %d, %s", status, forgot, body)
+	}
+	// A 403 for a model this login was answered for before is lost access: the login is dropped.
+	refuse["claude-opus-5-5"] = http.StatusForbidden
+	status, body = call("claude-opus-5-5")
+	delete(refuse, "claude-opus-5-5")
+	if status != http.StatusBadGateway || forgot != 2 || !strings.Contains(body, "gcloud auth application-default login") {
+		t.Fatalf("a 403 for a model the login served before: %d, forgot %d, %s", status, forgot, body)
+	}
+	// A 401 is the login's whatever answered before.
+	status, body = call("claude-gone-1")
+	if status != http.StatusBadGateway || forgot != 3 || !strings.Contains(body, "gcloud auth application-default login") {
+		t.Fatalf("a 401: %d, forgot %d, %s", status, forgot, body)
+	}
+}
+
+// Whether a 403 is the model's rests on what each token was answered for: a token that served another model and
+// never this one says the model is refused; one that served this very model before says access was lost, which
+// is the login's or the project's. A stream on an older token that ends late does not erase a newer token's record.
+func TestVertexTarget_WhatATokenServed(t *testing.T) {
+	v := &vertexTarget{}
+	v.serve("B", "claude-opus-5-5")
+	v.serve("A", "claude-sonnet-5-5") // an older token's stream ending after B's answer
+	if !v.modelRefused("B", "claude-fable-5-2") {
+		t.Error("B served Opus and never Fable: a 403 for Fable is Fable's")
+	}
+	if v.modelRefused("B", "claude-opus-5-5") {
+		t.Error("B served Opus before: a 403 for Opus now is lost access, not the model's")
+	}
+	if v.modelRefused("C", "claude-fable-5-2") || v.modelRefused("", "claude-fable-5-2") {
+		t.Error("a token nothing was answered with says nothing")
+	}
+	for i := range 20 {
+		v.serve(fmt.Sprintf("T%d", i), "claude-opus-5-5")
+	}
+	v.mu.Lock()
+	kept := len(v.served)
+	v.mu.Unlock()
+	if kept > vertexTokensKept {
+		t.Errorf("%d tokens remembered, want at most %d", kept, vertexTokensKept)
+	}
+}

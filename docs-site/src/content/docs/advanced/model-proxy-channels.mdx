@@ -232,8 +232,16 @@ given more than once. In the config file it is an engine with `type: vertex`, `p
   the running one; a subagent role aimux set earlier on such an engine is unset in the shell.
 
 Without a Google login a call is a 502 that says to run `gcloud auth application-default login`, and nothing is
-sent. When Vertex refuses the login (401 or 403), the session gets a 502 in the proxy's words instead of
-Vertex's answer, telling it to check that login and that the project may use Claude. The proxy then forgets the login, so after you log in again the next call uses the new one, with no restart.
+sent. When Vertex refuses a call (401 or 403), the session gets a 502 in the proxy's words instead of Vertex's
+answer, and which words depends on what the refusal can be:
+
+- A 403 for one model, on a login Vertex has just answered another model with, is that model's: most likely it
+  is not enabled for the project in Vertex AI Model Garden, or its terms are not accepted. The session is told so
+  and the login is kept.
+- A 401 is the login's. The session is told to run `gcloud auth application-default login`, and the proxy forgets
+  the login, so after you log in again the next call uses the new one, with no restart.
+- A 403 before anything was answered with that login could be either. The session is told both, and the login is
+  forgotten.
 
 Calls that need a token while one is being fetched wait for that one fetch, each for at most 20 seconds. A login
 that gives no token in time fails those calls with a 504 that says to try again (not to log in again). A fetch
