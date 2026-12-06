@@ -175,7 +175,7 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 		set[key][model] = true
 	}
 	for _, l := range calls {
-		if !wanted(l) || (l.Session != "" || opts.Session != "") && !wantedSession(l.Session) {
+		if !wanted(l) || !wantedSession(l.Session) {
 			continue
 		}
 		key := l.Session

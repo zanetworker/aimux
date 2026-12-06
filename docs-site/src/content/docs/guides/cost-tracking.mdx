@@ -170,7 +170,7 @@ Beside each model call, the model proxy records the session it belongs to, each 
 
 A line holds names, ids, counts, timings and outcomes. It never holds a prompt, an answer, a command, a file path, or what a tool was given or gave back. Each line also says how it was learned: `seen` when the proxy carried the call itself.
 
-`aimux cost` counts model calls as before. The rules are in `docs/ledger-identity.md` in the repository.
+`aimux cost` counts model calls by the same rules, those with no session included (a `(no session)` row by session). The rules are in `docs/ledger-identity.md` in the repository.
 
 ### Tool calls: `aimux cost --by tool`
 

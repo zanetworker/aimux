@@ -34,7 +34,8 @@ func newCostCmd() *cobra.Command {
 			"--by subagent lists subagent runs by their kind and by what their tools show they did: asked to change\n" +
 			"files, gathers (the web or an MCP server), runs commands, or reads. It says what a run used, not what\n" +
 			"it achieved.\n" +
-			"What the ledger could not show (calls with no session, unreadable or missing lines) is listed under the table.",
+			"Calls with no session are counted too, in the total and, by session, in a (no session) row.\n" +
+			"What the ledger could not show (unreadable or missing lines) is listed under the table.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts, err := costOptions(since, by, session, time.Now())

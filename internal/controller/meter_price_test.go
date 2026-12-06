@@ -126,11 +126,11 @@ func TestMeter_AnsweredCallWithNoUsageMakesTheCostIncomplete(t *testing.T) {
 		l.UsageUnknown = true
 		return l
 	}
-	got, err := Meter(meterLedger(t, noUsage(ledger.OutcomeOK), noUsage("timeout")), MeterOptions{})
+	got, err := Meter(meterLedger(t, noUsage(ledger.OutcomeOK), noUsage(ledger.OutcomeOK), noUsage("timeout")), MeterOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Rows[0].UsageUnknown != 1 || got.Total.UsageUnknown != 1 {
-		t.Fatalf("row %+v total %+v; want 1 answered call with unknown usage", got.Rows[0], got.Total)
+	if got.Rows[0].UsageUnknown != 2 || got.Total.UsageUnknown != 2 {
+		t.Fatalf("row %+v total %+v; want 2 answered calls with unknown usage", got.Rows[0], got.Total)
 	}
 }

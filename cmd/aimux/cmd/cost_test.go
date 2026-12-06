@@ -286,3 +286,13 @@ func TestCost_UnpricedModelNamesArePrintedClean(t *testing.T) {
 		t.Fatalf("control characters printed: %q", out.String())
 	}
 }
+
+// By session, the calls with no session are a row of their own, named so.
+func TestCost_NoSessionRowIsNamed(t *testing.T) {
+	report := controller.MeterReport{Rows: []controller.MeterRow{{Key: "", Requests: 2}}, Total: controller.MeterRow{Requests: 2}, Unmatched: 2}
+	var out bytes.Buffer
+	_ = writeCost(&out, report, controller.MeterBySession, "24h", false)
+	if !strings.Contains(out.String(), "\n(no session)  ") { // the row's key, not the note under the table
+		t.Fatalf("no (no session) row:\n%s", out.String())
+	}
+}
