@@ -127,15 +127,9 @@ func isClaudeProcess(line string) bool {
 		return false
 	}
 
-	// tmux wrapper processes
-	if strings.Contains(cmd, "tmux") {
-		return false
-	}
-
-	// grep/aimux itself
-	if strings.Contains(cmd, "grep") || strings.Contains(cmd, "aimux") {
-		return false
-	}
+	// tmux, grep and aimux itself are not the claude binary, so the check above already leaves them out;
+	// the arguments are not searched for those words, since a session's flags, folders and name may hold them
+	// (`aimux claude` adds --settings ~/.aimux/pickers/<hash>.json to every session it starts).
 
 	return true
 }
