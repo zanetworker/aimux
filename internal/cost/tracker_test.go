@@ -297,8 +297,16 @@ func TestCalculateRequestSplit_OneHourWrites(t *testing.T) {
 	if got, want := CalculateRequestSplit("claude-haiku-5-5", 0, 0, 0, 0, 200_000), 200_000*1.00/1e6; math.Abs(got-want) > 1e-12 {
 		t.Fatalf("long Haiku prompt of one-hour writes = %v; want %v", got, want)
 	}
-	// A model with no cache writes (OpenAI) charges nothing for them.
-	if got := CalculateRequestSplit("gpt-6.2-sol", 0, 0, 0, 0, 1_000_000); got != 0 {
-		t.Fatalf("gpt one-hour writes = %v; want 0", got)
+	// A model with no cache writes (OpenAI) charges nothing for them, below its long-prompt threshold and past it.
+	for _, n := range []int64{100_000, 1_000_000} {
+		if got := CalculateRequestSplit("gpt-6.2-sol", 0, 0, 0, 0, n); got != 0 {
+			t.Fatalf("gpt %d one-hour writes = %v; want 0", n, got)
+		}
+	}
+	// The long-prompt threshold counts every input part: 40k input, 40k read and 40k one-hour writes pass Haiku's
+	// 100k together, though none does alone.
+	got = CalculateRequestSplit("claude-haiku-5-5", 40_000, 0, 40_000, 0, 40_000)
+	if want := (40_000*0.50 + 40_000*0.05 + 40_000*1.00) / 1e6; math.Abs(got-want) > 1e-12 {
+		t.Fatalf("Haiku prompt passing the threshold in parts = %v; want %v (the long-prompt rates)", got, want)
 	}
 }

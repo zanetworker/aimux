@@ -162,8 +162,10 @@ From the Codex review (gpt-6.2-astra, 2026-12-06) and the owner's answers:
 
 ## Slices
 
-1. Prices (done, #308): each call priced on its own in the meter, engines' own `prices`, `aimux cost` in money; the TUI
-   cost view and the dashboard's header and `/api/costs` move to the meter (this closes stage 4c).
+1. Prices. Done: each call priced on its own in the meter and `aimux cost` in money (#308); cache-write
+   lifetime and partial usage recorded and priced. Left: the charges the token counts do not show (web search,
+   fast mode, compaction), engines' own `prices`, and the TUI cost view, the dashboard's header and `/api/costs`
+   on the meter (this closes stage 4c).
 2. Budgets: `budget` parsed and checked, `aimux engine budget`, `controller.Budgets` (spent, limit,
    remaining, when it starts again) in `aimux cost`, `aimux engine list`, the route answer, the TUI System
    view and the dashboard System tab (`GET /api/budgets`); the thresholds as needs-you items and the proxy's

@@ -137,16 +137,17 @@ func init() {
 			pricing[model] = p
 		}
 	}
-	for model, long := range longPromptPricing {
-		if long.Pricing.CacheWrite > 0 && long.Pricing.CacheWrite1h == 0 {
-			long.Pricing.CacheWrite1h = 2 * long.Pricing.Input
-			longPromptPricing[model] = long
-		}
-	}
 	for model, p := range pricing {
 		if strings.HasPrefix(model, "gpt-6") || strings.HasPrefix(model, "gpt-5.6") {
 			longPromptPricing[model] = longPrompt{Threshold: openAILongPrompt,
 				Pricing: ModelPricing{Input: p.Input * 2, CacheRead: p.CacheRead * 2, Output: p.Output * 1.5}}
+		}
+	}
+	// After the OpenAI rates above, which have no cache writes and so get no one-hour rate.
+	for model, long := range longPromptPricing {
+		if long.Pricing.CacheWrite > 0 && long.Pricing.CacheWrite1h == 0 {
+			long.Pricing.CacheWrite1h = 2 * long.Pricing.Input
+			longPromptPricing[model] = long
 		}
 	}
 }

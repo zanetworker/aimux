@@ -212,7 +212,7 @@ func (u *usageReader) endLine() {
 			u.record(messageUsage{Usage: event.Usage})
 			// The final figures come in message_delta, the one event with usage at its top level; message_start
 			// nests the prompt's under "message".
-			u.final = u.final || event.Usage != nil
+			u.final = u.final || (event.Usage != nil && event.Usage.OutputTokens != nil)
 			var block answerBlock
 			if len(event.Block) > 0 && json.Unmarshal(event.Block, &block) == nil {
 				u.note(block)
@@ -329,7 +329,7 @@ func (u *usageReader) result() (model string, usage Usage, known bool) {
 			}
 			if json.Unmarshal(u.body, &message) == nil {
 				u.record(message.messageUsage)
-				u.final = message.Usage != nil // a whole answer's usage is its final one
+				u.final = message.Usage != nil && message.Usage.OutputTokens != nil // a whole answer's usage is its final one
 				var blocks []json.RawMessage
 				_ = json.Unmarshal(message.Content, &blocks)
 				for _, raw := range blocks {
@@ -347,8 +347,9 @@ func (u *usageReader) result() (model string, usage Usage, known bool) {
 		return u.model, Usage{}, false
 	}
 	usage = u.usage
-	// The split counts only when both parts came and add up to the total: anything else leaves the mix unknown.
-	if u.write5m != nil && u.write1h != nil && *u.write5m+*u.write1h == usage.CacheCreationInputTokens {
+	// The split counts only when both parts came, neither is negative, and they add up to the total: anything
+	// else leaves the mix unknown.
+	if u.write5m != nil && u.write1h != nil && *u.write5m >= 0 && *u.write1h >= 0 && *u.write5m+*u.write1h == usage.CacheCreationInputTokens {
 		usage.cacheWriteSplit, usage.cacheWrite1h = true, *u.write1h
 	}
 	usage.partial = !u.final

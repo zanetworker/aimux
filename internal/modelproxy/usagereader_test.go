@@ -389,3 +389,19 @@ func TestUsageReader_PartialUsage(t *testing.T) {
 		t.Fatalf("no usage: known %v, %+v; want unknown and not partial", known, usage)
 	}
 }
+
+// A message_delta's usage is final only when it holds the output count; one without it leaves the call partial.
+// A split with a negative part is not a split.
+func TestUsageReader_FinalNeedsTheOutputCountAndSplitsAreNotNegative(t *testing.T) {
+	u := newUsageReader(sseType, "")
+	feed(t, u, sseOf([2]string{"message_start", startWithSplit}, [2]string{"message_delta", `{"type":"message_delta","usage":{"input_tokens":10}}`}), 64)
+	if _, usage, _ := u.result(); !usage.partial {
+		t.Fatalf("delta with no output count: %+v; want partial", usage)
+	}
+	negative := strings.Replace(strings.Replace(startWithSplit, `"ephemeral_5m_input_tokens":100`, `"ephemeral_5m_input_tokens":1100`, 1), `"ephemeral_1h_input_tokens":900`, `"ephemeral_1h_input_tokens":-100`, 1)
+	u = newUsageReader(sseType, "")
+	feed(t, u, sseOf([2]string{"message_start", negative}, [2]string{"message_delta", finalDelta}), 64)
+	if _, usage, _ := u.result(); usage.cacheWriteSplit {
+		t.Fatalf("negative part: %+v; want no split", usage)
+	}
+}
