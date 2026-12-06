@@ -168,3 +168,70 @@ func TestDiagnoseProxy_AConversationTooLongIsNotAProxyFailure(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// Each Vertex engine gets a finding: where it sends, whether the proxy's own Google login gives a token, and the
+// newest call it answered or that model access is not verified yet. A login that fails is a failure with the
+// command that fixes it. No model call is made for any of it.
+func TestDiagnoseProxy_VertexEngines(t *testing.T) {
+	f := healthyProxy()
+	f.Engines = []string{"codex", "corp", "lab"}
+	f.Vertex = []VertexFact{
+		{Engine: "corp", Project: "corp-project", Location: "global", LoginOK: true, LastAnswered: doctorNow.Add(-3 * time.Minute)},
+		{Engine: "lab", Project: "lab-project", Location: "us-east5", LoginOK: true},
+	}
+	fs := DiagnoseProxy(f)
+	corp := finding(t, fs, "vertex-corp")
+	if corp.Level != FindingOK || corp.Fix != "" || !strings.Contains(corp.Detail, "corp-project/global") || !strings.Contains(corp.Detail, "last answered a call 3m ago") {
+		t.Errorf("corp: %+v", corp)
+	}
+	lab := finding(t, fs, "vertex-lab")
+	if lab.Level != FindingOK || !strings.Contains(lab.Detail, "lab-project/us-east5") || !strings.Contains(lab.Detail, "model access not verified since this proxy started") {
+		t.Errorf("lab: %+v", lab)
+	}
+
+	// A login that fails now still says when the engine last answered: a recent regression, not a target that
+	// never worked.
+	f.Vertex[0].LoginOK, f.Vertex[0].LoginError = false, "no Google application-default login"
+	corp = finding(t, DiagnoseProxy(f), "vertex-corp")
+	if corp.Level != FindingFail || !strings.Contains(corp.Detail, "no Google application-default login") || !strings.Contains(corp.Detail, "last answered a call 3m ago") || corp.Fix != "gcloud auth application-default login" {
+		t.Errorf("a failed login: %+v", corp)
+	}
+
+	// A login that is slow may be refreshing: try again, not log in again.
+	f.Vertex[0].LoginSlow, f.Vertex[0].LoginError = true, "context deadline exceeded"
+	corp = finding(t, DiagnoseProxy(f), "vertex-corp")
+	if corp.Level != FindingWarn || corp.Fix != "aimux model proxy doctor" || !strings.Contains(corp.Detail, "refresh") {
+		t.Errorf("a slow login: %+v", corp)
+	}
+
+	// History that could not be read is said, not taken for no calls.
+	f.Vertex[1].HistoryError = "the ledger index is locked"
+	lab = finding(t, DiagnoseProxy(f), "vertex-lab")
+	if !strings.Contains(lab.Detail, "could not be read: the ledger index is locked") || strings.Contains(lab.Detail, "not verified") {
+		t.Errorf("unreadable history: %+v", lab)
+	}
+
+	// Without the keyed health answer nothing is known of the engines, so nothing is said of them.
+	f.HealthRead = false
+	for _, x := range DiagnoseProxy(f) {
+		if strings.HasPrefix(x.ID, "vertex-") {
+			t.Errorf("said without health: %+v", x)
+		}
+	}
+}
+
+// A shell in Claude Code's own Vertex mode sends every call to Vertex itself, around the proxy and its ledger.
+func TestDiagnoseProxy_ShellInClaudeCodesVertexMode(t *testing.T) {
+	f := healthyProxy()
+	f.ShellThrough, f.ShellEngine, f.ShellVertexDirect = true, "anthropic", true
+	shell := finding(t, DiagnoseProxy(f), "shell")
+	if shell.Level != FindingWarn || !strings.Contains(shell.Detail, "CLAUDE_CODE_USE_VERTEX") || !strings.Contains(shell.Fix, "unset CLAUDE_CODE_USE_VERTEX") ||
+		shell.Fix != `unset CLAUDE_CODE_USE_VERTEX; eval "$(aimux model proxy env)"` || !strings.Contains(shell.Detail, "<engine>:<model>") {
+		t.Errorf("%+v", shell)
+	}
+	// With Vertex engines, the fix names them.
+	f.Vertex = []VertexFact{{Engine: "corp"}, {Engine: "lab"}}
+	if shell := finding(t, DiagnoseProxy(f), "shell"); !strings.Contains(shell.Detail, "corp:<model> or lab:<model>") {
+		t.Errorf("%+v", shell)
+	}
+}

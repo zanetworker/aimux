@@ -6,15 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zanetworker/aimux/internal/keyring"
+	"github.com/zanetworker/aimux/internal/ledger"
 	"github.com/zanetworker/aimux/internal/modelproxy"
 )
 
@@ -164,5 +167,60 @@ func TestProxyDoctor_NoKeyedAdviceForAnUnprovenListener(t *testing.T) {
 	out, _ := doctorRun(t, port, doctorDeps{}, false)
 	if strings.Contains(out, "aimux model proxy status") {
 		t.Fatalf("it names a command that sends the key:\n%s", out)
+	}
+}
+
+// Doctor says, per Vertex engine the running proxy names, where it sends, whether the proxy's own Google login
+// gives a token, and the newest call on it the ledger holds; and it warns when this shell is in Claude Code's own
+// Vertex mode. It makes no model call: the stand-in answers only the two health routes.
+func TestProxyDoctor_VertexEngines(t *testing.T) {
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		switch {
+		case r.URL.Path == "/healthz":
+			_ = json.NewEncoder(w).Encode(modelproxy.Liveness{Service: modelproxy.LivenessService, Status: "ok", StartedAt: time.Now().Add(-time.Hour),
+				Engines: []string{"codex", "corp", "lab"}, Proof: modelproxy.LivenessProof(envTestKey, r.URL.Query().Get("challenge"), listenerPort(r))})
+		case r.URL.Path == "/health" && r.Header.Get("x-api-key") == envTestKey:
+			_ = json.NewEncoder(w).Encode(modelproxy.Health{Status: "ok", Vertex: []modelproxy.VertexHealth{
+				{Engine: "corp", Project: "corp-project", Location: "global", Login: modelproxy.VertexLoginOK},
+				{Engine: "lab", Project: "lab-project", Location: "us-east5", Login: modelproxy.VertexLoginFailed, Error: "no Google application-default login"},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	_, portText, _ := net.SplitHostPort(server.Listener.Addr().String())
+	port, _ := strconv.Atoi(portText)
+
+	home := t.TempDir()
+	writer, err := ledger.OpenWriter(filepath.Join(home, ".aimux", "ledger"), modelproxy.LedgerName(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.Write(ledger.Line{Kind: ledger.KindModelCall, Session: "s1", Role: "main", Call: "c1", At: time.Now().Add(-5 * time.Minute),
+		RequestModel: "corp:claude-opus-5-5", ResponseModel: "claude-opus-5-5", Engine: "corp", Outcome: ledger.OutcomeOK})
+	_ = writer.Close()
+
+	// Any value puts Claude Code in its Vertex mode as aimux reads it, 0 included, as RouteOf and the env
+	// command read it.
+	env := map[string]string{"CLAUDE_CODE_USE_VERTEX": "0"}
+	out, _ := doctorRun(t, port, doctorDeps{home: home, getenv: func(k string) string { return env[k] }}, false)
+	for _, want := range []string{
+		"corp sends to corp-project/global; the proxy's Google login gives a token; last answered a call 5m ago",
+		"lab sends to lab-project/us-east5, but the proxy's Google login gives no token: no Google application-default login; model access not verified since this proxy started: no answered call on it is recorded",
+		"gcloud auth application-default login",
+		"CLAUDE_CODE_USE_VERTEX set",
+		"corp:<model> or lab:<model>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	for _, path := range asked {
+		if path != "/healthz" && path != "/health" {
+			t.Errorf("doctor asked the proxy for %s", path)
+		}
 	}
 }

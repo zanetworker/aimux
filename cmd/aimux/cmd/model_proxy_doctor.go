@@ -188,6 +188,7 @@ func gatherProxyFacts(ctx context.Context, port int, d doctorDeps) (controller.P
 			for _, a := range health.Allowance {
 				facts.Allowance = append(facts.Allowance, allowanceName(a.Engine)+" allowance: "+allowanceLine(a, facts.Now))
 			}
+			facts.Vertex = vertexFacts(health.Vertex, filepath.Join(d.home, ".aimux", "ledger"), modelproxy.LedgerName(port), facts.StartedAt)
 		}
 	}
 
@@ -217,7 +218,10 @@ func gatherProxyFacts(ctx context.Context, port int, d doctorDeps) (controller.P
 		facts.HistoryError = statErr.Error()
 	}
 
-	// The shell this runs in, when it points at this proxy.
+	// The shell this runs in: Claude Code's own Vertex mode goes around the proxy whatever else the shell says.
+	// Any value counts, as RouteOf and aimux model proxy env count it.
+	facts.ShellVertexDirect = d.getenv("CLAUDE_CODE_USE_VERTEX") != ""
+	// When it points at this proxy.
 	if route := modelproxy.RouteOf(d.getenv, ""); route.Through && route.Port == port {
 		facts.ShellThrough, facts.ShellEngine = true, route.Engine
 		if len(facts.Engines) > 0 {
@@ -246,4 +250,27 @@ func writeProxyFindings(out io.Writer, port int, findings []controller.ProxyFind
 	if len(fixes) > 0 {
 		_, _ = fmt.Fprintf(out, "\nFIX\n%s\n", strings.Join(fixes, "\n"))
 	}
+}
+
+// vertexFacts joins what the running proxy says of its Vertex engines with the newest call on each that this
+// proxy (writer) answered since it started; with no start time nothing counts as shown. A ledger that cannot be
+// read is said so, not taken for no calls.
+func vertexFacts(engines []modelproxy.VertexHealth, ledgerDir, writer string, started time.Time) []controller.VertexFact {
+	if len(engines) == 0 {
+		return nil
+	}
+	last, historyErr := map[string]time.Time{}, ""
+	if !started.IsZero() {
+		var err error
+		if last, err = controller.EnginesLastAnswered(ledgerDir, writer, started); err != nil {
+			historyErr = err.Error()
+		}
+	}
+	out := make([]controller.VertexFact, 0, len(engines))
+	for _, v := range engines {
+		out = append(out, controller.VertexFact{Engine: v.Engine, Project: v.Project, Location: v.Location,
+			LoginOK: v.Login == modelproxy.VertexLoginOK, LoginSlow: v.Login == modelproxy.VertexLoginSlow, LoginError: v.Error,
+			LastAnswered: last[v.Engine], HistoryError: historyErr})
+	}
+	return out
 }

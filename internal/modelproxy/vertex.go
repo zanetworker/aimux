@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // A Vertex engine answers a model named <name>:<model> with Claude on Google Vertex AI, in one project and
@@ -364,4 +365,51 @@ func (h *holdRefusal) release() {
 	}
 	h.w.WriteHeader(h.status)
 	_, _ = h.w.Write(h.body.Bytes())
+}
+
+// The states of a Vertex engine's login, as health reports them.
+const (
+	VertexLoginOK     = "ok"
+	VertexLoginFailed = "failed"
+	VertexLoginSlow   = "slow" // no token in the time health waits, which a refresh can take
+)
+
+// VertexHealth is what the keyed health answer says of one Vertex engine: where it sends, and whether the
+// proxy's own Google login gives it a token now. It never holds the token.
+type VertexHealth struct {
+	Engine   string `json:"engine"`
+	Project  string `json:"project"`
+	Location string `json:"location"`
+	Login    string `json:"login"`
+	Error    string `json:"error,omitempty"`
+}
+
+// vertexHealthWait bounds how long a health answer waits on the logins, all of them together: a doctor run must
+// not hang on Google.
+const vertexHealthWait = 3 * time.Second
+
+// vertexHealth asks each Vertex engine's login for a token, as a call would, and makes no model call. A token
+// held and still good is answered from memory; one that expired is refreshed, which is the check.
+func vertexHealth(ctx context.Context, upstreams map[string]*namedUpstream) []VertexHealth {
+	var out []VertexHealth
+	wait, cancel := context.WithTimeout(ctx, vertexHealthWait)
+	defer cancel()
+	for name, upstream := range upstreams {
+		if upstream.vertex == nil {
+			continue
+		}
+		row := VertexHealth{Engine: name, Project: upstream.vertex.project, Location: upstream.vertex.location, Login: VertexLoginOK}
+		if _, err := upstream.vertex.login.Token(wait); err != nil {
+			row.Login, row.Error = VertexLoginFailed, err.Error()
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrVertexLoginSlow) {
+				row.Login = VertexLoginSlow
+			}
+			if len(row.Error) > 300 { // a reason, not a document
+				row.Error = strings.ToValidUTF8(row.Error[:300], "")
+			}
+		}
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b VertexHealth) int { return strings.Compare(a.Engine, b.Engine) })
+	return out
 }
