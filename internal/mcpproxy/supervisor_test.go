@@ -250,7 +250,6 @@ func TestSupervisor_AdoptExistingNeedsInitialize(t *testing.T) {
 }
 
 func TestSupervisor_RestartBackoff(t *testing.T) {
-	t.Parallel() // waits on real timers; touches no shared state
 	clock := &supClock{now: time.Unix(0, 0), step: time.Second} // short runs: the backoff grows
 	s := newTestSupervisor(t, clock)
 	addr := freeAddr(t)
@@ -284,7 +283,6 @@ func TestBackoffDelay_CapsAt60s(t *testing.T) {
 // 5 crashes in 5 minutes; it is not restarted again, other servers keep
 // running, and status names the log path, never the log's lines.
 func TestSupervisor_CrashLoopAfter5In5Min(t *testing.T) {
-	t.Parallel() // waits on real timers; touches no shared state
 	clock := &supClock{now: time.Unix(0, 0), step: 10 * time.Second}
 	s := newTestSupervisor(t, clock)
 	other := freeAddr(t)
@@ -408,7 +406,6 @@ func TestChildEnv_OnlyBaseLiteralAndResolved(t *testing.T) {
 // A cmd secret without ttl runs at every start, and its value reaches the
 // child's environment.
 func TestSupervisor_SecretResolvedAtEachStart(t *testing.T) {
-	t.Parallel() // waits on real timers; touches no shared state
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
 	script := filepath.Join(dir, "token.sh")
@@ -437,7 +434,6 @@ func TestSupervisor_SecretResolvedAtEachStart(t *testing.T) {
 
 // A readiness failure that echoes a secret is scrubbed in status.
 func TestSupervisor_LastErrorScrubbed(t *testing.T) {
-	t.Parallel() // waits on real timers; touches no shared state
 	dir := t.TempDir()
 	script := filepath.Join(dir, "token.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho tok-secret-98765\n"), 0o700); err != nil { //nolint:gosec // test script

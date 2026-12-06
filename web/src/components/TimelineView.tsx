@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { shortTokens } from './system';
-import { barStyle, failed, reasonedText, unavailableNote, noRecordNote, shownAgents, spanName, spanTook, stepTurn, toolTimeText, windowTitle } from './timeline';
+import { barStyle, failed, failureText, fewCallsLine, reasonedText, spanDetail, unavailableNote, noRecordNote, shownAgents, spanName, spanTook, stepTurn, toolTimeText, windowTitle } from './timeline';
 import type { Span, TimelinePage } from './timeline';
 
 // The Timeline tab: one session's model calls and tool calls on a clock, read from the ledger. It draws what
@@ -61,6 +61,10 @@ export function TimelineView({ sessionId, sandbox = '', active, onShowInTrace }:
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '10px 14px', fontSize: 12, color: colors.text, fontFamily: "'SF Mono', 'Fira Code', monospace" }}>
       {/* The table scrolls sideways in a narrow panel; the calls below keep the panel's width. */}
+      {(() => {
+        const line = fewCallsLine(w.spans, page.agents.reduce((n, a) => n + a.total.model_calls, 0));
+        return line ? <div style={{ color: colors.dim, marginBottom: 8 }}>{line}</div> : null;
+      })()}
       <div style={{ overflowX: 'auto', marginBottom: 12 }}>
       <table style={{ borderCollapse: 'collapse' }}>
         <thead>
@@ -108,7 +112,8 @@ export function TimelineView({ sessionId, sandbox = '', active, onShowInTrace }:
           {chosen.id}{chosen.asked_by ? ` · asked by ${chosen.asked_by}` : ''}
           {chosen.kind === 'model_call' && !chosen.usage_unknown
             ? ` · ${shortTokens(chosen.input_tokens ?? 0)} in, ${shortTokens(chosen.cached_input_tokens ?? 0)} cached, ${shortTokens(chosen.output_tokens ?? 0)} out` : ''}
-          {chosen.error_type ? ` · ${chosen.error_type}` : ''}{chosen.learned ? ` · ${chosen.learned}` : ''}
+          {spanDetail(chosen).map(part => ` · ${part}`).join('')}
+          {!chosen.reason && chosen.error_type ? ` · ${chosen.error_type}` : ''}{chosen.learned ? ` · ${chosen.learned}` : ''}
           {onShowInTrace && (
             <>
               {' · '}
@@ -145,7 +150,7 @@ function Row({ span, selected, onSelect }: { span: Span; selected: boolean; onSe
     }}>
       <div style={{ width: 64, flexShrink: 0, color: colors.dim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{span.agent}</div>
       <div style={{ width: '34%', minWidth: 120, flexShrink: 0, paddingLeft: Math.min(span.depth, 4) * 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: bad ? colors.fail : undefined }}>
-        {spanName(span)}{bad ? `  ${span.error_type || span.outcome}` : ''}
+        {spanName(span)}{bad ? `  ${failureText(span)}` : ''}
       </div>
       <div style={{ width: 62, flexShrink: 0, textAlign: 'right', paddingRight: 10, color: colors.dim }}>{spanTook(span)}</div>
       <div style={{ flex: 1, position: 'relative', height: 10, background: '#0a0a0a' }}>

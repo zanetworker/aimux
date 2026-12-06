@@ -39,6 +39,13 @@ type WaterfallSpan struct {
 	InputTokens  int64     `json:"input_tokens,omitempty"`
 	CachedTokens int64     `json:"cached_input_tokens,omitempty"`
 	OutputTokens int64     `json:"output_tokens,omitempty"`
+	// Why a failed call failed: Reason in words (FailureReason), and the facts it is said from.
+	Reason    string `json:"reason,omitempty"`
+	Status    int    `json:"http_status,omitempty"`
+	Limit     string `json:"limit,omitempty"`
+	Asked     string `json:"asked,omitempty"` // the model asked for, when another answered or none did
+	RequestID string `json:"request_id,omitempty"`
+	TTFBMs    int64  `json:"ttfb_ms,omitempty"`
 }
 
 // WaterfallAgent is one agent of the session's tree, flattened in the order a tree is drawn.
@@ -107,7 +114,8 @@ func SessionWaterfall(dir, session string) (Waterfall, error) {
 			ID: e.Call, Kind: e.Kind, Agent: e.Agent, Depth: depth[cmp.Or(e.Agent, AgentBackground)], Name: e.What, Server: e.Server,
 			AskedBy: e.AskedBy, Turn: e.Turn, Outcome: e.Outcome, ErrorType: e.ErrorType, Learned: e.Learned, Engine: e.Engine, Effort: e.Effort,
 			Reasoned: e.Reasoned, UsageUnknown: e.UsageUnknown, InputTokens: e.InputTokens, CachedTokens: e.CachedTokens, OutputTokens: e.OutputTokens,
-			Timed: e.DurationKnown,
+			Timed: e.DurationKnown, Status: e.Status, Limit: e.Limit, Asked: e.Asked, RequestID: e.RequestID, TTFBMs: e.TTFBMs,
+			Reason: FailureReason(e.Outcome, e.Status, e.Limit, e.ErrorType),
 		}
 		took := time.Duration(e.DurationMs) * time.Millisecond
 		if e.Kind == TimelineModel {

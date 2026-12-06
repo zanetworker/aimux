@@ -1,6 +1,7 @@
 package views
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -175,5 +176,172 @@ func TestWaterfallView_ManyAgentsDoNotPushTheCallsOff(t *testing.T) {
 	}
 	if n := len(strings.Split(strings.TrimRight(view, "\n"), "\n")); n > 30 {
 		t.Errorf("%d lines on a 30-line screen", n)
+	}
+}
+
+// A session whose only call failed: the row says why, the detail line says with what, and a line over the table
+// says what the session is, since one red bar alone tells nothing.
+func TestWaterfallView_AFailedCallSaysWhy(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 11, 53, 24, 0, time.Local)
+	act := controller.Waterfall{
+		Session: controller.TimelineSession{ID: "ec124601-8ba6", Harness: "claude-code", Place: "host"},
+		Agents:  []controller.WaterfallAgent{{ID: "root", Total: controller.ProfileSums{ModelCalls: 1}}},
+		Spans: []controller.WaterfallSpan{{ID: "mc_DCXG", Kind: controller.TimelineModel, Agent: "root", Turn: "1", Start: t0,
+			End: t0.Add(163 * time.Millisecond), Timed: true, Outcome: "upstream_error", UsageUnknown: true, Engine: "anthropic",
+			Asked: "claude-opus-5-5", Status: 429, Limit: "short", RequestID: "req_011Chk", TTFBMs: 163,
+			Reason: "429 rate limited (short-term limit)"}},
+		Turns: []controller.WaterfallTurn{{Turn: "1", Start: t0, End: t0.Add(163 * time.Millisecond), Spans: 1}},
+		Start: t0, End: t0.Add(163 * time.Millisecond), NotSeen: []string{}, NotReturned: []string{},
+	}
+	v := NewWaterfallView()
+	v.SetSize(160, 30)
+	v.SetWaterfall(act)
+	out := v.View()
+	for _, want := range []string{
+		"claude-opus-5-5",                     // the row names the model asked for when none answered
+		"429 rate limited (short-term limit)", // why, on the row
+		"anthropic",                           // the detail line: which engine
+		"req_011Chk",                          // and the engine's request id
+		"1 model call, failed: 429 rate limited (short-term limit)", // what the session is
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "upstream_error") {
+		t.Errorf("the raw outcome is shown where the reason should be:\n%s", out)
+	}
+}
+
+// A list longer than the screen says how many rows are above and below, so a cut-off list does not look like an
+// axis with nothing on its right.
+func TestWaterfallView_SaysWhatIsOffTheScreen(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 17, 19, 28, 0, time.Local)
+	act := controller.Waterfall{Session: controller.TimelineSession{ID: "b70a5086"},
+		Agents:  []controller.WaterfallAgent{{ID: "root", Total: controller.ProfileSums{ModelCalls: 40}}},
+		NotSeen: []string{}, NotReturned: []string{}}
+	for i := range 40 {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		act.Spans = append(act.Spans, controller.WaterfallSpan{ID: fmt.Sprintf("m%02d", i), Kind: controller.TimelineModel, Agent: "root",
+			Name: "claude-opus-5-5", Turn: "1", Start: at, End: at.Add(30 * time.Second), Timed: true, Outcome: "ok"})
+	}
+	act.Turns = []controller.WaterfallTurn{{Turn: "1", Start: t0, End: t0.Add(40 * time.Minute), Spans: 40}}
+	act.Start, act.End = t0, t0.Add(40*time.Minute)
+	v := NewWaterfallView()
+	v.SetSize(140, 24)
+	v.SetWaterfall(act)
+	if out := v.View(); !strings.Contains(out, "more below") || strings.Contains(out, "above") {
+		t.Errorf("at the top: want a count below and none above:\n%s", out)
+	}
+	v.Move(39)
+	if out := v.View(); !strings.Contains(out, "above") || strings.Contains(out, "more below") {
+		t.Errorf("at the bottom: want a count above and none below:\n%s", out)
+	}
+	if lines := strings.Split(strings.TrimRight(v.View(), "\n"), "\n"); len(lines) > 24 {
+		t.Errorf("%d lines on a 24-line screen", len(lines))
+	}
+}
+
+// A session with three model calls or more needs no line saying what it is.
+func TestWaterfallView_NoFewCallsLineForALongerSession(t *testing.T) {
+	v := NewWaterfallView()
+	v.SetSize(140, 40)
+	v.SetWaterfall(testWaterfall()) // three model calls
+	if out := v.View(); strings.Contains(out, "model call,") || strings.Contains(out, "model calls;") {
+		t.Errorf("a three-call session got the few-calls line:\n%s", out)
+	}
+}
+
+func TestSpanDetailLine(t *testing.T) {
+	failed := controller.WaterfallSpan{ID: "mc_DCXG", Kind: controller.TimelineModel, Engine: "anthropic", Asked: "claude-opus-5-5",
+		Reason: "429 rate limited (short-term limit)", TTFBMs: 163, RequestID: "req_011Chk", UsageUnknown: true, Learned: "seen"}
+	if got, want := spanDetailLine(failed), "mc_DCXG · 429 rate limited (short-term limit) · anthropic · first byte 163ms · req_011Chk · seen"; got != want {
+		t.Errorf("failed call:\n got %q\nwant %q", got, want) // no model answered: no "asked for", no tokens
+	}
+	answered := controller.WaterfallSpan{ID: "m1", Kind: controller.TimelineModel, Name: "codex:gpt-6.2-sol", Asked: "claude-sonnet-5-5",
+		InputTokens: 1000, CachedTokens: 2000, OutputTokens: 30}
+	if got, want := spanDetailLine(answered), "m1 · asked for claude-sonnet-5-5 · 1.0K in, 2.0K cached, 30 out"; got != want {
+		t.Errorf("answered call:\n got %q\nwant %q", got, want)
+	}
+	tool := controller.WaterfallSpan{ID: "t1", Kind: controller.TimelineTool, AskedBy: "m1", Reason: "ShellError"}
+	if got, want := spanDetailLine(tool), "t1 · ShellError · asked by m1"; got != want {
+		t.Errorf("tool call:\n got %q\nwant %q", got, want)
+	}
+}
+
+// A screen with room for one row shows that row, not a line about the others in its place.
+func TestWaterfallView_OneRowScreenKeepsTheRow(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 17, 0, 0, 0, time.Local)
+	act := controller.Waterfall{Session: controller.TimelineSession{ID: "b70a5086"}, NotSeen: []string{}, NotReturned: []string{},
+		Agents: []controller.WaterfallAgent{{ID: "root", Total: controller.ProfileSums{ModelCalls: 9}}}}
+	for i := range 9 {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		act.Spans = append(act.Spans, controller.WaterfallSpan{ID: fmt.Sprintf("m%d", i), Kind: controller.TimelineModel, Agent: "root",
+			Name: "claude-opus-5-5", Turn: "1", Start: at, End: at.Add(time.Second), Timed: true, Outcome: "ok"})
+	}
+	act.Turns = []controller.WaterfallTurn{{Turn: "1", Start: t0, End: t0.Add(9 * time.Minute), Spans: 9}}
+	act.Start, act.End = t0, t0.Add(9*time.Minute)
+	v := NewWaterfallView()
+	v.SetSize(140, 5)
+	v.SetWaterfall(act)
+	if out := v.View(); !strings.Contains(out, "claude-opus-5-5") {
+		t.Errorf("no call row on a five-line screen:\n%s", out)
+	}
+}
+
+func TestFewCallsLine(t *testing.T) {
+	ok := controller.WaterfallSpan{Kind: controller.TimelineModel, Outcome: "ok"}
+	bad := controller.WaterfallSpan{Kind: controller.TimelineModel, Outcome: "upstream_error", Reason: "529 overloaded"}
+	tool := controller.WaterfallSpan{Kind: controller.TimelineTool, Outcome: "ok"}
+	cases := []struct {
+		spans []controller.WaterfallSpan
+		want  string
+	}{
+		{[]controller.WaterfallSpan{ok}, "1 model call, answered"},
+		{[]controller.WaterfallSpan{ok, tool, bad}, "2 model calls; the last, failed: 529 overloaded"},
+		{[]controller.WaterfallSpan{ok, ok, ok}, ""},
+		{[]controller.WaterfallSpan{tool}, ""},
+	}
+	for _, c := range cases {
+		if got := fewCallsLine(c.spans); got != c.want {
+			t.Errorf("fewCallsLine = %q; want %q", got, c.want)
+		}
+	}
+}
+
+// A list that fits exactly needs no line about what is off the screen.
+func TestWaterfallView_AListThatFitsHasNoMoreLine(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 17, 0, 0, 0, time.Local)
+	build := func(n int) controller.Waterfall {
+		act := controller.Waterfall{Session: controller.TimelineSession{ID: "b70a5086"}, NotSeen: []string{}, NotReturned: []string{},
+			Agents: []controller.WaterfallAgent{{ID: "root", Total: controller.ProfileSums{ModelCalls: n}}}}
+		for i := range n {
+			at := t0.Add(time.Duration(i) * time.Minute)
+			act.Spans = append(act.Spans, controller.WaterfallSpan{ID: fmt.Sprintf("m%d", i), Kind: controller.TimelineModel, Agent: "root",
+				Name: "claude-opus-5-5", Turn: "1", Start: at, End: at.Add(time.Second), Timed: true, Outcome: "ok"})
+		}
+		act.Turns = []controller.WaterfallTurn{{Turn: "1", Start: t0, End: t0.Add(time.Duration(n) * time.Minute), Spans: n}}
+		act.Start, act.End = t0, t0.Add(time.Duration(n)*time.Minute)
+		return act
+	}
+	v := NewWaterfallView()
+	v.SetSize(140, 30)
+	// Find the most rows that fit without a cut, then check that many shows no line and one more shows one.
+	fits := 0
+	for n := 3; n < 30; n++ {
+		v.SetWaterfall(build(n))
+		if strings.Contains(v.View(), "more below") {
+			break
+		}
+		fits = n
+	}
+	v.SetWaterfall(build(fits))
+	if out := v.View(); strings.Contains(out, "more below") || strings.Count(out, "claude-opus-5-5") != fits {
+		t.Errorf("%d rows that fit: want them all and no line:\n%s", fits, out)
+	}
+	// The line takes a row's place, so it never hides just one row: when it first appears, two are below.
+	v.SetWaterfall(build(fits + 1))
+	if out := v.View(); !strings.Contains(out, "↓ 2 more below") {
+		t.Errorf("%d rows: want the line to hide two rows:\n%s", fits+1, out)
 	}
 }
