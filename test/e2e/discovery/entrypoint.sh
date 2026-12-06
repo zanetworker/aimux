@@ -1,8 +1,9 @@
 #!/bin/bash
-# End-to-end discovery test: seed Claude sessions, start one stand-in
-# `claude` process per session in tmux, register them the way Claude Code
-# does, then check that the real aimux binary finds all 4 with the right
-# statuses. Inside the container ps sees only these processes.
+# End-to-end test: seed Claude sessions, start one stand-in `claude` process
+# per session in tmux, register them the way Claude Code does, then check that
+# the real aimux binary finds all 4 with the right statuses, and that its TUI
+# shows and drives them (tuicheck). Inside the container ps sees only these
+# processes.
 set -euo pipefail
 python3 /e2e/seed.py > /tmp/sessions.txt
 mkdir -p "$HOME/.claude/sessions"
@@ -27,3 +28,6 @@ got = sorted((a["project"], a["status"]) for a in json.load(sys.stdin)["agents"]
 want = [("docs", "Idle"), ("infra", "Waiting"), ("payments-api", "Active"), ("web", "Idle")]
 print("agents:", got)
 sys.exit(0 if got == want else "FAIL: want " + str(want))'
+
+# The TUI over the same sessions: keys in, screen out (tuicheck/).
+tuicheck

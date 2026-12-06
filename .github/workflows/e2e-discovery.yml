@@ -2,7 +2,8 @@ name: E2E discovery
 
 # End-to-end check of the real aimux binary: the test/e2e/discovery container
 # starts stand-in agents and seeded Claude sessions, then `aimux agents --json`
-# must find all 4 with the expected statuses.
+# must find all 4 with the expected statuses, and tuicheck drives the TUI over
+# them in a tmux pane (agents, trace, costs, help, split view, quit).
 on:
   push:
     branches: [main]
@@ -38,14 +39,15 @@ jobs:
           npm i -g pnpm && cd web && pnpm install --frozen-lockfile && pnpm build
           mkdir -p ../internal/frontend/web/dist
           cp -r dist/* ../internal/frontend/web/dist/
-      - name: Build aimux and the stand-in agent for linux
+      - name: Build aimux, the stand-in agent and the TUI driver for linux
         working-directory: test/e2e/discovery
         run: |
           mkdir -p bin
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/aimux ../../../cmd/aimux
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/claude ./fakeagent
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/tuicheck ./tuicheck
       - name: Build the test image
         working-directory: test/e2e/discovery
         run: docker build -q -t aimux-e2e -f Containerfile .
-      - name: Discovery finds the 4 seeded agents
+      - name: Discovery finds the 4 seeded agents, and the TUI drives them
         run: docker run --rm aimux-e2e
