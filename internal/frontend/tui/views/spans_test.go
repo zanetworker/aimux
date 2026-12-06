@@ -288,3 +288,59 @@ func TestWaterfallView_OneRowScreenKeepsTheRow(t *testing.T) {
 		t.Errorf("no call row on a five-line screen:\n%s", out)
 	}
 }
+
+func TestFewCallsLine(t *testing.T) {
+	ok := controller.WaterfallSpan{Kind: controller.TimelineModel, Outcome: "ok"}
+	bad := controller.WaterfallSpan{Kind: controller.TimelineModel, Outcome: "upstream_error", Reason: "529 overloaded"}
+	tool := controller.WaterfallSpan{Kind: controller.TimelineTool, Outcome: "ok"}
+	cases := []struct {
+		spans []controller.WaterfallSpan
+		want  string
+	}{
+		{[]controller.WaterfallSpan{ok}, "1 model call, answered"},
+		{[]controller.WaterfallSpan{ok, tool, bad}, "2 model calls; the last, failed: 529 overloaded"},
+		{[]controller.WaterfallSpan{ok, ok, ok}, ""},
+		{[]controller.WaterfallSpan{tool}, ""},
+	}
+	for _, c := range cases {
+		if got := fewCallsLine(c.spans); got != c.want {
+			t.Errorf("fewCallsLine = %q; want %q", got, c.want)
+		}
+	}
+}
+
+// A list that fits exactly needs no line about what is off the screen.
+func TestWaterfallView_AListThatFitsHasNoMoreLine(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 17, 0, 0, 0, time.Local)
+	build := func(n int) controller.Waterfall {
+		act := controller.Waterfall{Session: controller.TimelineSession{ID: "b70a5086"}, NotSeen: []string{}, NotReturned: []string{},
+			Agents: []controller.WaterfallAgent{{ID: "root", Total: controller.ProfileSums{ModelCalls: n}}}}
+		for i := range n {
+			at := t0.Add(time.Duration(i) * time.Minute)
+			act.Spans = append(act.Spans, controller.WaterfallSpan{ID: fmt.Sprintf("m%d", i), Kind: controller.TimelineModel, Agent: "root",
+				Name: "claude-opus-5-5", Turn: "1", Start: at, End: at.Add(time.Second), Timed: true, Outcome: "ok"})
+		}
+		act.Turns = []controller.WaterfallTurn{{Turn: "1", Start: t0, End: t0.Add(time.Duration(n) * time.Minute), Spans: n}}
+		act.Start, act.End = t0, t0.Add(time.Duration(n)*time.Minute)
+		return act
+	}
+	v := NewWaterfallView()
+	v.SetSize(140, 30)
+	// Find the most rows that fit without a cut, then check that many shows no line and one more shows one.
+	fits := 0
+	for n := 3; n < 30; n++ {
+		v.SetWaterfall(build(n))
+		if strings.Contains(v.View(), "more below") {
+			break
+		}
+		fits = n
+	}
+	v.SetWaterfall(build(fits))
+	if out := v.View(); strings.Contains(out, "more below") || strings.Count(out, "claude-opus-5-5") != fits {
+		t.Errorf("%d rows that fit: want them all and no line:\n%s", fits, out)
+	}
+	v.SetWaterfall(build(fits + 1))
+	if out := v.View(); !strings.Contains(out, "more below") {
+		t.Errorf("%d rows: want a line about the rest:\n%s", fits+1, out)
+	}
+}

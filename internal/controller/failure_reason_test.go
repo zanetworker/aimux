@@ -27,7 +27,7 @@ func TestFailureReason(t *testing.T) {
 		{"upstream_error", 503, "", "", "503 server error"},
 		{"upstream_error", 401, "", "", "401 login refused"},
 		{"upstream_error", 403, "", "", "403 not allowed"},
-		{"upstream_error", 404, "", "", "404 model not found"},
+		{"upstream_error", 404, "", "", "404 not found"},
 		{"upstream_error", 400, "", "", "400 request refused"},
 		{"upstream_error", 413, "", "", "413 request refused"},
 		{"upstream_error", 0, "", "", "upstream error"},
@@ -81,6 +81,21 @@ func TestSessionWaterfall_AnsweredCallHasNoReason(t *testing.T) {
 	}
 	if s := act.Spans[0]; s.Reason != "" || s.Status != 0 || s.Asked != "" {
 		t.Fatalf("span %+v; want no reason, no status, no separate asked model", s)
+	}
+}
+
+// A no-byte marker (-1) is not a time to first byte, and a model asked for by its engine's name
+// (vertex:claude-opus-5-5) answered by that model is not another model.
+func TestSessionWaterfall_EnginePrefixAndNoByteMarker(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	dir := meterLedger(t, ledger.Line{Kind: ledger.KindModelCall, Session: "s-vx", Agent: ledger.AgentRoot, Turn: "1", Call: "m1", At: now,
+		RequestModel: "vertex:claude-opus-5-5", ResponseModel: "claude-opus-5-5", Engine: "vertex", TTFBMillis: -1, DurationMs: 900, Outcome: ledger.OutcomeOK})
+	act, err := SessionWaterfall(dir, "s-vx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := act.Spans[0]; s.Asked != "" || s.TTFBMs != 0 {
+		t.Fatalf("span %+v; want no asked model and no first-byte time", s)
 	}
 }
 

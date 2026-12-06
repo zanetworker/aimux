@@ -48,7 +48,7 @@ func statusReason(status int, limit string) string {
 	case status == 403:
 		what = "not allowed"
 	case status == 404:
-		what = "model not found"
+		what = "not found" // a missing model or a wrong address: the status alone does not say which
 	case status >= 400:
 		what = "request refused"
 	default:

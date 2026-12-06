@@ -232,9 +232,12 @@ func readSession(dir, given string) (sessionData, error) {
 				&e.TTFBMs); err != nil {
 				return err
 			}
-			if served != "" && asked != served {
-				e.Asked = asked // another model answered than the one asked for
+			// Another model answered than the one asked for; a name with its engine in front (vertex:claude-opus-5-5)
+			// answered by that model is the same model.
+			if bare := strings.TrimPrefix(asked, e.Engine+":"); served != "" && asked != served && (e.Engine == "" || bare != served) {
+				e.Asked = asked
 			}
+			e.TTFBMs = max(e.TTFBMs, 0) // -1 says no byte was sent: not a time
 			e.At, e.Agent, e.What = time.UnixMilli(at).UTC(), rowAgent(agent, role, side), cmp.Or(served, asked)
 			e.InputTokens, e.DurationKnown = max(input-e.CachedTokens, 0), e.DurationMs > 0
 			if reasoned.Valid {
