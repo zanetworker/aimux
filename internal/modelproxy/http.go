@@ -67,11 +67,12 @@ func NewHandler(backend Backend, key string, options ...HandlerOption) http.Hand
 	// A backend that reports no health leaves the route unregistered, so a caller gets 404 rather than a made-up
 	// answer. 503 on degraded lets a monitor act on the status code alone.
 	if hasHealth {
-		mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 			health := reporter.health()
 			stats := config.ledger.Stats()
 			health.Ledger = LedgerHealth{Seq: stats.Seq, Failed: stats.Failed, Off: config.ledgerOff}
 			health.Allowance = config.allowances.list()
+			health.Vertex = vertexHealth(r.Context(), config.upstreams)
 			status := http.StatusOK
 			if health.Status != "ok" {
 				status = http.StatusServiceUnavailable

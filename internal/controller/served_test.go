@@ -171,3 +171,40 @@ func TestLastAnswer(t *testing.T) {
 		t.Errorf("a substitution: %+v", got)
 	}
 }
+
+// The newest call each engine answered, for doctor's "last answered": a failed call, or one with no answer, is
+// not an answer; an engine with none is left out; no ledger is no answers, not an error.
+func TestEnginesLastAnswered(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	call := func(engine, served string, outcome string, ago time.Duration) ledger.Line {
+		return ledger.Line{Kind: ledger.KindModelCall, Session: "s1", Role: "main", Call: engine + ago.String(),
+			At: now.Add(-ago), RequestModel: "vertex:claude-opus-5-5", ResponseModel: served, Engine: engine, Outcome: outcome}
+	}
+	dir := meterLedger(t,
+		call("vertex", "claude-opus-5-5", ledger.OutcomeOK, 2*time.Hour),
+		call("vertex", "claude-opus-5-5", ledger.OutcomeOK, 10*time.Minute),
+		call("vertex", "", ledger.OutcomeError, time.Minute), // failed: not an answer
+		call("lab", "", ledger.OutcomeError, time.Minute),
+	)
+	got, err := EnginesLastAnswered(dir, "model-proxy", now.Add(-3*time.Hour))
+	if err != nil || !got["vertex"].Equal(now.Add(-10*time.Minute)) {
+		t.Fatalf("%v %v", got, err)
+	}
+	// Only calls since the proxy started show access to the target it has now.
+	if got, _ := EnginesLastAnswered(dir, "model-proxy", now.Add(-5*time.Minute)); len(got) != 0 {
+		t.Errorf("a call from before the start counted: %v", got)
+	}
+	if got, _ := EnginesLastAnswered(dir, "model-proxy", now.Add(-10*time.Minute)); !got["vertex"].Equal(now.Add(-10 * time.Minute)) {
+		t.Errorf("a call at the start itself did not count: %v", got)
+	}
+	// Only the proxy asked about: another port's proxy may give the same name to another target.
+	if got, _ := EnginesLastAnswered(dir, "model-proxy-7386", now.Add(-3*time.Hour)); len(got) != 0 {
+		t.Errorf("another proxy's calls counted: %v", got)
+	}
+	if _, has := got["lab"]; has {
+		t.Errorf("an engine with only failures has an answer: %v", got)
+	}
+	if got, err := EnginesLastAnswered(t.TempDir()+"/none", "model-proxy", now.Add(-time.Hour)); err != nil || len(got) != 0 {
+		t.Errorf("no ledger: %v %v", got, err)
+	}
+}

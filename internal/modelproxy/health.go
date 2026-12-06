@@ -31,6 +31,8 @@ type Health struct {
 	Ledger LedgerHealth `json:"ledger"`
 	// Allowance is the plan allowance last seen in each engine's answers; empty until one has said.
 	Allowance []EngineAllowance `json:"allowance,omitempty"`
+	// Vertex is, per Vertex engine, where it sends and whether the proxy's Google login gives it a token now.
+	Vertex []VertexHealth `json:"vertex,omitempty"`
 }
 
 // LedgerHealth is how the proxy's ledger writer is doing.

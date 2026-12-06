@@ -65,6 +65,14 @@ type ProxyFacts struct {
 	HistoryError      string
 	HistoryIncomplete bool
 
+	// Vertex is, per Vertex engine the keyed health answer names, where it sends, whether the proxy's own Google
+	// login gives it a token, and the newest call it answered; known only with HealthRead.
+	Vertex []VertexFact
+
+	// ShellVertexDirect: the shell the command runs in is in Claude Code's own Vertex mode
+	// (CLAUDE_CODE_USE_VERTEX), which sends every call to Vertex itself.
+	ShellVertexDirect bool
+
 	// The shell the command runs in.
 	ShellThrough  bool
 	ShellEngine   string
@@ -76,6 +84,17 @@ type ProxyFacts struct {
 	ServedError string
 	// StartedAt is when the proxy that answers started; zero when none answers or it did not say.
 	StartedAt time.Time
+}
+
+// VertexFact is one Vertex engine as doctor judges it. LoginSlow: the login gave no token in the time health
+// waits, which a refresh can take. LastAnswered is zero when no call on it has been answered since the proxy
+// started; HistoryError is why that could not be read.
+type VertexFact struct {
+	Engine, Project, Location string
+	LoginOK, LoginSlow        bool
+	LoginError                string
+	LastAnswered              time.Time
+	HistoryError              string
 }
 
 // CallFailure is one kind of failed request: who was asked, what came back, how often.
@@ -170,6 +189,9 @@ func diagnoseProxy(f ProxyFacts) []ProxyFinding {
 			add("codex", FindingWarn, "the proxy's detailed health could not be read ("+f.HealthError+"), so the Codex login is not known", "aimux model proxy status")
 		}
 		out = append(out, ledgerFinding(f), enginesFinding(f))
+		if f.HealthRead {
+			out = append(out, vertexFindings(f)...)
+		}
 	}
 	out = append(out, callsFinding(f), shellFinding(f))
 	return out
@@ -293,8 +315,55 @@ func callsFinding(f ProxyFacts) ProxyFinding {
 		Detail: fmt.Sprintf("of %d in the last hour: %s%s", f.Calls, strings.Join(parts, "; "), tail)}
 }
 
+// vertexFindings says of each Vertex engine where it sends, whether the proxy's Google login gives it a token,
+// and the newest call it answered. A login that works says nothing of model access, which only an answered call
+// shows.
+func vertexFindings(f ProxyFacts) []ProxyFinding {
+	var out []ProxyFinding
+	for _, v := range f.Vertex {
+		where := v.Engine + " sends to " + v.Project + "/" + v.Location
+		access := "model access not verified since this proxy started: no answered call on it is recorded"
+		switch {
+		case v.HistoryError != "":
+			access = "when it last answered a call could not be read: " + v.HistoryError
+		case !v.LastAnswered.IsZero():
+			access = "last answered a call " + agoText(f.Now.Sub(v.LastAnswered)) + " ago"
+		}
+		id := "vertex-" + v.Engine
+		switch {
+		case v.LoginSlow:
+			out = append(out, ProxyFinding{ID: id, Level: FindingWarn,
+				Detail: where + "; the proxy's Google login gave no token in the time doctor waits, which a refresh can take (" + v.LoginError + "); " + access,
+				Fix:    "aimux model proxy doctor"})
+		case !v.LoginOK:
+			out = append(out, ProxyFinding{ID: id, Level: FindingFail,
+				Detail: where + ", but the proxy's Google login gives no token: " + v.LoginError + "; " + access,
+				Fix:    "gcloud auth application-default login"})
+		default:
+			out = append(out, ProxyFinding{ID: id, Level: FindingOK, Detail: where + "; the proxy's Google login gives a token; " + access})
+		}
+	}
+	return out
+}
+
+// vertexModelHint names how to pick a model on the proxy's Vertex engines: <engine>:<model> for the ones it has.
+func vertexModelHint(engines []VertexFact) string {
+	if len(engines) == 0 {
+		return "a model on a Vertex engine of the proxy (<engine>:<model>)"
+	}
+	names := make([]string, 0, len(engines))
+	for _, v := range engines {
+		names = append(names, v.Engine+":<model>")
+	}
+	return strings.Join(names, " or ")
+}
+
 func shellFinding(f ProxyFacts) ProxyFinding {
 	switch {
+	case f.ShellVertexDirect:
+		return ProxyFinding{ID: "shell", Level: FindingWarn,
+			Detail: "this shell has CLAUDE_CODE_USE_VERTEX set, so Claude Code started here sends every call to Vertex itself, around the proxy and its ledger; after the fix, start Claude Code and pick " + vertexModelHint(f.Vertex),
+			Fix:    `unset CLAUDE_CODE_USE_VERTEX; eval "$(aimux model proxy env)"`}
 	case !f.ShellThrough:
 		return ProxyFinding{ID: "shell", Level: FindingOK, Detail: "sessions started from this shell do not go through the proxy, so it does not see them"}
 	case f.ShellEngineOn != nil && !*f.ShellEngineOn:

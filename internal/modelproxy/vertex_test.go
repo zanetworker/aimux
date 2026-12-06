@@ -740,3 +740,83 @@ func TestVertex_OnePayerKeepsIdsUpTo128(t *testing.T) {
 		}
 	}
 }
+
+// The keyed health answer says, per Vertex engine, the project and location it sends to and whether the
+// proxy's own Google login gives it a token now: what doctor shows, without a model call. The token itself is
+// never in the answer, and a login that fails says why.
+func TestVertex_HealthSaysWhetherTheLoginWorks(t *testing.T) {
+	read := func(t *testing.T, token func(context.Context) (string, error)) (VertexHealth, string) {
+		t.Helper()
+		p := newVertexProxy(t, token)
+		req := httptest.NewRequest(http.MethodGet, "/k/"+testKey+"/health", nil)
+		res := httptest.NewRecorder()
+		p.handler.ServeHTTP(res, req)
+		var health Health
+		if err := json.Unmarshal(res.Body.Bytes(), &health); err != nil {
+			t.Fatalf("HTTP %d %s", res.Code, res.Body)
+		}
+		if len(health.Vertex) != 1 {
+			t.Fatalf("vertex = %+v", health.Vertex)
+		}
+		return health.Vertex[0], res.Body.String()
+	}
+	t.Run("a login that works", func(t *testing.T) {
+		got, body := read(t, macToken)
+		if got.Engine != "corp" || got.Project != vertexProject || got.Location != "global" || got.Login != VertexLoginOK || got.Error != "" {
+			t.Errorf("%+v", got)
+		}
+		if strings.Contains(body, googleToken) {
+			t.Error("the health answer holds the Google token")
+		}
+	})
+	t.Run("no login", func(t *testing.T) {
+		got, _ := read(t, func(context.Context) (string, error) {
+			return "", errors.New("no Google application-default login: run gcloud auth application-default login")
+		})
+		if got.Login != VertexLoginFailed || !strings.Contains(got.Error, "gcloud auth application-default login") {
+			t.Errorf("%+v", got)
+		}
+	})
+	t.Run("a login that never answers is slow, not failed", func(t *testing.T) {
+		got, _ := read(t, func(ctx context.Context) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		})
+		if got.Login != VertexLoginSlow || got.Error == "" {
+			t.Errorf("%+v", got)
+		}
+	})
+	t.Run("a long reason is cut at 300 bytes", func(t *testing.T) {
+		for length, want := range map[int]int{300: 300, 301: 300} {
+			got, _ := read(t, func(context.Context) (string, error) { return "", errors.New(strings.Repeat("x", length)) })
+			if len(got.Error) != want {
+				t.Errorf("a %d-byte reason became %d bytes", length, len(got.Error))
+			}
+		}
+	})
+	t.Run("a login the proxy calls slow", func(t *testing.T) {
+		got, _ := read(t, func(context.Context) (string, error) { return "", ErrVertexLoginSlow })
+		if got.Login != VertexLoginSlow {
+			t.Errorf("%+v", got)
+		}
+	})
+}
+
+// The logins of all Vertex engines together get one wait, so a stalled login does not make the health answer
+// take a wait per engine.
+func TestVertexHealth_OneWaitForAllEngines(t *testing.T) {
+	stalled := VertexLogin{Token: func(ctx context.Context) (string, error) { <-ctx.Done(); return "", ctx.Err() }}
+	upstreams := map[string]*namedUpstream{}
+	for _, name := range []string{"a", "b", "c"} {
+		upstreams[name] = &namedUpstream{name: name, vertex: &vertexTarget{project: "p", location: "global", login: stalled}}
+	}
+	upstreams["messages"] = &namedUpstream{name: "messages"} // not Vertex: left out
+	start := time.Now()
+	got := vertexHealth(context.Background(), upstreams)
+	if took := time.Since(start); took > vertexHealthWait+time.Second {
+		t.Errorf("took %v for three stalled logins", took)
+	}
+	if len(got) != 3 || got[0].Engine != "a" || got[2].Engine != "c" {
+		t.Errorf("%+v", got)
+	}
+}

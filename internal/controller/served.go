@@ -213,3 +213,27 @@ func servedFinding(f ProxyFacts) []ProxyFinding {
 	return []ProxyFinding{{ID: "served", Level: FindingFail, Detail: detail,
 		Fix: look + "; a proxy from build 394 on refuses such a request: aimux upgrade model-proxy"}}
 }
+
+// EnginesLastAnswered is, per engine, when the newest call it answered was made: an ok outcome with a model
+// that answered, written by one proxy (writer, its ledger name) since since, when it started. An engine's name
+// says nothing of its target across restarts or proxies, so only calls from the running process show access to
+// the target it has now. An engine with none is left out, and a machine with no ledger has none.
+func EnginesLastAnswered(dir, writer string, since time.Time) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	ix, open, err := openLedgerIndex(dir)
+	if err != nil || !open {
+		return out, err
+	}
+	defer func() { _ = ix.Close() }()
+	err = each(ix.DB(), `SELECT engine, MAX(at) FROM model_calls WHERE outcome = 'ok' AND response_model != '' AND engine != ''
+		AND writer = ?1 AND at >= ?2 GROUP BY engine`, []any{writer, since.UnixMilli()}, func(scan func(...any) error) error {
+		var engine string
+		var at int64
+		if err := scan(&engine, &at); err != nil {
+			return err
+		}
+		out[engine] = time.UnixMilli(at).UTC()
+		return nil
+	})
+	return out, err
+}

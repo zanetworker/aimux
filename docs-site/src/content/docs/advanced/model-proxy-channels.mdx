@@ -37,7 +37,7 @@ With `--on-limit report` (`on_limit: report` in the config file) the proxy also 
 
 The command exits non-zero when the proxy is degraded or not running, so a monitor can act on the exit code. The proxy is degraded when its most recent turn failed, or its most recent rate-limit check failed; a later success clears it. A request Claude Code malformed is not counted, and neither is a turn you interrupted. A turn Codex refused because the conversation no longer fits its context window is counted as a turn that worked: Codex answered, and the proxy is not degraded by it.
 
-The same report is `GET /health` on the proxy, as JSON: 200 when healthy, 503 when degraded. `GET /health` requires the proxy key, like every route but one. `GET /healthz` is that one exception: it needs no key and always answers 200 with less: the service name, `ok` or `degraded`, the build, the start time and the last successful turn and the ledger's line counts, without error text or request counts. `aimux status` reads `/healthz`.
+The same report is `GET /health` on the proxy, as JSON: 200 when healthy, 503 when degraded. `GET /health` requires the proxy key, like every route but one. `GET /healthz` is that one exception: it needs no key and always answers 200 with less: the service name, `ok` or `degraded`, the build, the start time and the last successful turn and the ledger's line counts, without error text or request counts. `aimux status` reads `/healthz`. With a Vertex engine on, the keyed `GET /health` also has a `vertex` list, one entry per Vertex engine: `engine`, `project`, `location`, `login` (`ok`, `failed`, or `slow` when no token came within the 3 seconds it waits for all of them together) and an `error` saying why. The proxy asks its own Google login for each, as a call would, which answers from memory while the token is good and refreshes it when not; it makes no model call and never puts the token in the answer. `aimux model proxy doctor` reads it; `aimux model proxy status` does not show it.
 
 ## The ledger
 
@@ -211,6 +211,13 @@ that answered.
 
 The proxy learns a session's engine from its main call and keeps it in memory only. After a proxy restart, side
 calls go back to their own engine until the session's next main call, which comes first in every turn.
+
+`aimux model proxy doctor` has a line per Vertex engine (`vertex-<name>`): the project and location, whether the
+running proxy's own Google login gives it a token now, and when the engine last answered a call since that proxy
+started, or "model access not verified since this proxy started". Only that proxy's calls since its start count,
+since an engine's name may point at another project after a restart. It makes no model call. It also warns when
+the shell it runs in has `CLAUDE_CODE_USE_VERTEX` set to anything, which sends Claude Code to Vertex directly,
+around the proxy.
 
 `--vertex name=project/location` adds an engine that answers `<name>:<model>` with Claude on Google Vertex AI,
 in that Google Cloud project and location (`global`, `us`, `eu` or a region such as `us-east5`); the flag can be
