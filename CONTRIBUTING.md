@@ -35,7 +35,9 @@ go test ./internal/frontend/tui/ -run TestScreen            # compare with the g
 go test ./internal/frontend/tui/ -run TestScreen -update    # rewrite them after an intended change; review the diff
 ```
 
-A golden file that is missing fails the test, so a new screen is added by running `-update` and committing the file. Keys that start loads (sessions, profiles) are followed by `h.settle(...)`, which runs the commands they return until all have returned (10 s at most, then the test fails) and never delivers the app's timer messages.
+A golden file that is missing fails the test, so a new screen is added by running `-update` and committing the file.
+
+The real binary's TUI is driven end to end in the `test/e2e/discovery/` container by `tuicheck`, over the seeded sessions and stand-in agents: a step sends keys and waits for text on the screen (and for text to be gone). Use it for what the in-process harness cannot reach (the split view's embedded terminal, startup, quitting); add a step to `steps` in `test/e2e/discovery/tuicheck/main.go`. Keys that start loads (sessions, profiles) are followed by `h.settle(...)`, which runs the commands they return until all have returned (10 s at most, then the test fails) and never delivers the app's timer messages.
 
 Run `pre-commit run --all-files` before you push; it runs the secrets scan, whitespace and YAML checks and the linters. With `pre-commit install --hook-type pre-push`, each push also lints the pushed commits with `GOOS=linux` (new issues on the lines they change; `make lint` runs the full lint) and runs the MCP proxy conformance check when the proxy changed. CI runs lint and the tests on every pull request to `main`, and the gitleaks secrets scan on every push. A verified false positive goes in `.gitleaksignore` by its fingerprint; a real secret gets rotated, never ignored.
 

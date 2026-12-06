@@ -307,7 +307,7 @@ func (a App) renderSplitView() string {
 	} else {
 		focusHint = " [SESSION] typing goes to agent"
 	}
-	hints := hintStyle.Render(focusHint + "  Tab:switch  Ctrl+b:toggle-perms  Ctrl+f:fullscreen  Esc:exit")
+	hints := hintStyle.Render(focusHint + "  Tab:switch  Ctrl+b:toggle-perms  Ctrl+f:fullscreen  Ctrl+]:exit")
 	statusGap := a.width - lipgloss.Width(badge) - lipgloss.Width(hints)
 	if statusGap < 0 {
 		statusGap = 0
