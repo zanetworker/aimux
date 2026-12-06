@@ -1,6 +1,6 @@
 # Budgets per engine
 
-Status: draft for review. Stage: 6 (numbers and rules). The first engine expected to use it is Vertex
+Status: agreed with the owner on 2026-12-06, after a Codex review (folded in below, "Decided after review"). Stage: 6 (numbers and rules). The first engine expected to use it is Vertex
 ([its spec](2026-12-01-vertex-engine.md)).
 
 <!-- no-images: a settings shape and one rule; the flow fits in a text block -->
@@ -33,7 +33,9 @@ parts:
       vertex:
         type: vertex
         budget:
-          limit: 250 USD   # money: a number and an ISO currency code
+          limit: 300       # money: a number, in the budget's currency
+          currency: USD    # optional; USD when left out
+          # usd_rate: 0.92 # required when currency is not USD (e.g. EUR): one USD in that currency
           per: month       # day | week | month
           warn_at: 80%     # optional; default 80%
           at_limit: warn   # warn (default) | refuse
@@ -52,14 +54,18 @@ parts:
   gateway or a cloud may not charge the public list price:
 
   ```yaml
-  budget: {limit: 250 USD, per: month}
+  budget: {limit: 300, per: month}
   prices:
-    claude-opus-5-5: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}  # USD per M tokens
+    claude-opus-5-5: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}  # per M tokens, in the budget's currency
   ```
 
-  A money budget on an engine with a model that has no price refuses that model's calls and says which model
-  has no price. It never counts an unpriced call as free.
-- Currency: one currency per budget. Prices are in the budget's currency; aimux converts nothing.
+  An unpriced call is never counted as free: the budget says its spend is incomplete and names the model.
+  Under `at_limit: warn` the call is forwarded; under `refuse` it is refused before forwarding, with the price
+  entry to add.
+- Currency: `currency` is optional and USD when left out. A budget in another currency must give `usd_rate`
+  (one USD in that currency, set by the owner and never fetched); without it the settings check names the line.
+  The built-in table (USD) is converted with that rate; an engine's own `prices` are in the budget's currency
+  and win for their models. `aimux cost` itself stays in USD; each budget line shows its own currency.
 
 ## The rule
 
@@ -95,7 +101,7 @@ One controller function, read by every front:
 - TUI: the System view's engines section. Dashboard: the System tab, over `GET /api/budgets`.
 - `aimux model proxy route --json` carries the budget of the engine the shell's model goes to, so a status
   line can show it.
-- Setting one: `aimux engine budget <engine> 250 USD --per month [--refuse]` and `aimux engine budget
+- Setting one: `aimux engine budget <engine> 300 --per month [--currency EUR --usd-rate 0.92] [--refuse]` and `aimux engine budget
   <engine> --clear`, editing the file as text like the other engine commands (`internal/parts/engines.go`).
 
 ## Not doing
@@ -105,7 +111,30 @@ One controller function, read by every front:
 - Moving a refused call to another engine on its own. That is stage 4b's fallback, and stays the owner's
   decision.
 
-## Open questions for review
+## Decided after review
+
+From the Codex review (gpt-6.2-astra, 2026-12-06) and the owner's answers:
+
+- Engine spend counts every call on the engine, those with no session id too; the meter shows them as their
+  own row instead of leaving them out.
+- Each call is priced on its own, then summed: ordinary input is the ledger's input less cache reads and cache
+  writes; a long-prompt tier is picked from that one call's full input. Money is rounded only for display.
+- Cache writes carry their lifetime where the upstream says it (Vertex's global endpoint prices 5-minute and
+  1-hour writes differently); the ledger records the split from now on, and older writes priced at the
+  5-minute rate are marked as estimates.
+- Spend that may be incomplete says so: an unpriced model, a stream that ended before its final usage, a
+  ledger that could not be written. The total shows the priced part and what it leaves out.
+- A call belongs to the period of its start time.
+- Notifications: one needs-you item per engine, period and threshold (warning share, limit), so each is told
+  once a period, with the spend in its text. The model proxy itself sends the macOS notification after a call
+  on a budgeted engine crosses a threshold (after the answer, never on the forwarding path), using the same
+  seen-items state as the 5c watcher, so the owner hears with only terminals open; `notifications.enabled`
+  is honoured.
+- Reports read the ledger's index; a running total in the proxy comes only with `refuse`, seeded from the
+  index.
+- The owner's own budget: `vertex`, 300 USD a month, warn only.
+
+## Open questions for review (answered above, kept for the record)
 
 1. Is the ledger index fast enough to read on every call, or is an in-memory running total (seeded at start,
    added to after each call) needed? The index counts a day in about 5 ms.
@@ -116,7 +145,10 @@ One controller function, read by every front:
 
 ## Slices
 
-1. Settings: `budget` and `prices` parsed, checked and listed; `aimux engine budget`. No enforcement.
-2. `controller.Budgets` over the ledger index; shown in `aimux cost`, `aimux engine list`, the route answer.
+1. Prices: each call priced on its own in the meter, engines' own `prices`, `aimux cost` in money; the TUI
+   cost view and the dashboard's header and `/api/costs` move to the meter (this closes stage 4c).
+2. Budgets: `budget` parsed and checked, `aimux engine budget`, `controller.Budgets` (spent, limit,
+   remaining, when it starts again) in `aimux cost`, `aimux engine list`, the route answer, the TUI System
+   view and the dashboard System tab (`GET /api/budgets`); the thresholds as needs-you items and the proxy's
+   notification.
 3. The proxy enforces `refuse`, writes `budget_reached` lines; end-to-end test with a fake upstream.
-4. TUI System view, dashboard System tab, `GET /api/budgets` with handler and smoke tests.
