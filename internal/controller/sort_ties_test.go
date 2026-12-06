@@ -61,3 +61,32 @@ func TestSortAgents_EqualRowsKeepTheirOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestSortAgents_PIDlessTiesBrokenBySandboxThenSession: rows with no PID
+// (sandboxes, Kubernetes agents) tie on PID too; they are ordered by sandbox
+// name, then session id, whatever order they came in.
+func TestSortAgents_PIDlessTiesBrokenBySandboxThenSession(t *testing.T) {
+	in := []agent.Agent{
+		{SandboxName: "box-b", WorkingDir: "/work/app"},
+		{SessionID: "sess-2", WorkingDir: "/work/app"},
+		{SandboxName: "box-a", WorkingDir: "/work/app"},
+		{SessionID: "sess-1", WorkingDir: "/work/app"},
+	}
+	key := func(a []agent.Agent) string {
+		var s []string
+		for _, x := range a {
+			s = append(s, x.SandboxName+x.SessionID)
+		}
+		return strings.Join(s, ",")
+	}
+	a := append([]agent.Agent(nil), in...)
+	b := []agent.Agent{in[3], in[2], in[1], in[0]}
+	SortAgents(a, "")
+	SortAgents(b, "")
+	if key(a) != key(b) {
+		t.Errorf("%s from one order, %s from another", key(a), key(b))
+	}
+	if want := "sess-1,sess-2,box-a,box-b"; key(a) != want {
+		t.Errorf("order = %s, want %s (no sandbox first, then by sandbox name; then session id)", key(a), want)
+	}
+}

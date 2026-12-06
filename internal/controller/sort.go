@@ -10,9 +10,9 @@ import (
 
 // SortAgents sorts agents in place by a field: "" (status priority, active
 // first), "name", "cost", "cpu", "mem", "age" or "model". Rows equal on the
-// field are ordered by project name, then PID, so the result does not depend
-// on the order the agents came in: re-sorting the rows on screen and sorting a
-// fresh discovery give the same order.
+// field are ordered by project name, then PID, sandbox name and session id,
+// so the result does not depend on the order the agents came in: re-sorting
+// the rows on screen and sorting a fresh discovery give the same order.
 func SortAgents(agents []agent.Agent, field string) {
 	byField := fieldOrder(field)
 	sort.SliceStable(agents, func(i, j int) bool {
@@ -23,6 +23,12 @@ func SortAgents(agents []agent.Agent, field string) {
 		}
 		if c == 0 {
 			c = cmp.Compare(a.PID, b.PID)
+		}
+		if c == 0 { // no PID: sandboxes and Kubernetes agents
+			c = strings.Compare(a.SandboxName, b.SandboxName)
+		}
+		if c == 0 {
+			c = strings.Compare(a.SessionID, b.SessionID)
 		}
 		return c < 0
 	})
