@@ -323,9 +323,9 @@ func newModelProxyServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			token := googleToken()
+			login := macGoogleLogin().VertexLogin() // one login for every Vertex engine
 			for _, v := range vertex {
-				option, err := modelproxy.WithVertex(v.name, v.project, v.location, token)
+				option, err := modelproxy.WithVertex(v.name, v.project, v.location, login)
 				if err != nil {
 					return err
 				}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,7 +64,7 @@ func newVertexProxy(t *testing.T, token func(context.Context) (string, error)) v
 	if err != nil {
 		t.Fatal(err)
 	}
-	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, token)
+	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +250,7 @@ func TestVertex_StreamsAsItComes(t *testing.T) {
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	backend, _ := newFakeBackend(t)
 	second, _ := WithAnthropic(google.URL)
-	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, macToken)
+	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: macToken})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,12 +285,12 @@ func TestWithVertex_RefusesBadSettings(t *testing.T) {
 		{"codex", vertexProject, "global"}, {"anthropic", vertexProject, "global"}, {"Corp", vertexProject, "global"},
 		{"corp", "My_Project", "global"}, {"corp", "", "global"}, {"corp", vertexProject, ""}, {"corp", vertexProject, "Global!"},
 	} {
-		if _, err := WithVertex(c.name, c.project, c.location, macToken); err == nil {
+		if _, err := WithVertex(c.name, c.project, c.location, VertexLogin{Token: macToken}); err == nil {
 			t.Errorf("WithVertex(%q, %q, %q) = nil error", c.name, c.project, c.location)
 		}
 	}
 	for _, location := range []string{"global", "us", "eu", "us-east5"} {
-		if _, err := WithVertex("corp", vertexProject, location, macToken); err != nil {
+		if _, err := WithVertex("corp", vertexProject, location, VertexLogin{Token: macToken}); err != nil {
 			t.Errorf("%s: %v", location, err)
 		}
 	}
@@ -314,7 +315,7 @@ func TestLiveness_EngineTypes(t *testing.T) {
 	t.Cleanup(backend.Close)
 	second, _ := WithAnthropic(AnthropicUpstream)
 	named, _ := WithMessagesUpstream("enmaas", "https://gw.example", gatewayKey, "")
-	vertex, _ := WithVertex("corp", vertexProject, "global", macToken)
+	vertex, _ := WithVertex("corp", vertexProject, "global", VertexLogin{Token: macToken})
 	res := httptest.NewRecorder()
 	NewHandler(backend, testKey, second, named, vertex).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	var live Liveness
@@ -353,7 +354,7 @@ func TestVertex_StreamCutShort(t *testing.T) {
 	}))
 	t.Cleanup(google.Close)
 	backend, _ := newFakeBackend(t)
-	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, macToken)
+	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: macToken})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,5 +367,81 @@ func TestVertex_StreamCutShort(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	if _, err := io.ReadAll(resp.Body); err == nil {
 		t.Error("the session read a cut answer as a whole one")
+	}
+}
+
+// When Vertex refuses the Mac's Google login (401 or 403), the login is forgotten, so the request after the owner
+// logs in again, as the refusal tells them to, uses the new login and not the one the proxy started with. Any
+// other answer keeps it.
+func TestVertex_ARefusedLoginIsForgotten(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		forgot int
+	}{{http.StatusForbidden, 1}, {http.StatusUnauthorized, 1}, {http.StatusOK, 0}, {http.StatusTooManyRequests, 0}} {
+		google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c.status != http.StatusOK {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(c.status)
+				_, _ = w.Write([]byte(`{"error":{"message":"refused","status":"PERMISSION_DENIED"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", sseType)
+			_, _ = w.Write(anthropicFixture(t, "stream.sse"))
+		}))
+		forgot := 0
+		backend, _ := newFakeBackend(t)
+		vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: macToken, Forget: func(refused string) {
+			if refused == googleToken { // the token this request was sent with
+				forgot++
+			}
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := httptest.NewServer(NewHandler(backend, testKey, vertex))
+		req, _ := http.NewRequest(http.MethodPost, proxy.URL+"/k/"+testKey+"/v1/messages", strings.NewReader(vertexRequest))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		proxy.Close()
+		google.Close()
+		if forgot != c.forgot {
+			t.Errorf("Vertex answered %d: the login was forgotten %d times, want %d", c.status, forgot, c.forgot)
+		}
+	}
+}
+
+// A login that is slow is told as slow, so the session retries instead of logging in again; a missing one is
+// told to log in.
+func TestVertex_ASlowLoginIsNotAMissingOne(t *testing.T) {
+	for _, c := range []struct {
+		err      error
+		status   int
+		says     string
+		notSaies string
+	}{
+		{fmt.Errorf("waited: %w", ErrVertexLoginSlow), http.StatusGatewayTimeout, "did not answer in time", "gcloud auth"},
+		{errors.New("no login"), http.StatusBadGateway, "gcloud auth application-default login", "in time"},
+	} {
+		backend, _ := newFakeBackend(t)
+		vertex, err := withVertexAt("corp", vertexProject, "global", "http://127.0.0.1:1", VertexLogin{Token: func(context.Context) (string, error) { return "", c.err }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := httptest.NewServer(NewHandler(backend, testKey, vertex))
+		req, _ := http.NewRequest(http.MethodPost, proxy.URL+"/k/"+testKey+"/v1/messages", strings.NewReader(vertexRequest))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		proxy.Close()
+		if resp.StatusCode != c.status || !strings.Contains(string(body), c.says) || strings.Contains(string(body), c.notSaies) {
+			t.Errorf("%v: %d %s", c.err, resp.StatusCode, body)
+		}
 	}
 }

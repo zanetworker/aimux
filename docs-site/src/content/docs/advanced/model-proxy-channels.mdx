@@ -233,7 +233,12 @@ given more than once. In the config file it is an engine with `type: vertex`, `p
 
 Without a Google login a call is a 502 that says to run `gcloud auth application-default login`, and nothing is
 sent. When Vertex refuses the login (401 or 403), the session gets a 502 in the proxy's words instead of
-Vertex's answer, telling it to check that login and that the project may use Claude.
+Vertex's answer, telling it to check that login and that the project may use Claude. The proxy then forgets the login, so after you log in again the next call uses the new one, with no restart.
+
+Calls that need a token while one is being fetched wait for that one fetch, each for at most 20 seconds. A login
+that gives no token in time fails those calls with a 504 that says to try again (not to log in again). A fetch
+still stuck after 20 seconds is given up and the next call starts a fresh one; at most two run at once, however
+long the login stays stuck.
 
 ## How large a Codex session's conversation is
 
