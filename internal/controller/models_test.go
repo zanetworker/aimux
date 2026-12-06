@@ -151,3 +151,81 @@ func TestModelsUsed(t *testing.T) {
 		t.Errorf("no ledger: %+v %v", none, err)
 	}
 }
+
+// A model on a Vertex engine is a Claude model: its window is the one a session reported for the same Claude
+// model, said as such. An upstream of another kind, or a Claude model no session has reported, stays unknown.
+func TestModels_AVertexModelTakesItsClaudeModelsWindow(t *testing.T) {
+	report := Models(ModelSources{
+		Named: map[string]string{
+			"vertex-opus": "vertex:claude-opus-5-5", "vertex-new": "vertex:claude-new-9", "lab": "enmaas:claude-opus-5-5",
+		},
+		ClaudeEngines: []string{"vertex"},
+		EnginesOn:     []string{"vertex", "enmaas"},
+		Seen:          map[string]ModelWindow{"claude-opus-5-5": {Window: 1000000}},
+	})
+	got := map[string]ModelRow{}
+	for _, r := range report.Rows {
+		got[r.Name] = r
+	}
+	if r := got["vertex:claude-opus-5-5"]; r.Window != 1000000 || r.WindowFrom != WindowFromSameClaudeModel {
+		t.Errorf("vertex:claude-opus-5-5: %d from %q", r.Window, r.WindowFrom)
+	}
+	if r := got["vertex:claude-new-9"]; r.Window != 0 {
+		t.Errorf("a Claude model no session reported: %d", r.Window)
+	}
+	if r := got["enmaas:claude-opus-5-5"]; r.Window != 0 {
+		t.Errorf("an upstream that is not a Vertex engine: %d", r.Window)
+	}
+	// The picker then offers it.
+	lineup := PickerLineup(report, true)
+	offered := false
+	for _, o := range lineup.Options {
+		offered = offered || o.Model == "vertex:claude-opus-5-5"
+	}
+	if !offered {
+		t.Errorf("the picker leaves it out: %v", lineup.LeftOut)
+	}
+}
+
+// The window a Vertex model inherits is applied after every source is joined, so a model only the ledger knows
+// gets it; a window a session reported for the vertex: route itself wins over the inherited one; a dated release
+// inherits only from the same date.
+func TestModels_VertexWindowEdges(t *testing.T) {
+	report := Models(ModelSources{
+		ClaudeEngines: []string{"vertex"},
+		EnginesOn:     []string{"vertex"},
+		Used: []ModelUse{
+			{Model: "claude-opus-5-5", Engine: "vertex", Calls: 3},
+			{Model: "claude-sonnet-5-5", Engine: "vertex", Calls: 1},
+		},
+		Named: map[string]string{"dated": "vertex:claude-opus-5-5@20261001", "other-date": "vertex:claude-opus-5-5@20260101",
+			"not-claude": "vertex:codex:gpt-6.2-sol"},
+		Seen: map[string]ModelWindow{
+			"claude-opus-5-5":          {Window: 1000000},
+			"claude-sonnet-5-5":        {Window: 1000000},
+			"vertex:claude-sonnet-5-5": {Window: 200000},
+			"claude-opus-5-5-20261001": {Window: 500000},
+			"codex:gpt-6.2-sol":        {Window: 475000},
+		},
+	})
+	got := map[string]ModelRow{}
+	for _, r := range report.Rows {
+		got[r.Name] = r
+	}
+	if r := got["vertex:claude-opus-5-5"]; r.Window != 1000000 || r.WindowFrom != WindowFromSameClaudeModel {
+		t.Errorf("a model only the ledger knows: %d from %q", r.Window, r.WindowFrom)
+	}
+	if r := got["vertex:claude-sonnet-5-5"]; r.Window != 200000 || r.WindowFrom != WindowFromSession {
+		t.Errorf("a window reported for the route itself: %d from %q", r.Window, r.WindowFrom)
+	}
+	if r := got["vertex:claude-opus-5-5@20261001"]; r.Window != 500000 {
+		t.Errorf("a dated release: %d", r.Window)
+	}
+	if r := got["vertex:claude-opus-5-5@20260101"]; r.Window != 0 {
+		t.Errorf("another date than any reported: %d", r.Window)
+	}
+	// A name that is no Claude model id is refused by the engine before it reaches Google: it inherits nothing.
+	if r := got["vertex:codex:gpt-6.2-sol"]; r.Window != 0 {
+		t.Errorf("not a Claude model id: %d", r.Window)
+	}
+}

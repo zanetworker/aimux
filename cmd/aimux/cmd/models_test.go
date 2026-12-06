@@ -11,6 +11,8 @@ import (
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/ledger"
+	"github.com/zanetworker/aimux/internal/modelproxy"
+	"github.com/zanetworker/aimux/internal/parts"
 )
 
 // The list read from a home: Codex's own list, the settings' names, and what the ledger says answered.
@@ -48,7 +50,9 @@ func TestReadModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	getenv := func(string) string { return "" }
-	engines := func(context.Context, int) []string { return []string{"codex"} }
+	engines := func(context.Context, int) modelproxy.Liveness {
+		return modelproxy.Liveness{Service: modelproxy.LivenessService, Engines: []string{"codex"}}
+	}
 	report, err := readModels(context.Background(), home, getenv, engines, now)
 	if err != nil {
 		t.Fatal(err)
@@ -99,5 +103,48 @@ func TestReadModels(t *testing.T) {
 	}
 	if _, err := ModelsReader("")(context.Background()); err == nil {
 		t.Error("no home gave a list")
+	}
+}
+
+// A model on a Vertex engine is offered only when the running proxy serves that engine as Vertex, in the project
+// and location the file says: a name the file has just turned into a Vertex engine, while the proxy still sends it
+// elsewhere, is counted as off.
+func TestReadModels_AVertexEngineMustBeTheRunningOne(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".aimux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      corp:\n        type: vertex\n        enabled: true\n        project: my-corp-ai-123\n        location: global\n    models:\n      vopus: corp:claude-opus-5-5\n"
+	if err := os.WriteFile(filepath.Join(home, ".aimux", "config.yaml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controller.RecordWindow(filepath.Join(home, ".aimux", "windows.json"), controller.WindowSeen{Session: "s", Model: "claude-opus-5-5", Window: 1000000, Used: 1, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(string) string { return "" }
+	offered := func(live modelproxy.Liveness) bool {
+		t.Helper()
+		report, err := readModels(context.Background(), home, getenv, func(context.Context, int) modelproxy.Liveness { return live }, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range controller.PickerLineup(report, true).Options {
+			if o.Model == "corp:claude-opus-5-5" {
+				return true
+			}
+		}
+		return false
+	}
+	running := func(kind, target string) modelproxy.Liveness {
+		return modelproxy.Liveness{Service: modelproxy.LivenessService, Engines: []string{"corp"}, EngineTypes: []string{kind}, EngineTargets: []string{target}}
+	}
+	if !offered(running(parts.TypeVertex, modelproxy.EngineTarget("my-corp-ai-123", "global"))) {
+		t.Error("the running Vertex engine of the file: not offered")
+	}
+	if offered(running(parts.TypeMessages, "")) {
+		t.Error("offered while the running proxy sends corp to a Messages gateway")
+	}
+	if offered(running(parts.TypeVertex, modelproxy.EngineTarget("another-project-9", "global"))) {
+		t.Error("offered while the running proxy sends corp to another project")
 	}
 }

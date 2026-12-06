@@ -34,6 +34,9 @@ func newModelsCmd() *cobra.Command {
 			"it, it answered a call in the last 7 days, or a session's status line reported its window; a Claude model\n" +
 			"nothing here has used yet is not listed. A Claude model's WINDOW is a number once a status line reported\n" +
 			"one (aimux model proxy route --window, kept in ~/.aimux/windows.json) and reads not known until then.\n" +
+			"A model on a Vertex engine (vertex:claude-opus-5-5) takes the window reported for its own route, else the\n" +
+			"one reported for the same Claude model; it counts as on only while the running proxy serves that engine as\n" +
+			"Vertex, in the project and location the config file says.\n" +
 			"Under the table come the sessions seen in the last hour, by how full their window is.\n" +
 			"It reads only; the one file it may write is\n" +
 			"the index beside the ledger.",
@@ -44,7 +47,7 @@ func newModelsCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
-			report, err := readModels(cmd.Context(), home, os.Getenv, proxyEngines, time.Now())
+			report, err := readModels(cmd.Context(), home, os.Getenv, proxyLiveness, time.Now())
 			if err != nil {
 				return err
 			}
@@ -62,25 +65,25 @@ func ModelsReader(home string) func(context.Context) (any, error) {
 		if home == "" {
 			return nil, errors.New("the home folder is not known, so the models cannot be listed")
 		}
-		return readModels(ctx, home, os.Getenv, proxyEngines, time.Now())
+		return readModels(ctx, home, os.Getenv, proxyLiveness, time.Now())
 	}
 }
 
 // readModels reads each source the list is joined from. A source that cannot be read leaves its column empty and
 // is said in the report; only the ledger failing to open is an error.
-// proxyEngines asks the model proxy on a port which engines it answers with, from its keyless answer: nil when
-// nothing there says.
-func proxyEngines(ctx context.Context, port int) []string {
+// proxyLiveness is the model proxy's keyless answer on a port: the engines it answers with, their kinds and
+// targets. Empty when nothing there answers as the model proxy.
+func proxyLiveness(ctx context.Context, port int) modelproxy.Liveness {
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	live, err := readModelLiveness(probe, fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil || live.Service != modelproxy.LivenessService || len(live.Engines) == 0 {
-		return nil
+	if err != nil || live.Service != modelproxy.LivenessService {
+		return modelproxy.Liveness{}
 	}
-	return live.Engines
+	return live
 }
 
-func readModels(ctx context.Context, home string, getenv func(string) string, engines func(context.Context, int) []string, now time.Time) (controller.ModelsReport, error) {
+func readModels(ctx context.Context, home string, getenv func(string) string, liveness func(context.Context, int) modelproxy.Liveness, now time.Time) (controller.ModelsReport, error) {
 	src := controller.ModelSources{DefaultCodex: modelproxy.DefaultCodexModel, Priced: func(model string) bool {
 		// The price table names a model without the engine a session reaches it through.
 		if prefix, bare, ok := strings.Cut(model, ":"); ok && prefix != "" && !strings.ContainsAny(prefix, "/ ") {
@@ -96,17 +99,33 @@ func readModels(ctx context.Context, home string, getenv func(string) string, en
 	}
 	// What you named. A settings file with a problem names nothing here, and the report says so.
 	configPath := filepath.Join(home, ".aimux", "config.yaml")
+	var want func(string) (string, string) // what the file says each engine is; nil without a file to go by
 	if _, statErr := os.Stat(configPath); statErr == nil {
 		settings, err := parts.Load(configPath)
 		if err == nil && len(settings.Validate()) == 0 {
 			proxy := settings.Parts["inference-proxy"]
 			src.Named, src.Roles = proxy.Models, proxy.Roles
+			for name, engine := range proxy.Engines {
+				if engine.Type == parts.TypeVertex {
+					src.ClaudeEngines = append(src.ClaudeEngines, name)
+				}
+			}
+			want = engineWant(proxy)
 		} else {
 			src.SettingsProblem = "~/.aimux/config.yaml has a problem, so your names for models and the work that uses them are not shown; aimux setup --check says what is wrong"
 		}
 	}
 	label := parts.MustService("model-proxy").Label
-	src.EnginesOn = engines(ctx, parts.InstalledProxyPort(filepath.Join(home, "Library", "LaunchAgents", label+".plist"), modelproxy.StablePort))
+	live := liveness(ctx, parts.InstalledProxyPort(filepath.Join(home, "Library", "LaunchAgents", label+".plist"), modelproxy.StablePort))
+	// An engine counts as on only when the running proxy serves it as what the file says it is, kind and target
+	// alike: a name the file changed since the proxy started would send its calls where the file no longer says.
+	switch {
+	case len(live.Engines) == 0:
+	case want != nil:
+		src.EnginesOn = sameKindEngines(live, want)
+	default:
+		src.EnginesOn = live.Engines
+	}
 	used, err := controller.ModelsUsed(filepath.Join(home, ".aimux", "ledger"), now.Add(-modelsUsageSpan))
 	if err != nil {
 		return controller.ModelsReport{}, fmt.Errorf("read the ledger: %w", err)
