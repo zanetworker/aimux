@@ -13,7 +13,10 @@ type ModelPricing struct {
 	Input      float64
 	Output     float64
 	CacheRead  float64
-	CacheWrite float64
+	CacheWrite float64 // a five-minute cache write
+	// CacheWrite1h is a one-hour cache write: twice the input rate for Anthropic's models (init sets it), none for
+	// a model that has no cache writes.
+	CacheWrite1h float64
 }
 
 // pricing stores per-million-token costs keyed by canonical model name.
@@ -129,6 +132,18 @@ const openAILongPrompt = 272_000
 
 func init() {
 	for model, p := range pricing {
+		if p.CacheWrite > 0 && p.CacheWrite1h == 0 {
+			p.CacheWrite1h = 2 * p.Input
+			pricing[model] = p
+		}
+	}
+	for model, long := range longPromptPricing {
+		if long.Pricing.CacheWrite > 0 && long.Pricing.CacheWrite1h == 0 {
+			long.Pricing.CacheWrite1h = 2 * long.Pricing.Input
+			longPromptPricing[model] = long
+		}
+	}
+	for model, p := range pricing {
 		if strings.HasPrefix(model, "gpt-6") || strings.HasPrefix(model, "gpt-5.6") {
 			longPromptPricing[model] = longPrompt{Threshold: openAILongPrompt,
 				Pricing: ModelPricing{Input: p.Input * 2, CacheRead: p.CacheRead * 2, Output: p.Output * 1.5}}
@@ -192,14 +207,22 @@ func normalizeModel(m string) string {
 // token counts belong to a single request; Calculate prices token counts that may be a session's total, where
 // a prompt-length threshold would not apply.
 func CalculateRequest(model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens int64) float64 {
+	return CalculateRequestSplit(model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, 0)
+}
+
+// CalculateRequestSplit prices one request whose cache writes are split by lifetime: write5m five-minute writes,
+// write1h one-hour writes, each at its own rate. The long-prompt threshold counts every input token, writes of
+// both lifetimes included.
+func CalculateRequestSplit(model string, inputTokens, outputTokens, cacheReadTokens, write5m, write1h int64) float64 {
 	canonical := normalizeModel(model)
-	if long, ok := longPromptPricing[canonical]; ok {
-		// The threshold counts every input token of the request, cache reads and writes included.
-		if inputTokens+cacheReadTokens+cacheWriteTokens > long.Threshold {
-			return price(long.Pricing, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens)
-		}
+	p, ok := pricing[canonical]
+	if long, isLong := longPromptPricing[canonical]; isLong && inputTokens+cacheReadTokens+write5m+write1h > long.Threshold {
+		p, ok = long.Pricing, true
 	}
-	return Calculate(model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens)
+	if !ok {
+		return 0
+	}
+	return price(p, inputTokens, outputTokens, cacheReadTokens, write5m) + float64(write1h)/1_000_000*p.CacheWrite1h
 }
 
 // Calculate prices token counts at a model's standard rates. The counts may be one request's or a whole

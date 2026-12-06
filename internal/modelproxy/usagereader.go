@@ -27,11 +27,15 @@ type usageReader struct {
 	// any block of it was read at all.
 	asks     []string
 	reasoned bool
-	blocks   bool
-	kind     usageKind
-	sse      sseUsage
-	body     []byte // a non-streamed body, dropped once read
-	full     bool   // body passed maxUsageBody: its usage stays unknown
+	// write5m and write1h are the cache writes split by lifetime, as last reported; final, whether the answer's
+	// final usage came (a message_delta's, or a whole answer's).
+	write5m, write1h *int
+	final            bool
+	blocks           bool
+	kind             usageKind
+	sse              sseUsage
+	body             []byte // a non-streamed body, dropped once read
+	full             bool   // body passed maxUsageBody: its usage stays unknown
 
 	gz     *io.PipeWriter // set when the body is gzip: Write feeds it, a goroutine parses what comes out
 	gzDone chan struct{}
@@ -206,6 +210,9 @@ func (u *usageReader) endLine() {
 		if json.Unmarshal(data, &event) == nil {
 			u.record(event.Message)
 			u.record(messageUsage{Usage: event.Usage})
+			// The final figures come in message_delta, the one event with usage at its top level; message_start
+			// nests the prompt's under "message".
+			u.final = u.final || event.Usage != nil
 			var block answerBlock
 			if len(event.Block) > 0 && json.Unmarshal(event.Block, &block) == nil {
 				u.note(block)
@@ -268,6 +275,10 @@ type reportedUsage struct {
 	OutputTokens             *int `json:"output_tokens"`
 	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
+	CacheCreation            *struct {
+		FiveMinute *int `json:"ephemeral_5m_input_tokens"`
+		OneHour    *int `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 }
 
 func (u *usageReader) record(m messageUsage) {
@@ -291,6 +302,14 @@ func (u *usageReader) record(m messageUsage) {
 			u.known = true // a count was read, even a zero; a usage object with none leaves it unknown
 		}
 	}
+	if c := m.Usage.CacheCreation; c != nil {
+		if c.FiveMinute != nil {
+			u.write5m = c.FiveMinute
+		}
+		if c.OneHour != nil {
+			u.write1h = c.OneHour
+		}
+	}
 }
 
 // result ends the reading and returns what was seen. known is false when the response carried no token count or
@@ -310,6 +329,7 @@ func (u *usageReader) result() (model string, usage Usage, known bool) {
 			}
 			if json.Unmarshal(u.body, &message) == nil {
 				u.record(message.messageUsage)
+				u.final = message.Usage != nil // a whole answer's usage is its final one
 				var blocks []json.RawMessage
 				_ = json.Unmarshal(message.Content, &blocks)
 				for _, raw := range blocks {
@@ -326,7 +346,13 @@ func (u *usageReader) result() (model string, usage Usage, known bool) {
 	if !u.known {
 		return u.model, Usage{}, false
 	}
-	return u.model, u.usage, true
+	usage = u.usage
+	// The split counts only when both parts came and add up to the total: anything else leaves the mix unknown.
+	if u.write5m != nil && u.write1h != nil && *u.write5m+*u.write1h == usage.CacheCreationInputTokens {
+		usage.cacheWriteSplit, usage.cacheWrite1h = true, *u.write1h
+	}
+	usage.partial = !u.final
+	return u.model, usage, true
 }
 
 // complete reports whether the answer was whole as far as the reader can tell: a gzip body valid to its end, and

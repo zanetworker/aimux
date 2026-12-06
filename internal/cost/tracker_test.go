@@ -282,3 +282,23 @@ func TestPriced_DatedModelID(t *testing.T) {
 		t.Fatal("eight digits not after a hyphen were cut")
 	}
 }
+
+// Cache writes are priced by lifetime: five-minute at CacheWrite (1.25x input), one-hour at twice input.
+func TestCalculateRequestSplit_OneHourWrites(t *testing.T) {
+	got := CalculateRequestSplit("claude-opus-5-5", 0, 0, 0, 1_000_000, 1_000_000)
+	if want := 5.00 + 8.00; math.Abs(got-want) > 1e-9 {
+		t.Fatalf("a million writes of each lifetime on Opus 5.5 = %v; want %v", got, want)
+	}
+	// All five-minute is what CalculateRequest charged before.
+	if a, b := CalculateRequestSplit("claude-sonnet-5-5", 10, 20, 30, 40, 0), CalculateRequest("claude-sonnet-5-5", 10, 20, 30, 40); math.Abs(a-b) > 1e-12 {
+		t.Fatalf("five-minute only: %v, want %v", a, b)
+	}
+	// Haiku's long-prompt rate counts one-hour writes toward the threshold and prices them at its own 2x.
+	if got, want := CalculateRequestSplit("claude-haiku-5-5", 0, 0, 0, 0, 200_000), 200_000*1.00/1e6; math.Abs(got-want) > 1e-12 {
+		t.Fatalf("long Haiku prompt of one-hour writes = %v; want %v", got, want)
+	}
+	// A model with no cache writes (OpenAI) charges nothing for them.
+	if got := CalculateRequestSplit("gpt-6.2-sol", 0, 0, 0, 0, 1_000_000); got != 0 {
+		t.Fatalf("gpt one-hour writes = %v; want 0", got)
+	}
+}

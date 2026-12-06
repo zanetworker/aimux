@@ -13,6 +13,21 @@ import (
 // are taken out; each part is charged once at its own rate, and a long-prompt rate is chosen from this call
 // alone. An unpriced call is 0 and false: it is counted apart, never as free.
 func CallCost(l ledger.Line) (usd float64, priced bool) {
+	p := CallPrice(l)
+	return p.USD, p.Priced
+}
+
+// Price is one call's price: USD at list prices; Priced, whether its model has a price; Floor, whether part of it
+// was a guess at the cheaper end (cache writes whose lifetime the ledger did not record, priced at the five-minute
+// rate), so the real cost may be higher.
+type Price struct {
+	USD    float64
+	Priced bool
+	Floor  bool
+}
+
+// CallPrice prices one call as CallCost does, with cache writes at the rate of the lifetime the ledger recorded.
+func CallPrice(l ledger.Line) Price {
 	model := l.ResponseModel
 	if model == "" {
 		model = l.RequestModel
@@ -21,8 +36,16 @@ func CallCost(l ledger.Line) (usd float64, priced bool) {
 		}
 	}
 	if !cost.Priced(model) {
-		return 0, false
+		return Price{}
 	}
 	ordinary := max(l.InputTokens-l.CacheRead-l.CacheWrite, 0)
-	return cost.CalculateRequest(model, ordinary, l.OutputTokens, l.CacheRead, l.CacheWrite), true
+	write1h := int64(0)
+	if l.CacheWrite1h != nil {
+		write1h = min(max(*l.CacheWrite1h, 0), l.CacheWrite)
+	}
+	return Price{
+		USD:    cost.CalculateRequestSplit(model, ordinary, l.OutputTokens, l.CacheRead, l.CacheWrite-write1h, write1h),
+		Priced: true,
+		Floor:  l.CacheWrite > 0 && l.CacheWrite1h == nil,
+	}
 }

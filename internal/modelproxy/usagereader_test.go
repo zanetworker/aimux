@@ -323,3 +323,69 @@ func TestUsageReader_AsksAndReasoning(t *testing.T) {
 		t.Errorf("an odd block: usage %+v known %v asks %v", usage, known, asks)
 	}
 }
+
+// sseOf builds an event stream from (event, data) pairs, each ended by a blank line.
+func sseOf(events ...[2]string) []byte {
+	var b strings.Builder
+	for _, e := range events {
+		fmt.Fprintf(&b, "event: %s\ndata: %s\n\n", e[0], e[1])
+	}
+	return []byte(b.String())
+}
+
+const startWithSplit = `{"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_creation_input_tokens":1000,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":900},"output_tokens":1}}}`
+const finalDelta = `{"type":"message_delta","usage":{"output_tokens":5}}`
+
+// Anthropic and Vertex split cache writes by lifetime; the one-hour part is kept beside the total, since the two
+// are priced apart. A total with no split, or a split that does not add up to it, leaves the lifetime unknown.
+func TestUsageReader_CacheWriteLifetime(t *testing.T) {
+	for name, tc := range map[string]struct {
+		start     string
+		wantSplit bool
+		want1h    int
+	}{
+		"split":           {startWithSplit, true, 900},
+		"all five-min":    {strings.Replace(strings.Replace(startWithSplit, `"ephemeral_5m_input_tokens":100`, `"ephemeral_5m_input_tokens":1000`, 1), `"ephemeral_1h_input_tokens":900`, `"ephemeral_1h_input_tokens":0`, 1), true, 0},
+		"no split":        {strings.Replace(startWithSplit, `,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":900}`, ``, 1), false, 0},
+		"does not add up": {strings.Replace(startWithSplit, `"ephemeral_1h_input_tokens":900`, `"ephemeral_1h_input_tokens":800`, 1), false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newUsageReader(sseType, "")
+			feed(t, u, sseOf([2]string{"message_start", tc.start}, [2]string{"message_delta", finalDelta}, [2]string{"message_stop", `{"type":"message_stop"}`}), 37)
+			_, usage, known := u.result()
+			if !known || usage.CacheCreationInputTokens != 1000 || usage.cacheWriteSplit != tc.wantSplit || usage.cacheWrite1h != tc.want1h {
+				t.Fatalf("usage %+v; want total 1000, split %v, one-hour %d", usage, tc.wantSplit, tc.want1h)
+			}
+		})
+	}
+	// A whole JSON answer carries the split the same way.
+	u := newUsageReader(jsonType, "")
+	feed(t, u, []byte(`{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":10,"output_tokens":3,"cache_creation_input_tokens":50,"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":30}}}`), 1<<20)
+	if _, usage, _ := u.result(); !usage.cacheWriteSplit || usage.cacheWrite1h != 30 || usage.partial {
+		t.Fatalf("JSON answer: %+v", usage)
+	}
+}
+
+// Partial: some usage arrived and the final figures never did. A stream cut after message_start is partial; one
+// whose final message_delta came, but whose message_stop was lost, has its whole accounting and is not.
+func TestUsageReader_PartialUsage(t *testing.T) {
+	u := newUsageReader(sseType, "")
+	feed(t, u, sseOf([2]string{"message_start", startWithSplit}), 64)
+	if _, usage, known := u.result(); !known || !usage.partial {
+		t.Fatalf("cut after message_start: known %v, %+v; want partial", known, usage)
+	}
+	u = newUsageReader(sseType, "")
+	feed(t, u, sseOf([2]string{"message_start", startWithSplit}, [2]string{"message_delta", finalDelta}), 64)
+	if _, usage, known := u.result(); !known || usage.partial || usage.OutputTokens != 5 {
+		t.Fatalf("final usage, no stop: known %v, %+v; want whole", known, usage)
+	}
+	if u.complete() {
+		t.Error("a stream with no message_stop is still not complete as an answer")
+	}
+	// No usage at all is unknown, not partial.
+	u = newUsageReader(sseType, "")
+	feed(t, u, sseOf([2]string{"ping", `{"type":"ping"}`}), 64)
+	if _, usage, known := u.result(); known || usage.partial {
+		t.Fatalf("no usage: known %v, %+v; want unknown and not partial", known, usage)
+	}
+}

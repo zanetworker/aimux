@@ -109,6 +109,11 @@ func finishModelCall(call *ledger.Line, started time.Time, firstByte time.Durati
 	call.InputTokens = int64(usage.InputTokens) + int64(usage.CacheReadInputTokens) + int64(usage.CacheCreationInputTokens)
 	call.CacheRead = int64(usage.CacheReadInputTokens)
 	call.CacheWrite = int64(usage.CacheCreationInputTokens)
+	if usage.cacheWriteSplit {
+		oneHour := int64(usage.cacheWrite1h)
+		call.CacheWrite1h = &oneHour
+	}
+	call.Partial = usage.partial
 	call.OutputTokens = int64(usage.OutputTokens)
 	call.Estimated = usage.estimated
 	call.TTFBMillis = firstByte.Milliseconds()
