@@ -195,10 +195,22 @@ aimux model proxy serve --anthropic --vertex corp=my-gcp-project/global
 claude --model corp:claude-opus-5-5      # from a shell pointed at the proxy
 ```
 
-Routing is per request: choosing `corp:` for a session's main conversation does not yet send everything the
-session does to Vertex. A subagent pinned to a plain Claude model, or a background call naming one, still goes
-to Anthropic on the caller's login. Do not rely on it alone for billing or data residency until sessions keep
-every call on the engine they started on (the next part of this work).
+**One payer per session.** Once a session's main conversation is sent to `corp:`, the session's other model
+calls that name a plain Claude model go to the same Vertex engine and project:
+
+- a subagent, whether it inherits the session's model or is pinned to a Claude model (a dated pin such as
+  `claude-sonnet-5-5-20261001` is asked for as Vertex spells it, `claude-sonnet-5-5@20261001`);
+- the calls Claude Code makes on its own: titles, summaries, background work. A Haiku asked for there gets the
+  session's own model instead, so the project needs no Haiku.
+
+Not moved: a call that names `codex:` or another engine, a call from a sandbox, and the main conversation
+itself. Pick a plain Claude model with `/model` and the main conversation goes to your Claude login as named;
+the side calls follow it from then on. A side call that would go to Vertex but lacks the proxy key is refused
+(401), never sent to your Claude login in its place. Each ledger line keeps the model asked for beside the engine
+that answered.
+
+The proxy learns a session's engine from its main call and keeps it in memory only. After a proxy restart, side
+calls go back to their own engine until the session's next main call, which comes first in every turn.
 
 `--vertex name=project/location` adds an engine that answers `<name>:<model>` with Claude on Google Vertex AI,
 in that Google Cloud project and location (`global`, `us`, `eu` or a region such as `us-east5`); the flag can be
