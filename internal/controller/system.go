@@ -109,13 +109,18 @@ func MeterNotes(r MeterReport) []string {
 	for _, part := range []struct {
 		n    int
 		what string
-	}{{r.Unmatched, "with no session"}, {r.Skipped, "of another schema"}, {r.Torn, "torn"}} {
+	}{{r.Skipped, "of another schema"}, {r.Torn, "torn"}} {
 		if part.n > 0 {
 			outside = append(outside, fmt.Sprintf("%d %s", part.n, part.what))
 		}
 	}
 	if len(outside) > 0 {
 		notes = append(notes, "Not in the table: "+strings.Join(outside, ", ")+".")
+	}
+	if r.Unmatched == 1 {
+		notes = append(notes, "1 call with no session is counted in a row of its own.")
+	} else if r.Unmatched > 0 {
+		notes = append(notes, fmt.Sprintf("%d calls with no session are counted in a row of their own.", r.Unmatched))
 	}
 	if r.NoUsage > 0 {
 		notes = append(notes, fmt.Sprintf("%d of the calls counted carried no token figures.", r.NoUsage))

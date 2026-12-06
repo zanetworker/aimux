@@ -53,24 +53,29 @@ type MeterRow struct {
 	InputTokens  int64    `json:"input_tokens"`        // uncached: the line's input tokens minus its cache read
 	CachedTokens int64    `json:"cached_input_tokens"` // read from a cache
 	OutputTokens int64    `json:"output_tokens"`
-	Estimated    bool     `json:"estimated,omitempty"` // a call in the row had estimated usage
-	Models       []string `json:"models,omitempty"`    // served models, sorted; left out when the key is the model
-	Asked        []string `json:"asked,omitempty"`     // models the client named, sorted
-	Engines      []string `json:"engines,omitempty"`   // engines that answered, sorted
+	Estimated    bool     `json:"estimated,omitempty"`     // a call in the row had estimated usage
+	CostUSD      float64  `json:"cost_usd"`                // the priced calls at list prices, each priced on its own (CallCost)
+	Unpriced     int      `json:"unpriced,omitempty"`      // calls whose model has no price: not in CostUSD
+	UsageUnknown int      `json:"usage_unknown,omitempty"` // answered calls whose usage never arrived: their cost is not in CostUSD
+	Models       []string `json:"models,omitempty"`        // served models, sorted; left out when the key is the model
+	Asked        []string `json:"asked,omitempty"`         // models the client named, sorted
+	Engines      []string `json:"engines,omitempty"`       // engines that answered, sorted
 }
 
 // MeterReport is the ledger's model calls, summed, with what could not be counted said beside them.
 type MeterReport struct {
 	Rows      []MeterRow `json:"rows"` // most tokens first; days newest first
 	Total     MeterRow   `json:"total"`
-	Unmatched int        `json:"unmatched"` // model calls with no session: in no row and not in Total
+	Unmatched int        `json:"unmatched"` // model calls with no session: their own row (key "" by session) and in Total
 	Skipped   int        `json:"skipped"`   // lines of another ledger version
 	Torn      int        `json:"torn"`      // lines that are not whole
 	// NoUsage is how many counted calls carried no token figures. They are in Requests, and add nothing to the
 	// token sums, which are short by whatever those calls used.
-	NoUsage    int                     `json:"no_usage"`
-	Gaps       map[string][]ledger.Gap `json:"gaps,omitempty"`
-	Incomplete bool                    `json:"incomplete"` // Skipped, Torn or Gaps is not empty
+	NoUsage int `json:"no_usage"`
+	// UnpricedModels names the models of the unpriced calls, sorted.
+	UnpricedModels []string                `json:"unpriced_models,omitempty"`
+	Gaps           map[string][]ledger.Gap `json:"gaps,omitempty"`
+	Incomplete     bool                    `json:"incomplete"` // Skipped, Torn or Gaps is not empty
 	// Files is how many ledger files were read. Zero means nothing has written a ledger here yet, which is not
 	// the same as a quiet day.
 	Files int `json:"files"`
@@ -131,9 +136,13 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 		return l.Kind == ledger.KindModelCall && !l.At.Before(opts.Since)
 	}
 	wantedSession := func(id string) bool { return strings.HasPrefix(id, opts.Session) }
+	// A call with no session happened and was paid for: unless one session is asked for, it is counted, in a
+	// row of its own (key "" by session) and in the total.
+	calls := slices.Clone(counted.Lines)
 	for _, l := range counted.Unmatched {
 		if wanted(l) && opts.Session == "" {
 			report.Unmatched++
+			calls = append(calls, l)
 		}
 	}
 
@@ -155,6 +164,7 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 	}
 	rows := map[string]*MeterRow{}
 	served, asked, engines := map[string]map[string]bool{}, map[string]map[string]bool{}, map[string]map[string]bool{}
+	unpriced := map[string]bool{}
 	note := func(set map[string]map[string]bool, key, model string) {
 		if model == "" {
 			return
@@ -164,7 +174,7 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 		}
 		set[key][model] = true
 	}
-	for _, l := range counted.Lines {
+	for _, l := range calls {
 		if !wanted(l) || !wantedSession(l.Session) {
 			continue
 		}
@@ -185,7 +195,18 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 		if l.UsageUnknown {
 			report.NoUsage++
 		}
+		usd, priced := CallCost(l)
+		if !priced {
+			unpriced[cmp.Or(l.ResponseModel, l.RequestModel)] = true
+		}
 		for _, sum := range []*MeterRow{row, &report.Total} {
+			sum.CostUSD += usd
+			if !priced {
+				sum.Unpriced++
+			}
+			if l.UsageUnknown && l.Outcome == ledger.OutcomeOK {
+				sum.UsageUnknown++
+			}
 			sum.Requests++
 			if l.Outcome != ledger.OutcomeOK {
 				sum.Failed++
@@ -224,5 +245,9 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 		tokens := func(r MeterRow) int64 { return r.InputTokens + r.CachedTokens + r.OutputTokens }
 		return cmp.Or(cmp.Compare(tokens(b), tokens(a)), cmp.Compare(a.Key, b.Key))
 	})
+	for model := range unpriced {
+		report.UnpricedModels = append(report.UnpricedModels, model)
+	}
+	slices.Sort(report.UnpricedModels)
 	return report, nil
 }

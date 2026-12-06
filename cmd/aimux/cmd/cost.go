@@ -25,7 +25,8 @@ func newCostCmd() *cobra.Command {
 		Long: "Read the ledger (~/.aimux/ledger) and sum its model calls per session, per model, per day or per\n" +
 			"role (--by role: main for a session's main conversation, subagent, background).\n" +
 			"It counts the calls that passed the model proxy. A session that talks to its provider directly is not\n" +
-			"in it. The COST column reads unpriced: the counts are real, prices are not applied yet.\n" +
+			"in it. COST prices each call at public list prices in USD (cache reads and writes at their own rates);\n" +
+			"a call paid by a plan is not billed per token, so for it COST is what it would cost at list prices.\n" +
 			"SERVED is the model that answered. ASKED AS lists the names the client used when they differ from it,\n" +
 			"which is how a Claude model name answered by another engine shows.\n" +
 			"--by tool counts tool calls instead: per tool, MCP tools under their server, how many failed, and the time\n" +
@@ -33,7 +34,8 @@ func newCostCmd() *cobra.Command {
 			"--by subagent lists subagent runs by their kind and by what their tools show they did: asked to change\n" +
 			"files, gathers (the web or an MCP server), runs commands, or reads. It says what a run used, not what\n" +
 			"it achieved.\n" +
-			"What the ledger could not show (calls with no session, unreadable or missing lines) is listed under the table.",
+			"Calls with no session are counted too, in the total and, by session, in a (no session) row.\n" +
+			"What the ledger could not show (unreadable or missing lines) is listed under the table.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts, err := costOptions(since, by, session, time.Now())
@@ -148,6 +150,9 @@ func writeCost(out io.Writer, report controller.MeterReport, by controller.Meter
 			if by == controller.MeterBySession && len(key) > 8 {
 				key = key[:8]
 			}
+			if by == controller.MeterBySession && key == "" {
+				key = "(no session)"
+			}
 			models := r.Models
 			if !served {
 				models = []string{r.Key}
@@ -158,6 +163,13 @@ func writeCost(out io.Writer, report controller.MeterReport, by controller.Meter
 		_ = table.Flush()
 	}
 	var notes []string
+	if report.Total.Requests > report.Total.Unpriced {
+		notes = append(notes, "COST: list prices in USD; calls on a plan (ChatGPT, a Claude subscription) are not billed per token")
+	}
+	if report.Total.Unpriced > 0 {
+		notes = append(notes, fmt.Sprintf("≥ %s no price (%s): COST counts the priced calls only",
+			plural(report.Total.Unpriced, "call has", "calls have"), printable(strings.Join(report.UnpricedModels, ", "))))
+	}
 	if report.Total.Estimated {
 		notes = append(notes, "~ usage was estimated for some of these calls")
 	}
@@ -165,7 +177,7 @@ func writeCost(out io.Writer, report controller.MeterReport, by controller.Meter
 		notes = append(notes, plural(report.NoUsage, "call", "calls")+" carried no token figures (counted as requests; their tokens are in no sum)")
 	}
 	if report.Unmatched > 0 {
-		notes = append(notes, plural(report.Unmatched, "call", "calls")+" with no session (counted in no row and not in the total)")
+		notes = append(notes, plural(report.Unmatched, "call", "calls")+" with no session: the (no session) row, counted in the total")
 	}
 	if report.Skipped > 0 {
 		notes = append(notes, plural(report.Skipped, "line", "lines")+" skipped: written by another version of aimux")
@@ -355,7 +367,21 @@ func costNumbers(r controller.MeterRow) []string {
 		}
 		return costCount(n)
 	}
-	return []string{strconv.Itoa(r.Requests), strconv.Itoa(r.Failed), mark(r.InputTokens), mark(r.CachedTokens), mark(r.OutputTokens), "unpriced"}
+	return []string{strconv.Itoa(r.Requests), strconv.Itoa(r.Failed), mark(r.InputTokens), mark(r.CachedTokens), mark(r.OutputTokens), costMoney(r)}
+}
+
+// costMoney is a row's cost: "unpriced" when none of its calls has a price, "≥$x" when some have none or an
+// answered call's usage never arrived (the figure counts what is known), "~$x" when usage was estimated.
+func costMoney(r controller.MeterRow) string {
+	switch {
+	case r.Requests > 0 && r.Unpriced == r.Requests:
+		return "unpriced"
+	case r.Unpriced > 0 || r.UsageUnknown > 0:
+		return fmt.Sprintf("≥$%.2f", r.CostUSD)
+	case r.Estimated:
+		return fmt.Sprintf("~$%.2f", r.CostUSD)
+	}
+	return fmt.Sprintf("$%.2f", r.CostUSD)
 }
 
 // costAskedAs is the names the client asked for that are not the model that answered, or "-" when it asked for

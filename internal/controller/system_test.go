@@ -61,7 +61,8 @@ func TestMeterNotes(t *testing.T) {
 	got := MeterNotes(MeterReport{Files: 2, Incomplete: true, Unmatched: 1, Skipped: 2, Torn: 3, NoUsage: 4, Rows: []MeterRow{{Key: "main", Estimated: true}}})
 	want := []string{
 		"The ledger has lines that could not be counted, so these figures are low.",
-		"Not in the table: 1 with no session, 2 of another schema, 3 torn.",
+		"Not in the table: 2 of another schema, 3 torn.",
+		"1 call with no session is counted in a row of its own.",
 		"4 of the calls counted carried no token figures.",
 		"~ marks tokens that are partly estimated.",
 	}
