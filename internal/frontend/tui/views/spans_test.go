@@ -251,3 +251,40 @@ func TestWaterfallView_NoFewCallsLineForALongerSession(t *testing.T) {
 		t.Errorf("a three-call session got the few-calls line:\n%s", out)
 	}
 }
+
+func TestSpanDetailLine(t *testing.T) {
+	failed := controller.WaterfallSpan{ID: "mc_DCXG", Kind: controller.TimelineModel, Engine: "anthropic", Asked: "claude-opus-5-5",
+		Reason: "429 rate limited (short-term limit)", TTFBMs: 163, RequestID: "req_011Chk", UsageUnknown: true, Learned: "seen"}
+	if got, want := spanDetailLine(failed), "mc_DCXG · 429 rate limited (short-term limit) · anthropic · first byte 163ms · req_011Chk · seen"; got != want {
+		t.Errorf("failed call:\n got %q\nwant %q", got, want) // no model answered: no "asked for", no tokens
+	}
+	answered := controller.WaterfallSpan{ID: "m1", Kind: controller.TimelineModel, Name: "codex:gpt-6.2-sol", Asked: "claude-sonnet-5-5",
+		InputTokens: 1000, CachedTokens: 2000, OutputTokens: 30}
+	if got, want := spanDetailLine(answered), "m1 · asked for claude-sonnet-5-5 · 1.0K in, 2.0K cached, 30 out"; got != want {
+		t.Errorf("answered call:\n got %q\nwant %q", got, want)
+	}
+	tool := controller.WaterfallSpan{ID: "t1", Kind: controller.TimelineTool, AskedBy: "m1", Reason: "ShellError"}
+	if got, want := spanDetailLine(tool), "t1 · ShellError · asked by m1"; got != want {
+		t.Errorf("tool call:\n got %q\nwant %q", got, want)
+	}
+}
+
+// A screen with room for one row shows that row, not a line about the others in its place.
+func TestWaterfallView_OneRowScreenKeepsTheRow(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 17, 0, 0, 0, time.Local)
+	act := controller.Waterfall{Session: controller.TimelineSession{ID: "b70a5086"}, NotSeen: []string{}, NotReturned: []string{},
+		Agents: []controller.WaterfallAgent{{ID: "root", Total: controller.ProfileSums{ModelCalls: 9}}}}
+	for i := range 9 {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		act.Spans = append(act.Spans, controller.WaterfallSpan{ID: fmt.Sprintf("m%d", i), Kind: controller.TimelineModel, Agent: "root",
+			Name: "claude-opus-5-5", Turn: "1", Start: at, End: at.Add(time.Second), Timed: true, Outcome: "ok"})
+	}
+	act.Turns = []controller.WaterfallTurn{{Turn: "1", Start: t0, End: t0.Add(9 * time.Minute), Spans: 9}}
+	act.Start, act.End = t0, t0.Add(9*time.Minute)
+	v := NewWaterfallView()
+	v.SetSize(140, 5)
+	v.SetWaterfall(act)
+	if out := v.View(); !strings.Contains(out, "claude-opus-5-5") {
+		t.Errorf("no call row on a five-line screen:\n%s", out)
+	}
+}

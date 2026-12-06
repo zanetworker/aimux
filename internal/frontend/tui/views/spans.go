@@ -250,31 +250,7 @@ func (v *WaterfallView) View() string {
 		bottom = append(bottom, healthDimStyle.Render(fit("  The ledger has lines that could not be read, so this may be short.", width)))
 	}
 	if sel := v.Selected(); sel != nil {
-		detail := "  " + shortID(sel.ID, 28)
-		if sel.AskedBy != "" {
-			detail += " · asked by " + shortID(sel.AskedBy, 28)
-		}
-		if sel.Engine != "" {
-			detail += " · " + plain(sel.Engine)
-		}
-		if sel.Asked != "" && sel.Name != "" {
-			detail += " · asked for " + plain(sel.Asked)
-		}
-		if sel.Reason != "" {
-			detail += " · " + plain(sel.Reason)
-		}
-		if sel.TTFBMs > 0 {
-			detail += " · first byte " + spanTook(time.Duration(sel.TTFBMs)*time.Millisecond)
-		}
-		if sel.RequestID != "" {
-			detail += " · " + plain(sel.RequestID)
-		}
-		if sel.Kind == controller.TimelineModel && !sel.UsageUnknown {
-			detail += fmt.Sprintf(" · %s in, %s cached, %s out", formatTokens(sel.InputTokens), formatTokens(sel.CachedTokens), formatTokens(sel.OutputTokens))
-		}
-		if sel.Learned != "" {
-			detail += " · " + plain(sel.Learned)
-		}
+		detail := "  " + spanDetailLine(*sel)
 		bottom = append(bottom, healthDimStyle.Render(fit(detail, width)))
 	}
 
@@ -387,4 +363,26 @@ func fewCallsLine(spans []controller.WaterfallSpan) string {
 		return what + ", failed: " + plain(cmp.Or(last.Reason, last.ErrorType, last.Outcome))
 	}
 	return what + ", answered"
+}
+
+// spanDetailLine is the selected call's facts, why it failed first so a narrow screen keeps it: its id, the
+// reason, the engine, the model asked for when another answered, the time to its first byte, the engine's
+// request id, what asked for it, its tokens and how the ledger learned of it.
+func spanDetailLine(s controller.WaterfallSpan) string {
+	parts := []string{shortID(s.ID, 28)}
+	add := func(ok bool, text string) {
+		if ok {
+			parts = append(parts, text)
+		}
+	}
+	add(s.Reason != "", plain(s.Reason))
+	add(s.Engine != "", plain(s.Engine))
+	add(s.Asked != "" && s.Name != "", "asked for "+plain(s.Asked))
+	add(s.TTFBMs > 0, "first byte "+spanTook(time.Duration(s.TTFBMs)*time.Millisecond))
+	add(s.RequestID != "", plain(s.RequestID))
+	add(s.AskedBy != "", "asked by "+shortID(s.AskedBy, 28))
+	add(s.Kind == controller.TimelineModel && !s.UsageUnknown,
+		fmt.Sprintf("%s in, %s cached, %s out", formatTokens(s.InputTokens), formatTokens(s.CachedTokens), formatTokens(s.OutputTokens)))
+	add(s.Learned != "", plain(s.Learned))
+	return strings.Join(parts, " · ")
 }
