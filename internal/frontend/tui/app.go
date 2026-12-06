@@ -241,10 +241,15 @@ type App struct {
 	launchDir string // CWD when aimux was started; used as default session scope
 
 	// OTEL receiver (optional)
-	otelReceiver   *aimuxotel.Receiver
-	otelStore      *aimuxotel.SpanStore
-	sandboxSync    *sandboxsync.Syncer // local copies of sandbox transcripts, read through the gateway
-	lastEnrichTime time.Time
+	otelReceiver *aimuxotel.Receiver
+	otelStore    *aimuxotel.SpanStore
+	sandboxSync  *sandboxsync.Syncer // local copies of sandbox transcripts, read through the gateway
+
+	// Side effects of a discovery refresh, set by NewApp. Left unset (as
+	// tests build an App) they are skipped, so a test touches neither the
+	// owner's tmux server nor ~/.aimux.
+	tmuxCleanup func(live map[string]bool) int // kills aimux tmux sessions not in live
+	cachePath   string                         // startup cache written after each refresh
 
 	// Startup cache: tracks which PIDs came from cache (stale) vs fresh discovery
 	staleAgents map[int]bool
@@ -311,7 +316,8 @@ func NewApp() App {
 	}
 
 	// Load cached agents for instant first paint
-	cachedAgents, _ := cache.Load(cache.DefaultPath())
+	cachePath := cache.DefaultPath()
+	cachedAgents, _ := cache.Load(cachePath)
 	staleAgents := make(map[int]bool)
 	for _, a := range cachedAgents {
 		staleAgents[a.PID] = true
@@ -340,6 +346,8 @@ func NewApp() App {
 	orch := newOrchestrator(agentProviders, envs)
 
 	app := App{
+		tmuxCleanup:      spawn.CleanupOrphanedSessions,
+		cachePath:        cachePath,
 		currentView:      viewAgents,
 		headerView:       views.NewHeaderView(),
 		agentsView:       views.NewAgentsView(),
@@ -600,7 +608,9 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				liveTmux[ag.TMuxSession] = true
 			}
 		}
-		spawn.CleanupOrphanedSessions(liveTmux)
+		if a.tmuxCleanup != nil {
+			a.tmuxCleanup(liveTmux)
+		}
 
 		// Auto-archive idle agents past the configured threshold.
 		threshold := a.cfg.ArchiveThreshold()
@@ -612,28 +622,33 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.archivedCount = 0
 		}
 
-		if a.otelStore.LastUpdate().After(a.lastEnrichTime) {
-			a.instances = correlator.EnrichFromOTEL(a.instances, a.otelStore)
-			a.lastEnrichTime = a.otelStore.LastUpdate()
-		}
+		// Every refresh: discovery replaced a.instances above, so the subagent
+		// rows from telemetry must be added again or they blink out.
+		a.instances = correlator.EnrichFromOTEL(a.instances, a.otelStore)
 
 		// Evaluate configurable badges for each agent.
 		controller.ApplyBadges(a.instances, a.cfg.Badges)
 
 		// Save cache on discovery refresh. Copy first: msg shares its backing
 		// array with a.instances, which SetAgents sorts in place below.
-		snapshot := append([]agent.Agent(nil), msg...)
-		go func() {
-			if err := cache.Save(cache.DefaultPath(), snapshot); err != nil {
-				debuglog.Log("cache save failed: %v", err)
-			}
-		}()
+		if a.cachePath != "" {
+			snapshot := append([]agent.Agent(nil), msg...)
+			path := a.cachePath
+			go func() {
+				if err := cache.Save(path, snapshot); err != nil {
+					debuglog.Log("cache save failed: %v", err)
+				}
+			}()
+		}
 		a.staleAgents = make(map[int]bool)
 		a.agentsView.SetStalePIDs(a.staleAgents)
 
 		now := time.Now()
+		// Status transitions are keyed by PID, so in-process subagent rows
+		// (PID 0) stay out: they would pass for another PID-less agent.
+		tracked := withoutVirtualSubagents(a.instances)
 		// Detect state transitions, fire notifications, and ring bell
-		for _, inst := range a.instances {
+		for _, inst := range tracked {
 			prev, known := a.prevStatuses[inst.PID]
 			if known && prev != inst.Status {
 				// Track Active → Idle transitions (agent finished)
@@ -663,8 +678,8 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Update previous statuses
-		a.prevStatuses = make(map[int]agent.Status, len(a.instances))
-		for _, inst := range a.instances {
+		a.prevStatuses = make(map[int]agent.Status, len(tracked))
+		for _, inst := range tracked {
 			a.prevStatuses[inst.PID] = inst.Status
 		}
 
@@ -700,7 +715,9 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		a.agentsView.SetStarredFiles(starredMap)
-		a.headerView.SetAgents(a.instances)
+		// The header counts sessions: a subagent row from telemetry has no live
+		// status of its own and would keep a finished session "working".
+		a.headerView.SetAgents(withoutVirtualSubagents(a.instances))
 		a.headerView.SetSilenced(a.silenced)
 		a.costsView.SetAgents(a.instances)
 
@@ -1599,9 +1616,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		if a.currentView == viewAgents {
-			idx := controller.NextAttend(a.instances, a.agentsView.Cursor())
-			if idx >= 0 {
-				a.agentsView.SetCursor(idx)
+			// NextAttend walks the agent list; the rows on screen are ordered
+			// differently (subagents under their parent), so translate both ways.
+			idx := controller.NextAttend(a.instances, a.agentsView.IndexOfSelected(a.instances))
+			if idx >= 0 && a.agentsView.SelectAgent(a.instances[idx]) {
 				ag := a.instances[idx]
 				a.statusHint = fmt.Sprintf("Attend: %s (%s)", ag.ShortProject(), ag.Status)
 			} else {
@@ -2019,3 +2037,21 @@ func (a App) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 // sendMessageToSelected sends a message to the currently selected K8s agent
 // via its Redis inbox. Only works for providers implementing Messenger.
 // Usage: :send <text>
+
+// isVirtualSubagent reports an in-process subagent row made from telemetry:
+// it has no PID, so PID-keyed bookkeeping (status transitions, bells) would
+// mistake it for another PID-less agent.
+func isVirtualSubagent(a agent.Agent) bool {
+	return a.IsSubagent() && a.PID == 0
+}
+
+// withoutVirtualSubagents returns agents minus the in-process subagent rows.
+func withoutVirtualSubagents(agents []agent.Agent) []agent.Agent {
+	out := make([]agent.Agent, 0, len(agents))
+	for _, a := range agents {
+		if !isVirtualSubagent(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}

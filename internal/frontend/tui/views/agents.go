@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,7 +98,7 @@ type AgentsView struct {
 	agents       []agent.Agent
 	rows         []treeRow // flattened tree rows for rendering
 	cursor       int
-	selectedPID  int          // track selection by PID across refreshes
+	selectedKey  string       // rowKey of the selected row, kept across refreshes
 	expanded     map[int]bool // PID -> expanded state
 	width        int
 	height       int
@@ -125,19 +126,59 @@ func (v *AgentsView) SetAgents(agents []agent.Agent) {
 	v.agents = agents
 	v.buildTreeRows()
 
-	// Restore cursor to the same PID if it still exists
-	if v.selectedPID != 0 {
+	// Restore cursor to the same row if it still exists
+	if v.selectedKey != "" {
 		for i, r := range v.rows {
-			if !r.isChild && r.agent.PID == v.selectedPID {
+			if rowKey(r) == v.selectedKey {
 				v.cursor = i
 				return
 			}
 		}
 	}
-	// PID gone or no previous selection - clamp cursor
+	// Row gone or no previous selection - clamp cursor, and make the row now
+	// under it the selection, so the next refresh follows that row.
 	if v.cursor >= len(v.rows) {
 		v.cursor = max(0, len(v.rows)-1)
 	}
+	if v.cursor >= 0 && v.cursor < len(v.rows) {
+		v.selectedKey = rowKey(v.rows[v.cursor])
+	}
+}
+
+// SelectAgent moves the cursor to the row of the given agent (matched as a
+// row key, so a subagent row and its parent are told apart) and reports
+// whether it is shown.
+func (v *AgentsView) SelectAgent(a agent.Agent) bool {
+	key := rowKey(treeRow{agent: a, isSubagent: a.IsSubagent()})
+	if key == "" {
+		return false
+	}
+	for i, r := range v.rows {
+		if rowKey(r) == key {
+			v.SetCursor(i)
+			return true
+		}
+	}
+	return false
+}
+
+// IndexOfSelected returns the index in agents of the selected row's agent, or
+// -1. Callers that work on the agent list (not the rows on screen) use it to
+// start from the selection.
+func (v *AgentsView) IndexOfSelected(agents []agent.Agent) int {
+	if v.cursor < 0 || v.cursor >= len(v.rows) {
+		return -1
+	}
+	key := rowKey(v.rows[v.cursor])
+	if key == "" {
+		return -1
+	}
+	for i, a := range agents {
+		if rowKey(treeRow{agent: a, isSubagent: a.IsSubagent()}) == key {
+			return i
+		}
+	}
+	return -1
 }
 
 // buildTreeRows builds the flat list of treeRows from the filtered agents.
@@ -189,6 +230,29 @@ func (v *AgentsView) buildTreeRows() {
 	}
 }
 
+// rowKey identifies a row across refreshes. A process-group child row maps
+// to its parent session, as the cursor returns to the parent. Rows without a
+// PID (in-process subagents, Kubernetes agents, OpenShell sandboxes) are named
+// by their subagent ID, sandbox name or session ID; the sandbox name comes
+// first because a just-launched sandbox's launch session ID is dropped by later
+// discovery. A row with none of these gets "", and the cursor keeps its index.
+func rowKey(r treeRow) string {
+	a := r.agent
+	switch {
+	case a.PID != 0:
+		return "pid:" + strconv.Itoa(a.PID)
+	case r.isSubagent && a.Subagent.ID != "":
+		return "sub:" + a.Subagent.ID
+	case r.isSubagent:
+		return ""
+	case a.SandboxName != "":
+		return "sandbox:" + a.SandboxName
+	case a.SessionID != "":
+		return "session:" + a.SessionID
+	}
+	return ""
+}
+
 // SetSize sets the available width and height.
 func (v *AgentsView) SetSize(w, h int) {
 	v.width = w
@@ -200,8 +264,11 @@ func (v *AgentsView) SetSize(w, h int) {
 // discovery tick.
 func (v *AgentsView) SetFilter(f string) {
 	v.filter = f
-	v.cursor = 0
 	v.buildTreeRows()
+	v.cursor, v.selectedKey = 0, ""
+	if len(v.rows) > 0 {
+		v.SetCursor(0) // also selects that row, so the next refresh keeps it
+	}
 }
 
 // SetStalePIDs sets the map of PIDs that came from cache (stale).
@@ -248,7 +315,7 @@ func (v *AgentsView) SetCursor(idx int) {
 	}
 	v.cursor = idx
 	if idx >= 0 && idx < len(v.rows) {
-		v.selectedPID = v.rows[idx].agent.PID
+		v.selectedKey = rowKey(v.rows[idx])
 	}
 }
 
@@ -314,9 +381,9 @@ func (v *AgentsView) Update(msg tea.Msg) {
 			}
 		}
 	}
-	// Track selected PID for cursor preservation across refreshes
+	// Track the selected row for cursor preservation across refreshes
 	if v.cursor >= 0 && v.cursor < len(v.rows) {
-		v.selectedPID = v.rows[v.cursor].agent.PID
+		v.selectedKey = rowKey(v.rows[v.cursor])
 	}
 }
 
