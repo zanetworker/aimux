@@ -14,6 +14,7 @@ type ProjectCost struct {
 	TokensIn   int64   `json:"tokens_in"`
 	TokensOut  int64   `json:"tokens_out"`
 	CostUSD    float64 `json:"cost"`
+	CostFloor  bool    `json:"cost_floor,omitempty"` // an agent's cost was priced at the cheap end of a guess
 	AgentCount int     `json:"agent_count"`
 }
 
@@ -22,7 +23,15 @@ type ProjectCost struct {
 // project name. The TUI cost view and GET /api/costs both call it.
 func CostsByProject(agents []agent.Agent) []ProjectCost {
 	groups := make(map[string]*ProjectCost)
+	costed := map[string]bool{} // sessions whose ledger cost is counted: two processes may hold one
 	for _, a := range agents {
+		cost := a.EstCostUSD
+		if a.CostFromLedger {
+			if costed[a.SessionID] {
+				cost = 0
+			}
+			costed[a.SessionID] = true
+		}
 		proj := a.ShortProject()
 		if proj == "" {
 			proj = "(unknown)"
@@ -34,7 +43,8 @@ func CostsByProject(agents []agent.Agent) []ProjectCost {
 		}
 		e.TokensIn += a.TokensIn
 		e.TokensOut += a.TokensOut
-		e.CostUSD += a.EstCostUSD
+		e.CostUSD += cost
+		e.CostFloor = e.CostFloor || a.CostFloor
 		e.AgentCount++
 	}
 	out := make([]ProjectCost, 0, len(groups))

@@ -187,7 +187,6 @@ func (h *HeaderView) renderHintBar() string {
 
 func (h *HeaderView) renderInfoBoxes() string {
 	active, idle, waiting, errors := 0, 0, 0, 0
-	var totalCost float64
 	providers := make(map[string]int)
 
 	for _, a := range h.agents {
@@ -201,7 +200,6 @@ func (h *HeaderView) renderInfoBoxes() string {
 		case agent.StatusError:
 			errors++
 		}
-		totalCost += a.EstCostUSD
 		if a.ProviderName != "" {
 			providers[a.ProviderName]++
 		}
@@ -231,15 +229,20 @@ func (h *HeaderView) renderInfoBoxes() string {
 	// Cost box — color-coded by threshold
 	costStyle := lipgloss.NewStyle().Foreground(colorCost).Bold(true)
 	var costStyled string
+	totalCost, costFloor := controller.TotalCost(h.agents)
+	costText := fmt.Sprintf("$%.2f", totalCost)
+	if costFloor {
+		costText = "≥" + costText // part of it was priced at the cheap end of a guess
+	}
 	switch {
 	case totalCost <= 0:
-		costStyled = lipgloss.NewStyle().Foreground(colorIdle).Render(fmt.Sprintf("$%.2f", totalCost))
+		costStyled = lipgloss.NewStyle().Foreground(colorIdle).Render(costText)
 	case totalCost < 10:
-		costStyled = costStyle.Render(fmt.Sprintf("$%.2f", totalCost))
+		costStyled = costStyle.Render(costText)
 	case totalCost < 50:
-		costStyled = lipgloss.NewStyle().Foreground(colorWaiting).Bold(true).Render(fmt.Sprintf("$%.2f", totalCost))
+		costStyled = lipgloss.NewStyle().Foreground(colorWaiting).Bold(true).Render(costText)
 	default:
-		costStyled = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")).Bold(true).Render(fmt.Sprintf("$%.2f", totalCost))
+		costStyled = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")).Bold(true).Render(costText)
 	}
 	costBox := boxStyle.Render(
 		labelStyle.Render("Cost") + "\n" +

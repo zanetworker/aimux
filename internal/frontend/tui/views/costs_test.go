@@ -49,3 +49,16 @@ func TestCostsView_GroupsSortsAndLabelsUnknown(t *testing.T) {
 		t.Errorf("total missing in %q", out)
 	}
 }
+
+// A project whose cost is a floor says ≥, and so does the total.
+func TestCostsView_MarksAFloor(t *testing.T) {
+	v := NewCostsView()
+	v.SetAgents([]agent.Agent{
+		{WorkingDir: "/p/exact", EstCostUSD: 1.00},
+		{WorkingDir: "/p/guessed", EstCostUSD: 2.00, CostFloor: true},
+	})
+	out := v.View()
+	if !strings.Contains(out, "≥$2.00") || strings.Contains(out, "≥$1.00") || !strings.Contains(out, "≥$3.00") {
+		t.Errorf("want the guessed project and the total marked, the exact one not:\n%s", out)
+	}
+}

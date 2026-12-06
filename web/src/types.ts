@@ -17,6 +17,8 @@ export interface Agent {
   TokensIn: number;
   TokensOut: number;
   EstCostUSD: number;
+  CostFromLedger?: boolean; // EstCostUSD is the priced ledger's, not the transcript's estimate
+  CostFloor?: boolean;      // part of it was priced at the cheap end of a guess: the real cost may be higher
   LastActivity: string;
   LastAction: string;
   TMuxSession: string;

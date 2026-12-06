@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { Agent } from '../types';
+import { money, totalCost as sumCost } from './money';
 
 interface Props {
   agents: Agent[];
@@ -34,7 +35,7 @@ export function StatsBar({ agents, hooksHint, onLaunch, onHome, onToggleTasks, t
   const waiting = agents.filter(a => a.Status === 2).length;
   const errors = agents.filter(a => a.Status === 3).length;
   const repos = new Set(agents.map(a => a.Name.replace(/ #\d+$/, ''))).size;
-  const totalCost = agents.reduce((sum, a) => sum + (a.EstCostUSD || 0), 0);
+  const cost = sumCost(agents);
   const totalTokensIn = agents.reduce((sum, a) => sum + (a.TokensIn || 0), 0);
   const totalTokensOut = agents.reduce((sum, a) => sum + (a.TokensOut || 0), 0);
 
@@ -77,7 +78,7 @@ export function StatsBar({ agents, hooksHint, onLaunch, onHome, onToggleTasks, t
         <StatChip value={formatTokens(totalTokensIn)} label="in" color="var(--teal)" suffix=" tok" />
         <StatChip value={formatTokens(totalTokensOut)} label="out" color="var(--teal)" suffix=" tok" />
         <Sep />
-        <StatChip value={`$${totalCost.toFixed(2)}`} label="total cost" color="var(--green)" />
+        <StatChip value={money(cost.usd, cost.floor)} label="total cost" color="var(--green)" />
       </div>
 
       <div style={{ display: 'flex', gap: 8 }}>

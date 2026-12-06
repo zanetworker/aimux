@@ -7,6 +7,8 @@ description: Per-agent and per-turn cost estimation with model-aware pricing.
 
 aimux tracks token usage (input, output, cache read, cache write) per agent and calculates cost using per-million-token pricing. Costs appear on agent cards, in the trace view per turn, and in the stats bar as a total.
 
+An agent whose session passed the model proxy shows what the ledger says it cost: each of its model calls priced on its own at list prices, the way `aimux cost` prices them (read every 15 seconds, off the screen's thread). This is the figure on the TUI's agent rows, its header and cost view (`c`), and the dashboard's cards, stats bar and `GET /api/costs` (`cost_floor` per project). A cost marked `≥` is a floor: part of it was priced at the cheap end of a guess (cache writes whose lifetime was not recorded) or had no price. The ledger holds only the calls that passed the proxy, so a session that also ran before the proxy recorded it, or while its ledger was off, shows what passed through and can read low without a `≥`. A session that talked to its provider directly is not in the ledger and keeps the estimate its transcript gives, which can run high when several transcripts count the same usage. A session two processes hold is counted once in a total. A ledger session whose calls all have no price shows `≥$0.00`. The totals are still those of the agents on screen; a session that has ended leaves them. In the agent payloads, `CostFromLedger` (`costFromLedger` in `GET /api/agents`) says the cost is the ledger's and `CostFloor` (`costFloor`) that it is a floor.
+
 ## Supported Models
 
 | Model | Input ($/M) | Output ($/M) | Cache Read | Cache Write |
@@ -41,9 +43,9 @@ million tokens. A session names these with `codex:` in front; the price is the s
 | gpt-5.6-luna | $0.20 | $0.02 | $1.20 |
 
 - A single request whose input passes 272,000 tokens, cached input included, is priced whole at twice the input
-  and cached rates and one and a half times the output rate. That applies where one request is priced. A Codex
-  session's cost in the TUI and dashboard is priced from its token totals at the standard rates, so a session
-  with requests that long reads lower than the API would charge.
+  and cached rates and one and a half times the output rate. That applies where one request is priced: every
+  call in the ledger. A Codex session the proxy never saw shows its transcript's estimate, priced from its token
+  totals at the standard rates, so such a session with requests that long reads lower than the API would charge.
 - Codex on a ChatGPT login is not billed by the token. For those sessions the figure is what the same tokens
   would cost on the API, not what you paid.
 - The Fast, Batch and Ultrafast tiers and OpenAI's cache-write rates are not applied. `codex-auto-review` and
@@ -60,7 +62,7 @@ Agent cards and the list view show CPU%, memory, token counts, and cost. The sta
 
 ## Unknown Models
 
-Models not in the pricing table show `$0.00`. To add custom model pricing, submit a PR to `internal/cost/tracker.go`.
+A model not in the pricing table is never priced as free: in a session the ledger holds, its calls make the cost a floor (`≥`, and `≥$0.00` when no call of the session has a price), and `aimux cost` names it under the table. A transcript estimate for such a session shows `$0.00`. To add a model's prices, submit a PR to `internal/cost/tracker.go`.
 
 ## Which models there are: `aimux models`
 

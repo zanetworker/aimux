@@ -176,6 +176,7 @@ type App struct {
 	// activity sets each agent's state service activity after discovery
 	activity *controller.LocalActivity
 	profiles *controller.SessionProfiles // the profile each session was started from
+	spend    *controller.SessionSpend    // each session's cost, priced from the ledger
 	// sandboxCommand is the command that starts and owns a session of a sandbox profile (aimux spawn --profile
 	// <name>); nil: such launches are refused.
 	sandboxCommand func(profile, mode string, dryRun bool) []string
@@ -352,6 +353,7 @@ func newApp(cfg config.Config, home, launchDir string, cachedAgents []agent.Agen
 		orchestrator:     orch,
 		activity:         newLocalActivity(providers, home),
 		profiles:         controller.NewSessionProfiles(home, profileDir(home)),
+		spend:            controller.NewSessionSpend(home),
 		providers:        providers,
 		breadcrumbs:      []string{"Agents"},
 		hiddenAgents:     make(map[string]bool),
@@ -482,6 +484,7 @@ func (a App) discoverInstances() tea.Msg {
 	instances, _ := a.orchestrator.Discover()
 	a.activity.Apply(instances) // needs you / working / idle, as the phone shows them
 	a.profiles.Apply(instances) // the profile a session was started from, read here, off the UI thread
+	a.spend.Apply(instances)    // the session's cost from the priced ledger, where the ledger holds it
 	a.activity.HooksInstalled() // re-reads the settings here, off the UI thread, when due
 	files := make([]string, 0, len(instances))
 	for _, in := range instances {

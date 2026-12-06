@@ -63,13 +63,15 @@ func (v *CostsView) View() string {
 
 	var totalIn, totalOut int64
 	var totalCost float64
+	var totalFloor bool
 
 	for _, row := range rows {
 		totalIn += row.TokensIn
 		totalOut += row.TokensOut
 		totalCost += row.CostUSD
 
-		costStr := fmt.Sprintf("%10s", fmt.Sprintf("$%.2f", row.CostUSD))
+		totalFloor = totalFloor || row.CostFloor
+		costStr := fmt.Sprintf("%10s", moneyText(row.CostUSD, row.CostFloor))
 		line := fmt.Sprintf("%-20s %-10s %-14s %12s %12s ",
 			truncate(row.Project, 20),
 			truncate(row.Provider, 10),
@@ -88,7 +90,7 @@ func (v *CostsView) View() string {
 	b.WriteString("\n")
 
 	// Total
-	totalCostStr := fmt.Sprintf("%10s", fmt.Sprintf("$%.2f", totalCost))
+	totalCostStr := fmt.Sprintf("%10s", moneyText(totalCost, totalFloor))
 	total := fmt.Sprintf("%-20s %-10s %-14s %12s %12s ",
 		"TOTAL", "", "",
 		formatTokens(totalIn),
@@ -110,4 +112,12 @@ func formatTokens(n int64) string {
 		return fmt.Sprintf("%.1fK", float64(n)/1_000)
 	}
 	return fmt.Sprintf("%d", n)
+}
+
+// moneyText is a cost as the cost view shows it: ≥ in front when part of it was priced at the cheap end of a guess.
+func moneyText(usd float64, floor bool) string {
+	if floor {
+		return fmt.Sprintf("≥$%.2f", usd)
+	}
+	return fmt.Sprintf("$%.2f", usd)
 }
