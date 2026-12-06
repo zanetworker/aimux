@@ -182,3 +182,54 @@ func TestBudgets_FailedReadReturnsNone(t *testing.T) {
 		t.Fatalf("%+v %v; want no budgets and the error", got, err)
 	}
 }
+
+// Budgets come out by engine name; a clean ledger is not incomplete.
+func TestBudgets_OrderAndCleanLedger(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	got, err := Budgets(meterLedger(t, vertexCall(now.Add(-time.Hour), 1000, 0)), map[string]parts.Budget{
+		"vertex":    {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8},
+		"anthropic": {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8},
+		"codex":     {Tokens: 1000, Per: parts.PerDay, WarnAt: 0.8},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Engine != "anthropic" || got[1].Engine != "codex" || got[2].Engine != "vertex" {
+		t.Fatalf("order %+v", got)
+	}
+	for _, b := range got {
+		if b.Incomplete || b.Floor {
+			t.Errorf("%s: incomplete %v, floor %v on a clean ledger", b.Engine, b.Incomplete, b.Floor)
+		}
+	}
+}
+
+// A refused call with no usage cost nothing and leaves the spend whole; an answered one with no usage, or one
+// whose final usage never came, makes it a floor, for money and for tokens.
+func TestBudgets_WhatMakesAFloor(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	mk := func(outcome string, unknown, partial bool) ledger.Line {
+		l := vertexCall(now.Add(-time.Hour), 1000, 0)
+		l.Outcome, l.UsageUnknown, l.Partial = outcome, unknown, partial
+		return l
+	}
+	for _, c := range []struct {
+		name  string
+		line  ledger.Line
+		floor bool
+	}{
+		{"refused, no usage", mk("upstream_error", true, false), false},
+		{"answered, no usage", mk(ledger.OutcomeOK, true, false), true},
+		{"partial", mk("client_gone", false, true), true},
+	} {
+		for _, b := range []parts.Budget{{Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}, {Tokens: 1_000_000, Per: parts.PerMonth, WarnAt: 0.8}} {
+			got, err := Budgets(meterLedger(t, c.line), map[string]parts.Budget{"vertex": b}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got[0].Floor != c.floor {
+				t.Errorf("%s, %s budget: floor %v, want %v", c.name, got[0].Unit, got[0].Floor, c.floor)
+			}
+		}
+	}
+}

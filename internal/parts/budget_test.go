@@ -62,6 +62,11 @@ func TestEngineBudget_Problems(t *testing.T) {
 		"an infinite limit":      {"{limit: .inf, per: month}", at + ".limit"},
 		"not a number":           {"{limit: .nan, per: month}", at + ".limit"},
 		"Inf as text":            {"{limit: Inf, per: month}", at + ".limit"},
+		"a zero limit":           {"{limit: 0, per: month}", at + ".limit"},
+		"a zero share":           {"{limit: 300, per: month, warn_at: 0%}", at + ".warn_at"},
+		"a zero rate":            {"{limit: 3, per: month, currency: EUR, usd_rate: 0}", at + ".usd_rate"},
+		"zero tokens":            {"{tokens: 0k, per: day}", at + ".tokens"},
+		"too many tokens":        {"{tokens: 9e12M, per: day}", at + ".tokens"},
 		"an infinite rate":       {"{limit: 3, per: month, currency: EUR, usd_rate: Inf}", at + ".usd_rate"},
 	} {
 		s, _ := parseProxy(t, vertexEngine+"        budget: "+c.budget+"\n")
@@ -138,5 +143,16 @@ func TestSetBudget_OnlyStatedEngines(t *testing.T) {
 	file = writeConfig(t, before+"    engines:\n      anthropic:\n        enabled: true\n")
 	if err := SetBudget(file, EngineAnthropic, Budget{Limit: 50, Per: PerMonth}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The warning share is written as the percent the file reads back.
+func TestSetBudget_WritesTheShareAsAPercent(t *testing.T) {
+	file := writeConfig(t, "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n"+vertexEngine)
+	if err := SetBudget(file, "vertex", Budget{Limit: 300, Per: PerMonth, WarnAt: 0.9}); err != nil {
+		t.Fatal(err)
+	}
+	if text := readFile(t, file); !strings.Contains(text, `warn_at: "90%"`) {
+		t.Fatalf("file:\n%s", text)
 	}
 }

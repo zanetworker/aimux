@@ -202,3 +202,33 @@ func TestReadBudgets_ABrokenBudgetIsAnError(t *testing.T) {
 		t.Fatalf("%+v %v; want an error naming the budget", got, err)
 	}
 }
+
+// With no budget, aimux cost and aimux engine list print no budget lines, not even a blank one.
+func TestNoBudgetNoLines(t *testing.T) {
+	home, _ := budgetHome(t)
+	t.Setenv("HOME", home)
+	cmd := newCostCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--since", "24h"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(out.String(), "\n") || strings.Contains(out.String(), "this month") {
+		t.Errorf("cost with no budget:\n%q", out.String())
+	}
+	list, err := engineIn(t, home, "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(list, "this month") || strings.Contains(list, "\n\n\n") {
+		t.Errorf("engine list with no budget:\n%q", list)
+	}
+	// Clearing a budget that is not there is an error; so is an amount of zero.
+	if _, err := engineIn(t, home, "budget", "vertex", "--clear"); err == nil {
+		t.Error("clearing a budget that is not there said nothing")
+	}
+	if _, err := engineIn(t, home, "budget", "vertex", "0"); err == nil {
+		t.Error("a zero budget was accepted")
+	}
+}
