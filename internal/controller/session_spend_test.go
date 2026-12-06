@@ -142,3 +142,36 @@ func TestSessionSpend_UnpricedCallMakesAFloor(t *testing.T) {
 		t.Fatalf("%+v; want the priced call's cost, marked a floor", agents[0])
 	}
 }
+
+// Two processes can hold one session; the ledger's cost of that session is counted once in a total.
+func TestTotalCost_LedgerSessionCountedOnce(t *testing.T) {
+	agents := []agent.Agent{
+		{SessionID: "s", EstCostUSD: 5, CostFromLedger: true, WorkingDir: "/src/alpha"},
+		{SessionID: "s", EstCostUSD: 5, CostFromLedger: true, WorkingDir: "/src/alpha"},
+		{SessionID: "t", EstCostUSD: 1, WorkingDir: "/src/alpha"}, // a transcript estimate: its own figure
+		{SessionID: "t", EstCostUSD: 1, WorkingDir: "/src/alpha"},
+	}
+	if usd, _ := TotalCost(agents); !near(usd, 5+1+1) {
+		t.Errorf("total %v; want the ledger session once and each transcript estimate", usd)
+	}
+	if got := CostsByProject(agents); len(got) != 1 || !near(got[0].CostUSD, 7) {
+		t.Errorf("projects %+v; want one at 7", got)
+	}
+}
+
+// A session with a call whose final usage never came, or an answered call with no usage at all, is a floor.
+func TestSessionSpend_PartialAndUnknownUsageMakeAFloor(t *testing.T) {
+	partial := modelCall("p", meterDay, "claude-opus-5-5", "claude-opus-5-5", 1000, 0, 0, "client_gone")
+	partial.Partial = true
+	unknown := modelCall("u", meterDay, "claude-opus-5-5", "claude-opus-5-5", 0, 0, 0, ledger.OutcomeOK)
+	unknown.UsageUnknown = true
+	failedUnknown := modelCall("f", meterDay, "claude-opus-5-5", "claude-opus-5-5", 0, 0, 0, "upstream_error")
+	failedUnknown.UsageUnknown = true // refused before it ran: no cost, nothing missing
+	s := &SessionSpend{LedgerDir: meterLedger(t, partial, unknown, failedUnknown)}
+	s.Refresh()
+	agents := []agent.Agent{{SessionID: "p"}, {SessionID: "u"}, {SessionID: "f"}}
+	s.Apply(agents)
+	if !agents[0].CostFloor || !agents[1].CostFloor || agents[2].CostFloor {
+		t.Fatalf("floors %v %v %v; want partial and answered-unknown floors, a refused call not", agents[0].CostFloor, agents[1].CostFloor, agents[2].CostFloor)
+	}
+}

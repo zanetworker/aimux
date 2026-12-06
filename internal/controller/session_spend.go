@@ -78,7 +78,7 @@ func (s *SessionSpend) load() (map[string]Price, error) {
 	}
 	defer func() { _ = ix.Close() }()
 	rows, err := ix.DB().Query(`SELECT session, engine, request_model, response_model, input_tokens, cached_tokens,
-		cache_write_tokens, cache_write_1h_tokens, output_tokens FROM model_calls WHERE session != ''`)
+		cache_write_tokens, cache_write_1h_tokens, output_tokens, partial, usage_unknown, outcome FROM model_calls WHERE session != ''`)
 	if err != nil {
 		return spent, err
 	}
@@ -87,7 +87,7 @@ func (s *SessionSpend) load() (map[string]Price, error) {
 		var l ledger.Line
 		var oneHour sql.NullInt64
 		if err := rows.Scan(&l.Session, &l.Engine, &l.RequestModel, &l.ResponseModel, &l.InputTokens, &l.CacheRead,
-			&l.CacheWrite, &oneHour, &l.OutputTokens); err != nil {
+			&l.CacheWrite, &oneHour, &l.OutputTokens, &l.Partial, &l.UsageUnknown, &l.Outcome); err != nil {
 			return spent, err
 		}
 		if oneHour.Valid {
@@ -96,7 +96,10 @@ func (s *SessionSpend) load() (map[string]Price, error) {
 		p := CallPrice(l)
 		sum := spent[l.Session]
 		sum.USD += p.USD
-		sum.Floor = sum.Floor || p.Floor || !p.Priced // an unpriced call makes the sum a floor too
+		// What may be missing makes the sum a floor: an unpriced call, a call whose final usage never came, an
+		// answered call with no usage at all (a refused one with none cost nothing).
+		missing := !p.Priced || l.Partial || (l.UsageUnknown && l.Outcome == ledger.OutcomeOK)
+		sum.Floor = sum.Floor || p.Floor || missing
 		sum.Priced = sum.Priced || p.Priced
 		spent[l.Session] = sum
 	}
@@ -104,8 +107,16 @@ func (s *SessionSpend) load() (map[string]Price, error) {
 }
 
 // TotalCost is what the headers show: the agents' costs summed, and whether the sum is a floor (any of them is).
+// A session the ledger priced is counted once, though two processes may hold it.
 func TotalCost(agents []agent.Agent) (usd float64, floor bool) {
+	counted := map[string]bool{}
 	for _, a := range agents {
+		if a.CostFromLedger {
+			if counted[a.SessionID] {
+				continue
+			}
+			counted[a.SessionID] = true
+		}
 		usd += a.EstCostUSD
 		floor = floor || a.CostFloor
 	}

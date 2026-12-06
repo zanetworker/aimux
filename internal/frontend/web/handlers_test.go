@@ -622,7 +622,7 @@ func TestHandleAgents(t *testing.T) {
 	}
 
 	// Verify required fields present
-	for _, field := range []string{"pid", "sessionId", "provider", "model", "project", "status", "costUSD", "profile", "profileNote", "launcher"} {
+	for _, field := range []string{"pid", "sessionId", "provider", "model", "project", "status", "costUSD", "costFromLedger", "costFloor", "profile", "profileNote", "launcher"} {
 		if _, ok := payload.Agents[0][field]; !ok {
 			t.Errorf("agent missing field %q", field)
 		}
