@@ -346,6 +346,7 @@ func TestUsageReader_CacheWriteLifetime(t *testing.T) {
 	}{
 		"split":           {startWithSplit, true, 900},
 		"all five-min":    {strings.Replace(strings.Replace(startWithSplit, `"ephemeral_5m_input_tokens":100`, `"ephemeral_5m_input_tokens":1000`, 1), `"ephemeral_1h_input_tokens":900`, `"ephemeral_1h_input_tokens":0`, 1), true, 0},
+		"all one-hour":    {strings.Replace(strings.Replace(startWithSplit, `"ephemeral_5m_input_tokens":100`, `"ephemeral_5m_input_tokens":0`, 1), `"ephemeral_1h_input_tokens":900`, `"ephemeral_1h_input_tokens":1000`, 1), true, 1000},
 		"no split":        {strings.Replace(startWithSplit, `,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":900}`, ``, 1), false, 0},
 		"does not add up": {strings.Replace(startWithSplit, `"ephemeral_1h_input_tokens":900`, `"ephemeral_1h_input_tokens":800`, 1), false, 0},
 	} {

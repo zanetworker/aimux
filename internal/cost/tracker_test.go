@@ -303,10 +303,10 @@ func TestCalculateRequestSplit_OneHourWrites(t *testing.T) {
 			t.Fatalf("gpt %d one-hour writes = %v; want 0", n, got)
 		}
 	}
-	// The long-prompt threshold counts every input part: 40k input, 40k read and 40k one-hour writes pass Haiku's
-	// 100k together, though none does alone.
-	got = CalculateRequestSplit("claude-haiku-5-5", 40_000, 0, 40_000, 0, 40_000)
-	if want := (40_000*0.50 + 40_000*0.05 + 40_000*1.00) / 1e6; math.Abs(got-want) > 1e-12 {
+	// The long-prompt threshold counts every input part: 30k each of input, reads, five-minute and one-hour writes
+	// pass Haiku's 100k together, though no three of them do.
+	got = CalculateRequestSplit("claude-haiku-5-5", 30_000, 0, 30_000, 30_000, 30_000)
+	if want := (30_000*0.50 + 30_000*0.05 + 30_000*0.625 + 30_000*1.00) / 1e6; math.Abs(got-want) > 1e-12 {
 		t.Fatalf("Haiku prompt passing the threshold in parts = %v; want %v (the long-prompt rates)", got, want)
 	}
 }
