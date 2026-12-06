@@ -86,6 +86,9 @@ type ArgsReader interface {
 type PickerWriter interface {
 	// PickerArgs go before the caller's own arguments, so a file of the caller's wins.
 	PickerArgs(path string) []string
+	// WithoutPickerArgs is args less every picker file ours says is one aimux wrote: a restart that reuses an
+	// earlier command line carries the earlier launch's file, which would win over the new one as the later.
+	WithoutPickerArgs(args []string, ours func(path string) bool) []string
 }
 
 // anyFlag is whether the arguments hold one of the flags: by itself, as the name of a --name=value pair, as

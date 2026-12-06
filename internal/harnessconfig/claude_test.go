@@ -397,3 +397,41 @@ func TestPickerIsAHarnessCapability(t *testing.T) {
 		t.Error("Codex takes a model picker file, which its CLI rejects")
 	}
 }
+
+// A picker file aimux wrote for an earlier launch, still on a command line a restart reuses, is taken out, in
+// either spelling; the owner's own settings files, a settings document given inline, and anything after -- stay.
+func TestClaude_WithoutPickerArgs(t *testing.T) {
+	ours := func(path string) bool { return strings.HasPrefix(path, "/home/o/.aimux/pickers/") }
+	args := []string{
+		"--settings", "/home/o/.aimux/pickers/b999.json",
+		"--settings=/home/o/.aimux/pickers/b999.json",
+		"--settings", "/home/o/my-settings.json",
+		"--settings={\"model\":\"x\"}",
+		"--dangerously-skip-permissions", "--resume", "abc",
+		"--", "--settings", "/home/o/.aimux/pickers/kept-after-dashes.json",
+	}
+	got := claudeCode{}.WithoutPickerArgs(args, ours)
+	want := []string{
+		"--settings", "/home/o/my-settings.json",
+		"--settings={\"model\":\"x\"}",
+		"--dangerously-skip-permissions", "--resume", "abc",
+		"--", "--settings", "/home/o/.aimux/pickers/kept-after-dashes.json",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	// An inline settings document is never a file, whatever the predicate says of it as a path (a caller standing
+	// in the pickers folder would make any word look like a file there).
+	everything := func(string) bool { return true }
+	inline := []string{"--settings", `{"permissions":{"defaultMode":"plan"}}`, `--settings={"model":"x"}`}
+	if got := (claudeCode{}).WithoutPickerArgs(inline, everything); !slices.Equal(got, inline) {
+		t.Fatalf("inline settings were taken off: %q", got)
+	}
+	// A --settings with no value at the end is left as the caller wrote it; nothing to drop is the same slice.
+	if got := (claudeCode{}).WithoutPickerArgs([]string{"-p", "--settings"}, ours); !slices.Equal(got, []string{"-p", "--settings"}) {
+		t.Fatalf("a trailing --settings: %q", got)
+	}
+	if got := (claudeCode{}).WithoutPickerArgs(nil, ours); len(got) != 0 {
+		t.Fatalf("no arguments: %q", got)
+	}
+}

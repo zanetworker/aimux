@@ -197,6 +197,28 @@ func (claudeCode) SetsPermission(args []string) bool { return anyFlag(args, clau
 // PickerArgs: Claude Code reads a model picker from a settings document.
 func (claudeCode) PickerArgs(path string) []string { return []string{"--settings", path} }
 
+// WithoutPickerArgs drops --settings <path> and --settings=<path> where ours(path), up to a --; every other
+// argument, the owner's own settings files and inline settings documents included, stays as it was. A value
+// that opens a JSON object is an inline document, never a file, and is not asked about.
+func (claudeCode) WithoutPickerArgs(args []string, ours func(path string) bool) []string {
+	drop := func(v string) bool { return !strings.HasPrefix(strings.TrimSpace(v), "{") && ours(v) }
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			return append(out, args[i:]...)
+		case a == "--settings" && i+1 < len(args) && drop(args[i+1]):
+			i++
+			continue
+		case strings.HasPrefix(a, "--settings=") && drop(strings.TrimPrefix(a, "--settings=")):
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 // TerminalArgs: Claude Code in a terminal, held to the profile as a print-mode turn is (claudePrint), with no MCP
 // server from any configuration. Granted MCP tools need the tool gateway's session token in an MCP config, which
 // a terminal session does not get yet, so a grant with servers is refused rather than started without them.

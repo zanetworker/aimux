@@ -76,6 +76,16 @@ func pickerArgs(ctx context.Context, host harnessconfig.Host, home string, onThi
 	return nil
 }
 
+// inPickersDir says whether a path is a file in ~/.aimux/pickers, the folder aimux writes launch lineups to.
+// A relative path is read against this process's folder, as the harness would.
+func inPickersDir(home string) func(string) bool {
+	dir := filepath.Join(home, ".aimux", "pickers") + string(filepath.Separator)
+	return func(path string) bool {
+		abs, err := filepath.Abs(path)
+		return err == nil && strings.HasPrefix(abs, dir)
+	}
+}
+
 // writeLineup writes the lineup as a Claude Code settings file and answers with its path. A lineup with no
 // rows writes nothing and answers with an empty path: a launch then adds no --settings and Claude Code keeps
 // the picker it would have had.
@@ -235,7 +245,8 @@ func writePicker(out io.Writer, l controller.Lineup, path, why string) {
 }
 
 // newHarnessCmds is one command per harness aimux can prepare a session for (`aimux claude`), each handing
-// this terminal to that harness with every argument untouched, adding only what aimux has to add. A harness
+// this terminal to that harness with every argument untouched but an earlier launch's picker file, adding only
+// what aimux has to add. A harness
 // that does not read its own command line is left out: aimux would have nothing to add that is safely its,
 // and a wrapper that only passed the arguments on would be that harness's own command under another name.
 func newHarnessCmds(defaultMode string) []*cobra.Command {
@@ -258,7 +269,9 @@ func newHarnessCmd(host harnessconfig.Host, defaultMode string) *cobra.Command {
 			"the models the aimux proxy can answer (aimux model picker), the session is told the context window that\n" +
 			"fits them, your default permission mode is applied when you name none, and the session is recorded as\n" +
 			"started by aimux. Carrying on a session (-c, --resume) adds none of that: the session already exists.\n\n" +
-			"Every argument is passed to " + name + " untouched, so a flag of your own always wins.\n\n" +
+			"Every argument is passed to " + name + " untouched, so a flag of your own always wins, except a picker file\n" +
+			"of an earlier launch (a --settings in ~/.aimux/pickers/, left on a command line a restart reuses), which\n" +
+			"is taken off so the lineup is this launch's.\n\n" +
 			"Profiles are aimux spawn's: aimux spawn --profile <name> starts a session from one, on this machine or\n" +
 			"in a sandbox of its own, as the profile says.\n\n" +
 			"Alias it to use it everywhere: alias " + name + "='aimux " + name + "'.",
@@ -268,6 +281,14 @@ func newHarnessCmd(host harnessconfig.Host, defaultMode string) *cobra.Command {
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
+			}
+			// A restart that reuses an earlier command line still carries that launch's picker file; as the later
+			// --settings it would win over the one just written, and with none written it would still offer the
+			// earlier launch's models. aimux owns the folder, so any file in it is a stale copy of its own and
+			// goes; the caller's other settings stay. Taken off first, so what aimux adds is decided on the
+			// command line the harness will get.
+			if writer, ok := host.(harnessconfig.PickerWriter); ok {
+				args = writer.WithoutPickerArgs(args, inPickersDir(home))
 			}
 			// What aimux adds. A mode the harness lacks is the one thing here worth stopping for.
 			run, err := controller.WrapHarnessRun(host, args, defaultMode, uuid.NewString)

@@ -159,6 +159,59 @@ func TestHarnessCmd_RecordsANewSessionOnly(t *testing.T) {
 	}
 }
 
+// A command line a restart reuses carries the picker files of the launches before it. The wrapper drops every
+// one of them, in either spelling, so the file it writes now is the only one; a settings file of the caller's
+// own stays, after it.
+func TestHarnessCmd_DropsEarlierPickerFiles(t *testing.T) {
+	claude, _ := harnessconfig.HostFor("claude-code")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var argv []string
+	oldLook, oldExec := execLookPath, execReplace
+	execLookPath = func(string) (string, error) { return "/usr/local/bin/claude", nil }
+	execReplace = func(_ string, a, _ []string) error { argv = a; return nil }
+	defer func() { execLookPath, execReplace = oldLook, oldExec }()
+	stale := filepath.Join(home, ".aimux", "pickers", "b999ccd7db8f5e82.json")
+	mine := filepath.Join(home, "my-settings.json")
+	c := newHarnessCmd(claude, "")
+	c.SetOut(&bytes.Buffer{})
+	c.SetErr(&bytes.Buffer{})
+	c.SetArgs([]string{"--settings", stale, "--settings=" + stale, "--settings", mine, "--resume", "abc"})
+	if err := c.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	if strings.Contains(joined, "b999ccd7db8f5e82") {
+		t.Errorf("an earlier launch's picker file is still on the command line: %q", argv)
+	}
+	if !strings.Contains(joined, "--settings "+mine) || !strings.HasSuffix(joined, "--resume abc") {
+		t.Errorf("the caller's own arguments were changed: %q", argv)
+	}
+}
+
+// The owner's default mode is decided on the command line the harness will get: an earlier launch's picker file,
+// which is taken off, does not count as a settings file of the caller's that would keep the mode out.
+func TestHarnessCmd_AnOldPickerFileDoesNotKeepTheDefaultModeOut(t *testing.T) {
+	claude, _ := harnessconfig.HostFor("claude-code")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var argv []string
+	oldLook, oldExec := execLookPath, execReplace
+	execLookPath = func(string) (string, error) { return "/usr/local/bin/claude", nil }
+	execReplace = func(_ string, a, _ []string) error { argv = a; return nil }
+	defer func() { execLookPath, execReplace = oldLook, oldExec }()
+	c := newHarnessCmd(claude, "plan")
+	c.SetOut(&bytes.Buffer{})
+	c.SetErr(&bytes.Buffer{})
+	c.SetArgs([]string{"--settings", filepath.Join(home, ".aimux", "pickers", "b999ccd7db8f5e82.json")})
+	if err := c.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(argv, " "); !strings.Contains(joined, "--permission-mode plan") {
+		t.Errorf("the default mode was kept out by an old picker file: %q", argv)
+	}
+}
+
 // The /model lineup is one harness's file: Claude Code reads a settings document, Codex's CLI rejects the
 // flag that carries it, and a session off this machine cannot read a path written here.
 func TestPickerArgs_OnlyForAHarnessThatReadsTheFile(t *testing.T) {
