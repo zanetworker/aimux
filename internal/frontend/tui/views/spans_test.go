@@ -339,8 +339,9 @@ func TestWaterfallView_AListThatFitsHasNoMoreLine(t *testing.T) {
 	if out := v.View(); strings.Contains(out, "more below") || strings.Count(out, "claude-opus-5-5") != fits {
 		t.Errorf("%d rows that fit: want them all and no line:\n%s", fits, out)
 	}
+	// The line takes a row's place, so it never hides just one row: when it first appears, two are below.
 	v.SetWaterfall(build(fits + 1))
-	if out := v.View(); !strings.Contains(out, "more below") {
-		t.Errorf("%d rows: want a line about the rest:\n%s", fits+1, out)
+	if out := v.View(); !strings.Contains(out, "↓ 2 more below") {
+		t.Errorf("%d rows: want the line to hide two rows:\n%s", fits+1, out)
 	}
 }
