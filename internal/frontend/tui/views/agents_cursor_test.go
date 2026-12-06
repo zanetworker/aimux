@@ -116,7 +116,9 @@ func TestSetAgents_PIDlessSessionsFollowedWhenRowsMove(t *testing.T) {
 			v.SetSize(160, 30)
 			v.SetAgents([]agent.Agent{sel})
 			v.SetCursor(0)
-			newcomer := agent.Agent{Name: "new", SessionID: "sess-new", Status: agent.StatusIdle}
+			// sess-0 sorts before sess-a and before any sandbox row (rows tied on
+			// everything else are ordered by sandbox name, then session id).
+			newcomer := agent.Agent{Name: "new", SessionID: "sess-0", Status: agent.StatusIdle}
 			v.SetAgents([]agent.Agent{newcomer, sel})
 
 			got := v.Selected()
