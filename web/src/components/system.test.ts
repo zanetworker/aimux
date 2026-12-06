@@ -73,7 +73,8 @@ test('the meter says what its figures leave out', () => {
   assert.deepEqual(meterNotes({ rows: [], files: 2 }), ['No model calls passed the proxy in this time.']);
   assert.deepEqual(meterNotes({ ...full, unmatched: 1, skipped: 2, torn: 3, no_usage: 4, incomplete: true }), [
     'The ledger has lines that could not be counted, so these figures are low.',
-    'Not in the table: 1 with no session, 2 of another schema, 3 torn.',
+    'Not in the table: 2 of another schema, 3 torn.',
+    '1 call with no session is counted in a row of its own.',
     '4 of the calls counted carried no token figures.',
   ]);
   assert.deepEqual(meterNotes({ rows: [{ key: 'main', requests: 2, estimated: true }], files: 1 }), ['~ marks tokens that are partly estimated.']);

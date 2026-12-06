@@ -134,11 +134,12 @@ export function meterNotes(doc: MeterDoc): string[] {
   if (rows.length === 0) notes.push('No model calls passed the proxy in this time.');
   if (doc.incomplete) notes.push('The ledger has lines that could not be counted, so these figures are low.');
   const outside = [
-    doc.unmatched ? `${doc.unmatched} with no session` : '',
     doc.skipped ? `${doc.skipped} of another schema` : '',
     doc.torn ? `${doc.torn} torn` : '',
   ].filter(Boolean);
   if (outside.length > 0) notes.push(`Not in the table: ${outside.join(', ')}.`);
+  if (doc.unmatched === 1) notes.push('1 call with no session is counted in a row of its own.');
+  else if (doc.unmatched) notes.push(`${doc.unmatched} calls with no session are counted in a row of their own.`);
   if (doc.no_usage) notes.push(`${doc.no_usage} of the calls counted carried no token figures.`);
   if (rows.some(r => r.estimated)) notes.push('~ marks tokens that are partly estimated.');
   return notes;

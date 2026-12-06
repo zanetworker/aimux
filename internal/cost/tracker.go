@@ -173,6 +173,10 @@ func normalizeModel(m string) string {
 	}
 	m = strings.TrimSpace(m)
 	m = strings.ToLower(m)
+	// A provider's dated id (claude-haiku-4-5-20251001) is its model: cut a trailing -YYYYMMDD.
+	if i := len(m) - 9; i > 0 && m[i] == '-' && isDigits(m[i+1:]) {
+		m = m[:i]
+	}
 	// A session names a Codex model with its engine in front (codex:gpt-6.2-sol); the price is the model's.
 	m = strings.TrimPrefix(m, "codex:")
 
@@ -217,4 +221,13 @@ func price(p ModelPricing, inputTokens, outputTokens, cacheReadTokens, cacheWrit
 	cost += float64(cacheReadTokens) / perMillion * p.CacheRead
 	cost += float64(cacheWriteTokens) / perMillion * p.CacheWrite
 	return cost
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }

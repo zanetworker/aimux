@@ -120,14 +120,23 @@ func TestMeter_SinceAndSessionFilter(t *testing.T) {
 }
 
 // A call with no session is counted apart: it is in no row and not in the total, and it is not dropped.
-func TestMeter_CallsWithNoSessionAreCountedApart(t *testing.T) {
+func TestMeter_CallsWithNoSessionHaveTheirOwnRow(t *testing.T) {
 	dir := meterLedger(t,
 		modelCall("a", meterDay, "m", "m", 100, 0, 10, ledger.OutcomeOK),
 		modelCall("", meterDay, "m", "m", 900, 0, 90, ledger.OutcomeOK),
 	)
 	got, _ := Meter(dir, MeterOptions{})
-	if got.Unmatched != 1 || got.Total.Requests != 1 || got.Total.InputTokens != 100 || len(got.Rows) != 1 {
+	// A call with no session happened and was paid for: it is in the total, in a row of its own (key "").
+	if got.Unmatched != 1 || got.Total.Requests != 2 || got.Total.InputTokens != 1000 || len(got.Rows) != 2 {
 		t.Fatalf("report %+v", got)
+	}
+	if got.Rows[0].Key != "" || got.Rows[0].Requests != 1 {
+		t.Fatalf("rows %+v; want the no-session row (most tokens) first", got.Rows)
+	}
+	// One session asked for: the no-session calls are not that session's.
+	one, _ := Meter(dir, MeterOptions{Session: "a"})
+	if one.Total.Requests != 1 || one.Unmatched != 0 {
+		t.Fatalf("one session %+v", one)
 	}
 }
 

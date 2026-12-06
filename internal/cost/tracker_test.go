@@ -262,3 +262,20 @@ func TestCodexModels(t *testing.T) {
 		t.Error("a model with no price here was priced")
 	}
 }
+
+// A provider's dated model id (claude-haiku-4-5-20251001) is priced as its model; a name that only ends in
+// digits is not cut.
+func TestPriced_DatedModelID(t *testing.T) {
+	if !Priced("claude-haiku-4-5-20251001") {
+		t.Fatal("a dated id of a priced model has no price")
+	}
+	if got, want := Calculate("claude-haiku-4-5-20251001", 1_000_000, 0, 0, 0), Calculate("claude-haiku-4-5", 1_000_000, 0, 0, 0); got != want || got == 0 {
+		t.Fatalf("dated id priced %v; want %v", got, want)
+	}
+	if Priced("claude-haiku-4-5-2025") {
+		t.Fatal("a suffix that is not a whole date was cut")
+	}
+	if Priced("claude-haiku-4-5x20251001") {
+		t.Fatal("eight digits not after a hyphen were cut")
+	}
+}

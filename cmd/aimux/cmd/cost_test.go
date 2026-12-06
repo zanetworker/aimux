@@ -83,7 +83,7 @@ func TestCost_NotesWhatIsMissing(t *testing.T) {
 	var out bytes.Buffer
 	_ = writeCost(&out, report, controller.MeterBySession, "24h", false)
 	for _, want := range []string{
-		"2 calls with no session (counted in no row and not in the total)",
+		"2 calls with no session: the (no session) row, counted in the total",
 		"1 line skipped: written by another version of aimux",
 		"1 line not whole",
 		"4 lines missing from model-proxy (line 4 to 6, line 9)",
@@ -254,5 +254,35 @@ func TestCost_BySubagent(t *testing.T) {
 	var decoded controller.SubagentReport
 	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil || decoded.Total.Runs != 13 {
 		t.Errorf("JSON: %v", err)
+	}
+}
+
+func TestCostMoney(t *testing.T) {
+	cases := []struct {
+		row  controller.MeterRow
+		want string
+	}{
+		{controller.MeterRow{}, "$0.00"}, // no calls: nothing spent, not "unpriced"
+		{controller.MeterRow{Requests: 2, CostUSD: 1.234}, "$1.23"},
+		{controller.MeterRow{Requests: 2, Unpriced: 2}, "unpriced"},
+		{controller.MeterRow{Requests: 2, Unpriced: 1, CostUSD: 1}, "≥$1.00"},
+		{controller.MeterRow{Requests: 2, UsageUnknown: 1, CostUSD: 1}, "≥$1.00"},
+		{controller.MeterRow{Requests: 2, Estimated: true, CostUSD: 1}, "~$1.00"},
+	}
+	for _, c := range cases {
+		if got := costMoney(c.row); got != c.want {
+			t.Errorf("costMoney(%+v) = %q; want %q", c.row, got, c.want)
+		}
+	}
+}
+
+// A model name comes from a request; it is printed cleaned, as session keys are.
+func TestCost_UnpricedModelNamesArePrintedClean(t *testing.T) {
+	report := controller.MeterReport{Rows: []controller.MeterRow{{Key: "s", Requests: 1, Unpriced: 1}},
+		Total: controller.MeterRow{Requests: 1, Unpriced: 1}, UnpricedModels: []string{"evil\x1b]0;title\x07"}}
+	var out bytes.Buffer
+	_ = writeCost(&out, report, controller.MeterBySession, "24h", false)
+	if strings.ContainsAny(out.String(), "\x1b\x07") {
+		t.Fatalf("control characters printed: %q", out.String())
 	}
 }

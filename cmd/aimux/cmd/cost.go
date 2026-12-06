@@ -149,6 +149,9 @@ func writeCost(out io.Writer, report controller.MeterReport, by controller.Meter
 			if by == controller.MeterBySession && len(key) > 8 {
 				key = key[:8]
 			}
+			if by == controller.MeterBySession && key == "" {
+				key = "(no session)"
+			}
 			models := r.Models
 			if !served {
 				models = []string{r.Key}
@@ -164,7 +167,7 @@ func writeCost(out io.Writer, report controller.MeterReport, by controller.Meter
 	}
 	if report.Total.Unpriced > 0 {
 		notes = append(notes, fmt.Sprintf("≥ %s no price (%s): COST counts the priced calls only",
-			plural(report.Total.Unpriced, "call has", "calls have"), strings.Join(report.UnpricedModels, ", ")))
+			plural(report.Total.Unpriced, "call has", "calls have"), printable(strings.Join(report.UnpricedModels, ", "))))
 	}
 	if report.Total.Estimated {
 		notes = append(notes, "~ usage was estimated for some of these calls")
@@ -173,7 +176,7 @@ func writeCost(out io.Writer, report controller.MeterReport, by controller.Meter
 		notes = append(notes, plural(report.NoUsage, "call", "calls")+" carried no token figures (counted as requests; their tokens are in no sum)")
 	}
 	if report.Unmatched > 0 {
-		notes = append(notes, plural(report.Unmatched, "call", "calls")+" with no session (counted in no row and not in the total)")
+		notes = append(notes, plural(report.Unmatched, "call", "calls")+" with no session: the (no session) row, counted in the total")
 	}
 	if report.Skipped > 0 {
 		notes = append(notes, plural(report.Skipped, "line", "lines")+" skipped: written by another version of aimux")
@@ -366,13 +369,13 @@ func costNumbers(r controller.MeterRow) []string {
 	return []string{strconv.Itoa(r.Requests), strconv.Itoa(r.Failed), mark(r.InputTokens), mark(r.CachedTokens), mark(r.OutputTokens), costMoney(r)}
 }
 
-// costMoney is a row's cost: "unpriced" when none of its calls has a price, "≥$x" when some have none (the
-// figure counts the priced ones only), "~$x" when usage was estimated.
+// costMoney is a row's cost: "unpriced" when none of its calls has a price, "≥$x" when some have none or an
+// answered call's usage never arrived (the figure counts what is known), "~$x" when usage was estimated.
 func costMoney(r controller.MeterRow) string {
 	switch {
 	case r.Requests > 0 && r.Unpriced == r.Requests:
 		return "unpriced"
-	case r.Unpriced > 0:
+	case r.Unpriced > 0 || r.UsageUnknown > 0:
 		return fmt.Sprintf("≥$%.2f", r.CostUSD)
 	case r.Estimated:
 		return fmt.Sprintf("~$%.2f", r.CostUSD)

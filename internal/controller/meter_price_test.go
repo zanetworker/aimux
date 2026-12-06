@@ -117,3 +117,20 @@ func TestMeter_NoCallsCostNothing(t *testing.T) {
 		t.Fatalf("empty ledger %+v", got)
 	}
 }
+
+// An answered call whose usage never arrived cost something nobody can say: the row says its cost is
+// incomplete. A failed call with no figures was not answered, so it leaves the cost complete.
+func TestMeter_AnsweredCallWithNoUsageMakesTheCostIncomplete(t *testing.T) {
+	noUsage := func(outcome string) ledger.Line {
+		l := modelCall("s", meterDay, "claude-opus-5-5", "claude-opus-5-5", 0, 0, 0, outcome)
+		l.UsageUnknown = true
+		return l
+	}
+	got, err := Meter(meterLedger(t, noUsage(ledger.OutcomeOK), noUsage("timeout")), MeterOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Rows[0].UsageUnknown != 1 || got.Total.UsageUnknown != 1 {
+		t.Fatalf("row %+v total %+v; want 1 answered call with unknown usage", got.Rows[0], got.Total)
+	}
+}

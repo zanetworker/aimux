@@ -200,7 +200,7 @@ func TestSystemView_UncountedCallsAreNotNoCalls(t *testing.T) {
 	v.SetNow(func() time.Time { return now })
 	v.SetSnapshot(snap)
 	out := everyPage(v)
-	if strings.Contains(out, "No model calls passed the proxy") || !strings.Contains(out, "Not in the table: 4 with no session.") {
+	if strings.Contains(out, "No model calls passed the proxy") || !strings.Contains(out, "4 calls with no session are counted in a row of their own.") {
 		t.Errorf("four calls with no session:\n%s", out)
 	}
 }
