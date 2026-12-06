@@ -1,0 +1,30 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents                                                             Permission alerts need `aimux remote hooks install`
+ ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T tasks  S sessions  P plugins  M system  R pr
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ NAME                   AGENT    MODEL        LOC      DIR      BRANCH       LAST           CPU   MEM    AGE    COST
+  ▸▶ api                claude   sonnet-4.6   local    src      feat/auth                   0%    0M     2h     $0.00
+  ▸■ web                claude   opus-4.6     local    src      main                        0%    0M     3h     $0.00
+  ▸⏸ docs               codex    gpt-5        local    src                                  0%    0M     4h     $0.00
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ :sys█

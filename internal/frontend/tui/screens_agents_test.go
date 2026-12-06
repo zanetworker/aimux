@@ -3,51 +3,35 @@ package tui
 import (
 	"testing"
 	"time"
-
-	"github.com/zanetworker/aimux/internal/agent"
 )
 
-// Golden screens of the TUI. Each test builds the app with the harness, puts
-// it in one state and compares the whole screen with testdata/screens/.
-// Fixture times are whole hours before now, so relative times render the same
-// on every run.
-
-func fixtureSessions(now time.Time) []agent.Agent {
-	return []agent.Agent{
-		{PID: 101, Name: "api", ProviderName: "claude", Model: "claude-sonnet-4-6", WorkingDir: "/src/api",
-			GitBranch: "feat/auth", SessionID: "s-api", Status: agent.StatusActive,
-			StartTime: now.Add(-2 * time.Hour), LastActivity: now.Add(-2 * time.Hour)},
-		{PID: 102, Name: "web", ProviderName: "claude", Model: "claude-opus-4-6", WorkingDir: "/src/web",
-			GitBranch: "main", Status: agent.StatusIdle,
-			StartTime: now.Add(-3 * time.Hour), LastActivity: now.Add(-3 * time.Hour)},
-		{PID: 103, Name: "docs", ProviderName: "codex", Model: "gpt-5", WorkingDir: "/src/docs",
-			Status:    agent.StatusWaitingPermission,
-			StartTime: now.Add(-4 * time.Hour), LastActivity: now.Add(-4 * time.Hour)},
-	}
-}
+// Golden screens of the agents view (the list, the preview, the header) and
+// its overlays, plus the checks that hold for every refresh: the screen fits
+// the terminal, and the same refresh draws the same screen. Names follow
+// <view>-<state>-<W>x<H> (screens_coverage_test.go).
 
 func TestScreen_AgentsEmpty(t *testing.T) {
 	for _, size := range []struct {
-		name string
-		w, h int
-	}{{"120x30", 120, 30}, {"80x24", 80, 24}} {
-		t.Run(size.name, func(t *testing.T) {
+		golden string
+		w, h   int
+	}{{"agents-empty-120x30", 120, 30}, {"agents-empty-80x24", 80, 24}} {
+		t.Run(size.golden, func(t *testing.T) {
 			h := newHarness(t, size.w, size.h)
 			h.refresh()
-			h.golden("agents-empty-" + size.name)
+			h.golden(size.golden)
 		})
 	}
 }
 
 func TestScreen_AgentsThreeSessions(t *testing.T) {
 	for _, size := range []struct {
-		name string
-		w, h int
-	}{{"120x30", 120, 30}, {"80x24", 80, 24}} {
-		t.Run(size.name, func(t *testing.T) {
+		golden string
+		w, h   int
+	}{{"agents-three-sessions-120x30", 120, 30}, {"agents-three-sessions-80x24", 80, 24}} {
+		t.Run(size.golden, func(t *testing.T) {
 			h := newHarness(t, size.w, size.h)
 			h.refresh(fixtureSessions(time.Now())...)
-			h.golden("agents-three-sessions-" + size.name)
+			h.golden(size.golden)
 		})
 	}
 }
@@ -55,16 +39,9 @@ func TestScreen_AgentsThreeSessions(t *testing.T) {
 func TestScreen_AgentsWithSubagents(t *testing.T) {
 	now := time.Now()
 	h := newHarness(t, 120, 30)
-	h.addSubagents("s-api", now.Add(-2*time.Hour), "Explore", "Plan", "code-reviewer")
+	h.addSubagents(fixtureAPISession, now.Add(-2*time.Hour), "Explore", "Plan", "code-reviewer")
 	h.refresh(fixtureSessions(now)...)
 	h.golden("agents-with-subagents-120x30")
-}
-
-func TestScreen_Help(t *testing.T) {
-	h := newHarness(t, 120, 40)
-	h.refresh(fixtureSessions(time.Now())...)
-	h.press("?")
-	h.golden("help-120x40")
 }
 
 // TestScreen_FitsTheTerminal: View must fit the terminal it is given. Bubble
@@ -88,7 +65,7 @@ func TestScreen_FitsTheTerminal(t *testing.T) {
 func TestScreen_SameRefreshSameScreen(t *testing.T) {
 	now := time.Now()
 	h := newHarness(t, 240, 40) // wide enough that nothing is cut
-	h.addSubagents("s-api", now.Add(-2*time.Hour), "Explore", "Plan")
+	h.addSubagents(fixtureAPISession, now.Add(-2*time.Hour), "Explore", "Plan")
 	h.refresh(fixtureSessions(now)...)
 	first := h.screen()
 	for i := 1; i < 20; i++ {
@@ -96,26 +73,6 @@ func TestScreen_SameRefreshSameScreen(t *testing.T) {
 		if got := h.screen(); got != first {
 			t.Fatalf("refresh %d drew a different screen:\n%s", i, lineDiff(first, got))
 		}
-	}
-}
-
-// TestScreen_Views: one golden screen per view reachable from the agents
-// view with a key, after the loads that key starts (settle). Views that need
-// a reader the harness does not have (M system) are left out.
-func TestScreen_Views(t *testing.T) {
-	for _, tc := range []struct{ name, key string }{
-		{"costs", "c"},
-		{"tasks", "T"},
-		{"sessions-empty", "S"},
-		{"starred-empty", "B"},
-		{"profiles", "R"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t, 120, 30)
-			h.refresh(fixtureSessions(time.Now())...)
-			h.settle(h.press(tc.key))
-			h.golden("view-" + tc.name + "-120x30")
-		})
 	}
 }
 
@@ -137,4 +94,47 @@ func TestScreen_AgentsCursorMoves(t *testing.T) {
 		t.Fatalf("selected %+v, want docs", got)
 	}
 	h.golden("agents-cursor-third-240x40")
+}
+
+// Overlays of the agents view: each is the agents screen with something on top
+// or in the hint line. None is confirmed, so nothing acts.
+func TestScreen_AgentsOverlays(t *testing.T) {
+	for _, tc := range []struct {
+		golden string
+		keys   []string
+	}{
+		{"agents-command-typing-120x30", []string{":", "s", "y", "s"}},
+		{"agents-filter-typing-120x30", []string{"/", "w", "e"}},
+		{"agents-kill-confirm-120x30", []string{"x"}},
+		{"agents-sorted-by-name-120x30", []string{"s"}},
+	} {
+		t.Run(tc.golden, func(t *testing.T) {
+			h := newHarness(t, 120, 30)
+			h.refresh(fixtureSessions(time.Now())...)
+			h.press(tc.keys...)
+			h.golden(tc.golden)
+		})
+	}
+}
+
+func TestScreen_AgentsLauncher(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.command("new"))
+	h.golden("agents-launcher-120x30")
+}
+
+// TestScreen_SortedThenRefreshedSameScreen: after s, a refresh with the same
+// agents draws the same screen. Sorting by cost here ties every fixture row
+// ($0), so the order comes from the tie-breaker alone.
+func TestScreen_SortedThenRefreshedSameScreen(t *testing.T) {
+	now := time.Now()
+	h := newHarness(t, 240, 40)
+	h.refresh(fixtureSessions(now)...)
+	h.press("s", "s") // name, then cost
+	sorted := h.screen()
+	h.refresh(fixtureSessions(now)...)
+	if got := h.screen(); got != sorted {
+		t.Fatalf("a refresh after sorting moved the rows:\n%s", lineDiff(sorted, got))
+	}
 }

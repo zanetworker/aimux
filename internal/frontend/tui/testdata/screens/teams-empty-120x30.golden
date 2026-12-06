@@ -1,0 +1,30 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > Teams                                                     Permission alerts need `aimux remote hooks install`
+ ❯ Esc back  ? help
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  No teams configured.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit

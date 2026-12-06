@@ -1,0 +1,30 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > System                                                    Permission alerts need `aimux remote hooks install`
+ ❯ j/k move  Enter open  a act  1-6 page  r refresh  Esc back
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SYSTEM   nothing needs you
+
+NEEDS YOU
+  Nothing needs you.
+
+PAGES   1-6 or Enter opens one
+❯ 1 Worth a look  nothing worth a look  last 7 days
+  2 Services      none found  now
+  3 Model proxy   Nothing to fix.  now
+  4 Engines       none in the file  now
+  5 Model calls   no ledger has been written here yet  last 24h
+  6 Machine       harnesses installed and the sandboxes  now
+
+
+
+
+
+
+
+
+
+
+ j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit

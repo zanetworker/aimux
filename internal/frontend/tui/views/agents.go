@@ -379,6 +379,10 @@ func (v *AgentsView) Update(msg tea.Msg) {
 			default:
 				v.sortField = ""
 			}
+			// Re-sort now, not at the next refresh: the header shows the new
+			// field at once, and the rows must match it. SetAgents keeps the
+			// cursor on the selected row.
+			v.SetAgents(v.agents)
 		}
 	}
 	// Track the selected row for cursor preservation across refreshes

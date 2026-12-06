@@ -1,0 +1,15 @@
+
+
+
+
+
+
+                                          ┌──────────────────────────────────────┐
+                                          │  Launch Agent                        │
+                                          │                                      │
+                                          │  Provider:                           │
+                                          │  ▸ claude                            │
+                                          │    codex                             │
+                                          │                                      │
+                                          │  j/k:select  Enter:next  Esc:cancel  │
+                                          └──────────────────────────────────────┘

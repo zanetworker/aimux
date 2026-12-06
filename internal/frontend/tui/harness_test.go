@@ -18,6 +18,7 @@ package tui
 import (
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -51,6 +52,10 @@ func newHarness(t *testing.T, width, height int) *harness {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("AIMUX_PROFILE_DIR", "") // the owner's profiles would show on the profiles screen
+	// An empty PATH: no tool on the machine is found or run (the health checks
+	// probe claude, codex and openshell by name), so screens show the same
+	// "not installed" everywhere. A test that needs a tool puts it on PATH.
+	t.Setenv("PATH", t.TempDir())
 	cfg := config.Default()
 	cfg.Notifications.Enabled = false // a status change would show a desktop alert
 	cfg.Notifications.Bell = false    // and ring the terminal bell
@@ -153,6 +158,17 @@ func (h *harness) settle(cmd tea.Cmd) {
 	}
 }
 
+// command runs a :command, typed one character at a time, and returns the
+// commands it gave back, for settle.
+func (h *harness) command(name string) tea.Cmd {
+	h.t.Helper()
+	keys := []string{":"}
+	for _, r := range name {
+		keys = append(keys, string(r))
+	}
+	return h.press(append(keys, "enter")...)
+}
+
 func keyOf(k string) tea.KeyMsg {
 	switch k {
 	case "enter":
@@ -230,7 +246,7 @@ func (h *harness) golden(name string) {
 		h.t.Skip("golden screens are recorded with RUNEWIDTH_EASTASIAN unset")
 	}
 	path := filepath.Join("testdata", "screens", name+".golden")
-	got := h.screen() + "\n" // a text file ends with a newline (and pre-commit adds one)
+	got := goldenText(h.screen())
 	if *updateGolden {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			h.t.Fatal(err)
@@ -243,6 +259,14 @@ func (h *harness) golden(name string) {
 	if problem := compareGolden(path, got); problem != "" {
 		h.t.Error(problem)
 	}
+}
+
+// goldenText is a screen as a golden file holds it: ending in exactly one
+// newline, trailing blank lines dropped (pre-commit's end-of-file fixer
+// rewrites a file that ends otherwise, and blank lines at the bottom show
+// nothing).
+func goldenText(screen string) string {
+	return strings.TrimRight(screen, "\n") + "\n"
 }
 
 // compareGolden returns "" when the file at path holds exactly got, and
@@ -368,6 +392,22 @@ func TestHarness_NoNotificationsOrGitReads(t *testing.T) {
 		t.Errorf("notifications %+v: a status change in a test would ring the bell or show a desktop alert", h.app.cfg.Notifications)
 	}
 	h.refresh(agent.Agent{PID: 1, Name: "here", WorkingDir: "/x/here", Status: agent.StatusIdle})
+	if _, err := exec.LookPath("sh"); err == nil {
+		t.Error("the harness's PATH finds sh; a screen could depend on the machine's tools")
+	}
 	// The preview's diff read goes to the harness's stub, not to git.
 	waitFor(t, "the preview's diff read served by the harness stub", func() bool { return h.diffReads.Load() > 0 })
+}
+
+func TestGoldenText_EndsWithOneNewline(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\nb":       "a\nb\n",
+		"a\nb\n":     "a\nb\n",
+		"a\nb\n\n\n": "a\nb\n",
+		"":           "\n",
+	} {
+		if got := goldenText(in); got != want {
+			t.Errorf("goldenText(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
