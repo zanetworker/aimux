@@ -135,3 +135,25 @@ func TestPane_ReadsScreenAndSendsKeys(t *testing.T) {
 		t.Errorf("an unmet step: err = %v, want the screen in the error", err)
 	}
 }
+
+// TestPane_CaptureFailureIsReported: when the pane is gone, a step fails on
+// the capture error instead of waiting out the deadline on an empty screen,
+// and a step with only gone conditions does not pass unread.
+func TestPane_CaptureFailureIsReported(t *testing.T) {
+	dir := privateTmux(t)
+	p, err := startPane(80, 10, dir, keyProgram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tmux("kill-session", "-t", p.target); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	err = p.run(step{name: "gone only", gone: []string{"anything"}}, 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "capture") {
+		t.Errorf("run on a killed pane = %v, want a capture error", err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Errorf("run took %s on a killed pane; it should fail at the first capture", time.Since(start))
+	}
+}

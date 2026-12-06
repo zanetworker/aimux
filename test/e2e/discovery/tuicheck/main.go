@@ -9,6 +9,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -38,11 +39,14 @@ var steps = []step{
 	{name: "trace view", keys: []string{"t"}, want: []string{"Agents > Logs", "Document the new idempotency header"}},
 	{name: "back to agents", keys: []string{"Escape"}, want: []string{"NAME", "Dir: /work/docs"}, gone: []string{"Agents > Logs"}},
 	{name: "costs", keys: []string{"c"}, want: []string{"Agents > Costs", "TOTAL", "80.6K", "31.7K"}},
-	{name: "help", keys: []string{"Escape", "?"}, want: []string{"Agents > Help", "Status Icons"}},
-	{name: "split view opens the session", keys: []string{"Escape", "Enter"}, want: []string{
+	{name: "back from costs", keys: []string{"Escape"}, want: []string{"NAME"}, gone: []string{"Agents > Costs"}},
+	{name: "help", keys: []string{"?"}, want: []string{"Agents > Help", "Status Icons"}},
+	{name: "back from help", keys: []string{"Escape"}, want: []string{"NAME"}, gone: []string{"Agents > Help"}},
+	{name: "split view opens the session", keys: []string{"Enter"}, want: []string{
 		"SESSION: docs",
-		"Added api/idempotency.md", // drawn by the stand-in claude in the embedded terminal
-		"Ctrl+]:exit",              // both panes' hints name the key that leaves
+		"Added api/idempotency.md",       // drawn by the stand-in claude in the embedded terminal
+		"Ctrl+f:fullscreen  Ctrl+]:exit", // the trace pane's hint names the key that leaves
+		"Ctrl+f:split  Ctrl+]:exit",      // and so does the session pane's
 	}, gone: []string{"Esc:exit"}}, // Esc goes to the agent's terminal, it does not leave
 	{name: "the key the hint names leaves the split view", keys: []string{"C-]"}, want: []string{"NAME"}, gone: []string{"SESSION: docs"}},
 }
@@ -79,7 +83,8 @@ func walk(dir, command string, steps []step, timeout time.Duration) error {
 		return err
 	}
 	if status != 0 {
-		return fmt.Errorf("%s exited with status %d after q\n%s", command, status, p.screen())
+		screen, _ := p.screen() // for the report only; the status is the error
+		return fmt.Errorf("%s exited with status %d after q\n%s", command, status, screen)
 	}
 	fmt.Println("ok: q quits with status 0")
 	return nil
@@ -118,27 +123,47 @@ type pane struct{ target string }
 func startPane(w, h int, dir, command string) (*pane, error) {
 	p := &pane{target: "tuicheck"}
 	// One tmux invocation: the option is set before the program can exit.
-	out, err := exec.Command("tmux", "-f", "/dev/null", // #nosec G204 -- fixed argv; command is the program under test
+	_, err := tmux("-f", "/dev/null",
 		"new-session", "-d", "-s", p.target, "-x", strconv.Itoa(w), "-y", strconv.Itoa(h), "-c", dir, command,
-		";", "set-option", "-t", p.target, "remain-on-exit", "on").CombinedOutput()
+		";", "set-option", "-t", p.target, "remain-on-exit", "on")
 	if err != nil {
-		return nil, fmt.Errorf("start %q in tmux: %v: %s", command, err, out)
+		return nil, fmt.Errorf("start %q: %w", command, err)
 	}
 	return p, nil
 }
 
+// tmux runs one tmux command, bounded by stepTimeout, and returns its
+// output; a failure carries what tmux wrote on stderr.
+func tmux(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, "tmux", args...) // #nosec G204 -- tmux with argv from this program
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("tmux %s: %v: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
+}
+
 func (p *pane) send(keys ...string) error {
 	for _, k := range keys {
-		if out, err := exec.Command("tmux", "send-keys", "-t", p.target, k).CombinedOutput(); err != nil { // #nosec G204 -- keys from the step list
-			return fmt.Errorf("send %q: %v: %s", k, err, out)
+		if _, err := tmux("send-keys", "-t", p.target, k); err != nil {
+			return fmt.Errorf("send %q: %w", k, err)
 		}
 	}
 	return nil
 }
 
-func (p *pane) screen() string {
-	out, _ := exec.Command("tmux", "capture-pane", "-p", "-t", p.target).Output() // #nosec G204 -- fixed argv
-	return string(out)
+// screen is the pane's visible text; an error means it could not be read
+// (the pane or the tmux server is gone).
+func (p *pane) screen() (string, error) {
+	out, err := tmux("capture-pane", "-p", "-t", p.target)
+	if err != nil {
+		return "", fmt.Errorf("capture the screen: %w", err)
+	}
+	return out, nil
 }
 
 // run sends the step's keys and waits until the screen meets its conditions.
@@ -148,7 +173,10 @@ func (p *pane) run(s step, timeout time.Duration) error {
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		screen := p.screen()
+		screen, err := p.screen()
+		if err != nil {
+			return fmt.Errorf("step %q: %w", s.name, err)
+		}
 		missing := unmet(screen, s)
 		if len(missing) == 0 {
 			return nil
@@ -164,16 +192,17 @@ func (p *pane) run(s step, timeout time.Duration) error {
 func (p *pane) exitStatus(timeout time.Duration) (int, error) {
 	deadline := time.Now().Add(timeout)
 	for {
-		out, err := exec.Command("tmux", "display-message", "-p", "-t", p.target, "#{pane_dead} #{pane_dead_status}").Output() // #nosec G204 -- fixed argv
+		out, err := tmux("display-message", "-p", "-t", p.target, "#{pane_dead} #{pane_dead_status}")
 		if err != nil {
-			return 0, fmt.Errorf("read pane state: %v", err)
+			return 0, fmt.Errorf("read pane state: %w", err)
 		}
-		dead, status, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+		dead, status, _ := strings.Cut(strings.TrimSpace(out), " ")
 		if dead == "1" {
 			return strconv.Atoi(status)
 		}
 		if time.Now().After(deadline) {
-			return 0, fmt.Errorf("program still running after %s\n%s", timeout, p.screen())
+			screen, _ := p.screen() // for the report only; the timeout is the error
+			return 0, fmt.Errorf("program still running after %s\n%s", timeout, screen)
 		}
 		time.Sleep(pollEvery)
 	}
