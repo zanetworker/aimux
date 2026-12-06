@@ -1,0 +1,40 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > Help                                                      Permission alerts need `aimux remote hooks install`
+ ❯ Esc back  q quit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Status Icons
+  ▶ working         Running a turn
+  ■ idle            Open, waiting for your next message
+  ⏸ needs you       A permission prompt waits (alerts: aimux remote hooks install)
+  ✕ Error           Agent crashed or context overflow
+  ? Unknown         Agent status could not be determined
+  Permission alerts need `aimux remote hooks install`
+
+Agent List
+  j/k               Move cursor down/up
+  Enter             Open split view (trace + session)
+  t                 Open trace viewer (full screen)
+  w                 Open the timeline: every model and tool call on a clock, from the ledger
+  c                 Cost dashboard
+  T                 Tasks view
+  S                 Sessions browser (past sessions)
+  M / H             System: what is worth a look, harnesses and sandboxes, services, proxy, engines
+  R                 Profiles: every profile, what each means in plain words, how to start it
+  M                 System: services, model proxy, engines, model calls
+  :new / :n         Launch new agent (provider, dir, options)
+  x                 Kill selected agent (with confirmation)
+  s                 Sort: cycle Name/Cost/Age/Model/PID
+  m                 Mute/unmute agent notifications
+  /                 Filter agents by name, dir, model
+  Esc               Clear filter / go back
+  g/G               Jump to top / bottom
+  ?                 This help screen
+  a                 Attend: jump to next agent needing attention
+  o                 Toggle archived agents visibility
+  *                 Star/pin selected session
+  B                 Starred sessions view
+  C                 Copy session ID to clipboard
+ j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit

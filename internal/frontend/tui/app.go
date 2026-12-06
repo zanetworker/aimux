@@ -283,21 +283,20 @@ func newOrchestrator(providers []discovery.AgentProvider, envs []environment.Env
 	return o
 }
 
-func NewApp() App {
-	cfg, _ := config.Load(config.DefaultPath())
-
-	// Capture launch directory for session scoping and project-local config
-	launchDir, _ := os.Getwd()
-	if launchDir != "" {
-		cfg, _ = config.LoadProject(launchDir, cfg)
-	}
-
+// newApp assembles the app from its inputs: the config, the home folder, the
+// launch folder and the agents to show first. Its stores live under home
+// (home/.aimux: remote session ids, sessions, sandbox transcripts), not under
+// the process HOME. It starts nothing (no telemetry receiver, no compose
+// engine) and leaves the refresh's side effects unset (tmuxCleanup,
+// cachePath): NewApp adds those. The TUI test harness builds its app here
+// with a temp home, so tests run the same wiring.
+func newApp(cfg config.Config, home, launchDir string, cachedAgents []agent.Agent) App {
 	ctrl := controller.New(cfg)
+	configDir := filepath.Join(home, ".aimux") // the stores below live here, not under the process HOME
 
 	// Enabled providers: Claude, Codex, then K8s when active (it takes part
 	// in provider-level operations such as ParseTrace; discovery and
 	// lifecycle are handled by K8sEnvironment).
-	home, _ := os.UserHomeDir() // "": the providers' own defaults
 	providers := provider.NewRegistry(home, cfg).Enabled()
 
 	// Build AgentProvider slice for the orchestrator from the same providers.
@@ -306,18 +305,6 @@ func NewApp() App {
 		agentProviders[i] = p
 	}
 
-	// Build subagent attr key mapping for OTEL receiver.
-	keysByService := make(map[string]subagent.AttrKeys)
-	for _, p := range providers {
-		keys := p.SubagentAttrKeys()
-		if sn := p.OTELServiceName(); sn != "" && !keys.Empty() {
-			keysByService[sn] = keys
-		}
-	}
-
-	// Load cached agents for instant first paint
-	cachePath := cache.DefaultPath()
-	cachedAgents, _ := cache.Load(cachePath)
 	staleAgents := make(map[int]bool)
 	for _, a := range cachedAgents {
 		staleAgents[a.PID] = true
@@ -346,8 +333,6 @@ func NewApp() App {
 	orch := newOrchestrator(agentProviders, envs)
 
 	app := App{
-		tmuxCleanup:      spawn.CleanupOrphanedSessions,
-		cachePath:        cachePath,
 		currentView:      viewAgents,
 		headerView:       views.NewHeaderView(),
 		agentsView:       views.NewAgentsView(),
@@ -376,16 +361,43 @@ func NewApp() App {
 		ctrl:             ctrl,
 		launchDir:        launchDir,
 		otelStore:        aimuxotel.NewSpanStore(),
-		sandboxSync:      controller.NewSandboxSync(aimuxConfigDir()),
+		sandboxSync:      controller.NewSandboxSync(configDir),
 		environments:     envs,
 		instances:        cachedAgents,
 		staleAgents:      staleAgents,
 		pendingAgents:    make(map[string]agent.Agent),
-		remoteSessionIDs: controller.NewSessionStore(aimuxConfigDir()),
-		sessionMgr:       session.NewManager(session.NewFileStore(filepath.Join(aimuxConfigDir(), "sessions.json"))),
+		remoteSessionIDs: controller.NewSessionStore(configDir),
+		sessionMgr:       session.NewManager(session.NewFileStore(filepath.Join(configDir, "sessions.json"))),
 		traceRefresh:     make(chan struct{}, 1),
 		refreshing:       new(atomic.Bool),
 	}
+
+	// Set cached agents as initial instances and mark them stale in AgentsView
+	app.agentsView.SetStalePIDs(staleAgents)
+	app.agentsView.SetHourlyRate(cfg.ROI.HourlyRate)
+
+	return app
+}
+
+func NewApp() App {
+	cfg, _ := config.Load(config.DefaultPath())
+
+	// Capture launch directory for session scoping and project-local config
+	launchDir, _ := os.Getwd()
+	if launchDir != "" {
+		cfg, _ = config.LoadProject(launchDir, cfg)
+	}
+	home, _ := os.UserHomeDir() // "": the providers' own defaults
+
+	// Load cached agents for instant first paint
+	cachePath := cache.DefaultPath()
+	cachedAgents, _ := cache.Load(cachePath)
+
+	app := newApp(cfg, home, launchDir, cachedAgents)
+	app.tmuxCleanup = spawn.CleanupOrphanedSessions
+	app.cachePath = cachePath
+
+	keysByService := subagentKeys(app.providers)
 
 	// Start OTEL receiver if enabled
 	if cfg.OTELReceiver.Enabled {
@@ -417,10 +429,6 @@ func NewApp() App {
 			app.composeEngine = composeEngine
 		}
 	}
-
-	// Set cached agents as initial instances and mark them stale in AgentsView
-	app.agentsView.SetStalePIDs(staleAgents)
-	app.agentsView.SetHourlyRate(cfg.ROI.HourlyRate)
 
 	return app
 }
@@ -2054,4 +2062,18 @@ func withoutVirtualSubagents(agents []agent.Agent) []agent.Agent {
 		}
 	}
 	return out
+}
+
+// subagentKeys maps each provider's telemetry service name to the attribute
+// names its subagent identity arrives under, for the OTEL receiver; providers
+// that report no subagents are left out.
+func subagentKeys(providers []provider.Provider) map[string]subagent.AttrKeys {
+	keysByService := make(map[string]subagent.AttrKeys)
+	for _, p := range providers {
+		keys := p.SubagentAttrKeys()
+		if sn := p.OTELServiceName(); sn != "" && !keys.Empty() {
+			keysByService[sn] = keys
+		}
+	}
+	return keysByService
 }

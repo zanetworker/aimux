@@ -1,0 +1,24 @@
+│ Agents 0                               │ │ Cost  │ │ Providers │
+│ ●0 working ◐0 needs you ○0 idle ✕0 err │ │ $0.00 │ │ -         │
+╰────────────────────────────────────────╯ ╰───────╯ ╰───────────╯
+ Agents                     Permission alerts need `aimux remote hooks install`
+ ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T task
+────────────────────────────────────────────────────────────────────────────────
+ NAME                   AGENT    MODEL        LOC      DIR      BRANCH       LAS
+  No agents found.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system
+R:profiles  s:sort  ?:help  q:quit

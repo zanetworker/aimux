@@ -64,11 +64,46 @@ type PreviewPane struct {
 	diffFiles      []string // list of changed files
 	diffFileCursor int      // cursor position in file picker
 	diffMu         sync.Mutex
+	diffStatOf     func(dir string) (string, error) // nil: diff.GetDiffStat
+	diffFor        *byte                            // the selection the current diff read is for; an older read's result is dropped
 }
 
 // NewPreviewPane creates a new preview pane.
 func NewPreviewPane() *PreviewPane {
 	return &PreviewPane{}
+}
+
+// afterDiffRead, when set (tests only), is called once a diff read's result has
+// been handled, kept or dropped. SetAgent captures it, so the read never
+// touches the variable.
+var afterDiffRead func()
+
+// SetDiffStatReader replaces how the pane reads a folder's git diff --stat
+// (diff.GetDiffStat). Tests use it so a screen does not depend on whether a
+// fixture folder is a dirty checkout.
+func (p *PreviewPane) SetDiffStatReader(read func(dir string) (string, error)) {
+	p.diffMu.Lock()
+	defer p.diffMu.Unlock()
+	p.diffStatOf = read
+}
+
+// resetDiff clears the diff state for a new selection, under the lock (the
+// previous agent's diff read may be writing), and returns the selection's
+// token and the reader to use: a read finishing for an older token is
+// dropped.
+func (p *PreviewPane) resetDiff() (*byte, func(dir string) (string, error)) {
+	p.diffMu.Lock()
+	defer p.diffMu.Unlock()
+	p.diffStat = ""
+	p.diffFull = ""
+	p.diffExpanded = false
+	p.diffScroll = 0
+	p.diffFor = new(byte)
+	read := p.diffStatOf
+	if read == nil {
+		read = diff.GetDiffStat
+	}
+	return p.diffFor, read
 }
 
 // PreviewLoadedMsg carries the selected agent's trace, parsed off the UI
@@ -112,6 +147,7 @@ func (p *PreviewPane) SetAgent(a *agent.Agent) tea.Cmd {
 		p.agent = nil
 		p.logsView = nil
 		p.stopLoad()
+		p.resetDiff() // a pending read was for the agent that went
 		return nil
 	}
 	if p.agent != nil && sameRow(p.agent, a) {
@@ -130,19 +166,21 @@ func (p *PreviewPane) SetAgent(a *agent.Agent) tea.Cmd {
 	}
 	p.agent = a
 
-	// Reset diff state when agent changes
-	p.diffStat = ""
-	p.diffFull = ""
-	p.diffExpanded = false
-	p.diffScroll = 0
+	token, read := p.resetDiff()
 
 	// Fetch diff stat if working dir is a local git repo
 	if a.WorkingDir != "" && !strings.HasPrefix(a.WorkingDir, "k8s://") {
+		done := afterDiffRead
 		go func(cwd string) {
-			stat, _ := diff.GetDiffStat(cwd)
+			stat, _ := read(cwd)
 			p.diffMu.Lock()
-			p.diffStat = stat
+			if p.diffFor == token {
+				p.diffStat = stat
+			}
 			p.diffMu.Unlock()
+			if done != nil {
+				done()
+			}
 		}(a.WorkingDir)
 	}
 

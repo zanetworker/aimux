@@ -1,0 +1,30 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > Profiles                                                  Permission alerts need `aimux remote hooks install`
+ ❯ j/k move  r refresh  Esc back
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ coding                  host  │ coding
+ base                    host  │
+ page                     acp  │   runs on this machine
+ research             sandbox  │   your settings, skills, hooks and MCP servers
+ research-with-work       run  │   network: everything
+ work-readonly        sandbox  │   no agent pinned: the one you start it with, if it can do what the profile asks
+                               │
+                               │ Start it:  aimux spawn --profile coding
+                               │ Digest:    sha256:8efad5961174
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit
