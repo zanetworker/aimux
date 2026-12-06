@@ -14,12 +14,13 @@ import (
 func costTestReport() controller.MeterReport {
 	return controller.MeterReport{
 		Rows: []controller.MeterRow{
-			{Key: "0b61f1d5-first-session", Requests: 212, Failed: 3, InputTokens: 41200, CachedTokens: 1400000, OutputTokens: 18050,
+			{Key: "0b61f1d5-first-session", Requests: 212, Failed: 3, InputTokens: 41200, CachedTokens: 1400000, OutputTokens: 18050, CostUSD: 3.4249,
 				Models: []string{"codex:gpt-6.2-sol"}, Asked: []string{"claude-sonnet-5-5", "codex:gpt-6.2-sol"}},
-			{Key: "220431f5-second-session", Requests: 5, InputTokens: 900, OutputTokens: 185, Estimated: true,
+			{Key: "220431f5-second-session", Requests: 5, InputTokens: 900, OutputTokens: 185, Estimated: true, Unpriced: 5,
 				Models: []string{"codex:gpt-6.2-sol"}, Asked: []string{"codex:gpt-6.2-sol"}},
 		},
-		Total: controller.MeterRow{Requests: 217, Failed: 3, InputTokens: 42100, CachedTokens: 1400000, OutputTokens: 18235, Estimated: true},
+		Total: controller.MeterRow{Requests: 217, Failed: 3, InputTokens: 42100, CachedTokens: 1400000, OutputTokens: 18235, Estimated: true, CostUSD: 3.4249, Unpriced: 5},
+		UnpricedModels: []string{"mystery-1"},
 	}
 }
 
@@ -31,10 +32,12 @@ func TestCost_Table(t *testing.T) {
 	want := `Model calls in the last 24h
 
 SESSION   ASKED AS           SERVED             CALLS  FAILED  IN      CACHED  OUT     COST
-0b61f1d5  claude-sonnet-5-5  codex:gpt-6.2-sol  212    3       41.2k   1.4M    18.1k   unpriced
+0b61f1d5  claude-sonnet-5-5  codex:gpt-6.2-sol  212    3       41.2k   1.4M    18.1k   $3.42
 220431f5  -                  codex:gpt-6.2-sol  5      0       ~900    0       ~185    unpriced
-total                                           217    3       ~42.1k  ~1.4M   ~18.2k  unpriced
+total                                           217    3       ~42.1k  ~1.4M   ~18.2k  ≥$3.42
 
+COST: list prices in USD; calls on a plan (ChatGPT, a Claude subscription) are not billed per token
+≥ 5 calls have no price (mystery-1): COST counts the priced calls only
 ~ usage was estimated for some of these calls
 `
 	if out.String() != want {

@@ -131,9 +131,13 @@ aimux cost --session 0b61f1d5   # one session: its id, or the start of it
 Model calls in the last 24h
 
 SESSION   ASKED AS           SERVED             CALLS  FAILED  IN      CACHED  OUT     COST
-0b61f1d5  claude-sonnet-5-5  codex:gpt-6.2-sol  212    3       41.2k   1.4M    18.1k   unpriced
+0b61f1d5  claude-sonnet-5-5  codex:gpt-6.2-sol  212    3       41.2k   1.4M    18.1k   $3.42
 220431f5  -                  codex:gpt-6.2-sol  5      0       ~900    0       ~185    unpriced
-total                                           217    3       ~42.1k  ~1.4M   ~18.2k  unpriced
+total                                           217    3       ~42.1k  ~1.4M   ~18.2k  ≥$3.42
+
+COST: list prices in USD; calls on a plan (ChatGPT, a Claude subscription) are not billed per token
+≥ 5 calls have no price (mystery-1): COST counts the priced calls only
+~ usage was estimated for some of these calls
 ```
 
 | Column | Meaning |
@@ -143,7 +147,7 @@ total                                           217    3       ~42.1k  ~1.4M   ~
 | `ASKED AS` | The names the client used when they differ from it. A side call or subagent that named a model its shell could not reach, and was answered by Codex, shows here; `-` means it got what it asked for. A main conversation that names a model the proxy's Codex engine would have to stand in for is refused rather than answered, so it adds nothing here; lines written before that rule still show the earlier substitutions |
 | `CALLS`, `FAILED` | Model calls, and how many did not end in an answer |
 | `IN`, `CACHED`, `OUT` | Input tokens not read from a cache (those written to one included), input tokens read from a cache, output tokens. A leading `~` on a row's counts means the usage of some of its calls was estimated |
-| `COST` | `unpriced`: the counts are real, prices are not applied yet |
+| `COST` | What the calls cost at public list prices, in USD. Each call is priced on its own: its ordinary input, its cache reads and its cache writes each at their own rate, and a long-prompt rate chosen from that call alone. `≥` means some of the row's calls have a model with no price, so the figure counts only the priced ones (the models are named under the table); `unpriced` means none has one; `~` means some usage was estimated. A call paid by a plan (ChatGPT for Codex, a Claude subscription) is not billed per token, so for it COST is what it would have cost at list prices. In the JSON: `cost_usd` and `unpriced` per row, `unpriced_models` on the report |
 
 What it counts and what it does not:
 

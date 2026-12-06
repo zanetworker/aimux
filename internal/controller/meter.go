@@ -54,6 +54,8 @@ type MeterRow struct {
 	CachedTokens int64    `json:"cached_input_tokens"` // read from a cache
 	OutputTokens int64    `json:"output_tokens"`
 	Estimated    bool     `json:"estimated,omitempty"` // a call in the row had estimated usage
+	CostUSD      float64  `json:"cost_usd"`            // the priced calls at list prices, each priced on its own (CallCost)
+	Unpriced     int      `json:"unpriced,omitempty"`  // calls whose model has no price: not in CostUSD
 	Models       []string `json:"models,omitempty"`    // served models, sorted; left out when the key is the model
 	Asked        []string `json:"asked,omitempty"`     // models the client named, sorted
 	Engines      []string `json:"engines,omitempty"`   // engines that answered, sorted
@@ -69,6 +71,8 @@ type MeterReport struct {
 	// NoUsage is how many counted calls carried no token figures. They are in Requests, and add nothing to the
 	// token sums, which are short by whatever those calls used.
 	NoUsage    int                     `json:"no_usage"`
+	// UnpricedModels names the models of the unpriced calls, sorted.
+	UnpricedModels []string `json:"unpriced_models,omitempty"`
 	Gaps       map[string][]ledger.Gap `json:"gaps,omitempty"`
 	Incomplete bool                    `json:"incomplete"` // Skipped, Torn or Gaps is not empty
 	// Files is how many ledger files were read. Zero means nothing has written a ledger here yet, which is not
@@ -155,6 +159,7 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 	}
 	rows := map[string]*MeterRow{}
 	served, asked, engines := map[string]map[string]bool{}, map[string]map[string]bool{}, map[string]map[string]bool{}
+	unpriced := map[string]bool{}
 	note := func(set map[string]map[string]bool, key, model string) {
 		if model == "" {
 			return
@@ -185,7 +190,15 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 		if l.UsageUnknown {
 			report.NoUsage++
 		}
+		usd, priced := CallCost(l)
+		if !priced {
+			unpriced[cmp.Or(l.ResponseModel, l.RequestModel)] = true
+		}
 		for _, sum := range []*MeterRow{row, &report.Total} {
+			sum.CostUSD += usd
+			if !priced {
+				sum.Unpriced++
+			}
 			sum.Requests++
 			if l.Outcome != ledger.OutcomeOK {
 				sum.Failed++
@@ -224,5 +237,9 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 		tokens := func(r MeterRow) int64 { return r.InputTokens + r.CachedTokens + r.OutputTokens }
 		return cmp.Or(cmp.Compare(tokens(b), tokens(a)), cmp.Compare(a.Key, b.Key))
 	})
+	for model := range unpriced {
+		report.UnpricedModels = append(report.UnpricedModels, model)
+	}
+	slices.Sort(report.UnpricedModels)
 	return report, nil
 }
