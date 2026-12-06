@@ -74,6 +74,16 @@ func newCostCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read the ledger: %w", err)
 			}
+			if !jsonOutput {
+				// Where each budget stands this period, whatever --since says: a budget is a calendar period.
+				budgets, err := readBudgets(home, time.Now())
+				if err != nil {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Budgets could not be read: %v\n\n", err)
+				} else if len(budgets) > 0 {
+					writeBudgets(cmd.OutOrStdout(), budgets)
+					_, _ = fmt.Fprintln(cmd.OutOrStdout())
+				}
+			}
 			return writeCost(cmd.OutOrStdout(), report, opts.By, since, jsonOutput)
 		},
 	}

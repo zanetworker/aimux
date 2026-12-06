@@ -215,6 +215,7 @@ func newEngineCmdWith(env frontEnv) *cobra.Command {
 			}),
 		remove,
 		newEngineListCmd(env),
+		newEngineBudgetCmd(env),
 		newEngineNamesCmd(env, "model", "Name the models roles use: one place where a model name is written",
 			"A role names an entry here, never a model, so replacing a model is one change. A value is a model as a\n"+
 				"session names it (codex:gpt-6.2-sol, claude-opus-5-5, <engine>:<model>) or codex:default, which follows\n"+
@@ -334,12 +335,20 @@ func readEngines(ctx context.Context, home, cwd string) (enginesRead, error) {
 	// A name the proxy answers as another kind than the file says is not running as the file describes it.
 	running := sameKindEngines(live, engineWant(proxy))
 	roles := engineRoles{Roles: controller.RolesView(proxy, running), Subagents: controller.SubagentModels(dirs, proxy)}
+	// A budget that cannot be read is left out here: the list is about the engines; aimux cost says why.
+	if budgets, err := readBudgets(home, time.Now()); err == nil {
+		roles.Budgets = budgets
+	}
 	return enginesRead{rows: engineRows(views, stated, running, answer), port: port, answer: answer, roles: roles}, nil
 }
 
 // enginesDocument is the list as JSON: what `aimux engine list --json` prints and the dashboard reads.
 func enginesDocument(rows []engineRow, port int, roles engineRoles) map[string]any {
-	doc := map[string]any{"schema_version": 1, "port": port, "engines": rows, "roles": roles.Roles, "subagents": roles.Subagents}
+	doc := map[string]any{"schema_version": 1, "port": port, "engines": rows, "roles": roles.Roles, "subagents": roles.Subagents,
+		"budgets": roles.Budgets}
+	if roles.Budgets == nil {
+		doc["budgets"] = []controller.BudgetState{}
+	}
 	if roles.Subagents == nil {
 		doc["subagents"] = []controller.SubagentRow{}
 	}
@@ -393,6 +402,7 @@ func engineRows(views []parts.EngineView, stated bool, running []string, answer 
 type engineRoles struct {
 	Roles     []controller.RoleRow
 	Subagents []controller.SubagentRow
+	Budgets   []controller.BudgetState // each budgeted engine this period
 }
 
 func writeEngines(out io.Writer, rows []engineRow, port, answer int, asJSON bool, more ...engineRoles) error {
@@ -407,6 +417,9 @@ func writeEngines(out io.Writer, rows []engineRow, port, answer int, asJSON bool
 		return writeJSON(out, enginesDocument(rows, port, roles))
 	}
 	defer writeRoles(out, roles)
+	if len(roles.Budgets) > 0 {
+		defer func() { _, _ = fmt.Fprintln(out); writeBudgets(out, roles.Budgets) }()
+	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(table, "ENGINE\tIN THE FILE\tRUNNING\tTYPE\tWHERE\tKEY")
 	differs, unstated := false, false

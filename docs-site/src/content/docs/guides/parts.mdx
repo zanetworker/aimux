@@ -206,6 +206,37 @@ A role reaches a session through its shell. `aimux model proxy env` reads the ro
 - A role whose engine the running proxy does not answer with is not set, and it says which engine.
 - `aimux model proxy env --off` takes the variable back, and only when aimux set it.
 
+## Budgets
+
+An engine can have a budget: what it may spend in a calendar period on this machine's clock, a day from midnight, a week from Monday, a month from the 1st. It counts what passed the model proxy on that engine, every role and every session, each call priced at list prices the way `aimux cost` prices it. That is the spend through this engine; the provider's own bill can count more, such as traffic that did not pass the proxy. A budget warns, at 80% unless it says otherwise, and never stops a call.
+
+```bash
+aimux engine budget vertex 300                     # US dollars per month
+aimux engine budget vertex 280 --currency EUR --usd-rate 0.92 --per week --warn-at 90
+aimux engine budget codex 50M --tokens --per day   # input and output tokens
+aimux engine budget vertex --clear
+```
+
+```yaml
+vertex:
+  type: vertex
+  project: my-project
+  location: global
+  budget: {limit: 300, per: month}   # currency USD when left out; usd_rate required for any other
+codex:
+  budget: {tokens: 50M, per: day, warn_at: 90%}   # tokens (M and k allowed); warn_at, 80% when left out
+```
+
+The keys are `limit` (money) or `tokens`, `per`, and optionally `warn_at`, `currency` and `usd_rate`. An engine takes a budget once the file states it (`aimux engine enable anthropic` states a built-in one); a budget never changes which engines run. A budget in another currency needs `usd_rate`, what one US dollar is in it, set by you and never fetched. A token budget has no currency. `at_limit` is not accepted yet: refusing calls at the limit is not built. Each mistake is named at its line, as the rest of the section is, and a budget with a mistake is an error in `aimux cost` rather than left out. When the ledger has lines missing or torn, every budget is marked `≥` (`incomplete` in the JSON). A proxy that ran with its ledger off left no record of those calls, which the figure cannot show yet.
+
+Where it stands shows in `aimux cost` (above the table, whatever `--since` says), in `aimux engine list` (and its JSON, `budgets`), in the answer of `aimux engine budget`, and at `GET /api/budgets`:
+
+```text
+vertex: $212.40 of $300.00 this month (71%) · warns at $240.00 · starts again Jan 1
+```
+
+`≥` in front of the spend means part of it was priced at the cheap end of a guess (cache writes whose lifetime was not recorded) or not at all, so the real figure may be higher. Past the warning the line says `past its warning`, and at the limit `reached`.
+
 ## Switch engine inside a session
 
 After `eval "$(aimux model proxy env)"`, sessions started from that shell list one Codex model in `/model`, next to the Claude ones, so switching engine is a choice from the list:  This one row is all `ANTHROPIC_CUSTOM_MODEL_OPTION` can carry; for a row per model the proxy can answer, start the session with `aimux claude` (below).
@@ -349,12 +380,13 @@ The `FIX` section lists a command only for the checks that have one; a rate limi
 
 ## The same answers for the dashboard
 
-The dashboard's server gives three of these reports as JSON, from the functions the commands print from, so a page and a terminal cannot disagree. Each reads only.
+The dashboard's server gives four of these reports as JSON, from the functions the commands print from, so a page and a terminal cannot disagree. Each reads only.
 
 | Address | The command it matches | What it answers with |
 |---|---|---|
 | `GET /api/services` | `aimux status --json` | The same document: `cli_build`, `services` (each with its `id` in the registry, `state`, `build` and `address`) and `attention`, what is wrong with the command that fixes it; each attention item also has `id`, the problem's ID (`service:<id>:<kind>` or `service:<id>:<its words>`), `service`, and `kind` when aimux can offer an action for it (`older-build`, `former-label`) |
 | `GET /api/proxy/doctor` | `aimux model proxy doctor --json` | The same document (`port`, `verdict`, `allowance` once the proxy has seen an answer that states it, `findings`, each with a `level`, a `detail` and, where a command fixes it, a `fix`) with one difference: the finding about the shell is left out, since a page is not in one, so the `verdict` is the worst of the others Both read only, except that they may create or refresh the index beside the ledger (`~/.aimux/ledger/index-v<N>.db`), which the `served` check reads |
-| `GET /api/engines` | `aimux engine list --json` | The same document: `engines`, `roles` and `subagents`. The subagent definitions are those of your home folder and of the folder the dashboard was started in |
+| `GET /api/engines` | `aimux engine list --json` | The same document: `engines`, `roles`, `subagents` and `budgets`. The subagent definitions are those of your home folder and of the folder the dashboard was started in |
+| `GET /api/budgets` | the `budgets` of `aimux engine list --json` | `budgets`: each budgeted engine with `unit` (money or tokens), `currency`, `limit`, `spent`, `share`, `warn_at`, `state` (ok, warn, reached), `per`, `period_start`, `resets_at`, `calls` and `floor` |
 
-When one of them cannot be read (a config file with a problem, a secret store that is locked), the answer is a 500 with an `error` saying why. The dashboard's [System tab](/guides/web-dashboard/#system) shows all three.
+When one of them cannot be read (a config file with a problem, a secret store that is locked), the answer is a 500 with an `error` saying why. The dashboard's [System tab](/guides/web-dashboard/#system) shows the first three; the budgets are not on it yet.

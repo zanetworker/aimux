@@ -1,11 +1,11 @@
 package web
 
 import (
-	"fmt"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -451,7 +451,9 @@ func TestSessionDiffsHandler_WithSessionFile(t *testing.T) {
 	s.sessionRoots = []string{tmpDir}
 	s.SetProviderLookup(func(name string) interface {
 		ParseTrace(string) ([]trace.Turn, error)
-	} { return &provider.Claude{} })
+	} {
+		return &provider.Claude{}
+	})
 	go func() { _ = s.Start() }()
 	defer s.Stop()
 	time.Sleep(100 * time.Millisecond)
@@ -1070,7 +1072,9 @@ func TestHandleGetTrace_RemoteAgent(t *testing.T) {
 	s.SetDiscoverFunc(func() ([]agent.Agent, error) { return agents, nil })
 	s.SetProviderLookup(func(name string) interface {
 		ParseTrace(string) ([]trace.Turn, error)
-	} { return &provider.Claude{} })
+	} {
+		return &provider.Claude{}
+	})
 	s.SetSessionStore(sessionStore)
 	s.SetOTELStore(otelStore)
 
@@ -1153,7 +1157,9 @@ func TestHandleGetTrace_LocalAgent(t *testing.T) {
 	s.SetDiscoverFunc(func() ([]agent.Agent, error) { return agents, nil })
 	s.SetProviderLookup(func(name string) interface {
 		ParseTrace(string) ([]trace.Turn, error)
-	} { return &provider.Claude{} })
+	} {
+		return &provider.Claude{}
+	})
 
 	go func() { _ = s.Start() }()
 	defer s.Stop()
@@ -1362,13 +1368,13 @@ func TestHandleMachine(t *testing.T) {
 	get := func(s *Server, path string) (int, map[string]any, string) {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		handler := map[string]http.HandlerFunc{"/api/services": s.handleServices, "/api/proxy/doctor": s.handleProxyDoctor, "/api/engines": s.handleEngines, "/api/models": s.handleModels}[path]
+		handler := map[string]http.HandlerFunc{"/api/services": s.handleServices, "/api/proxy/doctor": s.handleProxyDoctor, "/api/engines": s.handleEngines, "/api/models": s.handleModels, "/api/budgets": s.handleBudgets}[path]
 		handler(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		var doc map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &doc)
 		return rec.Code, doc, rec.Body.String()
 	}
-	paths := []string{"/api/services", "/api/proxy/doctor", "/api/engines", "/api/models"}
+	paths := []string{"/api/services", "/api/proxy/doctor", "/api/engines", "/api/models", "/api/budgets"}
 
 	// A server handed no readers says so, as JSON, and is not a server error.
 	for _, path := range paths {
@@ -1397,8 +1403,15 @@ func TestHandleMachine(t *testing.T) {
 		Models: func(context.Context) (any, error) {
 			return controller.ModelsReport{Rows: []controller.ModelRow{{Name: "codex:gpt-6.2-sol", Engine: "codex", Window: 475000, Calls: 9}}}, nil
 		},
+		Budgets: func(context.Context) (any, error) {
+			return map[string]any{"budgets": []controller.BudgetState{{Engine: "vertex", Unit: controller.BudgetMoney, Limit: 300, Spent: 212.4, State: controller.BudgetOK}}}, nil
+		},
 	})
-	code, doc, body := get(s, "/api/services")
+	code, doc, body := get(s, "/api/budgets")
+	if budgets, _ := doc["budgets"].([]any); code != http.StatusOK || len(budgets) != 1 || budgets[0].(map[string]any)["engine"] != "vertex" {
+		t.Fatalf("budgets: %d %s", code, body)
+	}
+	code, doc, body = get(s, "/api/services")
 	services, _ := doc["services"].([]any)
 	if code != http.StatusOK || doc["cli_build"] != "326" || len(services) != 2 {
 		t.Fatalf("services: %d %s", code, body)
@@ -1426,6 +1439,9 @@ func TestHandleMachine(t *testing.T) {
 		},
 		Engines: func(context.Context) (any, error) { return nil, errors.New("config.yaml: line 3: not a mapping") },
 		Models:  func(context.Context) (any, error) { return nil, errors.New("read the ledger: the index is locked") },
+		Budgets: func(context.Context) (any, error) {
+			return nil, errors.New("config.yaml: line 9: a budget needs a limit")
+		},
 	})
 	for _, path := range paths {
 		code, doc, body := get(s, path)

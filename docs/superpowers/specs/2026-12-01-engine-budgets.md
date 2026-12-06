@@ -166,7 +166,7 @@ From the Codex review (gpt-6.2-astra, 2026-12-06) and the owner's answers:
    lifetime and partial usage recorded and priced. Left: the charges the token counts do not show (web search,
    fast mode, compaction), engines' own `prices`, and the TUI cost view, the dashboard's header and `/api/costs`
    on the meter (this closes stage 4c).
-2. Budgets: `budget` parsed and checked, `aimux engine budget`, `controller.Budgets` (spent, limit,
+2. Budgets. Done: `budget` parsed and checked, `aimux engine budget`, `controller.Budgets`, the lines in `aimux cost` and `aimux engine list`, `GET /api/budgets`. Left: the route answer, the System screens, the HUD file and segment, the notification. As planned: `aimux engine budget`, `controller.Budgets` (spent, limit,
    remaining, when it starts again) in `aimux cost`, `aimux engine list`, the route answer, the TUI System
    view and the dashboard System tab (`GET /api/budgets`); the thresholds as needs-you items and the proxy's
    notification; `~/.aimux/budgets.json` and its claude-hud segment.
