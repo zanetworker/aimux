@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -21,7 +22,7 @@ import (
 // since it spends the owner's project. Design: docs/superpowers/specs/2026-12-01-vertex-engine.md.
 type vertexTarget struct {
 	project, location string
-	token             func(context.Context) (string, error)
+	login             VertexLogin
 
 	mu      sync.Mutex
 	refused map[string]bool // betas Vertex refused, by name: left out of every later request
@@ -66,17 +67,31 @@ func vertexOrigin(location string) string {
 	return "https://" + location + "-aiplatform.googleapis.com"
 }
 
-// WithVertex adds a Vertex engine called name, for project and location. token gives the Mac's Google token
+// VertexLogin is the Mac's Google login as a Vertex engine uses it. Token gives the access token for a request;
+// it must return by the request's context, so a login that stalls fails that request alone, and an error that
+// wraps ErrVertexLoginSlow says the login was slow rather than missing. Forget is called with a token Vertex
+// refused, since the owner is then told to log in again: if that is the token the login holds, it is dropped and
+// the next Token looks the login up again. Forget may be nil.
+type VertexLogin struct {
+	Token  func(context.Context) (string, error)
+	Forget func(refused string)
+}
+
+// ErrVertexLoginSlow is a Google login that gave no token in time: the call is worth trying again, and the
+// login is not to be replaced.
+var ErrVertexLoginSlow = errors.New("the Google login gave no token in time")
+
+// WithVertex adds a Vertex engine called name, for project and location. login gives the Mac's Google token
 // when a request needs one; it is sent to Google and nowhere else, and written nowhere.
-func WithVertex(name, project, location string, token func(context.Context) (string, error)) (HandlerOption, error) {
+func WithVertex(name, project, location string, login VertexLogin) (HandlerOption, error) {
 	if !vertexLocation.MatchString(location) {
 		return nil, fmt.Errorf("vertex %s: the location is global, us, eu or a region such as us-east5", name)
 	}
-	return withVertexAt(name, project, location, vertexOrigin(location), token)
+	return withVertexAt(name, project, location, vertexOrigin(location), login)
 }
 
 // withVertexAt is WithVertex with the Google origin given, for tests.
-func withVertexAt(name, project, location, origin string, token func(context.Context) (string, error)) (HandlerOption, error) {
+func withVertexAt(name, project, location, origin string, login VertexLogin) (HandlerOption, error) {
 	if !upstreamName.MatchString(name) || name == engineCodex || name == engineAnthropic {
 		return nil, fmt.Errorf("vertex engine name %q: use lower-case letters, digits and hyphens, starting with a letter, and not %s or %s", name, engineCodex, engineAnthropic)
 	}
@@ -96,7 +111,7 @@ func withVertexAt(name, project, location, origin string, token func(context.Con
 			c.upstreams = map[string]*namedUpstream{}
 		}
 		own := *engine
-		c.upstreams[name] = &namedUpstream{name: name, engine: &own, vertex: &vertexTarget{project: project, location: location, token: token}}
+		c.upstreams[name] = &namedUpstream{name: name, engine: &own, vertex: &vertexTarget{project: project, location: location, login: login}}
 	}, nil
 }
 
@@ -111,8 +126,12 @@ func serveVertex(w http.ResponseWriter, r *http.Request, path string, body []byt
 		writeError(w, http.StatusBadRequest, "invalid_request_error", fmt.Sprintf("%s: the model is a Vertex publisher model id, such as claude-opus-5-5", u.name))
 		return
 	}
-	token, err := u.vertex.token(r.Context())
-	if err != nil || token == "" {
+	token, err := u.vertex.login.Token(r.Context())
+	switch {
+	case errors.Is(err, ErrVertexLoginSlow):
+		writeError(w, http.StatusGatewayTimeout, "api_error", u.name+": the Google login did not answer in time; try again")
+		return
+	case err != nil || token == "":
 		// What went wrong may name files and accounts; the session is told what to run.
 		writeError(w, http.StatusBadGateway, "api_error", fmt.Sprintf(errNoGoogleLogin, u.name))
 		return
@@ -128,7 +147,7 @@ func serveVertex(w http.ResponseWriter, r *http.Request, path string, body []byt
 	}
 	target := "/v1/projects/" + u.vertex.project + "/locations/" + u.vertex.location + "/publishers/anthropic/models/" + model + ":" + method
 
-	attempt := func(w http.ResponseWriter) {
+	attempt := func(w http.ResponseWriter) forwardResult {
 		out := r.Clone(r.Context())
 		out.URL.RawQuery = ""
 		out.Header = http.Header{}
@@ -143,19 +162,20 @@ func serveVertex(w http.ResponseWriter, r *http.Request, path string, body []byt
 			out.Header.Set("Anthropic-Beta", betas)
 		}
 		out.Header.Set("Authorization", "Bearer "+token)
-		serveForwardedMessage(w, r, out, target, sent, request, u.name, u.engine, config, true)
+		return serveForwardedMessage(w, r, out, target, sent, request, u.name, u.engine, config, true)
 	}
 	first := &holdRefusal{w: w}
-	attempt(first)
-	if !first.held {
-		return
-	}
-	if u.vertex.learn(first.body.Bytes(), r.Header.Values("Anthropic-Beta")) {
+	result := attempt(first)
+	if first.held && u.vertex.learn(first.body.Bytes(), r.Header.Values("Anthropic-Beta")) {
 		// A beta Vertex does not take: sent again once without it, and left out from now on.
-		attempt(w)
-		return
+		result = attempt(w)
+	} else if first.held {
+		first.release()
 	}
-	first.release()
+	if result.KeyRefused && u.vertex.login.Forget != nil {
+		// The client was told to log in again; the next request then uses that login, not this one.
+		u.vertex.login.Forget(token)
+	}
 }
 
 // vertexBody is body as Vertex takes it: the model out (it is in the path) and anthropic_version in. Every
