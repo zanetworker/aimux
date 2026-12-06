@@ -3,6 +3,8 @@ package views
 import (
 	"strings"
 	"testing"
+
+	"github.com/zanetworker/aimux/internal/agent"
 )
 
 func TestSetTaskSummaryStoresCounts(t *testing.T) {
@@ -120,5 +122,18 @@ func TestK8sStatusDisconnected(t *testing.T) {
 	status := h.renderK8sStatus()
 	if !strings.Contains(status, "disconnected") {
 		t.Errorf("renderK8sStatus() = %q, want it to contain 'disconnected'", status)
+	}
+}
+
+// The cost box is the agents' costs summed; when any is a floor the total says so with ≥.
+func TestHeader_CostBoxMarksAFloor(t *testing.T) {
+	h := NewHeaderView()
+	h.SetAgents([]agent.Agent{{EstCostUSD: 1.25}, {EstCostUSD: 2}})
+	if out := h.renderInfoBoxes(); !strings.Contains(out, "$3.25") || strings.Contains(out, "≥") {
+		t.Errorf("exact total:\n%s", out)
+	}
+	h.SetAgents([]agent.Agent{{EstCostUSD: 1.25}, {EstCostUSD: 2, CostFloor: true}})
+	if out := h.renderInfoBoxes(); !strings.Contains(out, "≥$3.25") {
+		t.Errorf("a floor in the total:\n%s", out)
 	}
 }

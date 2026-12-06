@@ -386,6 +386,9 @@ func createWebServer(port int) *web.Server {
 	})
 	s.SetActivity(localActivity(registry, home))
 	s.SetProfiles(controller.NewSessionProfiles(home, cmd.ProfileDir()))
+	spend := controller.NewSessionSpend(home)
+	spend.Refresh() // read once before serving, so the first answer is not the transcripts' estimate
+	s.SetSpend(spend)
 	s.SetProfileDir(cmd.ProfileDir())
 	s.SetSearchFunc(func(q string, automated bool) ([]search.Result, error) {
 		rs, _, err := interactiveSearch.Query(context.Background(), q, dashboardSearchOpts(automated))

@@ -114,24 +114,29 @@ type Agent struct {
 	// Activity is the session state service's answer (sessionstate:
 	// working, needs_you, idle, gone), set by controller.LocalActivity;
 	// "" until then. Status follows it where it says more.
-	Activity     string
-	TMuxSession  string
-	CPUPercent   float64
-	MemoryMB     uint64
-	GitBranch    string
-	TokensIn     int64
-	TokensOut    int64
-	EstCostUSD   float64
-	TeamName     string
-	TaskID       string
-	TaskSubject  string
-	LastActivity time.Time
-	GroupCount   int           // number of processes grouped into this entry (0 or 1 = single)
-	GroupPIDs    []int         // PIDs of grouped processes (for drill-down)
-	LastAction   string        // most recent tool call, e.g. "Ed main.go", "Sh go test"
-	ParentPID    int           // process tree parent (0 = top-level)
-	Subagent     subagent.Info // from OTEL correlation
-	Badges       []BadgeValue  // evaluated badge results from project files
+	Activity    string
+	TMuxSession string
+	CPUPercent  float64
+	MemoryMB    uint64
+	GitBranch   string
+	TokensIn    int64
+	TokensOut   int64
+	EstCostUSD  float64
+	// CostFromLedger: EstCostUSD is the ledger's priced spend for the session (controller.SessionSpend), not the
+	// transcript's estimate. CostFloor: part of it was priced at the cheap end of a guess or not at all, so the
+	// real cost may be higher.
+	CostFromLedger bool
+	CostFloor      bool
+	TeamName       string
+	TaskID         string
+	TaskSubject    string
+	LastActivity   time.Time
+	GroupCount     int           // number of processes grouped into this entry (0 or 1 = single)
+	GroupPIDs      []int         // PIDs of grouped processes (for drill-down)
+	LastAction     string        // most recent tool call, e.g. "Ed main.go", "Sh go test"
+	ParentPID      int           // process tree parent (0 = top-level)
+	Subagent       subagent.Info // from OTEL correlation
+	Badges         []BadgeValue  // evaluated badge results from project files
 	// Profile is the profile the session was started from (aimux spawn --profile), empty for none, and ProfileNote
 	// what it means in one line; both set by controller.SessionProfiles.
 	Profile     string
@@ -240,6 +245,9 @@ func (a Agent) FormatCPU() string {
 //	12.5  -> "$12.50"
 //	0     -> "$0.00"
 func (a Agent) FormatCost() string {
+	if a.CostFloor {
+		return fmt.Sprintf("≥$%.2f", a.EstCostUSD)
+	}
 	return fmt.Sprintf("$%.2f", a.EstCostUSD)
 }
 

@@ -7,6 +7,8 @@ description: Per-agent and per-turn cost estimation with model-aware pricing.
 
 aimux tracks token usage (input, output, cache read, cache write) per agent and calculates cost using per-million-token pricing. Costs appear on agent cards, in the trace view per turn, and in the stats bar as a total.
 
+An agent whose session passed the model proxy shows what the ledger says it cost: each of its model calls priced on its own at list prices, the way `aimux cost` prices them (read every 15 seconds, off the screen's thread). This is the figure on the TUI's agent rows, its header and cost view (`c`), and the dashboard's cards, stats bar and `GET /api/costs` (`cost_floor` per project). A cost marked `≥` is a floor: part of it was priced at the cheap end of a guess (cache writes whose lifetime was not recorded) or had no price. A session that talked to its provider directly is not in the ledger and keeps the estimate its transcript gives, which can run high when several transcripts count the same usage. The totals are still those of the agents on screen; a session that has ended leaves them.
+
 ## Supported Models
 
 | Model | Input ($/M) | Output ($/M) | Cache Read | Cache Write |

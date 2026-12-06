@@ -54,6 +54,7 @@ type Server struct {
 	sessionRoots  []string // nil means defaultSessionRoots()
 	activity      *controller.LocalActivity
 	profiles      *controller.SessionProfiles
+	spend         *controller.SessionSpend
 	profileDir    string // where the owner's profiles are; the builtins are always listed
 
 	// Discovery cache to avoid redundant ps/tmux scans
@@ -135,6 +136,12 @@ func (s *Server) SetProfiles(p *controller.SessionProfiles) {
 	s.profiles = p
 }
 
+// SetSpend makes every discovery carry each session's cost priced from the ledger (controller.SessionSpend), as
+// the TUI shows it; the header, the cards and /api/costs sum it.
+func (s *Server) SetSpend(sp *controller.SessionSpend) {
+	s.spend = sp
+}
+
 func (s *Server) SetLaunchFunc(fn func(opts spawn.LaunchOpts) (spawn.LaunchResult, error)) {
 	s.launchFn = fn
 }
@@ -164,6 +171,7 @@ func (s *Server) cachedDiscover() ([]agent.Agent, error) {
 	s.enrichRemoteAgents(agents)
 	s.activity.Apply(agents)
 	s.profiles.Apply(agents)
+	s.spend.Apply(agents)
 	s.cacheAgents = agents
 	s.cacheTime = time.Now()
 	return agents, nil

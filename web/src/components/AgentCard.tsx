@@ -1,5 +1,6 @@
 import type { Agent } from '../types';
 import { stateLabel } from './stateLabel';
+import { money } from './money';
 import { normalizeLocation } from '../utils';
 
 interface Props {
@@ -73,7 +74,7 @@ export function AgentCard({ agent, selected, starred, onClick, onKill, onToggleS
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
       role="button"
       tabIndex={0}
-      aria-label={`${title || agent.Name}: ${stateLabel(agent)}, $${(agent.EstCostUSD || 0).toFixed(2)}`}
+      aria-label={`${title || agent.Name}: ${stateLabel(agent)}, ${money(agent.EstCostUSD, agent.CostFloor)}`}
       className="agent-card"
       data-selected={selected || undefined}
       style={{
@@ -274,7 +275,7 @@ export function AgentCard({ agent, selected, starred, onClick, onKill, onToggleS
             {formatK(agent.TokensIn)} in / {formatK(agent.TokensOut)} out
           </span>
           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--green)' }}>
-            ${(agent.EstCostUSD || 0).toFixed(2)}
+            {money(agent.EstCostUSD, agent.CostFloor)}
           </span>
         </div>
       </div>

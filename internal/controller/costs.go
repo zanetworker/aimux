@@ -14,6 +14,7 @@ type ProjectCost struct {
 	TokensIn   int64   `json:"tokens_in"`
 	TokensOut  int64   `json:"tokens_out"`
 	CostUSD    float64 `json:"cost"`
+	CostFloor  bool    `json:"cost_floor,omitempty"` // an agent's cost was priced at the cheap end of a guess
 	AgentCount int     `json:"agent_count"`
 }
 
@@ -35,6 +36,7 @@ func CostsByProject(agents []agent.Agent) []ProjectCost {
 		e.TokensIn += a.TokensIn
 		e.TokensOut += a.TokensOut
 		e.CostUSD += a.EstCostUSD
+		e.CostFloor = e.CostFloor || a.CostFloor
 		e.AgentCount++
 	}
 	out := make([]ProjectCost, 0, len(groups))
