@@ -573,12 +573,10 @@ func TestAgentsViewSortByAge(t *testing.T) {
 	v.SetAgents(freshAgents)
 
 	// Age sort is by AgeTime ascending (oldest first = earliest StartTime first).
-	sel := v.Selected()
-	if sel == nil {
-		t.Fatal("Selected() is nil after SetAgents with age sort")
-	}
-	if sel.ShortProject() != "oldest" {
-		t.Errorf("first agent after age sort = %q, want %q", sel.ShortProject(), "oldest")
+	// The order is read from the list, not from Selected(): s keeps the cursor
+	// on the session it was on, so the cursor is not on the first row.
+	if first := v.Agents()[0].ShortProject(); first != "oldest" {
+		t.Errorf("first agent after age sort = %q, want %q", first, "oldest")
 	}
 }
 
@@ -608,13 +606,14 @@ func TestAgentsViewSortByAgeFallback(t *testing.T) {
 	v.SetAgents(freshAgents)
 
 	// Oldest first: "oldest" (5h ago via StartTime), then "onlyActivity" (3h via LastActivity),
-	// then "hasStart" (1h via StartTime, ignoring its LastActivity).
-	sel := v.Selected()
-	if sel == nil {
-		t.Fatal("Selected() is nil after SetAgents with age sort")
+	// then "hasStart" (1h via StartTime, ignoring its LastActivity). Read from
+	// the list: s keeps the cursor on its session, not on the first row.
+	var order []string
+	for _, a := range v.Agents() {
+		order = append(order, a.ShortProject())
 	}
-	if sel.ShortProject() != "oldest" {
-		t.Errorf("first agent after age sort = %q, want %q", sel.ShortProject(), "oldest")
+	if strings.Join(order, ",") != "oldest,onlyActivity,hasStart" {
+		t.Errorf("order after age sort = %v, want oldest,onlyActivity,hasStart", order)
 	}
 }
 

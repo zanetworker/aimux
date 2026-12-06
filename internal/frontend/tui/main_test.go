@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain gives the whole package an empty temp HOME and clears the AIMUX_*
@@ -27,6 +28,9 @@ func TestMain(m *testing.M) {
 			_ = os.Unsetenv(name)
 		}
 	}
+	// Screens show clock times (a trace's turns) in the local zone: one zone
+	// for everyone, so golden screens match on every machine.
+	time.Local = time.UTC
 	code := m.Run()
 	_ = os.RemoveAll(home)
 	os.Exit(code)

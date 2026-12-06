@@ -367,13 +367,8 @@ func TestOtelEnvForCmd_PreservesExisting(t *testing.T) {
 // TestViewTasks_NavigateAndBack verifies that T navigates to tasks view
 // and Esc returns to agents view.
 func TestViewTasks_NavigateAndBack(t *testing.T) {
-	app := App{
-		currentView: viewAgents,
-		agentsView:  views.NewAgentsView(),
-		tasksView:   views.NewTasksView(),
-		headerView:  views.NewHeaderView(),
-		otelStore:   aimuxotel.NewSpanStore(),
-	}
+	app := newHarness(t, 120, 30).app // the app newApp builds; only this test's state is set below
+	app.currentView = viewAgents
 	app.ctrl = newTestController()
 
 	// Navigate to tasks via T key
@@ -393,13 +388,8 @@ func TestViewTasks_NavigateAndBack(t *testing.T) {
 
 // TestViewTasks_QuitReturnsToAgents verifies that q in tasks view goes back.
 func TestViewTasks_QuitReturnsToAgents(t *testing.T) {
-	app := App{
-		currentView: viewTasks,
-		agentsView:  views.NewAgentsView(),
-		tasksView:   views.NewTasksView(),
-		headerView:  views.NewHeaderView(),
-		otelStore:   aimuxotel.NewSpanStore(),
-	}
+	app := newHarness(t, 120, 30).app // the app newApp builds; only this test's state is set below
+	app.currentView = viewTasks
 	app.ctrl = newTestController()
 	app.ctrl.Nav.NavigateTo(6, "Tasks") // viewTasks = 6
 
@@ -429,12 +419,8 @@ func TestRefreshTasks_SetsTaskSummary(t *testing.T) {
 
 // TestExecuteCommand_Tasks verifies the :tasks command.
 func TestExecuteCommand_Tasks(t *testing.T) {
-	app := App{
-		currentView: viewAgents,
-		tasksView:   views.NewTasksView(),
-		headerView:  views.NewHeaderView(),
-		otelStore:   aimuxotel.NewSpanStore(),
-	}
+	app := newHarness(t, 120, 30).app // the app newApp builds; only this test's state is set below
+	app.currentView = viewAgents
 	app.ctrl = newTestController()
 
 	result, _ := app.executeCommand("tasks")
@@ -454,11 +440,8 @@ func TestResolveCommand_Tasks(t *testing.T) {
 
 // TestNewCommand_OpensLauncher verifies that :new opens the Launcher directly.
 func TestNewCommand_OpensLauncher(t *testing.T) {
-	app := App{
-		currentView: viewAgents,
-		providers:   []provider.Provider{&provider.Claude{}},
-		cfg:         config.Config{},
-	}
+	app := newHarness(t, 120, 30).app // the app newApp builds; only this test's state is set below
+	app.currentView = viewAgents
 
 	result, _ := app.openLauncher()
 	a := result.(App)
@@ -472,12 +455,9 @@ func TestNewCommand_OpensLauncher(t *testing.T) {
 
 // TestLaunchCancel_ClearsState verifies that LaunchCancelMsg clears the launcher overlay.
 func TestLaunchCancel_ClearsState(t *testing.T) {
-	app := App{
-		launcherActive: true,
-		launcherView:   &views.LauncherView{},
-		agentsView:     views.NewAgentsView(),
-		otelStore:      aimuxotel.NewSpanStore(),
-	}
+	app := newHarness(t, 120, 30).app // the app newApp builds; only this test's state is set below
+	app.launcherActive = true
+	app.launcherView = &views.LauncherView{}
 
 	result, _ := app.Update(views.LaunchCancelMsg{})
 	a := result.(App)
@@ -697,14 +677,10 @@ func TestTraceRefreshMsg_ReloadsTrace(t *testing.T) {
 	_, _ = f.WriteString(appendData)
 	_ = f.Close()
 
-	app := App{
-		splitMode:    true,
-		splitTrace:   splitTrace,
-		activeTailer: &trace.Tailer{}, // non-nil to indicate active
-		traceRefresh: make(chan struct{}, 1),
-		otelStore:    aimuxotel.NewSpanStore(),
-		agentsView:   views.NewAgentsView(),
-	}
+	app := newHarness(t, 120, 30).app // the app newApp builds; only this test's state is set below
+	app.splitMode = true
+	app.splitTrace = splitTrace
+	app.activeTailer = &trace.Tailer{} // non-nil to indicate active
 
 	result, cmd := app.Update(traceRefreshMsg{})
 	a := result.(App)
@@ -722,14 +698,10 @@ func TestTraceRefreshMsg_ReloadsTrace(t *testing.T) {
 // TestTraceRefreshMsg_NoTailer verifies that traceRefreshMsg without an
 // active tailer does not return a re-arm command.
 func TestTraceRefreshMsg_NoTailer(t *testing.T) {
-	app := App{
-		splitMode:    true,
-		splitTrace:   views.NewLogsView(0, "", nil),
-		activeTailer: nil, // no tailer active
-		traceRefresh: make(chan struct{}, 1),
-		otelStore:    aimuxotel.NewSpanStore(),
-		agentsView:   views.NewAgentsView(),
-	}
+	app := newHarness(t, 120, 30).app // the app newApp builds; only this test's state is set below
+	app.splitMode = true
+	app.splitTrace = views.NewLogsView(0, "", nil)
+	app.activeTailer = nil // no tailer active
 
 	_, cmd := app.Update(traceRefreshMsg{})
 	if cmd != nil {
@@ -795,30 +767,20 @@ func TestProjectConfigMerge_NoDirReturnsGlobal(t *testing.T) {
 	}
 }
 
-// newTestAppForPending creates a minimal App with all views initialized so that
-// Update(instancesMsg{...}) can run without nil pointer panics.
+// newTestAppForPending is the app newApp builds, in the package's temp HOME
+// (TestMain), with the given pending agents and notifications and the bell
+// off, so Update(instancesMsg{...}) runs the production wiring. New tests use
+// newHarness, which also takes a *testing.T.
 func newTestAppForPending(pending map[string]agent.Agent) App {
-	app := App{
-		pendingAgents:  pending,
-		instances:      []agent.Agent{},
-		hiddenAgents:   make(map[string]bool),
-		prevStatuses:   make(map[int]agent.Status),
-		doneTimestamps: make(map[int]time.Time),
-		staleAgents:    make(map[int]bool),
-		otelStore:      aimuxotel.NewSpanStore(),
-		agentsView:     views.NewAgentsView(),
-		headerView:     views.NewHeaderView(),
-		costsView:      views.NewCostsView(),
-		previewPane:    views.NewPreviewPane(),
-		sessionsView:   views.NewSessionsView(),
-		tasksView:      views.NewTasksView(),
-		teamsView:      views.NewTeamsView(),
-		healthView:     views.NewHealthView(),
-		helpView:       views.NewHelpView(),
-		cfg:            config.Default(),
-		traceRefresh:   make(chan struct{}, 1),
+	cfg := config.Default()
+	cfg.Notifications.Enabled = false
+	cfg.Notifications.Bell = false
+	// TestMain's temp HOME; no launch folder, as before, so lists are not
+	// scoped to one project.
+	app := newApp(cfg, os.Getenv("HOME"), "", nil)
+	if pending != nil {
+		app.pendingAgents = pending
 	}
-	app.ctrl = newTestController()
 	return app
 }
 

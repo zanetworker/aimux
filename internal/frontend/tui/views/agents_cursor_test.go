@@ -1,7 +1,10 @@
 package views
 
 import (
+	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/subagent"
@@ -290,5 +293,33 @@ func TestIndexOfSelected_NoIdentityOrNotInList(t *testing.T) {
 	}
 	if got := v.IndexOfSelected(v.Agents()); got < 0 || v.Agents()[got].PID != 100 {
 		t.Errorf("alpha selected: IndexOfSelected = %d, want alpha's index", got)
+	}
+}
+
+// TestSortKey_ReordersAtOnce: s changes the order on screen when pressed, not
+// at the next refresh, and the cursor stays on the session it was on.
+func TestSortKey_ReordersAtOnce(t *testing.T) {
+	v := NewAgentsView()
+	v.SetSize(160, 30)
+	v.SetAgents([]agent.Agent{
+		{PID: 1, Name: "api", WorkingDir: "/src/api", Status: agent.StatusActive},
+		{PID: 2, Name: "web", WorkingDir: "/src/web", Status: agent.StatusIdle},
+		{PID: 3, Name: "docs", WorkingDir: "/src/docs", Status: agent.StatusWaitingPermission},
+	})
+	v.SetCursor(1) // web
+	v.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+
+	if v.SortField() != "name" {
+		t.Fatalf("sort field = %q, want name", v.SortField())
+	}
+	var order []string
+	for _, a := range v.Agents() {
+		order = append(order, a.Name)
+	}
+	if strings.Join(order, ",") != "api,docs,web" {
+		t.Errorf("order after s = %v, want api,docs,web", order)
+	}
+	if got := v.Selected(); got == nil || got.Name != "web" || v.Cursor() != 2 {
+		t.Errorf("selected %+v at %d, want web at 2", got, v.Cursor())
 	}
 }

@@ -73,7 +73,8 @@ Every change must pass all applicable tiers before merge:
 
 **TUI screens** (`go test ./internal/frontend/tui/ -run TestScreen`, on TUI changes)
 - `harness_test.go` builds the app through `newApp` (what `NewApp` builds, from a temp home, without its side effects), sends refreshes and keys, compares the screen (clipped as Bubble Tea's renderer clips it) with `testdata/screens/*.golden`; `-update` rewrites them
-- A new view or a changed layout gets a golden screen; a refresh that changes nothing must draw the same screen (`TestScreen_SameRefreshSameScreen`)
+- A new view or a changed layout gets a golden screen named `<view>-<state>-<W>x<H>` (`TestScreens_EveryViewHasAGoldenScreen` enforces one per view); a refresh that changes nothing must draw the same screen (`TestScreen_SameRefreshSameScreen`)
+- Where a test goes (controller, view, harness, screen, e2e): the table in CONTRIBUTING.md "Where a test goes"; app behaviour across refreshes and keys uses `newHarness`, an `App{...}` literal only for one method over a few fields
 - The package's `TestMain` gives every test a temp `HOME`: never read or write the owner's `~/.aimux` or `~/.claude` from a TUI test
 - The real binary's TUI: `test/e2e/discovery/tuicheck` drives it in a tmux pane in the e2e container (stand-in agents, seeded sessions); a step is keys plus text that must appear or be gone. Use it for what the harness cannot reach: the split view's embedded terminal, startup, quitting
 
