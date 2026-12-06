@@ -121,19 +121,22 @@ func TestSetAndClearBudget(t *testing.T) {
 	}
 }
 
-// The built-in engines take a budget though the file states nothing else about them.
-func TestSetBudget_BuiltInEngines(t *testing.T) {
-	file := writeConfig(t, "parts:\n  inference-proxy:\n    enabled: true\n")
+// A budget never changes which engines run: an engine the file does not state, built-in or not, is refused,
+// since adding it would make the file's list of engines the whole list.
+func TestSetBudget_OnlyStatedEngines(t *testing.T) {
+	before := "parts:\n  inference-proxy:\n    enabled: true\n"
+	file := writeConfig(t, before)
 	for _, engine := range []string{EngineCodex, EngineAnthropic} {
-		if err := SetBudget(file, engine, Budget{Tokens: 50_000_000, Per: PerDay}); err != nil {
-			t.Fatalf("%s: %v", engine, err)
+		if err := SetBudget(file, engine, Budget{Tokens: 50_000_000, Per: PerDay}); err == nil || !strings.Contains(err.Error(), "first") {
+			t.Fatalf("%s: %v; want a refusal saying to add it first", engine, err)
 		}
 	}
-	s, err := Load(file)
-	if err != nil || len(s.Validate()) != 0 {
-		t.Fatalf("%v %+v", err, s.Validate())
+	if readFile(t, file) != before {
+		t.Fatal("a refused budget changed the file")
 	}
-	if b := s.Parts["inference-proxy"].Engine(EngineCodex).Budget; b == nil || b.Tokens != 50_000_000 {
-		t.Fatalf("codex budget %+v", b)
+	// Once the file states it, it takes one.
+	file = writeConfig(t, before+"    engines:\n      anthropic:\n        enabled: true\n")
+	if err := SetBudget(file, EngineAnthropic, Budget{Limit: 50, Per: PerMonth}); err != nil {
+		t.Fatal(err)
 	}
 }

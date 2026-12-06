@@ -151,9 +151,11 @@ func TokenCount(text string) (int64, bool) {
 // would not be valid is refused and nothing is written.
 func SetBudget(file, engine string, b Budget) error {
 	return change(file, func(s Settings) ([]step, error) {
+		// Only an engine the file states: naming another, even a built-in one, would change which engines the
+		// proxy runs (a stated list is the whole list), which a budget must never do.
 		e, stated := s.Parts[proxyPart].Engines[engine]
-		if !stated && engine != EngineCodex && engine != EngineAnthropic {
-			return nil, fmt.Errorf("the file has no engine called %s", plain(engine))
+		if !stated {
+			return nil, fmt.Errorf("the file states no engine called %s; add it under parts.inference-proxy.engines first (aimux engine enable %s for a built-in one)", plain(engine), plain(engine))
 		}
 		var steps []step
 		if e.Budget != nil {
