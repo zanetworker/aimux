@@ -175,3 +175,31 @@ func TestSessionSpend_PartialAndUnknownUsageMakeAFloor(t *testing.T) {
 		t.Fatalf("floors %v %v %v; want partial and answered-unknown floors, a refused call not", agents[0].CostFloor, agents[1].CostFloor, agents[2].CostFloor)
 	}
 }
+
+// Apply reads the ledger again once the last reading is older than the TTL, and not before.
+func TestSessionSpend_ReadsAgainAfterTheTTL(t *testing.T) {
+	dir := meterLedger(t, modelCall("s", meterDay, "claude-opus-5-5", "claude-opus-5-5", 1000, 0, 0, ledger.OutcomeOK))
+	readAt := func(s *SessionSpend) time.Time { s.mu.Lock(); defer s.mu.Unlock(); return s.readAt }
+
+	fresh := &SessionSpend{LedgerDir: dir, TTL: time.Hour}
+	fresh.Refresh()
+	first := readAt(fresh)
+	fresh.Apply(nil)
+	time.Sleep(50 * time.Millisecond)
+	if !readAt(fresh).Equal(first) {
+		t.Error("read again within the TTL")
+	}
+
+	stale := &SessionSpend{LedgerDir: dir, TTL: time.Nanosecond}
+	stale.Refresh()
+	first = readAt(stale)
+	time.Sleep(time.Millisecond)
+	stale.Apply(nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for readAt(stale).Equal(first) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if readAt(stale).Equal(first) {
+		t.Error("did not read again after the TTL")
+	}
+}
