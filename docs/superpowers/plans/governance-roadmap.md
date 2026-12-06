@@ -42,9 +42,9 @@ Two sessions share the work (agreed 2026-12-04): **the driver** (this programme'
 |---|---|---|
 | **In progress** | 4d's last live check: a Wingman turn through the entrance (slice 3), waiting on remote serve's restart. 4d's done-when itself is verified live (2026-12-05): `aimux spawn --profile research` and `--profile coding` each recorded in `aimux timeline`, one as `sandbox ax-resear-… · profile research`, the other as `host · profile coding · started by aimux spawn`, each with an ok model call; Claude Code's first-run screens in a fresh sandbox fixed in [#276](https://github.com/zanetworker/aimux/pull/276) | driver; fork-aimux-upgrade |
 | **Next** | The Vertex engine (spec agreed, [#273](https://github.com/zanetworker/aimux/pull/273)). Slice 1 done ([#278](https://github.com/zanetworker/aimux/pull/278), `2026-12-05-vertex-replay.md`): on the owner's corporate project the rewrite streams, runs tools, reports the served model and hits the cache better than Claude Code's own Vertex mode; signed thinking crosses providers both ways; an unpinned subagent stays on Vertex; the engine must drop the one beta Vertex refuses (`advisor-tool-2026-03-01`). Slice 2 mostly in: the ledger keeps Vertex's `@` model versions ([#281](https://github.com/zanetworker/aimux/pull/281)); the engine itself ([#284](https://github.com/zanetworker/aimux/pull/284)): settings `type: vertex` with project and location become `--vertex`, requests built for Vertex on the Mac's Google login, refused betas learned, `count_tokens` answered locally, `engine_types` and `engine_targets` on health; checked live on the owner's project (tool round trip, cache hit, every call under the engine's name). Left in slice 2: the first-launch `/model` row and one payer per session (subagents and side calls stay on Vertex); then the cutover check. `claude-vertex` and `claude-sub` go away at the end | fork-aimux-upgrade |
-| Then | Stage 6, prices first (which also finishes 4c), then per-call routing and the eval engine; then 5d | whoever is free |
+| Then | Stage 6, prices first (which also finishes 4c) together with engine budgets (brought forward on 2026-12-06: the owner wants to know how close a monthly Vertex budget is), then per-call routing and the eval engine; then 5d | driver |
 | 5c (closed) | 5c, from findings to actions (design #250, agreed 2026-12-05): each item on the System overview's "needs you" list carries its insight, its evidence and an action previewed and taken on one key; the first set of actions without the subagent-role action (stage 6) or the unused-MCP-server action (later: skip does not stop a server); one ID per NeedsYou item, so a stale service is one item, not three; a macOS notification only when a new item needs the owner, linking to the System overview | driver |
-| Parked | Interactive-sandbox follow-ups (folder copy, resume by id, `aimux sandbox diff/apply`) until after stage 6; engine budgets (spec reviewed, review to fold in); 4b, 7, 8; the managed-sessions design | |
+| Parked | Interactive-sandbox follow-ups (folder copy, resume by id, `aimux sandbox diff/apply`) until after stage 6; 4b, 7, 8; the managed-sessions design | |
 | Done | Stages 0, 1, 2, 3, 4, 5 | |
 | Beside this list | Idle time and doze, in its own session. "Sign in with ChatGPT" for Codex, once it is open beyond launch partners | |
 
@@ -203,6 +203,8 @@ Base items from the product-shape draft: B1 the registry of parts, B2 the servic
 | 2026-12-05 | 5c: an upgrade is not reversible, so it is asked twice | A failed upgrade is rolled back, but one that answered on the new build is not undone by aimux |
 | 2026-12-05 | 5c: no "restart the sandbox's gateway" action | OpenShell 0.1.x has no gateway restart command; the item says what to do instead |
 | 2026-12-05 | 5c: the needs-you notification runs in the TUI and the dashboard, not remote serve | remote serve's composition cannot import cmd; a shared state file keeps several watchers to one note |
+| 2026-12-06 | The Vertex engine is live on the owner's machine: engine `vertex` in the settings, Opus 5.5 and Sonnet 5.5 answer through it, Claude Code's picker offers `vertex:claude-opus-5-5` ([#301](https://github.com/zanetworker/aimux/pull/301), [#303](https://github.com/zanetworker/aimux/pull/303)) | The owner asked for it in the picker; Haiku and Fable are not enabled in the project |
+| 2026-12-06 | Engine budgets come forward with prices, ahead of per-call routing; a budget at its warning share or limit becomes a needs-you item, so the 5c notification tells the owner | The owner wants to know when a $300 monthly Vertex budget is near, with budgets settable by anyone on any engine |
 | 2026-12-06 | 5b and 5c are closed | The owner closed both after the actions, the dashboard's Timeline-to-Trace link and the notification were built |
 
 
@@ -210,7 +212,6 @@ Base items from the product-shape draft: B1 the registry of parts, B2 the servic
 
 | Item | Where it lives | Resumes when |
 |---|---|---|
-| Budgets per engine, and a Vertex engine | [Budgets spec](../specs/2026-12-01-engine-budgets.md), [Vertex spec](../specs/2026-12-01-vertex-engine.md), drafted 2026-12-01; a Codex review brief was written but not run (Codex's quota was out) | The owner picks it up; first the Codex review, then the Vertex replay check. Budgets belong to stage 6 |
 | Evals | The eval session's design, research wiki, `wiki/agentic-evals/my-eval-loop/aimux-eval-engine-design.md` | Stage 1 is done and the owner says so; the two documents are then reconciled |
 | Policy from sessions | A profiler and a draft sandbox policy; a safety copy in the research repo under `raw/session-to-policy-scratch/` | The owner says what it should become |
 | Switching a session to another harness (`handoff`) | Governance spec, section 6 | Same-harness switching (stages 3 and 4) shows the need |
@@ -241,7 +242,7 @@ Base items from the product-shape draft: B1 the registry of parts, B2 the servic
 
 ## Waiting on the owner
 
-1. Restarting remote serve (started by hand on 2026-11-07, so it runs code from before 4d phase 2), for slice 3's live check: a Wingman turn through the entrance. The entrance itself is on since 2026-12-05.
+1. Slice 3's live check, a Wingman turn through the entrance: remote serve was restarted on 2026-12-06 and now runs as a LaunchAgent (`com.aimux.remote-serve`, starts at login, restarted by launchd when it stops), so the check can run whenever Wingman is used.
 2. Whether the hook may ever refuse a tool call (stage 5 reports only).
 3. Whether the Wingman writer's citation sentence should move so its prompt caches as well as the planner's.
 4. The open decisions at the end of the product-shape draft.
