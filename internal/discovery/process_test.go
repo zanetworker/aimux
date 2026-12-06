@@ -129,6 +129,12 @@ func TestIsClaudeProcess(t *testing.T) {
 		{"tmux claude", "user 123 0.0 0.0 0 0 s0 S 10:00 0:00 tmux new -s claude-proj", false},
 		{"chrome helper", "user 123 0.0 0.0 0 0 s0 S 10:00 0:00 /Applications/Claude.app/Contents/Helpers/chrome-native-host chrome-extension://abc", false},
 		{"zsh subprocess", "user 123 0.0 0.0 0 0 s0 S 10:00 0:00 /bin/zsh -c -l source /Users/test/.claude/shell-snapshots/snapshot.sh", false},
+		// A claude session whose arguments mention aimux, tmux or grep is still a session: `aimux claude` adds
+		// --settings ~/.aimux/pickers/<hash>.json, and a name or folder may hold any word.
+		{"started by aimux claude", "user 123 0.0 0.0 0 0 s0 S 10:00 0:00 /Users/test/.local/bin/claude --settings /Users/test/.aimux/pickers/b999.json --resume 6a4b", true},
+		{"folder named aimux", "user 123 0.0 0.0 0 0 s0 S 10:00 0:00 claude --add-dir /Users/test/src/aimux", true},
+		{"named tmux-notes", "user 123 0.0 0.0 0 0 s0 S 10:00 0:00 claude -n tmux-notes", true},
+		{"named grep-fix", "user 123 0.0 0.0 0 0 s0 S 10:00 0:00 claude -n grep-fix", true},
 	}
 
 	for _, tt := range tests {
