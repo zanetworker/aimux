@@ -1181,8 +1181,10 @@ func TestParserForRemote_FallbackSkipsLocal(t *testing.T) {
 // background cache.Save read the discovery slice while SetAgents sorted it in
 // place. Run with -race: the race detector reports the shared backing array.
 func TestInstancesMsg_CacheSaveDoesNotRaceWithSort(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	app := newTestAppForPending(map[string]agent.Agent{})
+	// A test App saves no cache unless given a path (App.cachePath).
+	path := filepath.Join(t.TempDir(), "last-seen.json")
+	app.cachePath = path
 
 	msg := instancesMsg{
 		{PID: 3, Name: "zeta", WorkingDir: "/z", Status: agent.StatusIdle},
@@ -1191,9 +1193,7 @@ func TestInstancesMsg_CacheSaveDoesNotRaceWithSort(t *testing.T) {
 	}
 	app.Update(msg)
 
-	// Wait for the background save to land under the temp HOME, so it never
-	// runs after t.Setenv restores the real HOME.
-	path := filepath.Join(os.Getenv("HOME"), ".aimux", "cache", "last-seen.json")
+	// Wait for the background save to land before the temp dir is removed.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		saved, _ := cache.Load(path)

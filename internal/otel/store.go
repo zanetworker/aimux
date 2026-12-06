@@ -1,6 +1,7 @@
 package otel
 
 import (
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -274,8 +275,9 @@ func (ss *SpanStore) SubagentInfoBySession(sessionID string) subagent.Info {
 }
 
 // SubagentsBySession returns all distinct subagent identities seen in OTEL
-// events for a session. Used to create virtual agent entries for in-process
-// subagents that don't have their own PID.
+// events for a session, in the order they first appeared (ties by ID), so
+// the rows built from them keep their place across refreshes. Used to create
+// virtual agent entries for in-process subagents that don't have their own PID.
 func (ss *SpanStore) SubagentsBySession(sessionID string) []subagent.Info {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
@@ -284,11 +286,37 @@ func (ss *SpanStore) SubagentsBySession(sessionID string) []subagent.Info {
 		return nil
 	}
 
-	seen := make(map[string]subagent.Info)
-	check := func(s *Span) {
-		if s.Subagent.HasIdentity() && s.Subagent.ID != "" {
-			seen[s.Subagent.ID] = s.Subagent
+	// Order is by a subagent's earliest span; each field comes from the
+	// earliest span that has it (the type may only arrive on a later event),
+	// so batches arriving out of order give the same answer.
+	type field struct {
+		value string
+		at    time.Time
+	}
+	type firstSeen struct {
+		id               string
+		start            time.Time
+		typ, parentAgent field
+	}
+	earliest := func(f *field, value string, at time.Time) {
+		if value != "" && (f.value == "" || at.Before(f.at)) {
+			*f = field{value: value, at: at}
 		}
+	}
+	seen := make(map[string]*firstSeen)
+	check := func(s *Span) {
+		if !s.Subagent.HasIdentity() || s.Subagent.ID == "" {
+			return
+		}
+		f, ok := seen[s.Subagent.ID]
+		if !ok {
+			f = &firstSeen{id: s.Subagent.ID, start: s.Start}
+			seen[s.Subagent.ID] = f
+		} else if s.Start.Before(f.start) {
+			f.start = s.Start
+		}
+		earliest(&f.typ, s.Subagent.Type, s.Start)
+		earliest(&f.parentAgent, s.Subagent.ParentID, s.Start)
 	}
 	check(root)
 	for _, child := range root.Children {
@@ -298,9 +326,19 @@ func (ss *SpanStore) SubagentsBySession(sessionID string) []subagent.Info {
 	if len(seen) == 0 {
 		return nil
 	}
-	result := make([]subagent.Info, 0, len(seen))
-	for _, info := range seen {
-		result = append(result, info)
+	ordered := make([]*firstSeen, 0, len(seen))
+	for _, f := range seen {
+		ordered = append(ordered, f)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if !ordered[i].start.Equal(ordered[j].start) {
+			return ordered[i].start.Before(ordered[j].start)
+		}
+		return ordered[i].id < ordered[j].id
+	})
+	result := make([]subagent.Info, len(ordered))
+	for i, f := range ordered {
+		result[i] = subagent.Info{ID: f.id, Type: f.typ.value, ParentID: f.parentAgent.value}
 	}
 	return result
 }
