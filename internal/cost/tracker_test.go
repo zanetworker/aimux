@@ -272,6 +272,9 @@ func TestPriced_DatedModelID(t *testing.T) {
 	if got, want := Calculate("claude-haiku-4-5-20251001", 1_000_000, 0, 0, 0), Calculate("claude-haiku-4-5", 1_000_000, 0, 0, 0); got != want || got == 0 {
 		t.Fatalf("dated id priced %v; want %v", got, want)
 	}
+	if !Priced("claude-haiku-4-5-20250919") {
+		t.Fatal("a date holding a 9 was not cut")
+	}
 	if Priced("claude-haiku-4-5-2025") {
 		t.Fatal("a suffix that is not a whole date was cut")
 	}

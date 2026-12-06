@@ -119,7 +119,7 @@ func MeterNotes(r MeterReport) []string {
 	}
 	if r.Unmatched == 1 {
 		notes = append(notes, "1 call with no session is counted in a row of its own.")
-	} else if r.Unmatched > 1 {
+	} else if r.Unmatched > 0 {
 		notes = append(notes, fmt.Sprintf("%d calls with no session are counted in a row of their own.", r.Unmatched))
 	}
 	if r.NoUsage > 0 {
