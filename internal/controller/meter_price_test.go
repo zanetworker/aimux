@@ -134,3 +134,58 @@ func TestMeter_AnsweredCallWithNoUsageMakesTheCostIncomplete(t *testing.T) {
 		t.Fatalf("row %+v total %+v; want 2 answered calls with unknown usage", got.Rows[0], got.Total)
 	}
 }
+
+// Cache writes are priced by the lifetime the ledger recorded. With no lifetime recorded they are priced at the
+// five-minute rate, the cheaper one, and the price is a floor: the cost may be higher, never lower.
+func TestCallPrice_CacheWriteLifetime(t *testing.T) {
+	nine, zero := int64(900), int64(0)
+	base := ledger.Line{Kind: ledger.KindModelCall, ResponseModel: "claude-opus-5-5", InputTokens: 1000, CacheWrite: 1000}
+	split, five, unknown := base, base, base
+	split.CacheWrite1h, five.CacheWrite1h = &nine, &zero
+	if p := CallPrice(split); !p.Priced || p.Floor || !near(p.USD, (100*5.00+900*8.00)/1e6) {
+		t.Errorf("split: %+v", p)
+	}
+	if p := CallPrice(five); p.Floor || !near(p.USD, 1000*5.00/1e6) {
+		t.Errorf("all five-minute: %+v", p)
+	}
+	if p := CallPrice(unknown); !p.Floor || !near(p.USD, 1000*5.00/1e6) {
+		t.Errorf("unknown lifetime: %+v; want the five-minute price, marked a floor", p)
+	}
+	// No cache writes: nothing to guess.
+	if p := CallPrice(ledger.Line{Kind: ledger.KindModelCall, ResponseModel: "claude-opus-5-5", InputTokens: 10}); p.Floor {
+		t.Errorf("no writes: %+v", p)
+	}
+}
+
+// A meter row counts the calls whose price is a floor and those whose usage is partial, so the screens can say
+// the figure is at least this much. A failed call's tokens are priced: they were billed.
+func TestMeter_FloorPartialAndFailedCalls(t *testing.T) {
+	unknownLifetime := modelCall("s", meterDay, "claude-opus-5-5", "claude-opus-5-5", 1000, 0, 0, ledger.OutcomeOK)
+	unknownLifetime.CacheWrite = 1000
+	cut := modelCall("s", meterDay.Add(time.Minute), "claude-opus-5-5", "claude-opus-5-5", 500, 0, 0, "client_gone")
+	cut.Partial = true
+	got, err := Meter(meterLedger(t, unknownLifetime, cut), MeterOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.Rows[0]
+	if row.PriceFloor != 1 || row.Partial != 1 || got.Total.PriceFloor != 1 || got.Total.Partial != 1 {
+		t.Fatalf("row %+v; want 1 floor-priced and 1 partial call", row)
+	}
+	if want := (1000*5.00 + 500*4.00) / 1e6; !near(row.CostUSD, want) {
+		t.Fatalf("cost %v; want %v (the cut call's input is priced)", row.CostUSD, want)
+	}
+}
+
+// A one-hour count past the total (bad figures) is held to the total: no write is charged twice or below zero.
+func TestCallPrice_OneHourCountHeldToTheTotal(t *testing.T) {
+	over, under := int64(5000), int64(-5)
+	l := ledger.Line{Kind: ledger.KindModelCall, ResponseModel: "claude-opus-5-5", InputTokens: 1000, CacheWrite: 1000, CacheWrite1h: &over}
+	if p := CallPrice(l); !near(p.USD, 1000*8.00/1e6) {
+		t.Errorf("one-hour past the total: %v; want all 1000 at the one-hour rate", p.USD)
+	}
+	l.CacheWrite1h = &under
+	if p := CallPrice(l); !near(p.USD, 1000*5.00/1e6) {
+		t.Errorf("negative one-hour count: %v; want all 1000 at the five-minute rate", p.USD)
+	}
+}

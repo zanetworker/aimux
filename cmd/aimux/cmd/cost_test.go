@@ -268,6 +268,8 @@ func TestCostMoney(t *testing.T) {
 		{controller.MeterRow{Requests: 2, Unpriced: 1, CostUSD: 1}, "≥$1.00"},
 		{controller.MeterRow{Requests: 2, UsageUnknown: 1, CostUSD: 1}, "≥$1.00"},
 		{controller.MeterRow{Requests: 2, Estimated: true, CostUSD: 1}, "~$1.00"},
+		{controller.MeterRow{Requests: 2, PriceFloor: 1, CostUSD: 1}, "≥$1.00"},
+		{controller.MeterRow{Requests: 2, Partial: 1, CostUSD: 1}, "≥$1.00"},
 	}
 	for _, c := range cases {
 		if got := costMoney(c.row); got != c.want {
@@ -294,5 +296,21 @@ func TestCost_NoSessionRowIsNamed(t *testing.T) {
 	_ = writeCost(&out, report, controller.MeterBySession, "24h", false)
 	if !strings.Contains(out.String(), "\n(no session)  ") { // the row's key, not the note under the table
 		t.Fatalf("no (no session) row:\n%s", out.String())
+	}
+}
+
+// Calls priced at the cheap end of a guess, and calls whose final usage never came, are said under the table.
+func TestCost_NotesFloorAndPartial(t *testing.T) {
+	report := controller.MeterReport{Rows: []controller.MeterRow{{Key: "s", Requests: 3, CostUSD: 1, PriceFloor: 2, Partial: 1}},
+		Total: controller.MeterRow{Requests: 3, CostUSD: 1, PriceFloor: 2, Partial: 1}}
+	var out bytes.Buffer
+	_ = writeCost(&out, report, controller.MeterBySession, "24h", false)
+	for _, want := range []string{
+		"≥ 2 calls wrote cache entries of unknown lifetime: priced at the five-minute rate",
+		"≥ 1 call ended before its final usage: priced on what arrived",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q:\n%s", want, out.String())
+		}
 	}
 }

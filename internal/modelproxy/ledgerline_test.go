@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/ledger"
 )
@@ -320,5 +321,29 @@ func TestLedgerModel(t *testing.T) {
 		if got := ledgerModel(name); got != want {
 			t.Errorf("ledgerModel(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// The ledger keeps the one-hour part of the cache writes when the answer split them (a zero is "all five-minute"),
+// leaves it out when it did not (the mix is unknown), and marks a call whose final usage never came.
+func TestFinishModelCall_CacheWriteLifetimeAndPartial(t *testing.T) {
+	split := Usage{InputTokens: 10, CacheCreationInputTokens: 1000, OutputTokens: 5, cacheWriteSplit: true, cacheWrite1h: 900}
+	var call ledger.Line
+	finishModelCall(&call, time.Now(), 0, split, "", 200)
+	if call.CacheWrite != 1000 || call.CacheWrite1h == nil || *call.CacheWrite1h != 900 || call.Partial {
+		t.Fatalf("split: %+v", call)
+	}
+	allFive := split
+	allFive.cacheWrite1h = 0
+	call = ledger.Line{}
+	finishModelCall(&call, time.Now(), 0, allFive, "", 200)
+	if call.CacheWrite1h == nil || *call.CacheWrite1h != 0 {
+		t.Fatalf("all five-minute: want a recorded zero, got %v", call.CacheWrite1h)
+	}
+	unsplit := Usage{InputTokens: 10, CacheCreationInputTokens: 1000, partial: true}
+	call = ledger.Line{}
+	finishModelCall(&call, time.Now(), 0, unsplit, "client_gone", 0)
+	if call.CacheWrite1h != nil || !call.Partial {
+		t.Fatalf("unsplit and partial: %+v", call)
 	}
 }

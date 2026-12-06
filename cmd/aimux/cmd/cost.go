@@ -170,6 +170,16 @@ func writeCost(out io.Writer, report controller.MeterReport, by controller.Meter
 		notes = append(notes, fmt.Sprintf("≥ %s no price (%s): COST counts the priced calls only",
 			plural(report.Total.Unpriced, "call has", "calls have"), printable(strings.Join(report.UnpricedModels, ", "))))
 	}
+	if n := report.Total.PriceFloor; n > 0 {
+		notes = append(notes, "≥ "+plural(n, "call", "calls")+" wrote cache entries of unknown lifetime: priced at the five-minute rate")
+	}
+	if n := report.Total.Partial; n > 0 {
+		whose := "their"
+		if n == 1 {
+			whose = "its"
+		}
+		notes = append(notes, "≥ "+plural(n, "call", "calls")+" ended before "+whose+" final usage: priced on what arrived")
+	}
 	if report.Total.Estimated {
 		notes = append(notes, "~ usage was estimated for some of these calls")
 	}
@@ -376,7 +386,7 @@ func costMoney(r controller.MeterRow) string {
 	switch {
 	case r.Requests > 0 && r.Unpriced == r.Requests:
 		return "unpriced"
-	case r.Unpriced > 0 || r.UsageUnknown > 0:
+	case r.Unpriced > 0 || r.UsageUnknown > 0 || r.Partial > 0 || r.PriceFloor > 0:
 		return fmt.Sprintf("≥$%.2f", r.CostUSD)
 	case r.Estimated:
 		return fmt.Sprintf("~$%.2f", r.CostUSD)

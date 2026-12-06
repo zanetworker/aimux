@@ -29,6 +29,13 @@ type Usage struct {
 	// Codex answer leaves it out.
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 	estimated                bool
+	// cacheWriteSplit says the answer split its cache writes by lifetime (Anthropic and Vertex do); cacheWrite1h
+	// is then the one-hour part of CacheCreationInputTokens, the rest five-minute. Without a split the mix is not
+	// known, which a zero would hide.
+	cacheWriteSplit bool
+	cacheWrite1h    int
+	// partial: some usage arrived and the final figures never did (a stream cut before its message_delta).
+	partial bool
 }
 
 type Event struct {

@@ -456,3 +456,38 @@ func TestIndex_AYear(t *testing.T) {
 		t.Errorf("over the 50 ms budget: refresh %s, query %s", refresh, query)
 	}
 }
+
+// The index keeps a call's one-hour cache writes apart from an unknown mix (NULL), and whether its usage is partial.
+func TestIndex_CacheWriteLifetimeAndPartial(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ledger")
+	zero, nine := int64(0), int64(900)
+	at := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	base := ledger.Line{Schema: ledger.Schema, Writer: "model-proxy", Kind: ledger.KindModelCall, Session: "s", At: at, CacheWrite: 1000, Outcome: ledger.OutcomeOK}
+	split, five, unknown := base, base, base
+	split.Seq, split.Call, split.CacheWrite1h = 1, "a", &nine
+	five.Seq, five.Call, five.CacheWrite1h = 2, "b", &zero
+	unknown.Seq, unknown.Call, unknown.Partial = 3, "c", true
+	appendLines(t, dir, split, five, unknown)
+	ix := open(t, dir)
+	if err := ix.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ix.DB().Query(`SELECT call, cache_write_1h_tokens, partial FROM model_calls ORDER BY call`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var call string
+		var oneHour sql.NullInt64
+		var partial bool
+		if err := rows.Scan(&call, &oneHour, &partial); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s:%v:%d:%v", call, oneHour.Valid, oneHour.Int64, partial))
+	}
+	if want := []string{"a:true:900:false", "b:true:0:false", "c:false:0:true"}; !slices.Equal(got, want) {
+		t.Fatalf("rows %v; want %v", got, want)
+	}
+}

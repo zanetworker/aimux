@@ -57,6 +57,8 @@ type MeterRow struct {
 	CostUSD      float64  `json:"cost_usd"`                // the priced calls at list prices, each priced on its own (CallCost)
 	Unpriced     int      `json:"unpriced,omitempty"`      // calls whose model has no price: not in CostUSD
 	UsageUnknown int      `json:"usage_unknown,omitempty"` // answered calls whose usage never arrived: their cost is not in CostUSD
+	Partial      int      `json:"partial,omitempty"`       // calls whose final usage never came: priced on what was seen
+	PriceFloor   int      `json:"price_floor,omitempty"`   // calls priced at the cheaper end of a guess (cache writes of unknown lifetime)
 	Models       []string `json:"models,omitempty"`        // served models, sorted; left out when the key is the model
 	Asked        []string `json:"asked,omitempty"`         // models the client named, sorted
 	Engines      []string `json:"engines,omitempty"`       // engines that answered, sorted
@@ -195,7 +197,8 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 		if l.UsageUnknown {
 			report.NoUsage++
 		}
-		usd, priced := CallCost(l)
+		price := CallPrice(l)
+		usd, priced := price.USD, price.Priced
 		if !priced {
 			unpriced[cmp.Or(l.ResponseModel, l.RequestModel)] = true
 		}
@@ -206,6 +209,12 @@ func Meter(dir string, opts MeterOptions) (MeterReport, error) {
 			}
 			if l.UsageUnknown && l.Outcome == ledger.OutcomeOK {
 				sum.UsageUnknown++
+			}
+			if l.Partial {
+				sum.Partial++
+			}
+			if price.Floor {
+				sum.PriceFloor++
 			}
 			sum.Requests++
 			if l.Outcome != ledger.OutcomeOK {

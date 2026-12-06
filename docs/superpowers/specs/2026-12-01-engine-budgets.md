@@ -119,17 +119,34 @@ From the Codex review (gpt-6.2-astra, 2026-12-06) and the owner's answers:
   own row instead of leaving them out.
 - Each call is priced on its own, then summed: ordinary input is the ledger's input less cache reads and cache
   writes; a long-prompt tier is picked from that one call's full input. Money is rounded only for display.
-- Cache writes carry their lifetime where the upstream says it (Vertex's global endpoint prices 5-minute and
-  1-hour writes differently); the ledger records the split from now on, and older writes priced at the
-  5-minute rate are marked as estimates.
+- Cache writes carry their lifetime where the upstream says it (Anthropic and Vertex report
+  `cache_creation.ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens`; Vertex's global endpoint charges
+  Opus 5.5 $5 and $8 a million): the ledger keeps the total and, beside it, the one-hour part
+  (`aimux.usage.cache_write_1h_input_tokens`), absent when the answer did not split them (unknown) and zero when
+  every write was five-minute; a split that does not add up to the total counts as absent. One-hour writes cost
+  twice the input rate. Writes of unknown lifetime are priced at the five-minute rate and the price is a floor
+  (`≥`), never guessed upward (second review, 2026-12-06: Claude Code's lifetime varies by setting and role).
+- Partial usage (`aimux.usage.partial`): some usage arrived and the final figures (a `message_delta`'s, or a
+  whole answer's) never did. A final usage followed by a lost `message_stop` is whole. A failed or cut call's
+  tokens are priced: they were billed. Charges the token counts do not show (web search fees, fast mode's
+  doubled rates, compaction rounds that report no top-level tokens) are priced where the answer shows them or
+  mark the spend incomplete; that is the slice after this one.
 - Spend that may be incomplete says so: an unpriced model, a stream that ended before its final usage, a
   ledger that could not be written. The total shows the priced part and what it leaves out.
 - A call belongs to the period of its start time.
-- Notifications: one needs-you item per engine, period and threshold (warning share, limit), so each is told
-  once a period, with the spend in its text. The model proxy itself sends the macOS notification after a call
-  on a budgeted engine crosses a threshold (after the answer, never on the forwarding path), using the same
-  seen-items state as the 5c watcher, so the owner hears with only terminals open; `notifications.enabled`
-  is honoured.
+- Notifications: one claim per engine, period start and threshold (warning share, limit), kept under a lock
+  in a state file of its own until the period ends, so each crossing is told once and the 5c watcher's seen
+  items (first reading silent, replaced whole) are not reused. The model proxy sends the macOS notification
+  after a call on a budgeted engine crosses a threshold (after the answer, never on the forwarding path), so
+  the owner hears with only terminals open; `notifications.enabled` is honoured.
+- The status line (claude-hud) reads `~/.aimux/budgets.json`, written atomically (0600) by one publisher, the
+  stable proxy listener, at start, after each budgeted call and every 2 minutes (which picks up the other
+  listener's calls, config changes and a new period): the whole `controller.Budgets` result, with
+  `written_at`. A failed refresh keeps the last good reading and its time; the HUD shows `stale <age>` past 10
+  minutes and drops an entry at its `resets_at`. The route answer and `GET /api/budgets` stay. The figure is
+  named "spend through this engine": Google's bill also counts traffic that did not pass the proxy.
+- Spend whose record may be short says so: a proxy whose ledger is off, a failed last write (no gap marks
+  it) or a failed refresh never reads as a fresh $0.
 - Reports read the ledger's index; a running total in the proxy comes only with `refuse`, seeded from the
   index.
 - The owner's own budget: `vertex`, 300 USD a month, warn only.
@@ -145,10 +162,12 @@ From the Codex review (gpt-6.2-astra, 2026-12-06) and the owner's answers:
 
 ## Slices
 
-1. Prices: each call priced on its own in the meter, engines' own `prices`, `aimux cost` in money; the TUI
-   cost view and the dashboard's header and `/api/costs` move to the meter (this closes stage 4c).
+1. Prices. Done: each call priced on its own in the meter and `aimux cost` in money (#308); cache-write
+   lifetime and partial usage recorded and priced. Left: the charges the token counts do not show (web search,
+   fast mode, compaction), engines' own `prices`, and the TUI cost view, the dashboard's header and `/api/costs`
+   on the meter (this closes stage 4c).
 2. Budgets: `budget` parsed and checked, `aimux engine budget`, `controller.Budgets` (spent, limit,
    remaining, when it starts again) in `aimux cost`, `aimux engine list`, the route answer, the TUI System
    view and the dashboard System tab (`GET /api/budgets`); the thresholds as needs-you items and the proxy's
-   notification.
+   notification; `~/.aimux/budgets.json` and its claude-hud segment.
 3. The proxy enforces `refuse`, writes `budget_reached` lines; end-to-end test with a fake upstream.
