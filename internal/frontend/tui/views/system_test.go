@@ -520,6 +520,12 @@ func TestSystemView_ShowsBudgets(t *testing.T) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}
 	}
+	// No budgets and nothing wrong: no BUDGETS block at all.
+	snap.Budgets, snap.BudgetsErr = nil, ""
+	v.SetSnapshot(snap)
+	if out := everyPage(v); strings.Contains(out, "BUDGETS") {
+		t.Errorf("a BUDGETS block with no budgets:\n%s", out)
+	}
 	snap.Budgets, snap.BudgetsErr = nil, "line 9: a budget needs a limit"
 	v.SetSnapshot(snap)
 	if out := everyPage(v); !strings.Contains(out, "a budget needs a limit") {
