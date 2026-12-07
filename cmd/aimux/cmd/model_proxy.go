@@ -15,6 +15,7 @@ import (
 
 	"encoding/json"
 	"github.com/spf13/cobra"
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/keyring"
 	"github.com/zanetworker/aimux/internal/ledger"
 	"github.com/zanetworker/aimux/internal/modelproxy"
@@ -266,6 +267,7 @@ func newModelProxyServeCmd() *cobra.Command {
 			}
 			// The ledger: one line per model call. Like the request history, a proxy that cannot keep it says so
 			// and serves on; unlike it, health then reports the record as off.
+			var ledgerWriter *ledger.Writer // nil while there is none: the budgets then say calls may be missing
 			if home, err := os.UserHomeDir(); err == nil {
 				bound := port
 				if tcp, ok := ln.Addr().(*net.TCPAddr); ok {
@@ -286,6 +288,7 @@ func newModelProxyServeCmd() *cobra.Command {
 						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "model proxy: turn numbers not read from the ledger: %v\n", err)
 					}
 					handlerOptions = append(handlerOptions, modelproxy.WithLedger(writer, earlier...))
+					ledgerWriter = writer
 				}
 			} else {
 				handlerOptions = append(handlerOptions, modelproxy.WithLedgerOff())
@@ -337,6 +340,12 @@ func newModelProxyServeCmd() *cobra.Command {
 					return fmt.Errorf("find home folder for the Codex usage file: %w", err)
 				}
 				go modelproxy.PollUsage(ctx, backend.ReadUsage, modelproxy.UsageFile(home, port), 2*time.Minute, cmd.ErrOrStderr())
+			}
+			// The budgets for the status line, from the installed proxy only; calls it could not record make them
+			// incomplete.
+			if home, err := os.UserHomeDir(); err == nil && publishesBudgets(home, port) {
+				go controller.PublishBudgets(ctx, func(now time.Time) ([]controller.BudgetState, error) { return readBudgets(home, now) },
+					func() bool { return ledgerLost(ledgerWriter) }, filepath.Join(home, ".aimux", "budgets.json"), time.Minute, cmd.ErrOrStderr())
 			}
 			handler := modelproxy.NewHandler(backend, key, handlerOptions...)
 			if entranceOn {

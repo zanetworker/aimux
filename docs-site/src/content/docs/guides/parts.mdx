@@ -235,6 +235,8 @@ Where it stands shows in `aimux cost` (above the table, whatever `--since` says)
 vertex: $212.40 of $300.00 this month (71%) · warns at $240.00 · starts again Jan 1
 ```
 
+The model proxy also writes the budgets every minute to `~/.aimux/budgets.json` (0600, replaced whole; `schema_version`, `written_at`, `ledger_lost`, `budgets`), for the status line: [claude-hud](https://github.com/zanetworker/claude-hud) shows it beside its usage line as `Budget vertex ≥$116 / $300 39% (resets in 24d 13h)`. Only the installed proxy writes it: the listener on the port its launchd job names, or the default port when the job names none. A reading that fails leaves the last good file with its time, and a proxy whose ledger is off or failed a write marks every budget incomplete (`ledger_lost: true`), since calls are then missing from the ledger.
+
 `≥` in front of the spend means part of it was priced at the cheap end of a guess (cache writes whose lifetime was not recorded) or not at all, so the real figure may be higher. Past the warning the line says `past its warning`, and at the limit `reached`.
 
 ## Switch engine inside a session
