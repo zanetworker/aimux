@@ -39,6 +39,15 @@ The agent list, its preview, the header counts and the sessions view use the wor
 
 An error (a crash or a full context) keeps its ✕ and the word "Error". The hooks' markers are read by the TUI itself; `remote serve` need not run. Without the hooks a permission prompt still shows as needs you when Claude Code's registry reports the session waiting, and the header and help say, muted, "Permission alerts need `aimux remote hooks install`" (checked at start and every 5 minutes).
 
+### Terminal size
+
+The agent list fits the terminal it is in:
+
+- The preview takes 40% of the width (at least 40 columns) from 100 columns up; below 100 columns there is no preview, the list takes the whole width, and `d` (the diff, shown in the preview) says it needs 100 columns.
+- The list drops columns that do not fit, least used first: ROI, MEM, CPU, LOC, DIR, AGENT, BRANCH, AGE, COST, MODEL. Then NAME narrows, and only below that does LAST, where "needs you" shows, go. NAME always stays.
+- When the header's boxes do not fit in one row, their figures go on one line: the attention count first, then the counts, OpenShell, Kubernetes and tasks, the cost and the providers.
+- A hint line too long for the width ends in `…` (`?` lists every key); a message is cut in the middle, so a prompt keeps its choices; a line you are typing keeps its end, where the cursor is.
+
 ## Split View (Trace + Session)
 
 Opening a running agent starts with focus on the trace. Resuming a past session or opening an OpenShell sandbox session starts with focus on the session pane: press `Tab` before using the trace keys below.

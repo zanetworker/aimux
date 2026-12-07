@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/controller"
 )
@@ -128,6 +129,16 @@ func (h *HeaderView) View() string {
 	logo := h.renderLogo()
 	crumbBar := h.renderCrumbs()
 
+	// Too narrow for the boxes: their figures on one line, not wrapped boxes.
+	if lipgloss.Width(infoBoxes) > h.width {
+		result := h.renderSummaryLine() + "\n" + crumbBar
+		if h.hintText != "" {
+			sep := lipgloss.NewStyle().Foreground(lipgloss.Color("#374151")).Render(strings.Repeat("─", h.width))
+			result += "\n" + h.renderHintBar() + "\n" + sep
+		}
+		return result
+	}
+
 	// Hide logo if terminal is too narrow to fit both info boxes and logo
 	infoW := lipgloss.Width(infoBoxes)
 	logoW := lipgloss.Width(logo)
@@ -151,14 +162,12 @@ func (h *HeaderView) View() string {
 
 // Height returns the rendered height of the header (for layout calculations).
 // Must match the actual number of newlines in View() output.
+// Height is the number of lines View draws: the info boxes (4) or, when they
+// do not fit the width, the summary line (1); the breadcrumbs (1); the hint
+// bar and its separator (2) when a hint is set. The app gives the rest of the
+// screen to the current view, so it must match what is drawn.
 func (h *HeaderView) Height() int {
-	// Info boxes / logo row:  4 lines (rounded border top + 2 content + bottom)
-	// Breadcrumbs:            1 line
-	// Hint bar + separator:   2 lines (when hint is set)
-	if h.hintText != "" {
-		return 4 + 1 + 2 // = 7
-	}
-	return 4 + 1 // = 5
+	return lipgloss.Height(h.View())
 }
 
 func (h *HeaderView) renderHintBar() string {
@@ -182,28 +191,104 @@ func (h *HeaderView) renderHintBar() string {
 	}
 
 	prefix := lipgloss.NewStyle().Foreground(lipgloss.Color("#374151")).Render(" ❯ ")
-	return prefix + strings.Join(rendered, "  ")
+	// Cut to the width with a mark that there is more (? lists every key):
+	// the terminal would cut it anyway, without the mark.
+	return ansi.Truncate(prefix+strings.Join(rendered, "  "), h.width, "…")
 }
 
-func (h *HeaderView) renderInfoBoxes() string {
-	active, idle, waiting, errors := 0, 0, 0, 0
-	providers := make(map[string]int)
+// headerFigures are what the header says about the agents, drawn as boxes or,
+// when they do not fit, as one summary line.
+type headerFigures struct {
+	active, idle, waiting, errors int
+	cost                          float64 // controller.TotalCost: the priced ledger where it knows a session
+	costFloor                     bool    // part of the cost is the cheap end of a guess: shown with ≥
+	providers                     string  // "claude:2 codex:1", in name order; "-" for none
+}
 
+func (h *HeaderView) figures() headerFigures {
+	var f headerFigures
+	providers := make(map[string]int)
 	for _, a := range h.agents {
 		switch a.Status {
 		case agent.StatusActive:
-			active++
+			f.active++
 		case agent.StatusIdle:
-			idle++
+			f.idle++
 		case agent.StatusWaitingPermission:
-			waiting++
+			f.waiting++
 		case agent.StatusError:
-			errors++
+			f.errors++
 		}
 		if a.ProviderName != "" {
 			providers[a.ProviderName]++
 		}
 	}
+	f.cost, f.costFloor = controller.TotalCost(h.agents)
+	// In name order: map order would reshuffle it on every redraw.
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var parts []string
+	for _, name := range names {
+		parts = append(parts, fmt.Sprintf("%s:%d", name, providers[name]))
+	}
+	f.providers = "-"
+	if len(parts) > 0 {
+		f.providers = strings.Join(parts, " ")
+	}
+	return f
+}
+
+// renderSummaryLine is the info boxes' figures on one line, for a terminal
+// too narrow for the boxes, cut to the width.
+func (h *HeaderView) renderSummaryLine() string {
+	f := h.figures()
+	labelStyle := lipgloss.NewStyle().Foreground(colorMutedText)
+	valueStyle := lipgloss.NewStyle().Foreground(colorHeaderText).Bold(true)
+	// Attention first: it is what the owner must not miss, and the line is cut
+	// at the width from the right.
+	line := " " + labelStyle.Render("Agents") + " " + valueStyle.Render(fmt.Sprintf("%d", len(h.agents))) + "  "
+	if h.attentionCount > 0 {
+		line += lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B")).Bold(true).Render(fmt.Sprintf("⚠ %d", h.attentionCount)) + "  "
+	}
+	line += lipgloss.NewStyle().Foreground(colorActive).Render(fmt.Sprintf("●%d working", f.active)) + " " +
+		lipgloss.NewStyle().Foreground(colorWaiting).Render(fmt.Sprintf("◐%d needs you", f.waiting)) + " " +
+		lipgloss.NewStyle().Foreground(colorIdle).Render(fmt.Sprintf("○%d idle", f.idle)) + " " +
+		lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")).Render(fmt.Sprintf("✕%d err", f.errors))
+	// Then the other boxes, label and value on one line (a lost connection
+	// matters more than the cost), then the cost and the providers: the line
+	// is cut from the right.
+	for _, box := range []string{h.openShellBox(), h.k8sBox(), h.renderTaskSummary()} {
+		if box != "" {
+			line += "  " + strings.ReplaceAll(box, "\n", " ")
+		}
+	}
+	line += "  " + lipgloss.NewStyle().Foreground(colorCost).Bold(true).Render(moneyText(f.cost, f.costFloor)) + "  " +
+		valueStyle.Render(f.providers)
+	return ansi.Truncate(line, h.width, "…")
+}
+
+// openShellBox and k8sBox are the boxes' contents, or "" when not connected
+// to either.
+func (h *HeaderView) openShellBox() string {
+	if h.openshellStatus == "" {
+		return ""
+	}
+	return h.renderOpenShellStatus()
+}
+
+func (h *HeaderView) k8sBox() string {
+	if h.k8sStatus == "" {
+		return ""
+	}
+	return h.renderK8sStatus()
+}
+
+func (h *HeaderView) renderInfoBoxes() string {
+	f := h.figures()
+	active, idle, waiting, errors := f.active, f.idle, f.waiting, f.errors
 
 	boxStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -249,23 +334,9 @@ func (h *HeaderView) renderInfoBoxes() string {
 			costStyled,
 	)
 
-	// Provider box, in name order: map order would reshuffle it on every redraw.
-	names := make([]string, 0, len(providers))
-	for name := range providers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var providerLines []string
-	for _, name := range names {
-		providerLines = append(providerLines, fmt.Sprintf("%s:%d", name, providers[name]))
-	}
-	providerStr := "-"
-	if len(providerLines) > 0 {
-		providerStr = strings.Join(providerLines, " ")
-	}
 	providerBox := boxStyle.Render(
 		labelStyle.Render("Providers") + "\n" +
-			valueStyle.Render(providerStr),
+			valueStyle.Render(f.providers),
 	)
 
 	boxes := lipgloss.JoinHorizontal(lipgloss.Top, agentBox, " ", costBox, " ", providerBox)

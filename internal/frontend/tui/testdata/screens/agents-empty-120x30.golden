@@ -3,28 +3,28 @@
 │ ●0 working ◐0 needs you ○0 idle ✕0 err │ │ $0.00 │ │ -         │                          / _` | | '  \ || \ \ /
 ╰────────────────────────────────────────╯ ╰───────╯ ╰───────────╯                          \__,_|_|_|_|_\_,_/_\_\
  Agents                                                             Permission alerts need `aimux remote hooks install`
- ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T tasks  S sessions  P plugins  M system  R pr
+ ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T tasks  S sessions  P plugins  M system  R p…
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- NAME                   AGENT    MODEL        LOC      DIR      BRANCH       LAST           CPU   MEM    AGE    COST
-  No agents found.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+ NAME                   MODEL        LAST           AGE    COST         │ No agent selected
+  No agents found.                                                      │ No conversation data
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
+                                                                        │
  j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit

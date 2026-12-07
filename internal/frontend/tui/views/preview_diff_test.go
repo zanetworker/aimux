@@ -141,3 +141,25 @@ func dirtyRepo(t *testing.T) string {
 	}
 	return dir
 }
+
+// TestCloseDiff_ClosesWhateverIsOpenAndOpensNothing: CloseDiff shuts the file
+// picker or a file's diff, and with nothing open it opens nothing.
+func TestCloseDiff_ClosesWhateverIsOpenAndOpensNothing(t *testing.T) {
+	p := NewPreviewPane()
+	p.diffPickerMode = true
+	p.CloseDiff()
+	if p.IsDiffPickerMode() {
+		t.Error("the picker is still open")
+	}
+	p.diffExpanded, p.diffPickerMode = true, true
+	p.CloseDiff()
+	if p.IsDiffExpanded() || p.IsDiffPickerMode() {
+		t.Error("the file diff is still open")
+	}
+	p.SetDiffStatReader(func(string) (string, error) { return "", nil })
+	p.SetAgent(&agent.Agent{PID: 1, Name: "a", WorkingDir: dirtyRepo(t)})
+	p.CloseDiff()
+	if p.IsDiffPickerMode() || p.IsDiffExpanded() {
+		t.Error("CloseDiff with nothing open opened the diff of a dirty checkout")
+	}
+}

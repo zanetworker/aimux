@@ -33,6 +33,27 @@ func (v *CostsView) SetAgents(agents []agent.Agent) {
 	v.instances = agents
 }
 
+// textColumns are the widths of PROJECT, AGENT and MODEL: 20, 10 and 14, or,
+// when the width is narrower than the table's 83, less (PROJECT gives up room
+// first, to 8; then MODEL, to 6; then AGENT, to 6). The token and cost
+// columns keep their width. With no width set the table is drawn whole.
+func (v *CostsView) textColumns() (project, agentCol, model int) {
+	project, agentCol, model = 20, 10, 14
+	if v.width <= 0 {
+		return
+	}
+	over := max(83-v.width, 0)
+	take := func(col *int, least int) {
+		give := min(over, *col-least)
+		*col -= give
+		over -= give
+	}
+	take(&project, 8)
+	take(&model, 6)
+	take(&agentCol, 6)
+	return
+}
+
 // SetSize sets the available width and height.
 func (v *CostsView) SetSize(w, h int) {
 	v.width = w
@@ -53,10 +74,11 @@ func (v *CostsView) View() string {
 	}
 
 	var b strings.Builder
+	projW, agentW, modelW := v.textColumns()
 
 	// Header
-	header := fmt.Sprintf("%-20s %-10s %-14s %12s %12s %10s",
-		"PROJECT", "AGENT", "MODEL", "TOKENS IN", "TOKENS OUT", "COST",
+	header := fmt.Sprintf("%-*s %-*s %-*s %12s %12s %10s",
+		projW, "PROJECT", agentW, "AGENT", modelW, "MODEL", "TOKENS IN", "TOKENS OUT", "COST",
 	)
 	b.WriteString(costHeaderStyle.Render(header))
 	b.WriteString("\n")
@@ -72,10 +94,10 @@ func (v *CostsView) View() string {
 
 		totalFloor = totalFloor || row.CostFloor
 		costStr := fmt.Sprintf("%10s", moneyText(row.CostUSD, row.CostFloor))
-		line := fmt.Sprintf("%-20s %-10s %-14s %12s %12s ",
-			truncate(row.Project, 20),
-			truncate(row.Provider, 10),
-			truncate(row.Model, 14),
+		line := fmt.Sprintf("%-*s %-*s %-*s %12s %12s ",
+			projW, truncate(row.Project, projW),
+			agentW, truncate(row.Provider, agentW),
+			modelW, truncate(row.Model, modelW),
 			formatTokens(row.TokensIn),
 			formatTokens(row.TokensOut),
 		)
@@ -85,14 +107,14 @@ func (v *CostsView) View() string {
 	}
 
 	// Separator
-	sep := strings.Repeat("─", 80)
+	sep := strings.Repeat("─", min(80, projW+agentW+modelW+12+12+10+5))
 	b.WriteString(separatorStyle.Render(sep))
 	b.WriteString("\n")
 
 	// Total
 	totalCostStr := fmt.Sprintf("%10s", moneyText(totalCost, totalFloor))
-	total := fmt.Sprintf("%-20s %-10s %-14s %12s %12s ",
-		"TOTAL", "", "",
+	total := fmt.Sprintf("%-*s %-*s %-*s %12s %12s ",
+		projW, "TOTAL", agentW, "", modelW, "",
 		formatTokens(totalIn),
 		formatTokens(totalOut),
 	)

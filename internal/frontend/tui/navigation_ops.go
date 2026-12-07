@@ -771,6 +771,14 @@ func (a App) navigateBack() (tea.Model, tea.Cmd) {
 
 func (a *App) resizeViews() {
 	a.layout.SetSize(a.width, a.height)
+	// A terminal too narrow for the preview hides it: its focus and an open
+	// diff go, so keys reach the list.
+	if !a.previewShown() {
+		a.previewFocused = false
+		if a.previewPane != nil {
+			a.previewPane.CloseDiff()
+		}
+	}
 	a.headerView.SetWidth(a.width)
 
 	headerHeight := a.headerView.Height()
