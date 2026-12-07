@@ -272,8 +272,8 @@ func (v *vertexTarget) betas(values []string) string {
 // learn reads a refusal: when Vertex refused anthropic-beta values the request sent, it remembers them and
 // reports true. Only names the request sent are taken from the text, so an answer cannot add another.
 func (v *vertexTarget) learn(refusal []byte, sent []string) bool {
-	text := string(refusal)
-	if !strings.Contains(text, "anthropic-beta") {
+	text, ok := betaRefusal(refusal)
+	if !ok {
 		return false
 	}
 	var asked []string
@@ -297,6 +297,19 @@ func (v *vertexTarget) learn(refusal []byte, sent []string) bool {
 		}
 	}
 	return retry
+}
+
+// betaRefusal is the list of values in Vertex's refusal of anthropic-beta values: an invalid_request_error
+// whose message is "Unexpected value(s) `a`, `b` for the `anthropic-beta` header...", read from the error itself
+// and cut before "for the", so a value named anywhere else in the answer is not taken for a refused one.
+func betaRefusal(refusal []byte) (string, bool) {
+	kind, _, message := readUpstreamError(refusal)
+	values, found := strings.CutPrefix(message, "Unexpected value(s) ")
+	if kind != "invalid_request_error" || !found {
+		return "", false
+	}
+	values, _, found = strings.Cut(values, " for the `anthropic-beta` header")
+	return values, found
 }
 
 // Refused is the betas this engine leaves out, sorted.

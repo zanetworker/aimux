@@ -841,3 +841,29 @@ func TestVertex_LearnSaysRetryForEveryRequestThatSentTheBeta(t *testing.T) {
 		t.Error("another refusal: retried")
 	}
 }
+
+// Only Vertex's own refusal of anthropic-beta values teaches the engine, and only the values that refusal names:
+// another 400 that mentions the header and quotes a value the request sent is no reason to drop that value.
+func TestVertex_LearnOnlyFromTheBetaRefusal(t *testing.T) {
+	sent := []string{"claude-code-20250219," + refusedBeta}
+	for name, c := range map[string]struct {
+		body  string
+		retry bool
+	}{
+		"the refusal": {`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header. Please consult our documentation."}}`, true},
+		"another 400 quoting a sent value": {`{"type":"error","error":{"type":"invalid_request_error","message":"messages.2: the ` + "`" + refusedBeta + "`" + ` feature needs a tool definition; see the ` + "`anthropic-beta`" + ` header docs"}}`, false},
+		"the words outside the error":      {`{"note":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header","type":"error","error":{"type":"invalid_request_error","message":"bad"}}`, false},
+		"not an invalid request":           {`{"type":"error","error":{"type":"api_error","message":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header."}}`, false},
+		"a value named after the header":   {`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`other-beta`" + ` for the ` + "`anthropic-beta`" + ` header; ` + "`" + refusedBeta + "`" + ` is fine"}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var v vertexTarget
+			if got := v.learn([]byte(c.body), sent); got != c.retry {
+				t.Errorf("retry %v, want %v", got, c.retry)
+			}
+			if learned := len(v.Refused()) > 0; learned != c.retry {
+				t.Errorf("learned %v, want %v", v.Refused(), c.retry)
+			}
+		})
+	}
+}
