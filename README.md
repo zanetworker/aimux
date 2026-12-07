@@ -64,7 +64,8 @@ aimux web      # browser UI at localhost:3000
 |---|---|---|
 | Discover | Auto-discovery of Claude Code and Codex, live status (working, idle, needs you, error; the same words on the phone), cross-session search, starred sessions, generated titles | [Web dashboard](https://aimux.ai/guides/web-dashboard/) |
 | Trace and review | Turn-by-turn trace, inline diffs, PR-style review panel, live diff pane beside the session terminal | [Tracing](https://aimux.ai/guides/tracing/) |
-| Cost | Per-agent and per-turn cost with model-aware pricing | [Cost tracking](https://aimux.ai/guides/cost-tracking/) |
+| Cost | Per-agent and per-turn cost, each model call priced on its own from the ledger (cache reads and one-hour writes at their own rates) | [Cost tracking](https://aimux.ai/guides/cost-tracking/) |
+| Budgets | A budget per engine, per day, week or month (`aimux engine budget vertex 300`), shown in `aimux cost`, the TUI and dashboard System screens, and the claude-hud status line; it warns, never stops a call | [Parts: budgets](https://aimux.ai/guides/parts/#budgets) |
 | Evaluate | GOOD / BAD / WASTE labels with notes; export to MLflow, Jaeger or any OTLP backend, or JSONL | [MLflow](https://aimux.ai/guides/mlflow-integration/) |
 | Launch | Six-axis launcher, saved profiles, quick-launch directories, launches from Google Tasks, continue an idle session with `aimux chat` | [Launch modes](https://aimux.ai/guides/launch-modes/), [Tasks](https://aimux.ai/guides/tasks/), [Chat](https://aimux.ai/guides/chat/) |
 | Run remotely | OpenShell sandboxes with terminal, traces and kill; agents on Kubernetes pods | [Remote sandboxes](https://aimux.ai/guides/remote-sandboxes/), [Kubernetes](https://aimux.ai/advanced/k8s-quickstart/) |
