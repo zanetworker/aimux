@@ -24,6 +24,17 @@ func (l *Layout) SplitVertical(percent int) (left, right int) {
 
 // ContentHeight returns the available height for content after subtracting the header
 // and one line for the status bar.
+// AgentsSplit divides the width between the agents table and the preview: the
+// preview takes 40%, at least 40 columns, and the table the rest; below 100
+// columns there is no preview (0) and the table takes the whole width.
+func (l *Layout) AgentsSplit() (table, preview int) {
+	if l.width < 100 {
+		return l.width, 0
+	}
+	preview = max(l.width*40/100, 40)
+	return l.width - preview, preview
+}
+
 func (l *Layout) ContentHeight(headerHeight int) int {
 	h := l.height - headerHeight - 1
 	if h < 1 {

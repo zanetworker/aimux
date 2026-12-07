@@ -27,7 +27,10 @@ func TestScreen_AgentsThreeSessions(t *testing.T) {
 	for _, size := range []struct {
 		golden string
 		w, h   int
-	}{{"agents-three-sessions-120x30", 120, 30}, {"agents-three-sessions-80x24", 80, 24}} {
+	}{
+		{"agents-three-sessions-160x40", 160, 40}, {"agents-three-sessions-120x30", 120, 30},
+		{"agents-three-sessions-100x30", 100, 30}, {"agents-three-sessions-80x24", 80, 24},
+	} {
 		t.Run(size.golden, func(t *testing.T) {
 			h := newHarness(t, size.w, size.h)
 			h.refresh(fixtureSessions(time.Now())...)
@@ -44,17 +47,22 @@ func TestScreen_AgentsWithSubagents(t *testing.T) {
 	h.golden("agents-with-subagents-120x30")
 }
 
-// TestScreen_FitsTheTerminal: View must fit the terminal it is given. Bubble
-// Tea drops lines past the height from the top (the header goes first) and
-// cuts lines past the width, so anything outside is never seen.
+// TestScreen_FitsTheTerminal: every view's View fits the terminal it is
+// given. Bubble Tea drops lines past the height from the top (the header goes
+// first) and cuts lines past the width, so anything outside is never seen.
 func TestScreen_FitsTheTerminal(t *testing.T) {
-	t.Skip("known layout bug: the agents table and preview need about 206-232 columns, " +
-		"and below about 30 rows the header's top is dropped; see the layout follow-up")
 	for _, size := range []struct{ w, h int }{{160, 40}, {120, 30}, {100, 30}, {80, 24}} {
-		h := newHarness(t, size.w, size.h)
-		h.refresh(fixtureSessions(time.Now())...)
-		if extra, widest := h.overflow(); extra > 0 || widest > size.w {
-			t.Errorf("%dx%d: View is %d lines too tall and %d columns wide", size.w, size.h, extra, widest)
+		for _, key := range []string{"", "c", "T", "S", "B", "R", "?", "w"} {
+			h := newHarness(t, size.w, size.h)
+			agents := fixtureSessions(time.Now())
+			h.addSubagents(fixtureAPISession, time.Now().Add(-2*time.Hour), "Explore", "Plan")
+			h.refresh(agents...)
+			if key != "" {
+				h.settle(h.press(key))
+			}
+			if extra, widest := h.overflow(); extra > 0 || widest > size.w {
+				t.Errorf("%dx%d after %q: View is %d lines too tall and %d columns wide", size.w, size.h, key, extra, widest)
+			}
 		}
 	}
 }

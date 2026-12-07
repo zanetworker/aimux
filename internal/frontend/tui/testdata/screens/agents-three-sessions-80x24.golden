@@ -1,13 +1,11 @@
-need action │
-╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯
-╰─────────────────╯
+ Agents 3  ⚠ 1  ●1 working ◐1 needs you ○1 idle ✕0 err  $0.00  claude:2 codex:1
  Agents                     Permission alerts need `aimux remote hooks install`
- ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T task
+ ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T tas…
 ────────────────────────────────────────────────────────────────────────────────
- NAME                   AGENT    MODEL        LOC      DIR      BRANCH       LAS
-  ▸▶ api                claude   sonnet-4.6   local    src      feat/auth
-  ▸■ web                claude   opus-4.6     local    src      main
-  ▸⏸ docs               codex    gpt-5        local    src
+ NAME                   MODEL        BRANCH       LAST           AGE    COST
+  ▸▶ api                sonnet-4.6   feat/auth                   2h     $0.00
+  ▸■ web                opus-4.6     main                        3h     $0.00
+  ▸⏸ docs               gpt-5                                    4h     $0.00
 
 
 
@@ -20,5 +18,7 @@ need action │
 
 
 
- j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system
-R:profiles  s:sort  ?:help  q:quit
+
+
+
+ j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profi…

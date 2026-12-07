@@ -1652,6 +1652,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a.openProfiles()
 		}
 	case "d":
+		if a.currentView == viewAgents && a.previewPane != nil && !a.previewShown() {
+			a.statusHint = "The diff opens in the preview, shown from 100 columns wide"
+			return a, nil
+		}
 		if a.currentView == viewAgents && a.previewPane != nil {
 			if a.previewPane.IsDiffExpanded() {
 				a.previewPane.ToggleDiff()
