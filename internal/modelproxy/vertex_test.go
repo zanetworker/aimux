@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -951,5 +952,43 @@ func TestVertex_ARefusedRetryStaysAFailure(t *testing.T) {
 	records := readRecords(t, path)
 	if len(records) != 2 || records[0]["retried"] != true || records[1]["retried"] != nil || records[1]["error"] != "upstream_error" {
 		t.Errorf("records: %v", records)
+	}
+}
+
+// A refusal naming a beta the proxy already leaves out is no reason to send the request again: the retry is
+// decided on the header this attempt sent, not the one the client asked with. (From a CodeRabbit review of #323.)
+func TestVertex_NoRetryForABetaAlreadyLeftOut(t *testing.T) {
+	var calls atomic.Int32
+	google, _ := anthropicStandIn(t, func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n == 2 { // the first request's retry, without the beta
+			w.Header().Set("Content-Type", sseType)
+			_, _ = w.Write(anthropicFixture(t, "stream.sse"))
+			return
+		}
+		// The first attempt, and then any later one: refused, naming the beta whether it was sent or not.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header."}}`))
+	})
+	backend, _ := newFakeBackend(t)
+	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: macToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(backend, testKey, vertex)
+	send := func() int {
+		req := httptest.NewRequest(http.MethodPost, "/k/"+testKey+"/v1/messages", strings.NewReader(vertexRequest))
+		req.Header.Set("Anthropic-Beta", "claude-code-20250219,"+refusedBeta)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		return res.Code
+	}
+	if code := send(); code != http.StatusOK || calls.Load() != 2 {
+		t.Fatalf("the first request: HTTP %d after %d calls, want 200 after 2", code, calls.Load())
+	}
+	// The proxy now leaves the beta out. Vertex refusing it anyway is the session's to see, after one call.
+	if code := send(); code != http.StatusBadRequest || calls.Load() != 3 {
+		t.Errorf("the second request: HTTP %d after %d calls in all, want 400 after 3", code, calls.Load())
 	}
 }
