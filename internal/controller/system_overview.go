@@ -177,6 +177,23 @@ func SystemOverview(s SystemSnapshot) Overview {
 	if s.EnginesErr != "" {
 		enginesLevel, enginesLine = FindingWarn, "could not be read: "+s.EnginesErr
 	}
+	// Budgets: a mention on the Engines line, and once past its warning an item that needs the owner (red at the
+	// limit). A budget only warns; it never stops a call.
+	for _, b := range s.Budgets {
+		enginesLine += fmt.Sprintf(" · %s %.0f%% of its budget", b.Engine, b.Share*100)
+		level := ""
+		switch b.State {
+		case BudgetWarn:
+			level = FindingWarn
+		case BudgetReached:
+			level = FindingFail
+		}
+		if level != "" {
+			add(NeedsYou{ID: "budget:" + b.Engine, Text: BudgetLine(b), Level: level, Page: PageEngines,
+				Fix: "move sessions to another engine (/model), or raise it: aimux engine budget " + b.Engine + " <amount>"})
+			enginesLevel = worse(enginesLevel, level)
+		}
+	}
 
 	// Model calls.
 	callsLine, callsLevel := "none", FindingOK
@@ -228,6 +245,12 @@ func SystemOverview(s SystemSnapshot) Overview {
 	}
 	if allowance != "" {
 		o.Verdict = append(o.Verdict, allowance)
+	}
+	for _, b := range s.Budgets {
+		o.Verdict = append(o.Verdict, BudgetHead(b))
+	}
+	if s.BudgetsErr != "" {
+		o.Verdict = append(o.Verdict, "budgets could not be read: "+s.BudgetsErr)
 	}
 
 	o.Pages = []OverviewPage{

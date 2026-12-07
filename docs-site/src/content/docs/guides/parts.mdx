@@ -229,7 +229,7 @@ codex:
 
 The keys are `limit` (money) or `tokens`, `per`, and optionally `warn_at`, `currency` and `usd_rate`. An engine takes a budget once the file states it (`aimux engine enable anthropic` states a built-in one); a budget never changes which engines run. A budget in another currency needs `usd_rate`, what one US dollar is in it, set by you and never fetched. A token budget has no currency. `at_limit` is not accepted yet: refusing calls at the limit is not built. Each mistake is named at its line, as the rest of the section is, and a budget with a mistake is an error in `aimux cost` rather than left out. When the ledger has lines missing or torn, every budget is marked `≥` (`incomplete` in the JSON). A proxy that ran with its ledger off left no record of those calls, which the figure cannot show yet.
 
-Where it stands shows in `aimux cost` (above the table, whatever `--since` says), in `aimux engine list` (and its JSON, `budgets`), in the answer of `aimux engine budget`, and at `GET /api/budgets`:
+Where it stands shows in `aimux cost` (above the table, whatever `--since` says), in `aimux engine list` (and its JSON, `budgets`, each with its `line`), in the answer of `aimux engine budget`, at `GET /api/budgets`, and on the System screens of the TUI (`M`) and the dashboard: the overview's verdict carries each budget (`vertex ≥$228.54 of $300.00 this month (76%)`), the Engines page line says how much of its budget each engine has used, the Engines page lists the budgets under the engines, and a budget past its warning is an item under what needs you (red at its limit):
 
 ```text
 vertex: $212.40 of $300.00 this month (71%) · warns at $240.00 · starts again Jan 1

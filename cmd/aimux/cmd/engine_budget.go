@@ -41,43 +41,10 @@ func readBudgets(home string, now time.Time) ([]controller.BudgetState, error) {
 	return controller.Budgets(filepath.Join(home, ".aimux", "ledger"), budgets, now)
 }
 
-// budgetLine says where one budget stands, in a line: spent of limit this period, the share, where it warns or
-// that it is past that, and when it starts again. ≥ when the spend may be higher than what was priced.
-func budgetLine(b controller.BudgetState) string {
-	amount := func(n float64) string {
-		if b.Unit == controller.BudgetTokens {
-			return costCount(int64(n))
-		}
-		if b.Currency == "USD" || b.Currency == "" {
-			return fmt.Sprintf("$%.2f", n)
-		}
-		return fmt.Sprintf("%.2f %s", n, b.Currency)
-	}
-	spent := amount(b.Spent)
-	if b.Floor {
-		spent = "≥" + spent
-	}
-	limit := amount(b.Limit)
-	if b.Unit == controller.BudgetTokens {
-		limit += " tokens"
-	}
-	period := map[string]string{parts.PerDay: "today", parts.PerWeek: "this week", parts.PerMonth: "this month"}[b.Per]
-	line := fmt.Sprintf("%s: %s of %s %s (%.0f%%)", b.Engine, spent, limit, period, b.Share*100)
-	switch b.State {
-	case controller.BudgetReached:
-		line += " · reached"
-	case controller.BudgetWarn:
-		line += " · past its warning"
-	default:
-		line += " · warns at " + amount(b.Limit*b.WarnAt)
-	}
-	return line + " · starts again " + b.ResetsAt.Local().Format("Jan 2")
-}
-
 // writeBudgets prints a line per budget, or nothing when there are none.
 func writeBudgets(out io.Writer, budgets []controller.BudgetState) {
 	for _, b := range budgets {
-		_, _ = fmt.Fprintln(out, budgetLine(b))
+		_, _ = fmt.Fprintln(out, controller.BudgetLine(b))
 	}
 }
 
@@ -140,7 +107,7 @@ func newEngineBudgetCmd(env frontEnv) *cobra.Command {
 			}
 			for _, st := range states {
 				if st.Engine == engine {
-					_, _ = fmt.Fprintln(c.OutOrStdout(), budgetLine(st))
+					_, _ = fmt.Fprintln(c.OutOrStdout(), controller.BudgetLine(st))
 				}
 			}
 			return nil

@@ -115,6 +115,14 @@ func SystemReader(home, version, cwd string) func(context.Context) controller.Sy
 			snap.EnginesPort, snap.Engines, snap.Roles, snap.Subagents = read.port, read.rows, read.roles.Roles, read.roles.Subagents
 		})
 		reads.Go(func() {
+			budgets, err := readBudgets(home, snap.At)
+			if err != nil {
+				snap.BudgetsErr = err.Error()
+				return
+			}
+			snap.Budgets = budgets
+		})
+		reads.Go(func() {
 			// The ledger is files on disk and its reading takes no context, so it is read to the side: a disk
 			// that stalls costs the meter, not the whole screen.
 			type metered struct {

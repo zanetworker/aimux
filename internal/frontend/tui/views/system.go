@@ -485,6 +485,24 @@ func (v *SystemView) pageBody(id string) string {
 				}
 			}
 		}
+		// Budgets: where each stands this period, yellow past its warning, red at its limit.
+		if len(s.Budgets) > 0 || s.BudgetsErr != "" {
+			b.WriteString("\n")
+			section("BUDGETS", "aimux engine budget")
+			if s.BudgetsErr != "" {
+				unread(s.BudgetsErr)
+			}
+			for _, bu := range s.Budgets {
+				line := controller.BudgetLine(bu)
+				switch bu.State {
+				case controller.BudgetReached:
+					line = healthFailStyle.Render(line)
+				case controller.BudgetWarn:
+					line = systemWarnStyle.Render(line)
+				}
+				b.WriteString("  " + line + "\n")
+			}
+		}
 	}
 
 	if id == controller.PageCalls {
@@ -639,6 +657,12 @@ func plainSnapshot(s controller.SystemSnapshot) controller.SystemSnapshot {
 		subagents[i] = a
 	}
 	s.Subagents = subagents
+	budgets := make([]controller.BudgetState, len(s.Budgets))
+	for i, bu := range s.Budgets {
+		bu.Engine, bu.Currency = plain(bu.Engine), plain(bu.Currency)
+		budgets[i] = bu
+	}
+	s.Budgets, s.BudgetsErr = budgets, plain(s.BudgetsErr)
 	rows := make([]controller.MeterRow, len(s.Meter.Rows))
 	for i, r := range s.Meter.Rows {
 		r.Key, r.Engines = plain(r.Key), plainAll(r.Engines)

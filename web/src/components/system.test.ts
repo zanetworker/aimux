@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, applyBody, tabFromHash, meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc } from './system.ts';
+import { actionFor, applyBody, tabFromHash, meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc, budgetLevel } from './system.ts';
 
 test('token counts are shortened to what a table can hold', () => {
   assert.equal(shortTokens(0), '0');
@@ -138,4 +138,12 @@ test('a link that names the System tab opens it; anything else opens the default
   assert.equal(tabFromHash('#system', 'agents'), 'system');
   assert.equal(tabFromHash('', 'agents'), 'agents');
   assert.equal(tabFromHash('#nonsense', 'agents'), 'agents');
+});
+
+// A budget's state, in the page's levels: past its warning is warn, at its limit fail.
+test('budgetLevel', () => {
+  assert.equal(budgetLevel('ok'), 'ok');
+  assert.equal(budgetLevel('warn'), 'warn');
+  assert.equal(budgetLevel('reached'), 'fail');
+  assert.equal(budgetLevel('something new'), 'ok');
 });

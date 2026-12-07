@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,8 +21,8 @@ func overviewSnapshot() SystemSnapshot {
 			{ID: "health", Level: FindingOK, Detail: "answers"},
 			{ID: "served", Level: FindingOK, Detail: "history; none since the running proxy started"},
 		}, Allowance: []string{"Claude allowance: 4% of the week used, starts again in 6d15h (seen 0m ago)"}},
-		Engines: []EngineRow{{Name: "codex", On: true, Stated: true, Running: &yes}, {Name: "anthropic", On: true, Stated: true, Running: &yes}},
-		Roles:   []RoleRow{{Role: "main"}},
+		Engines:   []EngineRow{{Name: "codex", On: true, Stated: true, Running: &yes}, {Name: "anthropic", On: true, Stated: true, Running: &yes}},
+		Roles:     []RoleRow{{Role: "main"}},
 		Subagents: []SubagentRow{{Name: "code-reviewer"}, {Name: "test-engineer"}},
 		Meter: MeterReport{Files: 3, Rows: []MeterRow{
 			{Key: "main", Requests: 180, Failed: 2},
@@ -229,5 +230,43 @@ func TestSystemOverview_DistinctProblemsStayDistinct(t *testing.T) {
 	want := []string{"service:model-proxy:degraded", "service:model-proxy:the-ledger-is-off", "services:elsewhere: down"}
 	if strings.Join(ids, " | ") != strings.Join(want, " | ") {
 		t.Errorf("item IDs:\n got  %v\n want %v", ids, want)
+	}
+}
+
+// A budget is seen on the overview: its head in the verdict, a mention on the Engines line, and an item that
+// needs the owner once it is past its warning (red at its limit).
+func TestSystemOverview_Budgets(t *testing.T) {
+	resets := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	b := BudgetState{Engine: "vertex", Unit: BudgetMoney, Currency: "USD", Limit: 300, Spent: 191.7, Share: 0.639, WarnAt: 0.8,
+		State: BudgetOK, Per: "month", PeriodStart: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), ResetsAt: resets}
+	s := overviewSnapshot()
+	s.Budgets = []BudgetState{b}
+	o := SystemOverview(s)
+	if !slices.Contains(o.Verdict, "vertex $191.70 of $300.00 this month (64%)") {
+		t.Errorf("verdict %q", o.Verdict)
+	}
+	engines := o.Pages[slices.IndexFunc(o.Pages, func(p OverviewPage) bool { return p.ID == PageEngines })]
+	if !strings.Contains(engines.Line, "vertex 64% of its budget") {
+		t.Errorf("engines line %q", engines.Line)
+	}
+	if slices.ContainsFunc(o.NeedsYou, func(n NeedsYou) bool { return strings.HasPrefix(n.ID, "budget:") }) {
+		t.Errorf("a budget under its warning needs nobody: %+v", o.NeedsYou)
+	}
+	for _, c := range []struct {
+		state, level string
+	}{{BudgetWarn, FindingWarn}, {BudgetReached, FindingFail}} {
+		b.State = c.state
+		s.Budgets = []BudgetState{b}
+		o = SystemOverview(s)
+		at := slices.IndexFunc(o.NeedsYou, func(n NeedsYou) bool { return n.ID == "budget:vertex" })
+		if at < 0 || o.NeedsYou[at].Level != c.level || o.NeedsYou[at].Page != PageEngines || !strings.Contains(o.NeedsYou[at].Text, "vertex") {
+			t.Errorf("%s: needs you %+v", c.state, o.NeedsYou)
+		}
+	}
+	// A budget that could not be read is said, never left out as if there were none.
+	s.Budgets, s.BudgetsErr = nil, "line 9: a budget needs a limit"
+	o = SystemOverview(s)
+	if !slices.ContainsFunc(o.Verdict, func(v string) bool { return strings.Contains(v, "budgets could not be read") }) {
+		t.Errorf("verdict %q", o.Verdict)
 	}
 }

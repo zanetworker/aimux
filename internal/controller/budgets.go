@@ -2,6 +2,7 @@ package controller
 
 import (
 	"database/sql"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +40,8 @@ type BudgetState struct {
 	Floor bool `json:"floor"`
 	// Incomplete: the ledger has lines missing or torn, so calls may be left out (it is then a floor too).
 	Incomplete bool `json:"incomplete,omitempty"`
+	// Line is BudgetLine's words for it, so a page draws it without wording of its own.
+	Line string `json:"line"`
 }
 
 // Budgets is each budgeted engine's spend in its current period, read from the ledger's index: every call on the
@@ -78,6 +81,7 @@ func Budgets(ledgerDir string, budgets map[string]parts.Budget, now time.Time) (
 		default:
 			st.State = BudgetOK
 		}
+		st.Line = BudgetLine(*st)
 	}
 	return out, nil
 }
@@ -152,4 +156,54 @@ func budgetPeriod(per string, now time.Time) (start, end time.Time) {
 	}
 	first := time.Date(y, m, 1, 0, 0, 0, 0, now.Location())
 	return first, first.AddDate(0, 1, 0)
+}
+
+// BudgetHead is a budget in a few words: the engine, spent of limit, the period, the share; ≥ when the spend may
+// be higher. The System overview's verdict shows it.
+func BudgetHead(b BudgetState) string {
+	return b.Engine + " " + budgetAmounts(b)
+}
+
+// BudgetLine says where a budget stands, in a line: what BudgetHead says, then where it warns or that it is past
+// that, and when it starts again. aimux cost, aimux engine list and the System screens show it.
+func BudgetLine(b BudgetState) string {
+	line := b.Engine + ": " + budgetAmounts(b)
+	switch b.State {
+	case BudgetReached:
+		line += " · reached"
+	case BudgetWarn:
+		line += " · past its warning"
+	default:
+		line += " · warns at " + budgetAmount(b, b.Limit*b.WarnAt)
+	}
+	return line + " · starts again " + b.ResetsAt.Local().Format("Jan 2")
+}
+
+func budgetAmounts(b BudgetState) string {
+	spent := budgetAmount(b, b.Spent)
+	if b.Floor {
+		spent = "≥" + spent
+	}
+	limit := budgetAmount(b, b.Limit)
+	if b.Unit == BudgetTokens {
+		limit += " tokens"
+	}
+	period := map[string]string{parts.PerDay: "today", parts.PerWeek: "this week", parts.PerMonth: "this month"}[b.Per]
+	return fmt.Sprintf("%s of %s %s (%.0f%%)", spent, limit, period, b.Share*100)
+}
+
+func budgetAmount(b BudgetState, n float64) string {
+	if b.Unit == BudgetTokens {
+		switch {
+		case n < 1000:
+			return fmt.Sprintf("%.0f", n)
+		case n < 999950:
+			return fmt.Sprintf("%.1fk", n/1e3)
+		}
+		return fmt.Sprintf("%.1fM", n/1e6)
+	}
+	if b.Currency == "USD" || b.Currency == "" {
+		return fmt.Sprintf("$%.2f", n)
+	}
+	return fmt.Sprintf("%.2f %s", n, b.Currency)
 }
