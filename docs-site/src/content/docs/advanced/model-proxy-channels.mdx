@@ -240,6 +240,8 @@ given more than once. In the config file it is an engine with `type: vertex`, `p
 - **A beta Vertex refuses is left out.** Claude Code sends some `anthropic-beta` values Vertex does not take
   (`advisor-tool-2026-03-01` on 2026-12-05). The first refusal is read, the request sent again once without
   that value, and the engine leaves it out of every later request; the refused attempt is its own ledger line.
+  Every request that sent the value is sent again this way, including those in flight beside the one that
+  taught the engine, and a request that no longer sent it is not.
   Any other refusal reaches the session as it came.
 - **`count_tokens` is answered here**, as an estimate, never as a call to Vertex.
 - **The ledger** records each call under the engine's name, with the model asked for (`corp:claude-opus-5-5`)

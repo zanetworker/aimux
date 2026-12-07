@@ -820,3 +820,24 @@ func TestVertexHealth_OneWaitForAllEngines(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// Requests in flight together each carry a beta Vertex refuses. The first refusal teaches the engine; the others
+// come back with the same refusal and must be sent again too, not passed to the session as a 400 because the
+// beta was already learned. A refusal of a beta the request did not send, or of something else, is no reason.
+func TestVertex_LearnSaysRetryForEveryRequestThatSentTheBeta(t *testing.T) {
+	refusal := []byte(`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header. Please consult our documentation."}}`)
+	sent := []string{"claude-code-20250219," + refusedBeta}
+	var v vertexTarget
+	if !v.learn(refusal, sent) {
+		t.Fatal("the first refusal: no retry")
+	}
+	if !v.learn(refusal, sent) {
+		t.Error("a request in flight with the same beta: no retry, so the session gets a 400")
+	}
+	if v.learn(refusal, []string{"claude-code-20250219"}) {
+		t.Error("a request that did not send the beta: retried")
+	}
+	if v.learn([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.1: bad"}}`), sent) {
+		t.Error("another refusal: retried")
+	}
+}

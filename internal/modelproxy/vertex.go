@@ -171,12 +171,15 @@ func serveVertex(w http.ResponseWriter, r *http.Request, path string, body []byt
 		}
 		if betas := u.vertex.betas(r.Header.Values("Anthropic-Beta")); betas != "" {
 			out.Header.Set("Anthropic-Beta", betas)
+			h.sentBetas = betas
 		}
 		out.Header.Set("Authorization", "Bearer "+token)
 		return serveForwardedMessage(h, r, out, target, sent, request, u.name, u.engine, config, true), h
 	}
 	result, held := attempt(w)
-	if held.status == http.StatusBadRequest && u.vertex.learn(held.body.Bytes(), r.Header.Values("Anthropic-Beta")) {
+	// Matched against what this attempt sent, not what the client asked for: a beta already left out is no
+	// reason to send the same request again.
+	if held.status == http.StatusBadRequest && u.vertex.learn(held.body.Bytes(), []string{held.sentBetas}) {
 		// A beta Vertex does not take: sent again once without it, and left out from now on.
 		result, held = attempt(w)
 	}
@@ -281,17 +284,19 @@ func (v *vertexTarget) learn(refusal []byte, sent []string) bool {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	learned := false
+	// Retry whenever this request sent a beta the refusal names, learned now or by a request in flight beside it:
+	// the retry leaves out every refused beta, so it is sent again at most once.
+	retry := false
 	for _, m := range refusedBetas.FindAllStringSubmatch(text, -1) {
-		if slices.Contains(asked, m[1]) && !v.refused[m[1]] {
+		if slices.Contains(asked, m[1]) {
 			if v.refused == nil {
 				v.refused = map[string]bool{}
 			}
 			v.refused[m[1]] = true
-			learned = true
+			retry = true
 		}
 	}
-	return learned
+	return retry
 }
 
 // Refused is the betas this engine leaves out, sorted.
@@ -310,6 +315,8 @@ func (v *vertexTarget) Refused() []string {
 // again, and a 502, which may be the proxy's word for a refused login that the engine words for itself; release
 // then writes it as it came.
 type holdRefusal struct {
+	sentBetas string // the anthropic-beta header this attempt sent
+
 	w      http.ResponseWriter
 	header http.Header
 	status int
