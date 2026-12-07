@@ -177,6 +177,28 @@ func SystemOverview(s SystemSnapshot) Overview {
 	if s.EnginesErr != "" {
 		enginesLevel, enginesLine = FindingWarn, "could not be read: "+s.EnginesErr
 	}
+	// Budgets: a mention on the Engines line, and once past its warning an item that needs the owner (red at the
+	// limit). A budget only warns; it never stops a call.
+	for _, b := range s.Budgets {
+		floor := ""
+		if b.Floor {
+			floor = "≥"
+		}
+		enginesLine += fmt.Sprintf(" · %s %s%.0f%% of its budget", b.Engine, floor, b.Share*100)
+		level := ""
+		switch b.State {
+		case BudgetWarn:
+			level = FindingWarn
+		case BudgetReached:
+			level = FindingFail
+		}
+		if level != "" {
+			add(NeedsYou{ID: "budget:" + b.Engine, Text: BudgetLine(b), Level: level, Page: PageEngines,
+				// Not a bare `aimux engine budget` command: that would reset the budget's period, currency and share.
+				Fix: "move sessions to another engine (/model), or raise its limit in ~/.aimux/config.yaml at parts.inference-proxy.engines." + b.Engine + ".budget"})
+			enginesLevel = worse(enginesLevel, level)
+		}
+	}
 
 	// Model calls.
 	callsLine, callsLevel := "none", FindingOK
@@ -228,6 +250,12 @@ func SystemOverview(s SystemSnapshot) Overview {
 	}
 	if allowance != "" {
 		o.Verdict = append(o.Verdict, allowance)
+	}
+	for _, b := range s.Budgets {
+		o.Verdict = append(o.Verdict, BudgetHead(b))
+	}
+	if s.BudgetsErr != "" {
+		o.Verdict = append(o.Verdict, "budgets could not be read: "+s.BudgetsErr)
 	}
 
 	o.Pages = []OverviewPage{

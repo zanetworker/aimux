@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  actionFor, activityText, ago, applyBody, buildNumber, engineWords, isCommand, meterNotes, noFindings, pageForKey, shortTokens, toolNotes, toolTime, verdictLine,
+  actionFor, activityText, ago, applyBody, budgetLevel, buildNumber, engineWords, isCommand, meterNotes, noFindings, pageForKey, shortTokens, toolNotes, toolTime, verdictLine,
   type ActionInfo, type ActionPreview, type DoctorDoc, type EnginesDoc, type FindingsDoc, type MeterDoc, type OverviewDoc, type ServicesDoc, type SubagentDoc, type ToolDoc,
 } from './system';
 
@@ -226,6 +226,18 @@ function Engines() {
                 </div>
               </div>
             </details>
+          )}
+
+          {(data.budgets ?? []).length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 12, color: 'var(--fg-2)', marginBottom: 4 }}>Budgets (aimux engine budget)</div>
+              {(data.budgets ?? []).map(b => {
+                const level = budgetLevel(b.state);
+                return (
+                  <div key={b.engine} style={{ ...mono, fontSize: 12, color: level === 'ok' ? 'var(--fg-1)' : levelColor[level] }}>{b.line}</div>
+                );
+              })}
+            </div>
           )}
         </>
       )}

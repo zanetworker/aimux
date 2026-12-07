@@ -38,7 +38,16 @@ export interface Role { role: string; entry?: string; model?: string; engine?: s
 
 export interface Subagent { name: string; defined_in: string; model?: string; runs_on?: string; from_role?: boolean; }
 
-export interface EnginesDoc { port: number; engines: Engine[]; roles: Role[]; subagents: Subagent[]; }
+// A budget as GET /api/engines carries it; line is controller.BudgetLine's words.
+export interface Budget { engine: string; state: string; line: string; }
+export interface EnginesDoc { port: number; engines: Engine[]; roles: Role[]; subagents: Subagent[]; budgets?: Budget[]; }
+
+// A budget's state, in the page's levels: past its warning is warn, at its limit fail.
+export function budgetLevel(state: string): 'ok' | 'warn' | 'fail' {
+  if (state === 'reached') return 'fail';
+  if (state === 'warn') return 'warn';
+  return 'ok';
+}
 
 export interface MeterRow {
   key: string;

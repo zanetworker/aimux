@@ -3,6 +3,7 @@ package controller
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +49,9 @@ func TestBudgets_MonthOnOneEngine(t *testing.T) {
 	}
 	if !near(b.Share, wantSpent/300) {
 		t.Fatalf("share %v", b.Share)
+	}
+	if b.Line != BudgetLine(b) || !strings.HasPrefix(b.Line, "vertex: $44.00 of $300.00 this month") {
+		t.Fatalf("line %q", b.Line)
 	}
 }
 
@@ -230,6 +234,53 @@ func TestBudgets_WhatMakesAFloor(t *testing.T) {
 			if got[0].Floor != c.floor {
 				t.Errorf("%s, %s budget: floor %v, want %v", c.name, got[0].Unit, got[0].Floor, c.floor)
 			}
+		}
+	}
+}
+
+// One line says where a budget stands: spent of limit this period, the share, the warning, when it starts again;
+// ≥ when the spend may be higher, and what state it is in once past the warning.
+func TestBudgetLine(t *testing.T) {
+	resets := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
+	b := BudgetState{Engine: "vertex", Unit: BudgetMoney, Currency: "USD", Limit: 300, Spent: 212.4, Share: 0.708,
+		WarnAt: 0.8, State: BudgetOK, Per: "month", ResetsAt: resets}
+	if got, want := BudgetLine(b), "vertex: $212.40 of $300.00 this month (71%) · warns at $240.00 · starts again Jan 1"; got != want {
+		t.Errorf("ok:\n got %q\nwant %q", got, want)
+	}
+	b.Spent, b.Share, b.State, b.Floor = 250, 250.0/300, BudgetWarn, true
+	if got := BudgetLine(b); !strings.Contains(got, "≥$250.00 of $300.00") || !strings.Contains(got, "past its warning") {
+		t.Errorf("warn: %q", got)
+	}
+	b.Spent, b.Share, b.State = 310, 310.0/300, BudgetReached
+	if got := BudgetLine(b); !strings.Contains(got, "(103%)") || !strings.Contains(got, "reached") {
+		t.Errorf("reached: %q", got)
+	}
+	eur := BudgetState{Engine: "gw", Unit: BudgetMoney, Currency: "EUR", Limit: 100, Spent: 45, Share: 0.45, WarnAt: 0.8,
+		State: BudgetOK, Per: "week", ResetsAt: resets}
+	if got := BudgetLine(eur); !strings.Contains(got, "45.00 EUR of 100.00 EUR this week") {
+		t.Errorf("euros: %q", got)
+	}
+	tokens := BudgetState{Engine: "codex", Unit: BudgetTokens, Limit: 50_000_000, Spent: 12_500_000, Share: 0.25,
+		WarnAt: 0.8, State: BudgetOK, Per: "day", ResetsAt: resets}
+	if got := BudgetLine(tokens); !strings.Contains(got, "12.5M of 50.0M tokens today") {
+		t.Errorf("tokens: %q", got)
+	}
+}
+
+// The head of the line is what the System overview's verdict shows: who, spent of limit, this period, the share.
+func TestBudgetHead(t *testing.T) {
+	b := BudgetState{Engine: "vertex", Unit: BudgetMoney, Currency: "USD", Limit: 300, Spent: 191.7, Share: 0.639, Per: "month", Floor: true}
+	if got, want := BudgetHead(b), "vertex ≥$191.70 of $300.00 this month (64%)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Token amounts: whole below a thousand, thousands below a million (999.9k at most), millions from there.
+func TestBudgetAmountTokens(t *testing.T) {
+	b := BudgetState{Unit: BudgetTokens}
+	for n, want := range map[float64]string{999: "999", 1000: "1.0k", 999_949: "999.9k", 999_950: "1.0M", 12_500_000: "12.5M"} {
+		if got := budgetAmount(b, n); got != want {
+			t.Errorf("budgetAmount(%v) = %q, want %q", n, got, want)
 		}
 	}
 }

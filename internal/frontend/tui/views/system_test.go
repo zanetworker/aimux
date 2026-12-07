@@ -500,3 +500,35 @@ func TestSystemView_SelectedItem(t *testing.T) {
 		t.Error("an item is selected while a page is open")
 	}
 }
+
+// The Engines page lists each budget with where it stands; the overview's verdict carries it too.
+func TestSystemView_ShowsBudgets(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	snap := systemSnapshot(now)
+	snap.Budgets = []controller.BudgetState{{Engine: "vertex", Unit: controller.BudgetMoney, Currency: "USD", Limit: 300, Spent: 191.7,
+		Share: 0.639, WarnAt: 0.8, State: controller.BudgetOK, Per: "month", ResetsAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}}
+	v := NewSystemView()
+	v.SetSize(160, 200)
+	v.SetNow(func() time.Time { return now })
+	v.SetSnapshot(snap)
+	if overview := v.View(); !strings.Contains(overview, "vertex $191.70 of $300.00 this month (64%)") {
+		t.Errorf("the overview's verdict has no budget:\n%s", overview)
+	}
+	out := everyPage(v)
+	for _, want := range []string{"BUDGETS", "vertex: $191.70 of $300.00 this month (64%) · warns at $240.00"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	// No budgets and nothing wrong: no BUDGETS block at all.
+	snap.Budgets, snap.BudgetsErr = nil, ""
+	v.SetSnapshot(snap)
+	if out := everyPage(v); strings.Contains(out, "BUDGETS") {
+		t.Errorf("a BUDGETS block with no budgets:\n%s", out)
+	}
+	snap.Budgets, snap.BudgetsErr = nil, "line 9: a budget needs a limit"
+	v.SetSnapshot(snap)
+	if out := everyPage(v); !strings.Contains(out, "a budget needs a limit") {
+		t.Errorf("a broken budget is not said:\n%s", out)
+	}
+}

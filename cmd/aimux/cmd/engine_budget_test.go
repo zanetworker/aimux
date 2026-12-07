@@ -91,34 +91,6 @@ func TestEngineBudget_Refusals(t *testing.T) {
 	}
 }
 
-// One line says where a budget stands: spent of limit this period, the share, the warning, when it starts again;
-// ≥ when the spend may be higher, and what state it is in once past the warning.
-func TestBudgetLine(t *testing.T) {
-	resets := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
-	b := controller.BudgetState{Engine: "vertex", Unit: controller.BudgetMoney, Currency: "USD", Limit: 300, Spent: 212.4, Share: 0.708,
-		WarnAt: 0.8, State: controller.BudgetOK, Per: "month", ResetsAt: resets}
-	if got, want := budgetLine(b), "vertex: $212.40 of $300.00 this month (71%) · warns at $240.00 · starts again Jan 1"; got != want {
-		t.Errorf("ok:\n got %q\nwant %q", got, want)
-	}
-	b.Spent, b.Share, b.State, b.Floor = 250, 250.0/300, controller.BudgetWarn, true
-	if got := budgetLine(b); !strings.Contains(got, "≥$250.00 of $300.00") || !strings.Contains(got, "past its warning") {
-		t.Errorf("warn: %q", got)
-	}
-	b.Spent, b.Share, b.State = 310, 310.0/300, controller.BudgetReached
-	if got := budgetLine(b); !strings.Contains(got, "(103%)") || !strings.Contains(got, "reached") {
-		t.Errorf("reached: %q", got)
-	}
-	eur := controller.BudgetState{Engine: "gw", Unit: controller.BudgetMoney, Currency: "EUR", Limit: 100, Spent: 45, Share: 0.45, WarnAt: 0.8,
-		State: controller.BudgetOK, Per: "week", ResetsAt: resets}
-	if got := budgetLine(eur); !strings.Contains(got, "45.00 EUR of 100.00 EUR this week") {
-		t.Errorf("euros: %q", got)
-	}
-	tokens := controller.BudgetState{Engine: "codex", Unit: controller.BudgetTokens, Limit: 50_000_000, Spent: 12_500_000, Share: 0.25,
-		WarnAt: 0.8, State: controller.BudgetOK, Per: "day", ResetsAt: resets}
-	if got := budgetLine(tokens); !strings.Contains(got, "12.5M of 50.0M tokens today") {
-		t.Errorf("tokens: %q", got)
-	}
-}
 
 // aimux cost says where each budget stands above its table; the table itself is as before.
 func TestCost_ShowsBudgetsAbove(t *testing.T) {
@@ -230,5 +202,23 @@ func TestNoBudgetNoLines(t *testing.T) {
 	}
 	if _, err := engineIn(t, home, "budget", "vertex", "0"); err == nil {
 		t.Error("a zero budget was accepted")
+	}
+}
+
+// The System screens' reading carries the budgets, and says when they could not be read.
+func TestSystemReader_Budgets(t *testing.T) {
+	home, config := budgetHome(t)
+	if err := os.WriteFile(config, []byte(budgetConfig+"        budget: {limit: 300, per: month}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap := SystemReader(home, "test", "")(t.Context())
+	if len(snap.Budgets) != 1 || snap.Budgets[0].Engine != "vertex" || snap.BudgetsErr != "" {
+		t.Fatalf("budgets %+v, error %q", snap.Budgets, snap.BudgetsErr)
+	}
+	if err := os.WriteFile(config, []byte(budgetConfig+"        budget: {limit: 280, per: month, currency: EUR}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if snap := SystemReader(home, "test", "")(t.Context()); snap.BudgetsErr == "" || len(snap.Budgets) != 0 {
+		t.Fatalf("a broken budget: %+v, error %q", snap.Budgets, snap.BudgetsErr)
 	}
 }

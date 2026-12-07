@@ -96,6 +96,10 @@ type SystemSnapshot struct {
 	// Findings is what is worth a look in the last week, and what to do about each.
 	Findings    FindingsReport
 	FindingsErr string
+
+	// Budgets is each budgeted engine's spend this period (Budgets).
+	Budgets    []BudgetState
+	BudgetsErr string
 }
 
 // MeterNotes says what a meter report's figures leave out or cannot vouch for, a sentence each; none when there
