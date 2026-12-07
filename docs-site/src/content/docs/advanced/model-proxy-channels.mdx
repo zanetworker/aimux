@@ -56,7 +56,7 @@ A line says how a call went and never what it said. It holds the session id, a t
 | `gen_ai.usage.input_tokens` | The whole prompt. The part read from a cache is included, and also given as `aimux.usage.cache_read_input_tokens` |
 | `aimux.usage.cache_write_input_tokens` | The part of the prompt written to a cache, also included in the input tokens. Anthropic reports it; Codex does not |
 | `aimux.usage.unknown` | The answer carried no token figures, so the counts on this line are absent, not zero |
-| `aimux.outcome` | `ok`, or the same word the request history uses for a failure |
+| `aimux.outcome` | `ok`, or the same word the request history uses for a failure (an attempt the proxy sent again after a refused Vertex beta stays `upstream_error` here; only the request history marks it `retried`) |
 
 A line of kind `switch` is written when a session's main conversation is answered by another engine than its previous request was: it carries the session, the turn, `aimux.from_engine` and `aimux.to_engine`. A subagent's call on another engine is not a switch.
 
@@ -242,7 +242,9 @@ given more than once. In the config file it is an engine with `type: vertex`, `p
   that value, and the engine leaves it out of every later request; the refused attempt is its own ledger line.
   Every request that sent the value is sent again this way, including those in flight beside the one that
   taught the engine, and a request that no longer sent it is not.
-  Only Vertex's own refusal teaches it (an `invalid_request_error` saying "Unexpected value(s) ... for the
+  In the request history that refused attempt is a line of its own, `upstream_error` as before with
+  `"retried": true` beside it, and doctor, `aimux model proxy status` and `stats` count it as "learned and sent
+  again", not as a failure. Only the first attempt is sent again, so a refused retry stays a failure. Only Vertex's own refusal teaches it (an `invalid_request_error` saying "Unexpected value(s) ... for the
   `anthropic-beta` header"), and only the values that refusal lists; what it learns lasts until the proxy
   restarts.
   Any other refusal reaches the session as it came.

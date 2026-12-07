@@ -108,6 +108,8 @@ type CallFailure struct {
 
 	// UpstreamType and UpstreamAt are the upstream's error type and the request field it named, when kept.
 	UpstreamType, UpstreamAt string
+	// Retried: attempts the proxy sent again, whose request was answered by the next one.
+	Retried bool
 }
 
 // ProxyFinding is one thing checked: how it is, and what to run when it is not right.
@@ -258,11 +260,16 @@ func callsFinding(f ProxyFacts) ProxyFinding {
 		return ProxyFinding{ID: "calls", Level: FindingWarn, Detail: "the request history could not be read, so how the calls went is not known: " + f.HistoryError}
 	}
 	// A turn the owner stopped is counted apart: it is no failure of the proxy.
-	stopped := 0
+	stopped, retried := 0, 0
 	var failed []CallFailure
 	for _, x := range f.Failures {
 		if x.Error == "client_gone" {
 			stopped += x.Count
+			continue
+		}
+		// An attempt the proxy sent again without a beta Vertex refused: the session got its answer.
+		if x.Retried {
+			retried += x.Count
 			continue
 		}
 		failed = append(failed, x)
@@ -270,6 +277,9 @@ func callsFinding(f ProxyFacts) ProxyFinding {
 	tail := ""
 	if stopped > 0 {
 		tail = fmt.Sprintf("; %d stopped by the session", stopped)
+	}
+	if retried > 0 {
+		tail += fmt.Sprintf("; %d beta %s learned and sent again", retried, pluralWord(retried, "refusal", "refusals"))
 	}
 	if f.HistoryIncomplete {
 		tail += "; not all of the history could be read"

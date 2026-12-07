@@ -41,10 +41,10 @@ func TestUpstreamErrorFacts(t *testing.T) {
 		"a number after a field":  {`{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens.5: bad"}}`, "invalid_request_error", "max_tokens"},
 		"another top-level field": {`{"type":"error","error":{"type":"invalid_request_error","message":"stop_sequences.0: bad"}}`, "invalid_request_error", "stop_sequences.0"},
 		// Google puts a details list (objects in a list, objects in those) before the status; it is stepped over.
-		"google with details": {`{"error":{"code":400,"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"x","description":"y"}]}],"message":"m","status":"INVALID_ARGUMENT"}}`, "INVALID_ARGUMENT", ""},
-		"a key before the error": {`{"request_id":{"a":[1,{"b":2}]},"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, "overloaded_error", ""},
+		"google with details":       {`{"error":{"code":400,"details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"x","description":"y"}]}],"message":"m","status":"INVALID_ARGUMENT"}}`, "INVALID_ARGUMENT", ""},
+		"a key before the error":    {`{"request_id":{"a":[1,{"b":2}]},"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, "overloaded_error", ""},
 		"an error that is a string": {`{"error":"bad"}`, "", ""},
-		"google's unimplemented":  {`{"error":{"code":501,"message":"m","status":"UNIMPLEMENTED"}}`, "UNIMPLEMENTED", ""},
+		"google's unimplemented":    {`{"error":{"code":501,"message":"m","status":"UNIMPLEMENTED"}}`, "UNIMPLEMENTED", ""},
 		// A long error is read as far as it goes: a type near its start is found though the rest is cut off.
 		"cut off":       {`{"type":"error","error":{"type":"invalid_request_error","message":"messages.7.content.2: ` + strings.Repeat("x", 100), "invalid_request_error", "messages.7.content.2"},
 		"a long field":  {`{"type":"error","error":{"type":"invalid_request_error","message":"messages.` + strings.Repeat("1", 200) + `: bad"}}`, "invalid_request_error", ""},
@@ -103,6 +103,10 @@ func TestUpstreamError_RecordedByTypeAndField(t *testing.T) {
 	records := readRecords(t, path)
 	if len(records) != 2 {
 		t.Fatalf("%d records", len(records))
+	}
+	// A refusal that is no beta refusal is not sent again, so it is not marked as retried.
+	if records[0]["retried"] != nil {
+		t.Errorf("a plain refusal marked retried: %v", records[0])
 	}
 	for i, want := range [][2]string{{"invalid_request_error", "messages.3.content.0"}, {"rate_limit_error", ""}} {
 		got := [2]string{fmt.Sprint(records[i]["upstream_type"]), fmt.Sprint(records[i]["upstream_at"])}

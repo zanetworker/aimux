@@ -213,7 +213,7 @@ func gatherProxyFacts(ctx context.Context, port int, d doctorDeps) (controller.P
 		facts.Calls, facts.HistoryIncomplete = total, incomplete
 		for _, f := range failures {
 			facts.Failures = append(facts.Failures, controller.CallFailure{Engine: f.Engine, Status: f.Status, Error: f.Error, Count: f.Count, LastAt: f.LastAt,
-				UpstreamType: f.UpstreamType, UpstreamAt: f.UpstreamAt})
+				UpstreamType: f.UpstreamType, UpstreamAt: f.UpstreamAt, Retried: f.Retried})
 		}
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		facts.HistoryError = statErr.Error()

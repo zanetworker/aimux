@@ -26,6 +26,9 @@ type Record struct {
 	Error    string
 	// UpstreamType and UpstreamAt are a failed answer's error type and the request field it names; never text.
 	UpstreamType, UpstreamAt string
+	// Retried: the proxy sent the request again after this attempt (a beta Vertex refused), so the session's
+	// answer came from the next one.
+	Retried bool
 }
 
 // line is Record as one JSON object, with durations in milliseconds so the file reads well under jq.
@@ -46,6 +49,7 @@ type line struct {
 	Error             string `json:"error,omitempty"`
 	UpstreamType      string `json:"upstream_type,omitempty"`
 	UpstreamAt        string `json:"upstream_at,omitempty"`
+	Retried           bool   `json:"retried,omitempty"`
 }
 
 // RequestLog appends one JSON line per request to a file, rolling the file over at a size limit so an unattended
@@ -89,7 +93,7 @@ func (l *RequestLog) Record(record Record) {
 		// Input written to a cache is input that was not read from one.
 		InputTokens: record.Usage.InputTokens + record.Usage.CacheCreationInputTokens, CachedInputTokens: record.Usage.CacheReadInputTokens,
 		OutputTokens: record.Usage.OutputTokens, Estimated: record.Usage.estimated, Error: bounded(record.Error),
-		UpstreamType: bounded(record.UpstreamType), UpstreamAt: bounded(record.UpstreamAt),
+		UpstreamType: bounded(record.UpstreamType), UpstreamAt: bounded(record.UpstreamAt), Retried: record.Retried,
 	})
 	if err != nil {
 		return

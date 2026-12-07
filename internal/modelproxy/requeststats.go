@@ -100,7 +100,7 @@ func ReadRequestStats(path string, window time.Duration, now time.Time, session 
 			outcome.PromptSamples++
 			prompts[record.Outcome] += prompt
 		}
-		if record.Error != "" || record.Status >= 400 {
+		if (record.Error != "" || record.Status >= 400) && !record.Retried { // a retried attempt's request was answered
 			outcome.Failed++
 		}
 		if record.Detail != "" {

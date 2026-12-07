@@ -157,8 +157,8 @@ func serveVertex(w http.ResponseWriter, r *http.Request, path string, body []byt
 	}
 	target := "/v1/projects/" + u.vertex.project + "/locations/" + u.vertex.location + "/publishers/anthropic/models/" + model + ":" + method
 
-	attempt := func(w http.ResponseWriter) (forwardResult, *holdRefusal) {
-		h := &holdRefusal{w: w}
+	attempt := func(w http.ResponseWriter, first bool) (forwardResult, *holdRefusal) {
+		h := &holdRefusal{w: w, first: first}
 		out := r.Clone(r.Context())
 		out.URL.RawQuery = ""
 		out.Header = http.Header{}
@@ -176,12 +176,12 @@ func serveVertex(w http.ResponseWriter, r *http.Request, path string, body []byt
 		out.Header.Set("Authorization", "Bearer "+token)
 		return serveForwardedMessage(h, r, out, target, sent, request, u.name, u.engine, config, true), h
 	}
-	result, held := attempt(w)
+	result, held := attempt(w, true)
 	// Matched against what this attempt sent, not what the client asked for: a beta already left out is no
 	// reason to send the same request again.
 	if held.status == http.StatusBadRequest && u.vertex.learn(held.body.Bytes(), []string{held.sentBetas}) {
 		// A beta Vertex does not take: sent again once without it, and left out from now on.
-		result, held = attempt(w)
+		result, held = attempt(w, false)
 	}
 	switch {
 	case result.KeyRefused:
@@ -272,9 +272,26 @@ func (v *vertexTarget) betas(values []string) string {
 // learn reads a refusal: when Vertex refused anthropic-beta values the request sent, it remembers them and
 // reports true. Only names the request sent are taken from the text, so an answer cannot add another.
 func (v *vertexTarget) learn(refusal []byte, sent []string) bool {
+	refused := refusedSent(refusal, sent)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	// Retry whenever this request sent a beta the refusal names, learned now or by a request in flight beside it:
+	// the retry leaves out every refused beta, so it is sent again at most once.
+	for _, beta := range refused {
+		if v.refused == nil {
+			v.refused = map[string]bool{}
+		}
+		v.refused[beta] = true
+	}
+	return len(refused) > 0
+}
+
+// refusedSent is the values a beta refusal names that the request sent; none when the answer is not Vertex's
+// refusal of anthropic-beta values. It changes nothing, so the record of an attempt can ask it too.
+func refusedSent(refusal []byte, sent []string) []string {
 	text, ok := betaRefusal(refusal)
 	if !ok {
-		return false
+		return nil
 	}
 	var asked []string
 	for _, value := range sent {
@@ -282,21 +299,13 @@ func (v *vertexTarget) learn(refusal []byte, sent []string) bool {
 			asked = append(asked, strings.TrimSpace(beta))
 		}
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	// Retry whenever this request sent a beta the refusal names, learned now or by a request in flight beside it:
-	// the retry leaves out every refused beta, so it is sent again at most once.
-	retry := false
+	var out []string
 	for _, m := range refusedBetas.FindAllStringSubmatch(text, -1) {
 		if slices.Contains(asked, m[1]) {
-			if v.refused == nil {
-				v.refused = map[string]bool{}
-			}
-			v.refused[m[1]] = true
-			retry = true
+			out = append(out, m[1])
 		}
 	}
-	return retry
+	return out
 }
 
 // betaRefusal is the list of values in Vertex's refusal of anthropic-beta values: an invalid_request_error
@@ -329,12 +338,20 @@ func (v *vertexTarget) Refused() []string {
 // then writes it as it came.
 type holdRefusal struct {
 	sentBetas string // the anthropic-beta header this attempt sent
+	first     bool   // the first attempt, the only one sent again
 
 	w      http.ResponseWriter
 	header http.Header
 	status int
 	held   bool
 	body   bytes.Buffer
+}
+
+// sentAgain reports that this attempt was refused for a beta it sent and will be sent again without it: the
+// first attempt, under the rule learn applies, asked before learn runs so the attempt's record can say so. A
+// second attempt is never sent again, so its refusal is the request's.
+func (h *holdRefusal) sentAgain() bool {
+	return h.first && h.status == http.StatusBadRequest && len(refusedSent(h.body.Bytes(), []string{h.sentBetas})) > 0
 }
 
 func (h *holdRefusal) Header() http.Header {
