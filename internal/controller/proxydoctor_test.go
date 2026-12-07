@@ -252,3 +252,23 @@ func TestDiagnoseProxy_RefusalSaysTypeAndField(t *testing.T) {
 		}
 	}
 }
+
+// A beta refusal the proxy learned from and sent again is said apart, and is no failure: the session got its
+// answer.
+func TestDiagnoseProxy_RetriedBetaRefusalsAreNoFailure(t *testing.T) {
+	f := healthyProxy()
+	f.Calls = 30
+	if calls := finding(t, DiagnoseProxy(f), "calls"); strings.Contains(calls.Detail, "beta") {
+		t.Errorf("no retries, yet: %q", calls.Detail)
+	}
+	f.Failures = []CallFailure{{Engine: "vertex", Status: 400, Error: "upstream_error", Retried: true, Count: 1, LastAt: doctorNow}}
+	calls := finding(t, DiagnoseProxy(f), "calls")
+	if calls.Level != FindingOK || !strings.Contains(calls.Detail, "none failed") || !strings.Contains(calls.Detail, "1 beta refusal learned and sent again") {
+		t.Errorf("%+v", calls)
+	}
+	f.Failures = append(f.Failures, CallFailure{Engine: "vertex", Status: 400, Error: "upstream_error", Count: 2, LastAt: doctorNow})
+	calls = finding(t, DiagnoseProxy(f), "calls")
+	if calls.Level != FindingWarn || !strings.Contains(calls.Detail, "2 calls: vertex refused the request (400)") || !strings.Contains(calls.Detail, "1 beta refusal learned and sent again") {
+		t.Errorf("%+v", calls)
+	}
+}

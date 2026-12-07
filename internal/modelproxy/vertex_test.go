@@ -850,7 +850,7 @@ func TestVertex_LearnOnlyFromTheBetaRefusal(t *testing.T) {
 		body  string
 		retry bool
 	}{
-		"the refusal": {`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header. Please consult our documentation."}}`, true},
+		"the refusal":                      {`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header. Please consult our documentation."}}`, true},
 		"another 400 quoting a sent value": {`{"type":"error","error":{"type":"invalid_request_error","message":"messages.2: the ` + "`" + refusedBeta + "`" + ` feature needs a tool definition; see the ` + "`anthropic-beta`" + ` header docs"}}`, false},
 		"the words outside the error":      {`{"note":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header","type":"error","error":{"type":"invalid_request_error","message":"bad"}}`, false},
 		"not an invalid request":           {`{"type":"error","error":{"type":"api_error","message":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header."}}`, false},
@@ -865,5 +865,91 @@ func TestVertex_LearnOnlyFromTheBetaRefusal(t *testing.T) {
 				t.Errorf("learned %v, want %v", v.Refused(), c.retry)
 			}
 		})
+	}
+}
+
+// The attempt Vertex refused for a beta, which the proxy sends again without it, is recorded as beta_retried, not
+// as a failure: the session got its answer from the next attempt.
+func TestVertex_ARetriedBetaRefusalIsNoFailure(t *testing.T) {
+	google, _ := anthropicStandIn(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Anthropic-Beta"), refusedBeta) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`" + refusedBeta + "`" + ` for the ` + "`anthropic-beta`" + ` header."}}`))
+			return
+		}
+		w.Header().Set("Content-Type", sseType)
+		_, _ = w.Write(anthropicFixture(t, "stream.sse"))
+	})
+	backend, _ := newFakeBackend(t)
+	path := filepath.Join(t.TempDir(), "requests.jsonl")
+	log, err := OpenRequestLog(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: macToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(backend, testKey, WithRequestLog(log), vertex)
+	req := httptest.NewRequest(http.MethodPost, "/k/"+testKey+"/v1/messages", strings.NewReader(vertexRequest))
+	req.Header.Set("Anthropic-Beta", "claude-code-20250219,"+refusedBeta)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("HTTP %d %s", res.Code, res.Body)
+	}
+	records := readRecords(t, path)
+	if len(records) != 2 || records[0]["error"] != "upstream_error" || records[0]["retried"] != true || records[1]["error"] != nil || records[1]["retried"] != nil {
+		t.Errorf("records: %v", records)
+	}
+	// The status and stats summaries count the request as answered, as doctor does.
+	if passed, err := ReadPassedOn(path, time.Now().Add(-time.Hour)); err != nil || len(passed) != 1 || passed[0].Failed != 0 {
+		t.Errorf("passed on: %+v %v", passed, err)
+	}
+}
+
+// A request whose retry is refused again (Vertex names one beta at a time) fails: only the first attempt is
+// marked as sent again, so the second refusal stays the request's failure.
+func TestVertex_ARefusedRetryStaysAFailure(t *testing.T) {
+	refuse := func(w http.ResponseWriter, beta string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`" + beta + "`" + ` for the ` + "`anthropic-beta`" + ` header."}}`))
+	}
+	google, _ := anthropicStandIn(t, func(w http.ResponseWriter, r *http.Request) {
+		switch betas := r.Header.Get("Anthropic-Beta"); {
+		case strings.Contains(betas, refusedBeta):
+			refuse(w, refusedBeta)
+		case strings.Contains(betas, "second-beta-2026-01-01"):
+			refuse(w, "second-beta-2026-01-01")
+		default:
+			w.Header().Set("Content-Type", sseType)
+			_, _ = w.Write(anthropicFixture(t, "stream.sse"))
+		}
+	})
+	backend, _ := newFakeBackend(t)
+	path := filepath.Join(t.TempDir(), "requests.jsonl")
+	log, err := OpenRequestLog(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	vertex, err := withVertexAt("corp", vertexProject, "global", google.URL, VertexLogin{Token: macToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(backend, testKey, WithRequestLog(log), vertex)
+	req := httptest.NewRequest(http.MethodPost, "/k/"+testKey+"/v1/messages", strings.NewReader(vertexRequest))
+	req.Header.Set("Anthropic-Beta", refusedBeta+",second-beta-2026-01-01")
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("HTTP %d, want the second refusal", res.Code)
+	}
+	records := readRecords(t, path)
+	if len(records) != 2 || records[0]["retried"] != true || records[1]["retried"] != nil || records[1]["error"] != "upstream_error" {
+		t.Errorf("records: %v", records)
 	}
 }

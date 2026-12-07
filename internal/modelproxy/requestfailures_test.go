@@ -69,3 +69,37 @@ func TestReadRequestFailures_ByErrorTypeAndField(t *testing.T) {
 		t.Errorf("second = %+v", f)
 	}
 }
+
+// An attempt the proxy sent again is not a failed request in the status or stats summaries: its request was
+// answered by the next attempt. A refusal that reached the session still is.
+func TestSummaries_RetriedAttemptsAreNotFailures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "requests.jsonl")
+	log, err := OpenRequestLog(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, r := range []Record{
+		{At: now.Add(-3 * time.Minute), Outcome: "forwarded", Detail: "vertex", Status: 400, Error: "upstream_error", Retried: true},
+		{At: now.Add(-3 * time.Minute), Outcome: "forwarded", Detail: "vertex", Status: 200},
+		{At: now.Add(-2 * time.Minute), Outcome: "forwarded", Detail: "vertex", Status: 400, Error: "upstream_error"},
+	} {
+		log.Record(r)
+	}
+	_ = log.Close()
+	passed, err := ReadPassedOn(path, now.Add(-time.Hour))
+	if err != nil || len(passed) != 1 || passed[0].Count != 3 || passed[0].Failed != 1 {
+		t.Errorf("passed on: %+v %v", passed, err)
+	}
+	stats, err := ReadRequestStats(path, time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := 0
+	for _, o := range stats.Outcomes {
+		failed += o.Failed
+	}
+	if failed != 1 {
+		t.Errorf("stats count %d failed, want 1: %+v", failed, stats.Outcomes)
+	}
+}

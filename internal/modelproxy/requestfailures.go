@@ -19,6 +19,8 @@ type RequestFailure struct {
 
 	// UpstreamType and UpstreamAt are the upstream's error type and the request field it named, when kept.
 	UpstreamType, UpstreamAt string
+	// Retried: attempts the proxy sent again, whose request was answered by the next one.
+	Retried bool
 }
 
 // ReadRequestFailures counts the requests in the history at path over the window ending at now, and groups the
@@ -34,6 +36,7 @@ func ReadRequestFailures(path string, window time.Duration, now time.Time) (tota
 	type kind struct {
 		engine, word, upstreamType, upstreamAt string
 		status                                 int
+		retried                                bool
 	}
 	byKind := map[kind]*RequestFailure{}
 	for _, record := range records {
@@ -46,10 +49,10 @@ func ReadRequestFailures(path string, window time.Duration, now time.Time) (tota
 		if record.Outcome == "forwarded" && record.Detail != "" {
 			engine = record.Detail
 		}
-		k := kind{engine: engine, word: record.Error, status: record.Status, upstreamType: record.UpstreamType, upstreamAt: record.UpstreamAt}
+		k := kind{engine: engine, word: record.Error, status: record.Status, upstreamType: record.UpstreamType, upstreamAt: record.UpstreamAt, retried: record.Retried}
 		f := byKind[k]
 		if f == nil {
-			f = &RequestFailure{Engine: engine, Status: record.Status, Error: record.Error, UpstreamType: record.UpstreamType, UpstreamAt: record.UpstreamAt}
+			f = &RequestFailure{Engine: engine, Status: record.Status, Error: record.Error, UpstreamType: record.UpstreamType, UpstreamAt: record.UpstreamAt, Retried: record.Retried}
 			byKind[k] = f
 		}
 		f.Count++
@@ -97,7 +100,7 @@ func ReadPassedOn(path string, since time.Time) ([]PassedOn, error) {
 			byEngine[record.Detail] = p
 		}
 		p.Count++
-		if record.Error != "" || record.Status >= 400 {
+		if (record.Error != "" || record.Status >= 400) && !record.Retried { // a retried attempt's request was answered
 			p.Failed++
 		}
 	}

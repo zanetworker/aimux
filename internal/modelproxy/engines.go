@@ -369,10 +369,14 @@ func serveForwardedMessage(w http.ResponseWriter, r, out *http.Request, path str
 	if id := metadataSessionID(request.Metadata); id != "" {
 		session = SessionTag(id)
 	}
+	// An attempt the proxy sends again (a beta Vertex refused) is no failure of the request: the history marks it,
+	// beside the failure word older readers know.
+	again, ok := w.(interface{ sentAgain() bool })
+	retried := ok && failure != "" && again.sentAgain()
 	config.requests.Record(Record{
 		At: timing.started, Outcome: "forwarded", Detail: name, Session: session, Model: ledgerModel(request.Model),
 		Effort: ledgerID(request.OutputConfig.Effort), Status: timing.status, TTFB: timing.firstByte,
-		Duration: time.Since(timing.started), Usage: result.Usage, Error: failure,
+		Duration: time.Since(timing.started), Usage: result.Usage, Error: failure, Retried: retried,
 		UpstreamType: result.ErrorType, UpstreamAt: result.ErrorAt,
 	})
 	if result.AllowanceKnown {
