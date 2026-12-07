@@ -41,3 +41,31 @@ func TestReadRequestFailures(t *testing.T) {
 		t.Error("no file gave no error")
 	}
 }
+
+// Failures with another error type or field are another kind of failure, so each is counted and said apart.
+func TestReadRequestFailures_ByErrorTypeAndField(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "requests.jsonl")
+	log, err := OpenRequestLog(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, r := range []Record{
+		{At: now.Add(-3 * time.Minute), Outcome: "forwarded", Detail: "vertex", Status: 400, Error: "upstream_error", UpstreamType: "invalid_request_error", UpstreamAt: "messages.3.content.0"},
+		{At: now.Add(-2 * time.Minute), Outcome: "forwarded", Detail: "vertex", Status: 400, Error: "upstream_error", UpstreamType: "invalid_request_error", UpstreamAt: "messages.3.content.0"},
+		{At: now.Add(-1 * time.Minute), Outcome: "forwarded", Detail: "vertex", Status: 400, Error: "upstream_error", UpstreamType: "invalid_request_error", UpstreamAt: "tools.2"},
+	} {
+		log.Record(r)
+	}
+	_ = log.Close()
+	_, failures, _, err := ReadRequestFailures(path, time.Hour, now)
+	if err != nil || len(failures) != 2 {
+		t.Fatalf("%+v %v", failures, err)
+	}
+	if f := failures[0]; f.Count != 2 || f.UpstreamType != "invalid_request_error" || f.UpstreamAt != "messages.3.content.0" {
+		t.Errorf("first = %+v", f)
+	}
+	if f := failures[1]; f.Count != 1 || f.UpstreamAt != "tools.2" {
+		t.Errorf("second = %+v", f)
+	}
+}

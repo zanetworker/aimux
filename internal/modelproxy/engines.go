@@ -373,6 +373,7 @@ func serveForwardedMessage(w http.ResponseWriter, r, out *http.Request, path str
 		At: timing.started, Outcome: "forwarded", Detail: name, Session: session, Model: ledgerModel(request.Model),
 		Effort: ledgerID(request.OutputConfig.Effort), Status: timing.status, TTFB: timing.firstByte,
 		Duration: time.Since(timing.started), Usage: result.Usage, Error: failure,
+		UpstreamType: result.ErrorType, UpstreamAt: result.ErrorAt,
 	})
 	if result.AllowanceKnown {
 		config.allowances.note(name, result.Allowance, time.Now())

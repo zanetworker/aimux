@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -104,6 +105,9 @@ type CallFailure struct {
 	Error  string // the proxy's own word for it
 	Count  int
 	LastAt time.Time
+
+	// UpstreamType and UpstreamAt are the upstream's error type and the request field it named, when kept.
+	UpstreamType, UpstreamAt string
 }
 
 // ProxyFinding is one thing checked: how it is, and what to run when it is not right.
@@ -290,7 +294,11 @@ func callsFinding(f ProxyFacts) ProxyFinding {
 		n := fmt.Sprintf("%d %s", x.Count, pluralWord(x.Count, "call", "calls"))
 		switch {
 		case x.Status == 429:
-			parts = append(parts, fmt.Sprintf("%s hit %s's rate limit (the plan's limit, not the proxy; the session retries)", n, who))
+			said := ""
+			if x.UpstreamType != "" {
+				said = upstreamWords(x) + "; "
+			}
+			parts = append(parts, fmt.Sprintf("%s hit %s's rate limit (%sthe plan's limit, not the proxy; the session retries)", n, who, said))
 		case x.Error == "context_too_long":
 			parts = append(parts, fmt.Sprintf("%s to %s did not fit the model's context window; the session was told so, and compacts", n, who))
 			if fix == "" {
@@ -298,7 +306,7 @@ func callsFinding(f ProxyFacts) ProxyFinding {
 			}
 		case x.Status == 401 || x.Status == 403:
 			level = FindingFail
-			parts = append(parts, fmt.Sprintf("%s: %s refused the login (%d)", n, who, x.Status))
+			parts = append(parts, fmt.Sprintf("%s: %s refused the login (%s)", n, who, upstreamWords(x)))
 			fix = "in a session: /login; for Codex: codex login"
 		case x.Error != "" && x.Error != "upstream_error":
 			// The proxy's own word for a call that got no answer from the engine; the 502 the session saw is the
@@ -306,9 +314,9 @@ func callsFinding(f ProxyFacts) ProxyFinding {
 			level = FindingFail
 			parts = append(parts, fmt.Sprintf("%s to %s got no answer: %s", n, who, x.Error))
 		case x.Status >= 500:
-			parts = append(parts, fmt.Sprintf("%s: %s answered %d, its own failure", n, who, x.Status))
+			parts = append(parts, fmt.Sprintf("%s: %s answered %s, its own failure", n, who, upstreamWords(x)))
 		default:
-			parts = append(parts, fmt.Sprintf("%s: %s refused the request (%d)", n, who, x.Status))
+			parts = append(parts, fmt.Sprintf("%s: %s refused the request (%s)", n, who, upstreamWords(x)))
 		}
 	}
 	return ProxyFinding{ID: "calls", Level: level, Fix: fix,
@@ -356,6 +364,19 @@ func vertexModelHint(engines []VertexFact) string {
 		names = append(names, v.Engine+":<model>")
 	}
 	return strings.Join(names, " or ")
+}
+
+// upstreamWords is a failure's status with the upstream's error type and the field it named, when known:
+// "400", "400, overloaded_error", "400, invalid_request_error at messages.3".
+func upstreamWords(x CallFailure) string {
+	words := strconv.Itoa(x.Status)
+	if x.UpstreamType != "" {
+		words += ", " + x.UpstreamType
+	}
+	if x.UpstreamAt != "" {
+		words += " at " + x.UpstreamAt
+	}
+	return words
 }
 
 func shellFinding(f ProxyFacts) ProxyFinding {
