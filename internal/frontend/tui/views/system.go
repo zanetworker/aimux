@@ -488,7 +488,7 @@ func (v *SystemView) pageBody(id string) string {
 		// Budgets: where each stands this period, yellow past its warning, red at its limit.
 		if len(s.Budgets) > 0 || s.BudgetsErr != "" {
 			b.WriteString("\n")
-			section("BUDGETS", "aimux engine budget")
+			section("BUDGETS", "aimux engine list")
 			if s.BudgetsErr != "" {
 				unread(s.BudgetsErr)
 			}
