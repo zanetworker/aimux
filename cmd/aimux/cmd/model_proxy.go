@@ -340,11 +340,12 @@ func newModelProxyServeCmd() *cobra.Command {
 					return fmt.Errorf("find home folder for the Codex usage file: %w", err)
 				}
 				go modelproxy.PollUsage(ctx, backend.ReadUsage, modelproxy.UsageFile(home, port), 2*time.Minute, cmd.ErrOrStderr())
-				// The budgets for the status line, from this listener only: one publisher, so an older reading
-				// never overwrites a newer one. Calls this proxy could not record make them incomplete.
-				lost := func() bool { return ledgerWriter == nil || ledgerWriter.Stats().Failed > 0 }
+			}
+			// The budgets for the status line, from the installed proxy only; calls it could not record make them
+			// incomplete.
+			if home, err := os.UserHomeDir(); err == nil && publishesBudgets(home, port) {
 				go controller.PublishBudgets(ctx, func(now time.Time) ([]controller.BudgetState, error) { return readBudgets(home, now) },
-					lost, filepath.Join(home, ".aimux", "budgets.json"), time.Minute, cmd.ErrOrStderr())
+					func() bool { return ledgerLost(ledgerWriter) }, filepath.Join(home, ".aimux", "budgets.json"), time.Minute, cmd.ErrOrStderr())
 			}
 			handler := modelproxy.NewHandler(backend, key, handlerOptions...)
 			if entranceOn {
