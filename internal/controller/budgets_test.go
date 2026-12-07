@@ -274,3 +274,13 @@ func TestBudgetHead(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// Token amounts: whole below a thousand, thousands below a million (999.9k at most), millions from there.
+func TestBudgetAmountTokens(t *testing.T) {
+	b := BudgetState{Unit: BudgetTokens}
+	for n, want := range map[float64]string{999: "999", 1000: "1.0k", 999_949: "999.9k", 999_950: "1.0M", 12_500_000: "12.5M"} {
+		if got := budgetAmount(b, n); got != want {
+			t.Errorf("budgetAmount(%v) = %q, want %q", n, got, want)
+		}
+	}
+}

@@ -246,9 +246,16 @@ func TestSystemOverview_Budgets(t *testing.T) {
 		t.Errorf("verdict %q", o.Verdict)
 	}
 	engines := o.Pages[slices.IndexFunc(o.Pages, func(p OverviewPage) bool { return p.ID == PageEngines })]
-	if !strings.Contains(engines.Line, "vertex 64% of its budget") {
+	if !strings.Contains(engines.Line, "vertex 64% of its budget") || strings.Contains(engines.Line, "≥") {
 		t.Errorf("engines line %q", engines.Line)
 	}
+	floor := b
+	floor.Floor = true
+	s.Budgets = []BudgetState{floor}
+	if o := SystemOverview(s); !strings.Contains(o.Pages[slices.IndexFunc(o.Pages, func(p OverviewPage) bool { return p.ID == PageEngines })].Line, "vertex ≥64% of its budget") {
+		t.Errorf("a floor is not marked on the engines line")
+	}
+	s.Budgets = []BudgetState{b}
 	if slices.ContainsFunc(o.NeedsYou, func(n NeedsYou) bool { return strings.HasPrefix(n.ID, "budget:") }) {
 		t.Errorf("a budget under its warning needs nobody: %+v", o.NeedsYou)
 	}
@@ -261,6 +268,10 @@ func TestSystemOverview_Budgets(t *testing.T) {
 		at := slices.IndexFunc(o.NeedsYou, func(n NeedsYou) bool { return n.ID == "budget:vertex" })
 		if at < 0 || o.NeedsYou[at].Level != c.level || o.NeedsYou[at].Page != PageEngines || !strings.Contains(o.NeedsYou[at].Text, "vertex") {
 			t.Errorf("%s: needs you %+v", c.state, o.NeedsYou)
+		}
+		// The fix must not reset the budget's other settings: it points at the setting, not a bare command.
+		if fix := o.NeedsYou[at].Fix; strings.Contains(fix, "aimux engine budget vertex <amount>") || !strings.Contains(fix, "engines.vertex.budget") {
+			t.Errorf("%s: fix %q", c.state, fix)
 		}
 	}
 	// A budget that could not be read is said, never left out as if there were none.

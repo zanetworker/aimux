@@ -180,7 +180,11 @@ func SystemOverview(s SystemSnapshot) Overview {
 	// Budgets: a mention on the Engines line, and once past its warning an item that needs the owner (red at the
 	// limit). A budget only warns; it never stops a call.
 	for _, b := range s.Budgets {
-		enginesLine += fmt.Sprintf(" · %s %.0f%% of its budget", b.Engine, b.Share*100)
+		floor := ""
+		if b.Floor {
+			floor = "≥"
+		}
+		enginesLine += fmt.Sprintf(" · %s %s%.0f%% of its budget", b.Engine, floor, b.Share*100)
 		level := ""
 		switch b.State {
 		case BudgetWarn:
@@ -190,7 +194,8 @@ func SystemOverview(s SystemSnapshot) Overview {
 		}
 		if level != "" {
 			add(NeedsYou{ID: "budget:" + b.Engine, Text: BudgetLine(b), Level: level, Page: PageEngines,
-				Fix: "move sessions to another engine (/model), or raise it: aimux engine budget " + b.Engine + " <amount>"})
+				// Not a bare `aimux engine budget` command: that would reset the budget's period, currency and share.
+				Fix: "move sessions to another engine (/model), or raise its limit in ~/.aimux/config.yaml at parts.inference-proxy.engines." + b.Engine + ".budget"})
 			enginesLevel = worse(enginesLevel, level)
 		}
 	}
