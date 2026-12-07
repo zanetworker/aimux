@@ -235,3 +235,20 @@ func TestDiagnoseProxy_ShellInClaudeCodesVertexMode(t *testing.T) {
 		t.Errorf("%+v", shell)
 	}
 }
+
+// A refusal says the upstream's error type and the field it names, when the request history kept them.
+func TestDiagnoseProxy_RefusalSaysTypeAndField(t *testing.T) {
+	f := healthyProxy()
+	f.Calls = 7
+	f.Failures = []CallFailure{{Engine: "vertex", Status: 400, Count: 1, LastAt: doctorNow, UpstreamType: "invalid_request_error", UpstreamAt: "messages.3.content.0"},
+		{Engine: "vertex", Status: 400, Count: 1, LastAt: doctorNow, UpstreamType: "overloaded_error"}}
+	f.Failures = append(f.Failures, CallFailure{Engine: "vertex", Status: 403, Count: 1, LastAt: doctorNow, UpstreamType: "permission_error"},
+		CallFailure{Engine: "anthropic", Status: 429, Count: 2, LastAt: doctorNow, UpstreamType: "rate_limit_error"})
+	calls := finding(t, DiagnoseProxy(f), "calls")
+	for _, want := range []string{"vertex refused the request (400, invalid_request_error at messages.3.content.0)", "vertex refused the request (400, overloaded_error)",
+		"vertex refused the login (403, permission_error)", "anthropic's rate limit (429, rate_limit_error;"} {
+		if !strings.Contains(calls.Detail, want) {
+			t.Errorf("no %q in %q", want, calls.Detail)
+		}
+	}
+}

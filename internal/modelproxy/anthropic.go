@@ -46,6 +46,9 @@ type forwardResult struct {
 	Usage      Usage
 	UsageKnown bool // false when the response carried no usage, or none that could be read
 	Outcome    string
+	// ErrorType and ErrorAt are, for a failed answer, the error's type and the field of the request it names, as
+	// upstreamErrorFacts reads them; never its message.
+	ErrorType, ErrorAt string
 	// KeyRefused: the upstream refused a credential that was the proxy's own, and the client was told so in the
 	// proxy's words.
 	KeyRefused bool
@@ -180,10 +183,14 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 	// Through the controller, so a writer that wraps another (to time the answer, say) still flushes.
 	flusher := http.NewResponseController(w)
 	buf := make([]byte, 32<<10)
+	var failedBody []byte // the start of a failed answer, read for its error's type and field
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			_, _ = usage.Write(buf[:n])
+			if !succeeded && len(failedBody) < upstreamErrorKeep {
+				failedBody = append(failedBody, buf[:min(n, upstreamErrorKeep-len(failedBody))]...)
+			}
 			if _, err := w.Write(buf[:n]); err != nil {
 				result.Outcome = forwardClientGone
 				break
@@ -210,6 +217,9 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 	}
 	if result.Outcome == forwardCutShort {
 		dropConnection(w)
+	}
+	if !succeeded {
+		result.ErrorType, result.ErrorAt = upstreamErrorFacts(decodedPrefix(failedBody, resp.Header.Get("Content-Encoding")))
 	}
 	return result
 }

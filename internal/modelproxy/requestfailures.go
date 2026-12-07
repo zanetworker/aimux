@@ -16,6 +16,9 @@ type RequestFailure struct {
 	Error  string // the proxy's word for it
 	Count  int
 	LastAt time.Time
+
+	// UpstreamType and UpstreamAt are the upstream's error type and the request field it named, when kept.
+	UpstreamType, UpstreamAt string
 }
 
 // ReadRequestFailures counts the requests in the history at path over the window ending at now, and groups the
@@ -29,8 +32,8 @@ func ReadRequestFailures(path string, window time.Duration, now time.Time) (tota
 	}
 	incomplete = damaged > 0 || partial
 	type kind struct {
-		engine, word string
-		status       int
+		engine, word, upstreamType, upstreamAt string
+		status                                 int
 	}
 	byKind := map[kind]*RequestFailure{}
 	for _, record := range records {
@@ -43,10 +46,10 @@ func ReadRequestFailures(path string, window time.Duration, now time.Time) (tota
 		if record.Outcome == "forwarded" && record.Detail != "" {
 			engine = record.Detail
 		}
-		k := kind{engine: engine, word: record.Error, status: record.Status}
+		k := kind{engine: engine, word: record.Error, status: record.Status, upstreamType: record.UpstreamType, upstreamAt: record.UpstreamAt}
 		f := byKind[k]
 		if f == nil {
-			f = &RequestFailure{Engine: engine, Status: record.Status, Error: record.Error}
+			f = &RequestFailure{Engine: engine, Status: record.Status, Error: record.Error, UpstreamType: record.UpstreamType, UpstreamAt: record.UpstreamAt}
 			byKind[k] = f
 		}
 		f.Count++

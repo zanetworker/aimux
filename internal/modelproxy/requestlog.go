@@ -24,6 +24,8 @@ type Record struct {
 	Duration time.Duration
 	Usage    Usage
 	Error    string
+	// UpstreamType and UpstreamAt are a failed answer's error type and the request field it names; never text.
+	UpstreamType, UpstreamAt string
 }
 
 // line is Record as one JSON object, with durations in milliseconds so the file reads well under jq.
@@ -42,6 +44,8 @@ type line struct {
 	OutputTokens      int    `json:"output_tokens"`
 	Estimated         bool   `json:"estimated,omitempty"`
 	Error             string `json:"error,omitempty"`
+	UpstreamType      string `json:"upstream_type,omitempty"`
+	UpstreamAt        string `json:"upstream_at,omitempty"`
 }
 
 // RequestLog appends one JSON line per request to a file, rolling the file over at a size limit so an unattended
@@ -85,6 +89,7 @@ func (l *RequestLog) Record(record Record) {
 		// Input written to a cache is input that was not read from one.
 		InputTokens: record.Usage.InputTokens + record.Usage.CacheCreationInputTokens, CachedInputTokens: record.Usage.CacheReadInputTokens,
 		OutputTokens: record.Usage.OutputTokens, Estimated: record.Usage.estimated, Error: bounded(record.Error),
+		UpstreamType: bounded(record.UpstreamType), UpstreamAt: bounded(record.UpstreamAt),
 	})
 	if err != nil {
 		return
