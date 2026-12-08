@@ -680,7 +680,10 @@ func (v *LogsView) View() string {
 	}
 
 	// Scroll window: start at cursor turn header, then apply line-level offset
-	visibleHeight := v.height - 1
+	visibleHeight := v.height - 1 // a row for the status bar
+	if v.compact {
+		visibleHeight = v.height // no status bar in compact mode
+	}
 	if visibleHeight < 1 {
 		visibleHeight = len(allLines)
 	}

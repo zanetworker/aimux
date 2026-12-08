@@ -222,3 +222,64 @@ func TestSystemReader_Budgets(t *testing.T) {
 		t.Fatalf("a broken budget: %+v, error %q", snap.Budgets, snap.BudgetsErr)
 	}
 }
+
+func TestReadBudgets_PublishedLedgerLoss(t *testing.T) {
+	home, config := budgetHome(t)
+	if err := os.WriteFile(config, []byte(budgetConfig+"        budget: {limit: 300, per: day}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	path := filepath.Join(home, ".aimux", "budgets.json")
+	for _, tc := range []struct {
+		name        string
+		when        time.Time
+		lost, floor bool
+	}{
+		{"prior period", at.Add(-time.Nanosecond), true, false},
+		{"healthy", at, false, false},
+		{"loss at period start", at, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The age and contents of the old rows must not replace the live config and ledger.
+			err := controller.WriteBudgetsFile(path, func(time.Time) ([]controller.BudgetState, error) {
+				return []controller.BudgetState{{Engine: "old", Spent: 20}}, nil
+			}, func() bool { return tc.lost }, tc.when)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := readBudgets(home, at.Add(time.Hour))
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("rows=%v err=%v", rows, err)
+			}
+			b := rows[0]
+			if b.Floor != tc.floor || b.Incomplete != tc.floor || strings.Contains(b.Line, "≥$0.00") != tc.floor || b.Spent != 0 || b.Engine != "vertex" || b.Limit != 300 {
+				t.Fatalf("budget = %+v, want live vertex budget, floor %v", b, tc.floor)
+			}
+		})
+	}
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readBudgets(home, at); err == nil {
+		t.Fatal("malformed loss report presented as complete")
+	}
+}
+
+// When the budget is saved but where it stands cannot be read, the command
+// says the budget was saved before it reports why the reading failed.
+func TestEngineBudget_SavedEvenWhenTheReadingFails(t *testing.T) {
+	home, config := budgetHome(t)
+	if err := os.WriteFile(filepath.Join(home, ".aimux", "budgets.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := engineIn(t, home, "budget", "vertex", "300")
+	if err == nil || !strings.Contains(err.Error(), "budgets.json") {
+		t.Fatalf("err %v; want the reading's error named", err)
+	}
+	if !strings.Contains(out, "vertex: budget saved") {
+		t.Errorf("output %q; want it to say the budget was saved", out)
+	}
+	if text := readConfig(t, config); !strings.Contains(text, "budget: {limit: 300, per: month}") {
+		t.Errorf("file:\n%s", text)
+	}
+}

@@ -344,8 +344,9 @@ func newModelProxyServeCmd() *cobra.Command {
 			// The budgets for the status line, from the installed proxy only; calls it could not record make them
 			// incomplete.
 			if home, err := os.UserHomeDir(); err == nil && publishesBudgets(home, port) {
-				go controller.PublishBudgets(ctx, func(now time.Time) ([]controller.BudgetState, error) { return readBudgets(home, now) },
-					func() bool { return ledgerLost(ledgerWriter) }, filepath.Join(home, ".aimux", "budgets.json"), time.Minute, cmd.ErrOrStderr())
+				loss := newLedgerLoss(ledgerWriter)
+				go controller.PublishBudgets(ctx, func(now time.Time) ([]controller.BudgetState, error) { return readLedgerBudgets(home, now) },
+					loss.lost, loss.published, filepath.Join(home, ".aimux", "budgets.json"), time.Minute, cmd.ErrOrStderr())
 			}
 			handler := modelproxy.NewHandler(backend, key, handlerOptions...)
 			if entranceOn {

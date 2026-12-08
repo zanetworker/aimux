@@ -30,21 +30,42 @@ func TestPublishesBudgets(t *testing.T) {
 	}
 }
 
-// Calls are lost when the proxy has no ledger, or its ledger failed a write.
-func TestLedgerLost(t *testing.T) {
-	if !ledgerLost(nil) {
-		t.Fatal("no ledger is not lost")
+// No ledger loses every call: every report says so, published or not.
+func TestLedgerLoss_NoLedger(t *testing.T) {
+	loss := newLedgerLoss(nil)
+	for report := 1; report <= 2; report++ {
+		if !loss.lost() {
+			t.Fatalf("no ledger, report %d: every report must say calls are lost", report)
+		}
+		loss.published()
 	}
+}
+
+// A loss stays pending until a report saying so is published: when the report
+// cannot be written, the next one still says calls were lost.
+func TestLedgerLoss_PendingUntilPublished(t *testing.T) {
 	w, err := ledger.OpenWriter(filepath.Join(t.TempDir(), "ledger"), "model-proxy")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ledgerLost(w) {
-		t.Fatal("a ledger that wrote everything is lost")
-	}
+	loss := newLedgerLoss(w)
 	_ = w.Close()
 	w.Write(ledger.Line{Kind: ledger.KindModelCall}) // after Close: counted as failed
-	if !ledgerLost(w) {
-		t.Fatal("a failed write is not lost")
+	if !loss.lost() {
+		t.Fatal("a failed write was not reported")
+	}
+	// The report saying so was not written: the loss is still pending.
+	if !loss.lost() {
+		t.Fatal("a loss whose report was never published was forgotten")
+	}
+	loss.published()
+	if loss.lost() {
+		t.Fatal("a published loss was reported again")
+	}
+	// A failure between the check and the publish is not acknowledged by it.
+	w.Write(ledger.Line{Kind: ledger.KindModelCall})
+	loss.published()
+	if !loss.lost() {
+		t.Fatal("a failure after the last check was acknowledged without being reported")
 	}
 }

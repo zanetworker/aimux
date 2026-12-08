@@ -18,6 +18,18 @@ import (
 // readBudgets is every budgeted engine of the config file and how far it is into its period, from the ledger:
 // what aimux cost, aimux engine list and GET /api/budgets show. No budget is an empty list.
 func readBudgets(home string, now time.Time) ([]controller.BudgetState, error) {
+	rows, err := readLedgerBudgets(home, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := controller.ApplyPublishedLedgerLoss(filepath.Join(home, ".aimux", "budgets.json"), rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// The publisher starts with ledger facts, never its own previous report.
+func readLedgerBudgets(home string, now time.Time) ([]controller.BudgetState, error) {
 	if home == "" {
 		return nil, errors.New("the home folder is not known, so the config file cannot be found; set HOME")
 	}
@@ -103,7 +115,9 @@ func newEngineBudgetCmd(env frontEnv) *cobra.Command {
 			}
 			states, err := readBudgets(env.Home, time.Now())
 			if err != nil {
-				return err
+				// The file is changed; only the reading of where the budget stands failed.
+				_, _ = fmt.Fprintf(c.OutOrStdout(), "%s: budget saved\n", engine)
+				return fmt.Errorf("where it stands could not be read: %w", err)
 			}
 			for _, st := range states {
 				if st.Engine == engine {

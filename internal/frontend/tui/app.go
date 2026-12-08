@@ -1873,6 +1873,13 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Delegate navigation keys to the current view
 	switch a.currentView {
+	case viewHelp:
+		switch msg.String() {
+		case "j", "down":
+			a.helpView.Scroll(1)
+		case "k", "up":
+			a.helpView.Scroll(-1)
+		}
 	case viewAgents:
 		a.agentsView.Update(msg) // Update syncs the preview with the new selection
 	case viewLogs:

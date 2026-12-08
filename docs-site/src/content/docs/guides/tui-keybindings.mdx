@@ -13,7 +13,7 @@ description: Keyboard shortcuts for the terminal dashboard.
 | `*` | Pin/unpin session (star) |
 | `B` | Open starred sessions tab |
 | `S` | Open sessions browser |
-| `t` | Open trace view |
+| `t` | Open the trace. `G` jumps to the last turn; the turn counter stays visible when the attention header changes height. |
 | `w` | Open the timeline: every model and tool call of the session on a clock, from the ledger (`[`/`]` turns, `0` whole session, `Enter` opens the trace at the selected call) |
 | `c` | Open costs view |
 | `M` | Open the System view: what is worth a look and what to do about it, the harnesses and sandboxes, the services, the model proxy, engines and roles, model calls |
@@ -26,7 +26,7 @@ description: Keyboard shortcuts for the terminal dashboard.
 | `s` | Cycle sort order (name, cost, cpu, mem, age, model) |
 | `m` | Mute/unmute agent notifications (the note that something new needs you follows `notifications.enabled`) |
 | `:new` | Open agent launcher |
-| `?` | Show help overlay |
+| `?` | Open help. Scroll with `j` / `k` or the arrow keys; `Esc` returns to the list. |
 | `q` | Quit |
 
 ### What a session is doing
@@ -43,8 +43,9 @@ An error (a crash or a full context) keeps its ✕ and the word "Error". The hoo
 
 The agent list fits the terminal it is in:
 
-- The preview takes 40% of the width (at least 40 columns) from 100 columns up; below 100 columns there is no preview, the list takes the whole width, and `d` (the diff, shown in the preview) says it needs 100 columns.
-- The list drops columns that do not fit, least used first: ROI, MEM, CPU, LOC, DIR, AGENT, BRANCH, AGE, COST, MODEL. Then NAME narrows, and only below that does LAST, where "needs you" shows, go. NAME always stays.
+- From 100 columns up, the preview takes 40% of the width. When input and output token counts don't fit side by side, they appear on separate lines. Below 100 columns the list takes the whole width; `d` explains that the diff preview needs 100 columns.
+- The list drops columns that do not fit, least used first: ROI, MEM, CPU, LOC, DIR, AGENT, BRANCH, AGE, COST, MODEL. Then NAME narrows, and only below that does LAST, where "needs you" shows, go. NAME always stays. If the sort column is hidden, its label moves to the NAME header (for example, `CPU▼`).
+- ROI shows `--` during a session's first minute or when no cost is known. After that, amounts under $1,000 round to whole dollars (a loss of less than half a dollar shows `$0`, a dollar lost shows `-$1`), and $1,000 or more shows in thousands with one decimal, such as `$1.2K`.
 - When the header's boxes do not fit in one row, their figures go on one line: the attention count first, then the counts, OpenShell, Kubernetes and tasks, the cost and the providers.
 - A hint line too long for the width ends in `…` (`?` lists every key); a message is cut in the middle, so a prompt keeps its choices; a line you are typing keeps its end, where the cursor is.
 

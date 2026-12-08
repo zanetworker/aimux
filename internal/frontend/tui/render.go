@@ -73,7 +73,7 @@ func (a App) mainView() string {
 	case viewWaterfall:
 		a.headerView.SetHint("j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back")
 	case viewHelp:
-		a.headerView.SetHint("Esc:back  q:quit")
+		a.headerView.SetHint("j/k:scroll  Esc:back  q:quit")
 	}
 
 	header := a.headerView.View()
@@ -97,6 +97,7 @@ func (a App) mainView() string {
 		)
 	case viewLogs:
 		if a.logsView != nil {
+			a.logsView.SetSize(a.width, contentHeight)
 			content = a.logsView.View()
 		} else {
 			content = "  No logs available"
@@ -135,6 +136,7 @@ func (a App) mainView() string {
 			content = "  No plugin selected"
 		}
 	case viewHelp:
+		a.helpView.SetSize(a.width, contentHeight)
 		content = a.helpView.View()
 	}
 

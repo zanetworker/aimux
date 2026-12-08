@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -144,5 +145,51 @@ func TestScreen_SortedThenRefreshedSameScreen(t *testing.T) {
 	h.refresh(fixtureSessions(now)...)
 	if got := h.screen(); got != sorted {
 		t.Fatalf("a refresh after sorting moved the rows:\n%s", lineDiff(sorted, got))
+	}
+}
+
+func TestScreen_AgentsPopulatedPreview(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	agents := fixtureSessions(time.Now())
+	a := &agents[0]
+	a.PermissionMode = "default"
+	a.GitBranch = "feature/long-branch-name-with-a-distinct-ending"
+	a.TokensIn = 120000
+	a.TokensOut = 3000
+	h.refresh(agents...)
+	screen := h.screen()
+	for _, want := range []string{"Mode: default", "ending", "120.0K", "3.0K"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("missing %q in populated preview:\n%s", want, screen)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	h.golden("agents-populated-preview-100x30")
+}
+
+// TestScreen_PreviewFollowsNewestTurnUnderAWrappedHeader: at 100 columns a long
+// branch, the permission mode and the token counts wrap the preview's header
+// over more rows; the trace below it is sized to what is left, so the newest
+// turn the preview follows stays on screen.
+func TestScreen_PreviewFollowsNewestTurnUnderAWrappedHeader(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	agents := fixtureSessions(time.Now())
+	a := &agents[0]
+	a.PermissionMode = "default"
+	// A branch long enough to wrap over four rows at the preview's 40 columns: the header is then
+	// taller than the 11 rows the trace used to assume.
+	a.GitBranch = "feature/a-very-long-branch-name-that-wraps-over-several-rows-of-the-preview-pane-end"
+	a.TokensIn, a.TokensOut = 120000, 3000
+	a.SessionFile = writeClaudeTranscript(t, t.TempDir(), "long.jsonl", 30, 10)
+	h.settle(h.refresh(agents...))
+	screen := h.screen()
+	// Turns are numbered from 1; the 30th is the newest.
+	if !strings.Contains(screen, "Turn 30") {
+		t.Fatalf("the newest turn (Turn 30) is not on screen:\n%s", screen)
+	}
+	if extra, widest := h.overflow(); extra > 0 || widest > 100 {
+		t.Errorf("View is %d lines too tall, %d wide", extra, widest)
 	}
 }

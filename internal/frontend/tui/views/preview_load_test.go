@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/trace"
 )
@@ -336,5 +337,133 @@ func TestPreview_ASandboxRowLoadsItsTraceWithoutALocalFile(t *testing.T) {
 	// A local session with no file still shows the placeholder.
 	if cmd := p.SetAgent(&agent.Agent{Name: "new", PID: 7}); cmd != nil || !strings.Contains(p.View(), "No conversation data") {
 		t.Errorf("a local row with no file: %v\n%s", cmd != nil, p.View())
+	}
+}
+
+// TestPreviewView_TraceSizedBelowAWrappedHeader: the trace is sized to the
+// rows the header left, so the pane is exactly its height and the newest turn,
+// which the preview follows, is its last turn line.
+func TestPreviewView_TraceSizedBelowAWrappedHeader(t *testing.T) {
+	var calls int32
+	path := writeTranscript(t, t.TempDir(), "a.jsonl", 30)
+	p := NewPreviewPane()
+	p.SetDiffStatReader(func(string) (string, error) { return "", nil })
+	p.SetSize(40, 30)
+	p.SetParser(countingParser(&calls))
+	a := &agent.Agent{PID: 1, Name: "api", SessionFile: path, PermissionMode: "default", TokensIn: 120000, TokensOut: 3000,
+		ProviderName: "claude", Model: "claude-sonnet-4-6",
+		SessionID:  "00000000-0000-4000-8000-000000000001",
+		WorkingDir: "/src/a-deeply/nested/project/folder/whose/path/wraps/over/rows/too",
+		GitBranch:  "feature/a-very-long-branch-name-that-wraps-over-several-rows-of-the-preview-pane-end"}
+	if !p.ApplyLoaded(runLoad(t, p.SetAgent(a))) {
+		t.Fatal("the load was not applied")
+	}
+	if rows := strings.Count(p.renderHeader(), "\n") + 1; rows <= headerRowsEstimate {
+		t.Fatalf("the header takes %d rows; the test needs more than the %d-row estimate", rows, headerRowsEstimate)
+	}
+	lines := strings.Split(strings.TrimSuffix(ansi.Strip(p.View()), "\n"), "\n")
+	if len(lines) > 30 {
+		t.Errorf("the pane is %d rows, want at most its height 30", len(lines))
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), "Turn 30") {
+		t.Errorf("the newest turn (Turn 30) is not in the pane:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// TestLogsView_CompactUsesEveryRow: a compact trace (the preview's) has no
+// footer, so all its rows hold the trace and the selected turn is among
+// them: one row shows that turn, not the whole trace.
+func TestLogsView_CompactUsesEveryRow(t *testing.T) {
+	turns := make([]trace.Turn, 10)
+	for i := range turns {
+		turns[i] = trace.Turn{Number: i + 1, UserLines: []string{"q"}}
+	}
+	for _, height := range []int{1, 2, 5} {
+		v := NewLogsView(0, "", nil)
+		v.compact = true
+		v.SetSize(40, height)
+		v.SetTurns(turns)
+		v.cursor = len(turns) - 1
+		lines := strings.Split(strings.TrimSuffix(ansi.Strip(v.View()), "\n"), "\n")
+		if len(lines) != height {
+			t.Errorf("height %d: %d lines, want %d", height, len(lines), height)
+		}
+		if !strings.Contains(lines[len(lines)-1], "Turn 10") {
+			t.Errorf("height %d: last line %q, want the selected turn (Turn 10)", height, lines[len(lines)-1])
+		}
+	}
+}
+
+// TestLogsView_FullScreenKeepsARowForTheStatusBar: outside compact mode the
+// trace's rows and its status bar together are exactly its height.
+func TestLogsView_FullScreenKeepsARowForTheStatusBar(t *testing.T) {
+	turns := make([]trace.Turn, 10)
+	for i := range turns {
+		turns[i] = trace.Turn{Number: i + 1, UserLines: []string{"q"}}
+	}
+	for _, height := range []int{2, 5} {
+		v := NewLogsView(0, "", nil)
+		v.SetSize(40, height)
+		v.SetTurns(turns)
+		v.cursor = len(turns) - 1
+		lines := strings.Split(ansi.Strip(v.View()), "\n")
+		if len(lines) != height || !strings.Contains(lines[height-1], "Turn 10/10") {
+			t.Errorf("height %d: %d lines ending %q, want %d with the status bar last", height, len(lines), lines[len(lines)-1], height)
+		}
+	}
+}
+
+// TestPreviewView_ShortPaneKeepsATraceRow: in a pane too short for the whole
+// header, the header is cut so a trace row with the newest turn still shows.
+func TestPreviewView_ShortPaneKeepsATraceRow(t *testing.T) {
+	var calls int32
+	path := writeTranscript(t, t.TempDir(), "a.jsonl", 30)
+	p := NewPreviewPane()
+	p.SetDiffStatReader(func(string) (string, error) { return "", nil })
+	p.SetSize(40, 8)
+	p.SetParser(countingParser(&calls))
+	a := &agent.Agent{PID: 1, Name: "api", SessionFile: path, ProviderName: "claude", Model: "claude-sonnet-4-6",
+		PermissionMode: "default", TokensIn: 120000, TokensOut: 3000, SessionID: "00000000-0000-4000-8000-000000000001",
+		WorkingDir: "/src/api",
+		GitBranch:  "feature/a-very-long-branch-name-that-wraps-over-several-rows-of-the-preview-pane-end"}
+	if !p.ApplyLoaded(runLoad(t, p.SetAgent(a))) {
+		t.Fatal("the load was not applied")
+	}
+	if rows := strings.Count(p.renderHeader(), "\n") + 1; rows < 8 {
+		t.Fatalf("the header takes %d rows; the test needs one that fills the 8-row pane", rows)
+	}
+	lines := strings.Split(strings.TrimSuffix(ansi.Strip(p.View()), "\n"), "\n")
+	if len(lines) > 8 || !strings.Contains(lines[len(lines)-1], "Turn 30") {
+		t.Errorf("%d rows ending %q; want at most 8, the newest turn last", len(lines), lines[len(lines)-1])
+	}
+}
+
+// TestPreviewView_HeaderCapBoundary: a pane one row taller than the header
+// keeps the whole header above one trace row; a pane exactly the header's
+// height gives up the header's last row for the trace.
+func TestPreviewView_HeaderCapBoundary(t *testing.T) {
+	var calls int32
+	path := writeTranscript(t, t.TempDir(), "a.jsonl", 30)
+	a := &agent.Agent{PID: 1, Name: "api", SessionFile: path, ProviderName: "claude", Model: "claude-sonnet-4-6",
+		PermissionMode: "default", WorkingDir: "/src/api"}
+	pane := func(height int) (header, view []string) {
+		p := NewPreviewPane()
+		p.SetDiffStatReader(func(string) (string, error) { return "", nil })
+		p.SetSize(40, height)
+		p.SetParser(countingParser(&calls))
+		if !p.ApplyLoaded(runLoad(t, p.SetAgent(a))) {
+			t.Fatal("the load was not applied")
+		}
+		return strings.Split(ansi.Strip(p.renderHeader()), "\n"), strings.Split(strings.TrimSuffix(ansi.Strip(p.View()), "\n"), "\n")
+	}
+	header, _ := pane(40)
+	h := len(header)
+	_, roomy := pane(h + 1)
+	if len(roomy) != h+1 || !strings.HasSuffix(roomy[h-1], header[h-1]) || !strings.Contains(roomy[h], "Turn 30") {
+		t.Errorf("height %d: %d rows, row %d %q; want the whole header and the newest turn below it", h+1, len(roomy), h, roomy[h-1])
+	}
+	_, tight := pane(h)
+	if len(tight) != h || strings.HasSuffix(tight[h-2], header[h-1]) && header[h-1] != header[h-2] || !strings.Contains(tight[h-1], "Turn 30") {
+		t.Errorf("height %d: %d rows ending %q; want the header's last row given up for the newest turn", h, len(tight), tight[len(tight)-1])
 	}
 }
