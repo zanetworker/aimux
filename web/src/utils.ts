@@ -18,6 +18,8 @@ export function normalizeLocation(agent: Agent): string {
 export function formatAge(dateStr: string): string {
   if (!dateStr) return '?';
   const date = new Date(dateStr);
+  // Go's zero time (0001-01-01) is an unset time, not an age.
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() < 1970) return '?';
   const d = Date.now() - date.getTime();
   if (d < 60_000) return 'now';
   if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;
@@ -32,4 +34,28 @@ export function formatAge(dateStr: string): string {
     return `${md} ${time}`;
   }
   return date.toLocaleDateString(undefined, { month: 'short', day: '2-digit', year: 'numeric' });
+}
+
+/** A set time as a Date, or null for an empty, invalid or unset one (Go's zero time). */
+function setTime(s?: string): Date | null {
+  if (!s) return null;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) || d.getUTCFullYear() < 1970 ? null : d;
+}
+
+/** A card's age: its last activity, else when it started (a discovered sandbox has only its creation time). */
+export function agentAge(a: { LastActivity?: string; StartTime?: string }): string {
+  const t = setTime(a.LastActivity) || setTime(a.StartTime);
+  return t ? formatAge(t.toISOString()) : '?';
+}
+
+/** The card's short age (30s ago, 4h ago, 3d ago) from the same times; '' when neither is set. */
+export function cardAge(a: { LastActivity?: string; StartTime?: string }, now = Date.now()): string {
+  const t = setTime(a.LastActivity) || setTime(a.StartTime);
+  if (!t) return '';
+  const diff = Math.floor((now - t.getTime()) / 1000);
+  if (diff < 60) return `${diff}s ago`;
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
 }

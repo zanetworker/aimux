@@ -121,7 +121,9 @@ After launching, the sandbox card shows:
 
 - **Name**: your project directory (e.g., `research`) — not the raw sandbox ID
 - **Working dir**: the directory you selected at launch
-- **Status**: working (green dot) while the sandbox is ready
+- **Status**: unknown while the sandbox is ready (`?` in the TUI, `unknown` on the dashboard card), since aimux does not read whether the agent inside is working; Error when it failed or is being deleted
+- **Age**: from the sandbox's creation time (it has no last activity: aimux does not read what its agent last did)
+- **Cost**: `--`. A sandbox started this way sends its model calls through the gateway's inference proxy, not aimux's model proxy, so nothing measured them, and the session timeline has no record of it either. A total that includes such a sandbox shows `≥`. A sandbox started with `aimux spawn --profile` is measured like a local session
 - **Session tab**: live PTY terminal connected to the sandbox shell
 
 ### Kill
@@ -139,7 +141,7 @@ The preview pane and the **Trace** tab show a Claude Code session in a sandbox a
 ## Sandbox Lifecycle
 
 ```
-Launch → Ready (working) → user works → Kill → Deleting → gone
+Launch → Ready (unknown) → user works → Kill → Deleting → gone
                         ↑                                   ↓
                       Re-entry ──────────────────────────────
 ```

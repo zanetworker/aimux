@@ -336,7 +336,7 @@ The web dashboard exposes a REST API on `http://127.0.0.1:<port>`. All endpoints
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/agents` | List active agents. Query params: `filter`, `sort` |
+| `GET` | `/api/agents` | List active agents. Query params: `filter`, `sort`. Each agent's `costUSD` comes with `costFromLedger`, `costFloor` and `costUnknown` (nothing measured it) |
 | `POST` | `/api/agents/launch` | Launch a new agent session |
 | `POST` | `/api/agents/{id}/kill` | Kill an agent by session ID or PID |
 | `POST` | `/api/agents/{id}/focus` | Bring a running agent's iTerm2 pane to the front (session ID, unique prefix or PID). 404 not running, 409 ambiguous prefix, 422 no pane, 502 iTerm2 focus failed (422 and 502 bodies carry `hint` with the tmux attach command for agents in tmux) |
@@ -418,4 +418,4 @@ The web dashboard exposes a REST API on `http://127.0.0.1:<port>`. All endpoints
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/events` | Server-Sent Events stream for live updates. Each agent's `EstCostUSD` is its session's cost priced from the ledger when the ledger holds the session (`CostFromLedger: true`; `CostFloor: true` when part of it was priced at the cheap end of a guess or not at all), else its transcript's estimate |
+| `GET` | `/api/events` | Server-Sent Events stream for live updates. Each agent's `EstCostUSD` is its session's cost priced from the ledger when the ledger holds the session (`CostFromLedger: true`; `CostFloor: true` when part of it was priced at the cheap end of a guess or not at all), else its transcript's estimate, else nothing (`CostUnknown: true`: an OpenShell sandbox whose calls bypass the model proxy, shown as `--`) |

@@ -1,7 +1,7 @@
 import type { Agent } from '../types';
 import { stateLabel } from './stateLabel';
 import { money } from './money';
-import { normalizeLocation } from '../utils';
+import { normalizeLocation, cardAge } from '../utils';
 
 interface Props {
   agent: Agent;
@@ -42,14 +42,6 @@ export function AgentCard({ agent, selected, starred, onClick, onKill, onToggleS
     return (n / 1000).toFixed(1) + 'k';
   };
 
-  const timeSinceActivity = () => {
-    if (!agent.LastActivity) return '';
-    const diff = Math.floor((Date.now() - new Date(agent.LastActivity).getTime()) / 1000);
-    if (diff < 60) return `${diff}s ago`;
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    return `${Math.floor(diff / 86400)}d ago`;
-  };
 
   const loc = normalizeLocation(agent);
   const isRemote = loc === 'remote';
@@ -74,7 +66,7 @@ export function AgentCard({ agent, selected, starred, onClick, onKill, onToggleS
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
       role="button"
       tabIndex={0}
-      aria-label={`${title || agent.Name}: ${stateLabel(agent)}, ${money(agent.EstCostUSD, agent.CostFloor)}`}
+      aria-label={`${title || agent.Name}: ${stateLabel(agent)}, ${money(agent.EstCostUSD, agent.CostFloor, agent.CostUnknown)}`}
       className="agent-card"
       data-selected={selected || undefined}
       style={{
@@ -142,7 +134,7 @@ export function AgentCard({ agent, selected, starred, onClick, onKill, onToggleS
           </span>
         )}
         <span style={{ fontSize: 11, color: 'var(--fg-4)', marginLeft: 'auto' }}>
-          {timeSinceActivity()}
+          {cardAge(agent)}
         </span>
       </div>
 
@@ -275,7 +267,7 @@ export function AgentCard({ agent, selected, starred, onClick, onKill, onToggleS
             {formatK(agent.TokensIn)} in / {formatK(agent.TokensOut)} out
           </span>
           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--green)' }}>
-            {money(agent.EstCostUSD, agent.CostFloor)}
+            {money(agent.EstCostUSD, agent.CostFloor, agent.CostUnknown)}
           </span>
         </div>
       </div>

@@ -127,16 +127,19 @@ type Agent struct {
 	// real cost may be higher.
 	CostFromLedger bool
 	CostFloor      bool
-	TeamName       string
-	TaskID         string
-	TaskSubject    string
-	LastActivity   time.Time
-	GroupCount     int           // number of processes grouped into this entry (0 or 1 = single)
-	GroupPIDs      []int         // PIDs of grouped processes (for drill-down)
-	LastAction     string        // most recent tool call, e.g. "Ed main.go", "Sh go test"
-	ParentPID      int           // process tree parent (0 = top-level)
-	Subagent       subagent.Info // from OTEL correlation
-	Badges         []BadgeValue  // evaluated badge results from project files
+	// CostUnknown: nothing measured this agent's spend (a sandbox whose model calls bypass the model proxy), so
+	// EstCostUSD is no figure at all and is shown as --.
+	CostUnknown  bool
+	TeamName     string
+	TaskID       string
+	TaskSubject  string
+	LastActivity time.Time
+	GroupCount   int           // number of processes grouped into this entry (0 or 1 = single)
+	GroupPIDs    []int         // PIDs of grouped processes (for drill-down)
+	LastAction   string        // most recent tool call, e.g. "Ed main.go", "Sh go test"
+	ParentPID    int           // process tree parent (0 = top-level)
+	Subagent     subagent.Info // from OTEL correlation
+	Badges       []BadgeValue  // evaluated badge results from project files
 	// Profile is the profile the session was started from (aimux spawn --profile), empty for none, and ProfileNote
 	// what it means in one line; both set by controller.SessionProfiles.
 	Profile     string
@@ -244,7 +247,11 @@ func (a Agent) FormatCPU() string {
 //	0.82  -> "$0.82"
 //	12.5  -> "$12.50"
 //	0     -> "$0.00"
+//	unknown -> "--"
 func (a Agent) FormatCost() string {
+	if a.CostUnknown {
+		return "--"
+	}
 	if a.CostFloor {
 		return fmt.Sprintf("≥$%.2f", a.EstCostUSD)
 	}

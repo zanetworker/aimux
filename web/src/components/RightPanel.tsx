@@ -1,3 +1,4 @@
+import { agentCost } from './money';
 import { useState, useEffect, useRef } from 'react';
 import type { Agent } from '../types';
 import { stateLabel } from './stateLabel';
@@ -142,11 +143,6 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
     if (!tokens) return '0';
     if (tokens < 1000) return String(tokens);
     return (tokens / 1000).toFixed(1) + 'k';
-  };
-
-  const formatCost = (cost: number): string => {
-    if (!cost) return '$0.00';
-    return `$${cost.toFixed(2)}`;
   };
 
   const statusLabel = stateLabel(agent);
@@ -354,7 +350,7 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
           </div>
           <div>
             <span style={{ color: '#555' }}>Cost: </span>
-            <span style={{ color: '#b0b0b0' }}>{formatCost(agent.EstCostUSD)}</span>
+            <span style={{ color: '#b0b0b0' }}>{agentCost(agent)}</span>
           </div>
         </div>
       </div>
