@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/diff"
 	"github.com/zanetworker/aimux/internal/history"
@@ -219,7 +220,7 @@ func (p *PreviewPane) startTrace(a *agent.Agent) tea.Cmd {
 	p.logsView.SetSessionCost(a.EstCostUSD)
 	p.logsView.SetPartial(p.tail)
 	p.logsView.compact = true // no interactive hints in preview
-	p.resizeLogsView()
+	p.resizeLogsView(headerRowsEstimate)
 	p.stamped = false
 	return p.load()
 }
@@ -284,15 +285,19 @@ func (p *PreviewPane) Reload() tea.Cmd {
 func (p *PreviewPane) SetSize(w, h int) {
 	p.width = w
 	p.height = h
-	p.resizeLogsView()
+	p.resizeLogsView(headerRowsEstimate)
 }
 
-func (p *PreviewPane) resizeLogsView() {
+// headerRowsEstimate is the rows the header usually takes (agent info, title, tokens, actions), used until
+// View has measured the rows it actually drew.
+const headerRowsEstimate = 11
+
+// resizeLogsView sizes the trace to the pane less the rows above it (reserved).
+func (p *PreviewPane) resizeLogsView(reserved int) {
 	if p.logsView == nil {
 		return
 	}
-	// Reserve 11 lines for header (agent info, title, tokens, actions) and 1 line for the border char
-	contentHeight := p.height - 11
+	contentHeight := p.height - reserved
 	if contentHeight < 1 {
 		contentHeight = 1
 	}
@@ -405,7 +410,11 @@ func (p *PreviewPane) View() string {
 			b.WriteString(border + "\n")
 		}
 	} else {
-		content := p.logsView.View()
+		// The trace takes the rows the header and the diff summary left: a header wrapped in a narrow pane is
+		// taller than resizeLogsView's estimate, and the trace's newest turn would be clipped below it.
+		p.resizeLogsView(strings.Count(b.String(), "\n"))
+		// Each trace line ends in a newline: without trimming the last, the split adds an empty row.
+		content := strings.TrimSuffix(p.logsView.View(), "\n")
 		for _, line := range strings.Split(content, "\n") {
 			b.WriteString(border + " " + line + "\n")
 		}
@@ -530,6 +539,9 @@ func (p *PreviewPane) renderHeader() string {
 		inBar := renderTokenBar("IN ", a.TokensIn, 200000, 10)
 		outBar := renderTokenBar("OUT", a.TokensOut, 200000, 10)
 		tokenLine = inBar + "    " + outBar
+		if lipgloss.Width(tokenLine) > maxW {
+			tokenLine = inBar + "\n" + outBar
+		}
 	}
 
 	// Session ID line
@@ -625,7 +637,7 @@ func (p *PreviewPane) renderHeader() string {
 	}
 
 	result += separator
-	return result
+	return ansi.Wrap(result, maxW, "")
 }
 
 // renderRecentActions returns the last 3 tool calls from the session trace.

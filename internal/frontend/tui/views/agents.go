@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -506,6 +507,18 @@ func (v *AgentsView) View() string {
 
 	// The columns that fit this width (the least used go first).
 	cols := layoutColumns(v.width)
+	if v.sortField != "" {
+		visible := false
+		for _, c := range cols {
+			if c.id == v.sortField {
+				visible = true
+				break
+			}
+		}
+		if !visible {
+			nameHeader = strings.ToUpper(v.sortField) + "▼  NAME"
+		}
+	}
 
 	// Header row: blue on dark blue.
 	header := joinCells(cols, map[string]string{
@@ -688,17 +701,21 @@ func lastCol(a agent.Agent) string {
 	return padRight(truncate(shownText(a.LastAction), colLast), colLast)
 }
 
+// roiClock is the time ROI is measured at; tests set it.
+var roiClock = time.Now
+
 // renderAgentROI computes and renders the ROI value for an active agent.
 // Uses baseline 1.5x multiplier and active time from StartTime.
 func (v *AgentsView) renderAgentROI(a agent.Agent) string {
-	if a.EstCostUSD <= 0 || a.StartTime.IsZero() {
+	duration := roiClock().Sub(a.StartTime)
+	if a.EstCostUSD <= 0 || a.StartTime.IsZero() || duration < time.Minute {
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Render("--")
 	}
 	rate := v.hourlyRate
 	if rate <= 0 {
 		rate = 150.0
 	}
-	durationMin := time.Since(a.StartTime).Minutes()
+	durationMin := duration.Minutes()
 	mult := 1.5
 	timeSavedMin := durationMin*mult - durationMin
 	valueUSD := timeSavedMin * (rate / 60.0)
@@ -707,12 +724,13 @@ func (v *AgentsView) renderAgentROI(a agent.Agent) string {
 	if netROI >= 1000 {
 		roiStr = fmt.Sprintf("$%.1fK", netROI/1000)
 	} else {
-		roiStr = fmt.Sprintf("$%.0f", netROI)
+		dollars := int64(math.Round(netROI))
+		if dollars < 0 {
+			return lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")).Render(fmt.Sprintf("-$%d", -dollars))
+		}
+		roiStr = fmt.Sprintf("$%d", dollars)
 	}
-	if netROI >= 0 {
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("#34D399")).Render(roiStr)
-	}
-	return lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")).Render(roiStr)
+	return lipgloss.NewStyle().Foreground(lipgloss.Color("#34D399")).Render(roiStr)
 }
 
 // renderChildRow renders a sub-process row with tree glyphs and process info.

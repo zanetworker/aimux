@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/plugin"
+	"github.com/zanetworker/aimux/internal/trace"
 )
 
 // Golden screens of the views other than agents, one test per view or a row
@@ -107,4 +109,70 @@ func TestScreen_Plugin(t *testing.T) {
 	h.refresh(fixtureSessions(time.Now())...)
 	h.settle(h.press("P"))
 	h.golden("plugin-metrics-and-table-120x30")
+}
+
+func TestScreen_HelpScroll(t *testing.T) {
+	h := newHarness(t, 80, 24)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.app.headerView.SetAttentionCount(1)
+	h.press("?")
+	first := h.screen()
+	h.press("down")
+	if strings.Contains(h.screen(), "Status Icons") {
+		t.Fatal("first line did not scroll away")
+	}
+	h.press("k")
+	if h.screen() != first {
+		t.Fatal("scrolling up did not restore the first screen")
+	}
+	for range 120 {
+		h.press("j")
+	}
+	bottom := h.screen()
+	if !strings.Contains(bottom, "Discovery via Redis, spawn, tasks, health") {
+		t.Fatal("last provider binding unreachable")
+	}
+	h.press("down")
+	if h.screen() != bottom {
+		t.Fatal("scrolled beyond final binding")
+	}
+	h.app.headerView.SetAttentionCount(0)
+	// A taller header leaves fewer rows for help; the final binding stays reachable.
+	for range 5 {
+		h.press("j")
+	}
+	if !strings.Contains(h.screen(), "Discovery via Redis, spawn, tasks, health") {
+		t.Fatal("last binding clipped after header grew")
+	}
+	h.app.headerView.SetAttentionCount(1)
+	for range 120 {
+		h.press("up")
+	}
+	if h.screen() != first {
+		t.Fatal("scrolled beyond start")
+	}
+}
+
+func TestScreen_TraceFitsChangedHeader(t *testing.T) {
+	h := newHarness(t, 80, 24)
+	agents := fixtureSessions(time.Now())
+	agents[0].SessionFile = writeTranscript(t, h.home, "api", fixtureAPISession, fixtureTranscriptStart)
+	h.refresh(agents...)
+	h.app.headerView.SetAttentionCount(1)
+	h.settle(h.press("t"))
+	turns := make([]trace.Turn, 40)
+	for i := range turns {
+		turns[i] = trace.Turn{Number: i + 1, UserLines: []string{"turn"}}
+	}
+	h.app.logsView.SetTurns(turns)
+	h.press("G")
+	h.screen()
+	before := h.app.headerView.Height()
+	h.app.headerView.SetAttentionCount(0)
+	if got := h.app.headerView.Height(); got <= before {
+		t.Fatalf("header did not grow: %d to %d", before, got)
+	}
+	if screen := h.screen(); !strings.Contains(screen, "Turn 40/40") {
+		t.Fatalf("trace footer clipped:\n%s", screen)
+	}
 }

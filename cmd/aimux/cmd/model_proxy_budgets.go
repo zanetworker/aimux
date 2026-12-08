@@ -15,7 +15,24 @@ func publishesBudgets(home string, port int) bool {
 	return port == parts.InstalledProxyPort(job, modelproxy.StablePort)
 }
 
-// ledgerLost says the proxy is losing calls its ledger should hold: it has none, or one failed a write.
-func ledgerLost(w *ledger.Writer) bool {
-	return w == nil || w.Stats().Failed > 0
+// ledgerLoss tells the budgets publisher whether the proxy lost calls its last published report did not
+// show: it has no ledger, or a write failed since. A loss stays pending until a report saying so is written
+// (published), so a report that fails to write cannot swallow it. Used from the publisher's goroutine only.
+type ledgerLoss struct {
+	w           *ledger.Writer
+	seen, shown uint64
 }
+
+func newLedgerLoss(w *ledger.Writer) *ledgerLoss { return &ledgerLoss{w: w} }
+
+// lost says whether there are failures no published report has shown, and remembers how many it saw.
+func (l *ledgerLoss) lost() bool {
+	if l.w == nil {
+		return true
+	}
+	l.seen = l.w.Stats().Failed
+	return l.seen > l.shown
+}
+
+// published records that the report built after the last lost() was written: the failures it saw are shown.
+func (l *ledgerLoss) published() { l.shown = l.seen }

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/zanetworker/aimux/internal/agent"
 )
 
@@ -161,5 +163,34 @@ func TestCloseDiff_ClosesWhateverIsOpenAndOpensNothing(t *testing.T) {
 	p.CloseDiff()
 	if p.IsDiffPickerMode() || p.IsDiffExpanded() {
 		t.Error("CloseDiff with nothing open opened the diff of a dirty checkout")
+	}
+}
+
+// TestPreviewHeader_TokenCountsFitThePane: the input and output token counts
+// share a line when it fits the header's width (the pane less 3), even exactly,
+// and go on a line each when it does not.
+func TestPreviewHeader_TokenCountsFitThePane(t *testing.T) {
+	a := &agent.Agent{PID: 1, Name: "api", TokensIn: 120000, TokensOut: 3000}
+	oneLine := lipgloss.Width(renderTokenBar("IN ", a.TokensIn, 200000, 10) + "    " + renderTokenBar("OUT", a.TokensOut, 200000, 10))
+	for _, tc := range []struct {
+		width    int
+		sameLine bool
+	}{{oneLine + 3, true}, {oneLine + 2, false}} {
+		p := NewPreviewPane()
+		p.SetDiffStatReader(func(string) (string, error) { return "", nil })
+		p.SetSize(tc.width, 30)
+		p.SetAgent(a)
+		var inLine string
+		for _, l := range strings.Split(ansi.Strip(p.renderHeader()), "\n") {
+			if strings.Contains(l, "120.0K") {
+				inLine = l
+			}
+		}
+		if inLine == "" {
+			t.Fatalf("width %d: no input count in the header", tc.width)
+		}
+		if got := strings.Contains(inLine, "3.0K"); got != tc.sameLine {
+			t.Errorf("width %d: counts on one line = %v, want %v (%q)", tc.width, got, tc.sameLine, inLine)
+		}
 	}
 }

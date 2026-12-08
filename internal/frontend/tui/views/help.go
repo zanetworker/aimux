@@ -19,6 +19,7 @@ var (
 type HelpView struct {
 	width        int
 	height       int
+	offset       int
 	hooksMissing bool
 }
 
@@ -38,6 +39,9 @@ func (v *HelpView) SetSize(w, h int) {
 	v.width = w
 	v.height = h
 }
+
+// Scroll moves the first visible help line.
+func (v *HelpView) Scroll(lines int) { v.offset += lines }
 
 // View renders the help screen.
 func (v *HelpView) View() string {
@@ -141,7 +145,12 @@ func (v *HelpView) View() string {
 	v.writeHelp(&b, "Codex", "Full support (discover, resume, trace)")
 	v.writeHelp(&b, "K8s", "Discovery via Redis, spawn, tasks, health")
 
-	return b.String()
+	lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+	if v.height > 0 {
+		v.offset = max(0, min(v.offset, len(lines)-v.height))
+		lines = lines[v.offset:min(len(lines), v.offset+v.height)]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // writeHelp writes one key and its description. A description longer than the

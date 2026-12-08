@@ -287,3 +287,69 @@ func TestAgentsView_ProcessRowsCutToWidth(t *testing.T) {
 		t.Errorf("with no width the process row is not drawn whole:\n%s", unsized.View())
 	}
 }
+
+func TestAgentsView_HiddenSortIndicator(t *testing.T) {
+	v := NewAgentsView()
+	v.SetSize(72, 20)
+	v.SetAgents(layoutFixture())
+	for _, field := range []string{"NAME", "COST", "CPU", "MEM", "AGE", "MODEL"} {
+		v.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		header := headerOf(v.View())
+		if !strings.Contains(strings.ReplaceAll(header, " ", ""), field+"▼") || strings.Count(header, "▼") != 1 {
+			t.Errorf("%s sort: %s", field, header)
+		}
+	}
+}
+
+func TestAgentsView_EarlyROI(t *testing.T) {
+	for _, tc := range []struct {
+		age  time.Duration
+		cost float64
+		want string
+	}{
+		{0, 1, "--"}, {10 * time.Second, .5, "--"}, {time.Minute, 5.25, "-$4"}, {time.Minute, 1.5, "$0"}, {2 * time.Minute, .5, "$2"},
+	} {
+		v := NewAgentsView()
+		v.SetSize(200, 20)
+		v.SetAgents([]agent.Agent{{PID: 1, Name: "sample", StartTime: time.Now().Add(-tc.age), EstCostUSD: tc.cost}})
+		cols := strings.Fields(strings.Split(v.View(), "\n")[1])
+		if got := cols[len(cols)-1]; got != tc.want {
+			t.Errorf("age=%s cost=%v: got ROI %s, want %s", tc.age, tc.cost, got, tc.want)
+		}
+	}
+}
+
+// TestAgentsView_ROIAtExactlyOneMinute: ROI waits until a session has run a
+// full minute, measured on the view's clock.
+func TestAgentsView_ROIAtExactlyOneMinute(t *testing.T) {
+	start := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	defer func(c func() time.Time) { roiClock = c }(roiClock)
+	for _, tc := range []struct {
+		after time.Duration
+		want  string
+	}{{59 * time.Second, "--"}, {time.Minute, "-$4"}} {
+		roiClock = func() time.Time { return start.Add(tc.after) }
+		v := NewAgentsView()
+		v.SetSize(200, 20)
+		v.SetAgents([]agent.Agent{{PID: 1, Name: "sample", StartTime: start, EstCostUSD: 5.25}})
+		cols := strings.Fields(strings.Split(v.View(), "\n")[1])
+		if got := cols[len(cols)-1]; got != tc.want {
+			t.Errorf("after %s: ROI %s, want %s", tc.after, got, tc.want)
+		}
+	}
+}
+
+// TestAgentsView_ROINoCostNoFigure: a session with no cost known shows --,
+// however long it has run.
+func TestAgentsView_ROINoCostNoFigure(t *testing.T) {
+	start := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	defer func(c func() time.Time) { roiClock = c }(roiClock)
+	roiClock = func() time.Time { return start.Add(2 * time.Hour) }
+	v := NewAgentsView()
+	v.SetSize(200, 20)
+	v.SetAgents([]agent.Agent{{PID: 1, Name: "sample", StartTime: start, EstCostUSD: 0}})
+	cols := strings.Fields(strings.Split(v.View(), "\n")[1])
+	if got := cols[len(cols)-1]; got != "--" {
+		t.Errorf("no cost after 2h: ROI %s, want --", got)
+	}
+}

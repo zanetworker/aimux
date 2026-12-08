@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Help                                                      Permission alerts need `aimux remote hooks install`
- ❯ Esc back  q quit
+ ❯ j/k scroll  Esc back  q quit
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 Status Icons
   ▶ working         Running a turn

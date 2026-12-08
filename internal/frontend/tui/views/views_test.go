@@ -703,7 +703,7 @@ func TestAgentsViewTreeNoExpandSingleProcess(t *testing.T) {
 
 func TestHelpViewContainsKeyBinds(t *testing.T) {
 	v := NewHelpView()
-	v.SetSize(120, 40)
+	v.SetSize(120, 200)
 	output := v.View()
 
 	required := []string{"c", "Cost dashboard", "T", "Teams overview", ":costs :c", ":teams :t"}
