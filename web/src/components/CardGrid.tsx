@@ -1,9 +1,10 @@
+import { agentCost, money, totalCost } from './money';
 import { useState, useEffect } from 'react';
 import type { Agent } from '../types';
 import type { ContentSearchResult } from '../App';
 import { AgentCard } from './AgentCard';
 import { stateLabel } from './stateLabel';
-import { formatAge, normalizeLocation } from '../utils';
+import { agentAge, normalizeLocation } from '../utils';
 
 interface Props {
   agents: Agent[];
@@ -205,7 +206,7 @@ export function CardGrid({
         const isCollapsed = collapsed.has(name);
         const hasActive = groupAgents.some(a => a.Status === 0);
         const hasAttention = groupAgents.some(a => a.Status === 2 || a.Status === 3);
-        const groupCost = groupAgents.reduce((s, a) => s + (a.EstCostUSD || 0), 0);
+        const groupCost = totalCost(groupAgents);
 
         return (
           <div key={name} style={{ marginBottom: 12 }}>
@@ -253,7 +254,7 @@ export function CardGrid({
                 fontSize: 12, fontFamily: 'var(--mono)',
                 color: 'var(--green)', marginLeft: 'auto',
               }}>
-                ${groupCost.toFixed(2)}
+                {money(groupCost.usd, groupCost.floor)}
               </span>
             </div>
 
@@ -292,7 +293,7 @@ export function CardGrid({
                   const isSelected = selectedId === id;
                   const statusColors: Record<number, string> = { 0: 'var(--green)', 1: 'var(--fg-3)', 2: 'var(--orange)', 3: 'var(--accent)' };
                   const providerColors: Record<string, string> = { claude: 'var(--accent)', codex: 'var(--green)' };
-                  const age = agent.LastActivity ? formatAge(agent.LastActivity) : '';
+                  const age = agentAge(agent);
                   return (
                     <div key={id} role="listitem" onClick={() => onSelect(id)}
                       style={{
@@ -349,7 +350,7 @@ export function CardGrid({
                         {age}
                       </span>
                       <span style={{ fontSize: 13, fontFamily: 'var(--mono)', color: 'var(--green)', width: 80, textAlign: 'right', flexShrink: 0 }}>
-                        ${(agent.EstCostUSD || 0).toFixed(2)}
+                        {agentCost(agent)}
                       </span>
                       {(agent.LastAction === 'Deleting' || killing.has(id)) ? (
                         <span style={{

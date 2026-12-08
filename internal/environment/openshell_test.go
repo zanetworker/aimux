@@ -2,6 +2,7 @@ package environment
 
 import (
 	"testing"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/agent"
 )
@@ -47,8 +48,9 @@ func TestParseSandboxAgents_Ready(t *testing.T) {
 	if agents[0].SandboxName != "happy-fox" {
 		t.Errorf("sandbox name: got %q", agents[0].SandboxName)
 	}
-	if agents[0].Status != agent.StatusActive {
-		t.Errorf("status: got %v, want Active", agents[0].Status)
+	// Ready says the sandbox is up, not that its agent is working: nothing reads the agent inside.
+	if agents[0].Status != agent.StatusUnknown {
+		t.Errorf("status: got %v, want Unknown", agents[0].Status)
 	}
 	if agents[1].Status != agent.StatusError {
 		t.Errorf("status: got %v, want Error", agents[1].Status)
@@ -72,8 +74,11 @@ func TestParseSandboxAgents_WithAnsi(t *testing.T) {
 	if agents[0].Name != "test-box" {
 		t.Errorf("name: got %q", agents[0].Name)
 	}
-	if agents[0].Status != agent.StatusActive {
-		t.Errorf("status: got %v, want Active", agents[0].Status)
+	if agents[0].Status != agent.StatusUnknown {
+		t.Errorf("status: got %v, want Unknown", agents[0].Status)
+	}
+	if !agents[0].StartTime.IsZero() {
+		t.Errorf("no CREATED column: start %v, want none (shown as -)", agents[0].StartTime)
 	}
 }
 
@@ -130,7 +135,6 @@ func TestParseSandboxAgents_WorkingDir(t *testing.T) {
 	}
 }
 
-
 func TestFetchSessionReplies_EmptyInputs(t *testing.T) {
 	env := NewOpenShellEnvironment("", OpenShellConfig{})
 
@@ -186,5 +190,36 @@ func TestKill_NoSandboxName(t *testing.T) {
 	err := env.Kill(a)
 	if err == nil {
 		t.Fatal("Kill() with empty SandboxName should return error")
+	}
+}
+
+// A sandbox row's age is from its CREATED column, on this machine's clock, and its cost is
+// unknown: its model calls do not pass the model proxy, so nothing measured them.
+func TestParseSandboxAgents_CreatedAndUnknownCost(t *testing.T) {
+	// 1970-01-01 00:00:00 is what OpenShell prints when it has no creation time (a zero timestamp).
+	output := "NAME                 CREATED              PHASE\nops-agent            2026-11-11 11:54:22  Ready\nbad-date             yesterday-ish        Ready\nno-meta              1970-01-01 00:00:00  Ready\n"
+	agents := parseSandboxAgents(output)
+	if len(agents) != 3 {
+		t.Fatalf("expected 3, got %d", len(agents))
+	}
+	if !agents[2].StartTime.IsZero() {
+		t.Errorf("OpenShell's zero timestamp gave start %v; want none", agents[2].StartTime)
+	}
+	// OpenShell prints CREATED in UTC (format_epoch_ms in openshell-cli: the epoch as a date, no zone).
+	want := time.Date(2026, 11, 11, 11, 54, 22, 0, time.UTC)
+	if !agents[0].StartTime.Equal(want) {
+		t.Errorf("start %v; want %v", agents[0].StartTime, want)
+	}
+	// Creation is no activity: a last activity at creation would archive a sandbox an hour after it started.
+	if !agents[0].LastActivity.IsZero() {
+		t.Errorf("last activity %v; want none", agents[0].LastActivity)
+	}
+	if !agents[1].StartTime.IsZero() {
+		t.Errorf("an unreadable CREATED gave start %v; want none", agents[1].StartTime)
+	}
+	for _, a := range agents {
+		if !a.CostUnknown {
+			t.Errorf("%s: cost known; want unknown", a.Name)
+		}
 	}
 }

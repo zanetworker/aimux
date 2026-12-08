@@ -119,7 +119,6 @@ func (e *OpenShellEnvironment) Kill(a agent.Agent) error {
 	return e.DeleteSandbox(ctx, a.SandboxName)
 }
 
-
 // FetchSessionReplies reads the Claude Code session JSONL from inside a remote
 // sandbox and returns assistant reply text keyed by promptId.
 func (e *OpenShellEnvironment) FetchSessionReplies(sandboxName, sessionID string) map[string]string {
@@ -186,12 +185,22 @@ func parseSandboxAgents(output string) []agent.Agent {
 
 		name := fields[0]
 		phase := fields[len(fields)-1]
+		// CREATED is a date and a time in UTC (openshell-cli's format_epoch_ms prints the epoch with no zone); a row
+		// without one has no age to show.
+		var created time.Time
+		if len(fields) >= 4 {
+			created, _ = time.ParseInLocation("2006-01-02 15:04:05", fields[1]+" "+fields[2], time.UTC)
+			if created.Unix() == 0 { // OpenShell prints a missing creation time as the Unix epoch
+				created = time.Time{}
+			}
+		}
 
 		var status agent.Status
 		var lastAction string
 		switch phase {
 		case "Ready":
-			status = agent.StatusActive
+			// The sandbox is up; whether its agent is working is not read from inside it.
+			status = agent.StatusUnknown
 		case "Error":
 			status = agent.StatusError
 		case "Deleting", "Terminating":
@@ -209,9 +218,12 @@ func parseSandboxAgents(output string) []agent.Agent {
 			LastAction:   lastAction,
 			Location:     "remote",
 			SandboxName:  name,
-			StartTime:    time.Now(),
-			LastActivity: time.Now(),
-			GroupCount:   1,
+			// No LastActivity: nothing reads when the agent inside last did something, and creation is not activity
+			// (a last activity at creation would let auto-archive hide a working sandbox an hour after it started).
+			StartTime:  created,
+			GroupCount: 1,
+			// Its model calls do not pass the model proxy, so the ledger holds no spend for it.
+			CostUnknown: true,
 		})
 	}
 

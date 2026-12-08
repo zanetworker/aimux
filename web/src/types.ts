@@ -18,8 +18,10 @@ export interface Agent {
   TokensOut: number;
   EstCostUSD: number;
   CostFromLedger?: boolean; // EstCostUSD is the priced ledger's, not the transcript's estimate
+  CostUnknown?: boolean;    // nothing measured its spend (a sandbox whose calls bypass the model proxy): shown as --
   CostFloor?: boolean;      // part of it was priced at the cheap end of a guess: the real cost may be higher
   LastActivity: string;
+  StartTime?: string;       // when the agent started; a discovered sandbox's creation time
   LastAction: string;
   TMuxSession: string;
   TeamName: string;

@@ -49,7 +49,7 @@ func (s *SessionSpend) Apply(agents []agent.Agent) {
 	for i := range agents {
 		a := &agents[i]
 		if p, ok := spent[a.SessionID]; ok { // the reading holds no calls without a session
-			a.EstCostUSD, a.CostFromLedger, a.CostFloor = p.USD, true, p.Floor
+			a.EstCostUSD, a.CostFromLedger, a.CostFloor, a.CostUnknown = p.USD, true, p.Floor, false
 		}
 	}
 }
@@ -118,7 +118,7 @@ func TotalCost(agents []agent.Agent) (usd float64, floor bool) {
 			counted[a.SessionID] = true
 		}
 		usd += a.EstCostUSD
-		floor = floor || a.CostFloor
+		floor = floor || a.CostFloor || a.CostUnknown
 	}
 	return usd, floor
 }

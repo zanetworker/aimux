@@ -203,3 +203,28 @@ func TestSessionSpend_ReadsAgainAfterTheTTL(t *testing.T) {
 		t.Error("did not read again after the TTL")
 	}
 }
+
+// An agent whose cost nothing measured makes the total and its project's total floors.
+func TestTotalCost_UnknownIsAFloor(t *testing.T) {
+	if _, floor := TotalCost([]agent.Agent{{EstCostUSD: 1}, {CostUnknown: true}}); !floor {
+		t.Error("an unknown cost left the total exact")
+	}
+	got := CostsByProject([]agent.Agent{{Name: "s", WorkingDir: "/sandbox", CostUnknown: true}, {Name: "a", WorkingDir: "/src/alpha", EstCostUSD: 1}})
+	for _, p := range got {
+		if want := p.Project == "sandbox"; p.CostFloor != want {
+			t.Errorf("project %+v: floor %v, want %v", p, p.CostFloor, want)
+		}
+	}
+}
+
+// When the ledger holds an agent's session its cost is known, whatever the row said before.
+func TestSessionSpend_LedgerMakesTheCostKnown(t *testing.T) {
+	dir := meterLedger(t, modelCall("s", meterDay, "claude-opus-5-5", "claude-opus-5-5", 1000, 0, 0, ledger.OutcomeOK))
+	s := &SessionSpend{LedgerDir: dir}
+	s.Refresh()
+	agents := []agent.Agent{{SessionID: "s", CostUnknown: true}}
+	s.Apply(agents)
+	if agents[0].CostUnknown || !agents[0].CostFromLedger {
+		t.Errorf("agent %+v; want the ledger's cost, known", agents[0])
+	}
+}

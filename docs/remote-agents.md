@@ -232,7 +232,7 @@ Remote sandboxes appear in the agent list automatically. `DiscoverSandboxes()` r
 Sandboxes show with:
 - **LOC** column: `remote`
 - **NAME**: sandbox name (e.g., `ax-cl-d414`)
-- **STATUS**: working (Ready phase), error, or idle
+- **STATUS**: unknown (Ready phase: the sandbox is up; whether its agent works is not read), error, or idle
 
 ## Known Gotchas
 

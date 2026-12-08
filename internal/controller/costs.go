@@ -44,7 +44,7 @@ func CostsByProject(agents []agent.Agent) []ProjectCost {
 		e.TokensIn += a.TokensIn
 		e.TokensOut += a.TokensOut
 		e.CostUSD += cost
-		e.CostFloor = e.CostFloor || a.CostFloor
+		e.CostFloor = e.CostFloor || a.CostFloor || a.CostUnknown
 		e.AgentCount++
 	}
 	out := make([]ProjectCost, 0, len(groups))
