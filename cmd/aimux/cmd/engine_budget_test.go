@@ -264,3 +264,22 @@ func TestReadBudgets_PublishedLedgerLoss(t *testing.T) {
 		t.Fatal("malformed loss report presented as complete")
 	}
 }
+
+// When the budget is saved but where it stands cannot be read, the command
+// says the budget was saved before it reports why the reading failed.
+func TestEngineBudget_SavedEvenWhenTheReadingFails(t *testing.T) {
+	home, config := budgetHome(t)
+	if err := os.WriteFile(filepath.Join(home, ".aimux", "budgets.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := engineIn(t, home, "budget", "vertex", "300")
+	if err == nil || !strings.Contains(err.Error(), "budgets.json") {
+		t.Fatalf("err %v; want the reading's error named", err)
+	}
+	if !strings.Contains(out, "vertex: budget saved") {
+		t.Errorf("output %q; want it to say the budget was saved", out)
+	}
+	if text := readConfig(t, config); !strings.Contains(text, "budget: {limit: 300, per: month}") {
+		t.Errorf("file:\n%s", text)
+	}
+}

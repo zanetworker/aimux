@@ -115,7 +115,9 @@ func newEngineBudgetCmd(env frontEnv) *cobra.Command {
 			}
 			states, err := readBudgets(env.Home, time.Now())
 			if err != nil {
-				return err
+				// The file is changed; only the reading of where the budget stands failed.
+				_, _ = fmt.Fprintf(c.OutOrStdout(), "%s: budget saved\n", engine)
+				return fmt.Errorf("where it stands could not be read: %w", err)
 			}
 			for _, st := range states {
 				if st.Engine == engine {

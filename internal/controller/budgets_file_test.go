@@ -239,8 +239,10 @@ func TestPublishBudgets_AcknowledgesOnlyWrittenReports(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 	PublishBudgets(ctx, read, func() bool { return true }, func() { acks++ }, path, time.Millisecond, &stderr)
-	if acks != 2 || !strings.Contains(stderr.String(), "budgets not updated") {
-		t.Fatalf("acks %d, stderr %q; want the failed write unacknowledged and the two written ones acknowledged", acks, stderr.String())
+	// Only the first write fails; every later one is acknowledged (the ticker may fire once more
+	// before the cancel is seen, so count against the reads).
+	if reads < 3 || acks != reads-1 || !strings.Contains(stderr.String(), "budgets not updated") {
+		t.Fatalf("reads %d, acks %d, stderr %q; want every write but the failed first acknowledged", reads, acks, stderr.String())
 	}
 }
 
@@ -269,5 +271,34 @@ func TestWriteBudgetsFile_UnreadablePreviousIsALoss(t *testing.T) {
 	}
 	if f := readBudgetsFile(t, fresh); f.LedgerLostAt != nil || f.Budgets[0].Floor {
 		t.Fatalf("first report %+v; want no loss", f)
+	}
+}
+
+// A failure that happens while the budgets are being read is not dated by
+// that report's time: the report checks for losses before it reads, so the
+// failure is dated by the next report, in the period it fell in.
+func TestWriteBudgetsFile_FailureDuringTheReadDatedByTheNextReport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "budgets.json")
+	failed := false
+	read := func(now time.Time) ([]BudgetState, error) {
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		failed = true // a ledger write fails while this read runs, just after midnight
+		return []BudgetState{{Engine: "vertex", Limit: 300, Unit: BudgetMoney, PeriodStart: start, ResetsAt: start.AddDate(0, 0, 1)}}, nil
+	}
+	lost := func() bool { return failed }
+	beforeMidnight := time.Date(2026, 12, 7, 23, 59, 59, 0, time.UTC)
+	if err := WriteBudgetsFile(path, read, lost, beforeMidnight); err != nil {
+		t.Fatal(err)
+	}
+	if f := readBudgetsFile(t, path); f.LedgerLostAt != nil {
+		t.Fatalf("the report started before the failure dated it at %v", f.LedgerLostAt)
+	}
+	next := time.Date(2026, 12, 8, 0, 0, 59, 0, time.UTC)
+	if err := WriteBudgetsFile(path, read, lost, next); err != nil {
+		t.Fatal(err)
+	}
+	f := readBudgetsFile(t, path)
+	if f.LedgerLostAt == nil || !f.LedgerLostAt.Equal(next) || !f.Budgets[0].Floor {
+		t.Fatalf("next report %+v; want the failure dated today and today's budget a floor", f)
 	}
 }

@@ -320,8 +320,12 @@ func (p *PreviewPane) View() string {
 	// Left border character for visual separation
 	border := previewBorderStyle.Render("│")
 
-	// Header
+	// Header, cut to leave a row for the trace when there is one: a header wrapped in a short pane would
+	// otherwise fill it, and the newest turn would be clipped off the screen.
 	header := p.renderHeader()
+	if rows := strings.Split(header, "\n"); p.logsView != nil && len(rows) >= p.height {
+		header = strings.Join(rows[:max(p.height-1, 0)], "\n")
+	}
 	for _, line := range strings.Split(header, "\n") {
 		b.WriteString(border + " " + line + "\n")
 	}

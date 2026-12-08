@@ -93,11 +93,14 @@ func ApplyPublishedLedgerLoss(path string, budgets []BudgetState) error {
 // last file that exists but cannot be read counts as a loss now). Budgets whose period holds the latest loss are marked incomplete. A
 // reading that fails writes nothing, so the last good file stays with its written_at.
 func WriteBudgetsFile(path string, read func(time.Time) ([]BudgetState, error), lost func() bool, now time.Time) error {
+	// Losses are checked before the read: one that happens while it runs is dated by the next report, in
+	// the period it fell in, rather than by now, which may be the period before.
+	lostNow := lost()
 	budgets, err := read(now)
 	if err != nil {
 		return err
 	}
-	f := BudgetsFile{SchemaVersion: 1, WrittenAt: now, LedgerLost: lost(), Budgets: budgets}
+	f := BudgetsFile{SchemaVersion: 1, WrittenAt: now, LedgerLost: lostNow, Budgets: budgets}
 	if f.Budgets == nil {
 		f.Budgets = []BudgetState{}
 	}
