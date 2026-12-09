@@ -73,7 +73,7 @@ func (a App) mainView() string {
 	case viewWaterfall:
 		a.headerView.SetHint("j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back")
 	case viewHelp:
-		a.headerView.SetHint("j/k:scroll  Esc:back  q:quit")
+		a.headerView.SetHint(helpKeysHint)
 	}
 
 	header := a.headerView.View()
@@ -332,6 +332,11 @@ func padRight(s string, width int) string {
 	return s + strings.Repeat(" ", width-w)
 }
 
+// helpKeysHint is the help view's keys, shown in its header and on its bottom
+// line: j/k scroll, and Esc or q go back to the list (q quits only from the
+// list; :quit quits from anywhere).
+const helpKeysHint = "j/k:scroll  Esc/q:back  :quit"
+
 func (a App) renderStatusBar() string {
 	if a.commandMode {
 		return lipgloss.NewStyle().
@@ -382,6 +387,8 @@ func (a App) renderStatusBar() string {
 		}
 	} else if a.currentView == viewTasks {
 		hints = " j/k:nav  g/G:top/bottom  :new:create  Esc:back"
+	} else if a.currentView == viewHelp {
+		hints = " " + helpKeysHint
 	} else {
 		// Show group hint if selected agent is grouped
 		selected := a.agentsView.Selected()

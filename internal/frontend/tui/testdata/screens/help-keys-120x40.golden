@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Help                                                      Permission alerts need `aimux remote hooks install`
- ❯ j/k scroll  Esc back  q quit
+ ❯ j/k scroll  Esc/q back  :quit
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 Status Icons
   ▶ working         Running a turn
@@ -37,4 +37,4 @@ Agent List
   *                 Star/pin selected session
   B                 Starred sessions view
   C                 Copy session ID to clipboard
- j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit
+ j/k:scroll  Esc/q:back  :quit
