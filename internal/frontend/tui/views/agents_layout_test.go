@@ -353,3 +353,26 @@ func TestAgentsView_ROINoCostNoFigure(t *testing.T) {
 		t.Errorf("no cost after 2h: ROI %s, want --", got)
 	}
 }
+
+// TestAgentsView_ROISandboxRowNoFigure: a sandbox row's age is the sandbox's life, not time worked, so it shows no
+// ROI even with a cost; a session in a sandbox (it has a session id) still has one.
+func TestAgentsView_ROISandboxRowNoFigure(t *testing.T) {
+	start := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	defer func(c func() time.Time) { roiClock = c }(roiClock)
+	roiClock = func() time.Time { return start.Add(2 * time.Hour) }
+	for _, tc := range []struct {
+		a    agent.Agent
+		want string
+	}{
+		{agent.Agent{Name: "box", SandboxName: "box", Location: "remote", StartTime: start, EstCostUSD: 0.08, CostFromLedger: true}, "--"},
+		{agent.Agent{PID: 1, Name: "box", SessionID: "s", SandboxName: "box", StartTime: start, EstCostUSD: 0.08}, "$150"},
+	} {
+		v := NewAgentsView()
+		v.SetSize(200, 20)
+		v.SetAgents([]agent.Agent{tc.a})
+		cols := strings.Fields(strings.Split(v.View(), "\n")[1])
+		if got := cols[len(cols)-1]; got != tc.want {
+			t.Errorf("session %q: ROI %s, want %s", tc.a.SessionID, got, tc.want)
+		}
+	}
+}

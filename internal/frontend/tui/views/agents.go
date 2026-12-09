@@ -705,10 +705,11 @@ func lastCol(a agent.Agent) string {
 var roiClock = time.Now
 
 // renderAgentROI computes and renders the ROI value for an active agent.
-// Uses baseline 1.5x multiplier and active time from StartTime.
+// Uses baseline 1.5x multiplier and active time from StartTime. A sandbox row has none: its StartTime is the
+// sandbox's creation, not time worked.
 func (v *AgentsView) renderAgentROI(a agent.Agent) string {
 	duration := roiClock().Sub(a.StartTime)
-	if a.EstCostUSD <= 0 || a.StartTime.IsZero() || duration < time.Minute {
+	if a.EstCostUSD <= 0 || a.StartTime.IsZero() || duration < time.Minute || a.SandboxRow() {
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Render("--")
 	}
 	rate := v.hourlyRate

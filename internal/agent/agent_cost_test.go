@@ -18,3 +18,20 @@ func TestFormatCost_Unknown(t *testing.T) {
 		}
 	}
 }
+
+// A sandbox row is a sandbox listed with no session of its own; a session in a sandbox, or a host session, is not.
+func TestSandboxRow(t *testing.T) {
+	for _, tc := range []struct {
+		a    Agent
+		want bool
+	}{
+		{Agent{SandboxName: "box"}, true},
+		{Agent{SandboxName: "box", SessionID: "s"}, false},
+		{Agent{SessionID: "s"}, false},
+		{Agent{}, false},
+	} {
+		if got := tc.a.SandboxRow(); got != tc.want {
+			t.Errorf("%+v: SandboxRow %v, want %v", tc.a, got, tc.want)
+		}
+	}
+}
