@@ -107,12 +107,13 @@ func TestProbe_NotInstalled(t *testing.T) {
 	addr := probeClosedAddress(t)
 	dir := t.TempDir()
 	gateway := filepath.Join(dir, "missing.sock")
-	env := statusEnv{modelAddr: addr, mcpAddr: addr, gatewayAddr: gateway, collectorAddr: addr, plistDir: dir}
+	env := statusEnv{modelAddr: addr, mcpAddr: addr, gatewayAddr: gateway, collectorAddr: addr, remoteAddr: addr, plistDir: dir}
 	rows := []controller.ServiceStatus{
 		{Name: "model proxy", Address: addr, RestartFix: "aimux upgrade model-proxy"},
 		{Name: "mcp proxy", Address: addr, RestartFix: "aimux upgrade mcp-proxy"},
 		{Name: "tool gateway", Address: gateway, RestartFix: "aimux mcp proxy gateway install"},
 		{Name: "collector", Address: addr, RestartFix: "aimux upgrade collector"},
+		{Name: "remote serve", Address: addr, RestartFix: remoteFix},
 	}
 	probes := defaultStatusProbes(env)
 	if len(probes) != len(rows) {
@@ -412,7 +413,7 @@ func TestDefaultStatusProbes_CarryRegistryIDs(t *testing.T) {
 		}
 		got = append(got, probe.ID)
 	}
-	if want := []string{"model-proxy", "mcp-proxy", "tool-gateway", "collector"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"model-proxy", "mcp-proxy", "tool-gateway", "collector", "remote-serve"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("probe IDs = %v, want %v", got, want)
 	}
 }

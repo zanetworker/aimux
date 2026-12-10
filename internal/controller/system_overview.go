@@ -92,7 +92,13 @@ func SystemOverview(s SystemSnapshot) Overview {
 				Fix: a.Fix, Kind: a.Kind, Service: svc.ID})
 		}
 	}
-	total := len(s.Services.Services)
+	// A service that is not installed is no service to watch: count the installed ones, as aimux status does.
+	total := 0
+	for _, svc := range s.Services.Services {
+		if svc.State != ServiceNotInstalled {
+			total++
+		}
+	}
 	servicesLine, servicesLevel := fmt.Sprintf("%d ok", ok), FindingOK
 	switch {
 	case total == 0:

@@ -243,8 +243,8 @@ func TestUpgradeDryRunJSON(t *testing.T) {
 			t.Errorf("%s: outcome %q, want not installed", svc.ID, svc.Outcome)
 		}
 	}
-	if len(result.NotMoved) != 1 || result.NotMoved[0].Update == "" {
-		t.Errorf("not_moved should name the one service upgrade leaves alone: %s", out)
+	if len(result.NotMoved) != 2 || result.NotMoved[0].ID != "remote-serve" || result.NotMoved[1].ID != "tool-gateway" || result.NotMoved[0].Update == "" || result.NotMoved[1].Update == "" {
+		t.Errorf("not_moved should name remote serve and the tool gateway, each with its command: %s", out)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".aimux", "services")); !os.IsNotExist(err) {
 		t.Errorf("a dry run wrote to the home folder: %v", err)

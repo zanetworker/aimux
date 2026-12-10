@@ -48,6 +48,11 @@ var services = []Service{
 	{ID: "collector", Name: "collector", Label: "com.aimux.collector", Port: 4318,
 		Serve: []string{"collect"}, Managed: true, Update: "aimux upgrade collector",
 		FormerLabels: []string{"com.azaalouk.aimux-collect"}},
+	// The phone and web clients' API, and Wingman's local sockets. Status shows it; upgrade does not move it yet
+	// (docs/superpowers/specs/2026-12-09-remote-serve-upgrade.md says what that needs), and no part lists it, so
+	// setup neither writes nor stops its job. It runs the aimux its job names, so a restart brings it to that build.
+	{ID: "remote-serve", Name: "remote serve", Label: "com.aimux.remote-serve", Port: 7382,
+		Serve: []string{"remote", "serve"}, Update: "launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve"},
 	{ID: "tool-gateway", Name: "tool gateway", Label: "com.aimux.tool-gateway", Port: 7390,
 		Serve: []string{"mcp", "proxy", "gateway", "serve"}, Update: "aimux mcp proxy gateway install"},
 }

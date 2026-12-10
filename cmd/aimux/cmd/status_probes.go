@@ -21,13 +21,16 @@ import (
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/otel"
 	"github.com/zanetworker/aimux/internal/parts"
+	"github.com/zanetworker/aimux/internal/remoteapi"
 	"github.com/zanetworker/aimux/internal/toolgateway"
 )
 
 type statusEnv struct {
-	modelAddr, mcpAddr, gatewayAddr, collectorAddr string
-	plistDir, cliVersion                           string
-	mcpStatus                                      func() (mcpproxy.StatusReport, error)
+	modelAddr, mcpAddr, gatewayAddr, collectorAddr, remoteAddr string
+	// remoteLocalOnly: remote serve's job runs it with --local-only, so it has no TCP listener to probe.
+	remoteLocalOnly      bool
+	plistDir, cliVersion string
+	mcpStatus            func() (mcpproxy.StatusReport, error)
 	// Supply the control reader when gatewayAddr is the public address.
 	gatewayStatus   func(context.Context) (toolgateway.ControlStatus, error)
 	collectorHealth func(context.Context, string) (otel.ReceiverHealth, error)
@@ -43,6 +46,17 @@ var (
 	errStatusNoHealth = errors.New("no health answer")
 )
 
+// remoteRestartCaveat is what can keep a restarted remote serve from starting: Wingman's local-only fallback, which
+// a panel starts when the socket does not answer, may take the socket in the restart's gap. The full serve then
+// refuses, naming the fallback's pid, and launchd keeps retrying until the fallback exits after 30 idle minutes.
+const remoteRestartCaveat = "if Wingman's fallback holds the socket, the restarted serve refuses until the fallback exits after 30 idle minutes or its pid, named in the job's log, is stopped"
+
+// remoteServeID is remote serve's id in the parts registry.
+const remoteServeID = "remote-serve"
+
+// remoteRestartNote is remoteRestartCaveat short enough for a line of aimux upgrade's notes (120 columns).
+const remoteRestartNote = "a Wingman fallback on the socket delays it until the fallback exits idle (30 min) or its pid is stopped"
+
 func defaultStatusProbes(env statusEnv) []controller.StatusProbe {
 	if env.gatewayStatus == nil {
 		env.gatewayStatus = (toolgateway.ControlClient{Path: env.gatewayAddr}).Status
@@ -54,15 +68,17 @@ func defaultStatusProbes(env statusEnv) []controller.StatusProbe {
 	// the order of the table. Where each is found and how it is asked stays its own: a service's address is not
 	// always the registry's default port.
 	model, mcp, gateway, collector := parts.MustService("model-proxy"), parts.MustService("mcp-proxy"), parts.MustService("tool-gateway"), parts.MustService("collector")
+	remote := parts.MustService("remote-serve")
 	probes := []controller.StatusProbe{
 		env.probe(model.Name, env.modelAddr, model.Label, model.Update, env.readModelStatus),
 		env.probe(mcp.Name, env.mcpAddr, mcp.Label, mcp.Update, env.readMCPStatus),
 		// Its update command rewrites the worker's launchd job and restarts it, waiting until it answers.
 		env.probe(gateway.Name, env.gatewayAddr, gateway.Label, gateway.Update, env.readGatewayStatus),
 		env.formerNamed(collector, env.probe(collector.Name, env.collectorAddr, env.label(collector), collector.Update, env.readCollectorStatus)),
+		env.remoteProbe(remote),
 	}
 	// Each row carries its service's ID, so the overview names the problem and can offer an action for it.
-	for i, s := range []parts.Service{model, mcp, gateway, collector} {
+	for i, s := range []parts.Service{model, mcp, gateway, collector, remote} {
 		probes[i].ID = s.ID
 	}
 	return probes
@@ -335,6 +351,50 @@ func readCollectorHealth(ctx context.Context, addr string) (otel.ReceiverHealth,
 	default:
 		return health, errStatusWrongProcess
 	}
+}
+
+// remoteProbe is remote serve's row. A job that runs it --local-only serves its sockets only: the port says nothing
+// about it, and a forced restart would end its turns, so it is neither probed nor given a fix.
+func (env statusEnv) remoteProbe(remote parts.Service) controller.StatusProbe {
+	if env.remoteLocalOnly {
+		const addr, note = "socket only", "local-only, not checked"
+		return controller.StatusProbe{Name: remote.Name, Address: addr, Run: func(context.Context) controller.ServiceStatus {
+			return controller.ServiceStatus{Name: remote.Name, State: controller.ServiceOK, Address: addr, ActivityNote: note}
+		}}
+	}
+	return env.probe(remote.Name, env.remoteAddr, remote.Label, remote.Update+" ("+remoteRestartCaveat+")", env.readRemoteStatus)
+}
+
+// readRemoteStatus reads remote serve's keyless liveness answer (remoteapi.LivenessPath), which it gives only to a
+// request this machine sends straight to it. A build from before that answer refuses the request at its Host check
+// (403), or has no such path (404).
+func (env statusEnv) readRemoteStatus(ctx context.Context, row *controller.ServiceStatus) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+env.remoteAddr+remoteapi.LivenessPath, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusForbidden, http.StatusNotFound:
+		return errStatusNoHealth
+	default:
+		return errStatusWrongProcess
+	}
+	var live remoteapi.Liveness
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&live); err != nil {
+		return errStatusWrongProcess
+	}
+	if live.Service != remoteapi.LivenessService || live.StartedAt.IsZero() {
+		return errStatusWrongProcess
+	}
+	row.Build, row.StartedAt = live.Version, statusTime(live.StartedAt)
+	return nil
 }
 
 // The existing clients return HTTP errors as text. Match the client-generated

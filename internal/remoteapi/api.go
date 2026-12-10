@@ -129,10 +129,12 @@ type SessionStats struct {
 
 // API serves /v1. Sessions and Session read aimux's session index.
 type API struct {
-	Version  string // reported by /v1/health
-	Broker   *Broker
-	Sessions func(ctx context.Context, limit int, includeAutomated bool) ([]Session, error)
-	Session  func(ctx context.Context, id string, turns int) (SessionDetail, error)
+	Version string // reported by /v1/health
+	// StartedAt is when this serve started, reported on LivenessPath.
+	StartedAt time.Time
+	Broker    *Broker
+	Sessions  func(ctx context.Context, limit int, includeAutomated bool) ([]Session, error)
+	Session   func(ctx context.Context, id string, turns int) (SessionDetail, error)
 	// SessionsAt, if set with States, serves the list instead of Sessions,
 	// given the state service's open-sessions read (LocalIndex.SessionsAt),
 	// so `state`, `working` and `activity` come from one read.
@@ -284,7 +286,7 @@ func (a *API) Handler(allowedLogins, trustedHosts []string) http.Handler {
 	if a.DeviceLogin != nil {
 		h = a.DeviceLogin.Middleware(h)
 	}
-	return RequireTailnetUser(allowedLogins, trustedHosts, h)
+	return a.withLiveness(RequireTailnetUser(allowedLogins, trustedHosts, h))
 }
 
 // LocalHost is the Host a local socket client sends (http://aimux.local).

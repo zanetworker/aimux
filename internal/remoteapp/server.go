@@ -460,7 +460,7 @@ func (s *Server) build(w *wiring) error {
 	w.onClose(closeLog)
 	statusCache := remoteapi.NewStatusCache(terminal, time.Second) // detail reads only; sends read fresh
 	index.Terminal = statusCache
-	api := &remoteapi.API{Version: o.Version, TerminalInput: terminal, TerminalEnabled: cfg.RemoteAccess.TerminalInput.Enabled,
+	api := &remoteapi.API{Version: o.Version, StartedAt: time.Now(), TerminalInput: terminal, TerminalEnabled: cfg.RemoteAccess.TerminalInput.Enabled,
 		Links:         &remoteapi.Links{JiraBase: cfg.RemoteAccess.Links.JiraBase, JiraProjects: cfg.RemoteAccess.Links.JiraProjects},
 		TerminalTyped: statusCache.Invalidate, Log: errOut, Client: o.Client, Broker: broker, Sessions: index.Sessions, Session: index.Session,
 		Search: index.Search, Projects: index.Projects,

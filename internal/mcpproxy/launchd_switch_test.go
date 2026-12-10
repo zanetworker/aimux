@@ -315,3 +315,33 @@ func TestAgent_InstallChecked_FirstInstallPlistRemovedWhenLaunchdFails(t *testin
 		t.Fatalf("the failed first install left its plist: %v (err %v)", serr, err)
 	}
 }
+
+// ReadPlistArgs reads ProgramArguments in order, through comments, entities and whitespace; nothing for a file
+// that is missing, not a plist, or has no list.
+func TestReadPlistArgs(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		must(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	commented := write("a.plist", `<?xml version="1.0"?><!-- a note --><plist version="1.0"><dict>
+<key>Label</key><string>x</string><!-- args -->
+<key>ProgramArguments</key><array><string>/bin/aimux &amp; co</string><!-- in between --><integer>3</integer><string>remote</string><string>--port=7400</string></array></dict></plist>`)
+	if got := ReadPlistArgs(commented); !slices.Equal(got, []string{"/bin/aimux & co", "remote", "--port=7400"}) {
+		t.Errorf("ReadPlistArgs = %q", got)
+	}
+	if got := ReadPlistBinary(commented); got != "/bin/aimux & co" {
+		t.Errorf("ReadPlistBinary = %q", got)
+	}
+	for name, path := range map[string]string{
+		"missing":    filepath.Join(dir, "none.plist"),
+		"not xml":    write("b.plist", "not a plist"),
+		"no list":    write("c.plist", `<plist><dict><key>Label</key><string>x</string></dict></plist>`),
+		"empty list": write("d.plist", `<plist><dict><key>ProgramArguments</key><array></array></dict></plist>`),
+	} {
+		if got := ReadPlistArgs(path); got != nil {
+			t.Errorf("%s: ReadPlistArgs = %q, want nil", name, got)
+		}
+	}
+}

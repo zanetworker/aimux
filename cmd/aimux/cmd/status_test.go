@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -266,4 +267,43 @@ func statusOverviewOf(t *testing.T, cliBuild string, rows ...controller.ServiceS
 		probes = append(probes, controller.StatusProbe{Name: row.Name, Run: func(context.Context) controller.ServiceStatus { return row }})
 	}
 	return controller.ServicesOverview(t.Context(), cliBuild, probes, time.Second)
+}
+
+// A fix too wide for its column (remote serve's restart command and what can stop it) gets a line of its own under
+// its problem, whole, instead of being cut; the other rows keep their columns.
+func TestStatus_WideFixGetsItsOwnLine(t *testing.T) {
+	o, now := statusTestOverview()
+	o.Services = append(o.Services, controller.ServiceStatus{
+		Name: "remote serve", State: controller.ServiceOK, Build: "v0.14.0-150-gabc1234", Address: "127.0.0.1:7382",
+		Attention: []controller.Attention{{Problem: "build 150 is older than the CLI (184)", Fix: remoteFix}},
+	})
+	var out bytes.Buffer
+	_ = runStatus(context.Background(), o, &out, now, false)
+	got := out.String()
+	want := `NEEDS ATTENTION                                   FIX
+tool gateway: 1 of 5 backends down (slack)        aimux mcp proxy status
+mcp proxy: build 128 is older than the CLI (184)  aimux mcp proxy restart
+remote serve: build 150 is older than the CLI (184)
+  ` + remoteFix + `
+`
+	if !strings.HasSuffix(got, want) {
+		t.Fatalf("status:\n%s\nwant it to end with:\n%s", got, want)
+	}
+}
+
+// 70 columns is the widest fix the column holds; one more and it gets its own line.
+func TestStatus_WideFixBoundary(t *testing.T) {
+	for width, ownLine := range map[int]bool{70: false, 71: true} {
+		fix := "aimux " + strings.Repeat("x", width-len("aimux "))
+		o := controller.StatusOverview{CLIBuild: "v0.14.0-184-g398934a7", Services: []controller.ServiceStatus{{
+			Name: "collector", State: controller.ServiceOK, Attention: []controller.Attention{{Problem: "p", Fix: fix}},
+		}}}
+		var out bytes.Buffer
+		_ = runStatus(context.Background(), o, &out, time.Now(), false)
+		inColumn := regexp.MustCompile(`(?m)^collector: p +` + fix + `$`).MatchString(out.String())
+		below := strings.Contains(out.String(), "collector: p\n  "+fix+"\n")
+		if inColumn == ownLine || below != ownLine {
+			t.Errorf("a %d-column fix: in the column %v, on its own line %v; want own line %v\n%s", width, inColumn, below, ownLine, out.String())
+		}
+	}
 }

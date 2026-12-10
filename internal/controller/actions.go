@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zanetworker/aimux/internal/ledger"
+	"github.com/zanetworker/aimux/internal/parts"
 )
 
 // ServiceRunner carries out what a command does for one service: with dryRun it says what would change and
@@ -95,7 +96,7 @@ func ItemActions(n NeedsYou, deps ActionDeps) []Action {
 	}
 	svc := n.Service
 	switch {
-	case n.Kind == AttentionOlderBuild && deps.Upgrade != nil:
+	case n.Kind == AttentionOlderBuild && deps.Upgrade != nil && !notUpgraded(svc):
 		// A failed upgrade puts the previous build back; one that worked is not undone by aimux.
 		undo := "the service stays on this build; aimux does not put the previous one back"
 		if svc == "model-proxy" {
@@ -109,6 +110,14 @@ func ItemActions(n NeedsYou, deps ActionDeps) []Action {
 			run:  func(ctx context.Context, dry bool) (string, error) { return deps.Move(ctx, svc, dry) }}}
 	}
 	return nil
+}
+
+// notUpgraded reports a service aimux upgrade does not move: one the registry does not manage (the tool gateway,
+// remote serve) or does not know. An upgrade action would only fail, so its item keeps the Fix that names its own
+// command.
+func notUpgraded(id string) bool {
+	s, ok := parts.ServiceByID(id)
+	return !ok || !s.Managed
 }
 
 // FindAction finds an action on the overview by its own ID, or by its item's ID when that item has exactly

@@ -3,7 +3,7 @@ title: Upgrading the Background Services
 description: Bring the model proxy, the MCP proxy and the collector to the aimux build you just installed, with the previous build put back if the new one does not answer.
 ---
 
-Installing a new `aimux` changes the command you type. The background services keep running the build they were started from until you run:
+Installing a new `aimux` changes the command you type. The model proxy, the MCP proxy and the collector keep running the build they were started from, from their own copy, until you run (remote serve and the tool gateway keep running the binary their launchd job names; see below):
 
 ```bash
 aimux upgrade
@@ -18,12 +18,13 @@ mcp proxy    upgraded         194 -> 196
 collector    already current  196
 
 NOTES
+remote serve: not moved by upgrade yet; update it with: launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve
 tool gateway: not moved by upgrade yet; update it with: aimux mcp proxy gateway install
 ```
 
 ## What it does
 
-For each service, one after the other:
+For the model proxy, the MCP proxy and the collector, one after the other:
 
 1. A service that already runs this build from its own copy is left running, also when it reports itself degraded.
 2. Otherwise the `aimux` you ran is copied into the service's own folder, `~/.aimux/services/<service>/aimux`.
@@ -64,7 +65,7 @@ model proxy: its launchd job ran /Users/you/go/bin/aimux; it now runs /Users/you
 
 That first move has one limit. The only earlier build is the file the job ran before. If you had already installed this same build over it, a failed move has no earlier build to return to, and the note says so instead of claiming a rollback. Run the first upgrade from a build you trust.
 
-After that, `aimux status` showing one of the three on an older build than the CLI means you installed a build and have not upgraded the services yet. Its fix column says `aimux upgrade <service>`.
+After that, `aimux status` showing one of the three on an older build than the CLI means you installed a build and have not upgraded the services yet. Its fix column says `aimux upgrade <service>`. Older means a lower release version (`0.14.0` before `0.15.0`, with or without the `v`), or the same version with fewer commits after it (`v0.14.0-695-g…` before `v0.14.0-700-g…`); a build whose version is neither, such as a `-dirty` build or a bare commit, is never called older.
 
 ## Going back
 
@@ -92,8 +93,11 @@ Run the upgrade from the `aimux` on your `PATH`, the one your Claude Code hooks 
 
 A proxy you run by hand with `aimux mcp proxy serve` has no launchd job, so the upgrade reports it as not installed: stop it and run `serve` again from the new build.
 
-## The service upgrade does not move yet
+## The services upgrade does not move yet
 
 | Service | Update it with | Why it is not moved |
 |---|---|---|
 | Tool gateway | `aimux mcp proxy gateway install` | It runs a separate copy kept for Wingman |
+| Remote serve | `launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve`; if Wingman's fallback holds the socket, the restarted serve refuses until the fallback exits after 30 idle minutes or its pid, named in the job's log, is stopped | Restarting it safely needs more than the others (Wingman's fallback serve can take its socket in the gap, and a `--local-only` job cannot be checked over TCP); it runs the `aimux` its job names, so a restart brings it to that build |
+
+`aimux status` reads remote serve's build from `http://127.0.0.1:7382/healthz` (or the port its job's `--port` or `remote_access.port` sets). That answer gives only the program's name, `status: "ok"`, its build and when it started (`{"service":"aimux-remote-serve","status":"ok","version":"...","started_at":"..."}`), and only to a request this Mac sends straight to the port; a request through `tailscale serve` never gets it. A serve on an older build than the CLI is flagged with the restart command above. A serve from before that answer refuses the check, so, when its launchd job is installed, status shows it as `degraded` with `no health answer` and the same fix; one started in the foreground with no job shows as `down` with `wrong process`. A machine without remote serve installed is not counted in the System view's services line. A job that runs `remote serve --local-only` has no port to check: status shows it as `ok` at `socket only`, `local-only, not checked`, with no fix, since a forced restart would end its turns. `aimux upgrade remote-serve` exits 1 and names the command.

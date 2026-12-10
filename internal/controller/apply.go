@@ -212,7 +212,7 @@ func planService(part string, svc PartService, stated parts.PartSettings) JobCha
 	change.Was, change.Now, change.sum = current[1:], wanted[1:], sha256.Sum256(file)
 	if !parts.SameArgs(svc.Service, current, wanted) {
 		if svc.CLIBuild != "" {
-			// The rule status uses for "older than the CLI": the same release, fewer commits.
+			// The rule status uses for "older than the CLI": a lower release version, or the same one with fewer commits.
 			row := runStatusProbe(context.Background(), svc.probeFor(current[1:]), statusProbeLimit)
 			if problem, older := olderBuild(&row, svc.CLIBuild); row.State != ServiceDown && older {
 				change.Note = fmt.Sprintf("its %s, so it may not know the arguments it would be given; bring it up to date first: %s", problem, svc.Service.Update)
