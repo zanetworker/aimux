@@ -228,3 +228,105 @@ func TestSessionSpend_LedgerMakesTheCostKnown(t *testing.T) {
 		t.Errorf("agent %+v; want the ledger's cost, known", agents[0])
 	}
 }
+
+// sandboxSessionLine is a session line saying the session runs in a sandbox, as the model proxy's sandbox entrance writes it.
+func sandboxSessionLine(session, sandbox string, at time.Time) ledger.Line {
+	return ledger.Line{Kind: ledger.KindSession, Session: session, Harness: "claude-code", Place: ledger.PlaceSandbox,
+		Sandbox: sandbox, Profile: "research", At: at, Learned: ledger.LearnedSeen}
+}
+
+func opusCall(session string, at time.Time, input int64) ledger.Line {
+	return modelCall(session, at, "claude-opus-5-5", "claude-opus-5-5", input, 0, 0, ledger.OutcomeOK)
+}
+
+// A sandbox row (no session of its own) shows what the ledger recorded for its sandbox since the sandbox was created:
+// every call of each session that started in it at or after the row's StartTime. A session of an earlier sandbox
+// of the same name, another sandbox's session and a host session are not its.
+func TestSessionSpend_SandboxRowShowsItsSandboxsSpend(t *testing.T) {
+	created := meterDay
+	dir := meterLedger(t,
+		sandboxSessionLine("old", "aimux-research", created.Add(-time.Hour)), opusCall("old", created.Add(-time.Hour), 9000),
+		sandboxSessionLine("q1", "aimux-research", created.Add(time.Minute)), opusCall("q1", created.Add(time.Minute), 1000),
+		opusCall("q1", created.Add(2*time.Minute), 2000),
+		sandboxSessionLine("q2", "aimux-research", created.Add(time.Hour)), opusCall("q2", created.Add(time.Hour), 3000),
+		sandboxSessionLine("other", "exp-triage", created.Add(time.Minute)), opusCall("other", created.Add(time.Minute), 5000),
+		opusCall("host", created.Add(time.Minute), 7000))
+	s := &SessionSpend{LedgerDir: dir}
+	s.Refresh()
+	agents := []agent.Agent{
+		{Name: "aimux-research", SandboxName: "aimux-research", Location: "remote", StartTime: created, CostUnknown: true},
+		{Name: "ops-agent", SandboxName: "ops-agent", Location: "remote", StartTime: created, CostUnknown: true},
+	}
+	s.Apply(agents)
+	want := (1000 + 2000 + 3000) * 4.00 / 1e6
+	if r := agents[0]; !near(r.EstCostUSD, want) || !r.CostFromLedger || r.CostUnknown || r.CostFloor {
+		t.Errorf("aimux-research: %+v; want %v from the ledger, known, not a floor", r, want)
+	}
+	if r := agents[1]; r.EstCostUSD != 0 || r.CostFromLedger || !r.CostUnknown {
+		t.Errorf("ops-agent (calls bypass the proxy): %+v; want it left unknown", r)
+	}
+}
+
+// A sandbox row with no creation time counts every session the ledger recorded in that sandbox, and a floor in any
+// of them makes the row's cost a floor.
+func TestSessionSpend_SandboxRowWithoutStartTimeAndFloor(t *testing.T) {
+	unpriced := modelCall("q2", meterDay.Add(time.Hour), "mystery-1", "mystery-1", 100, 0, 0, ledger.OutcomeOK)
+	dir := meterLedger(t,
+		sandboxSessionLine("q1", "box", meterDay), opusCall("q1", meterDay, 1000),
+		sandboxSessionLine("q2", "box", meterDay.Add(time.Hour)), opusCall("q2", meterDay.Add(time.Hour), 2000), unpriced)
+	s := &SessionSpend{LedgerDir: dir}
+	s.Refresh()
+	agents := []agent.Agent{{SandboxName: "box", Location: "remote", CostUnknown: true}}
+	s.Apply(agents)
+	if r := agents[0]; !near(r.EstCostUSD, 3000*4.00/1e6) || !r.CostFloor || r.CostUnknown {
+		t.Errorf("%+v; want every session's priced calls, marked a floor", r)
+	}
+}
+
+// A sandbox the ledger knows only from before the row's creation (an earlier sandbox of the same name) stays unknown.
+func TestSessionSpend_SandboxRowOnlyEarlierSessionsStaysUnknown(t *testing.T) {
+	dir := meterLedger(t, sandboxSessionLine("old", "box", meterDay), opusCall("old", meterDay, 1000))
+	s := &SessionSpend{LedgerDir: dir}
+	s.Refresh()
+	agents := []agent.Agent{{SandboxName: "box", Location: "remote", StartTime: meterDay.Add(time.Second), CostUnknown: true}}
+	s.Apply(agents)
+	if r := agents[0]; !r.CostUnknown || r.CostFromLedger || r.EstCostUSD != 0 {
+		t.Errorf("%+v; want it left unknown", r)
+	}
+}
+
+// A session listed as its own row is counted there and not again in its sandbox's row, so totals count it once.
+func TestSessionSpend_SandboxRowLeavesOutSessionsWithTheirOwnRow(t *testing.T) {
+	dir := meterLedger(t,
+		sandboxSessionLine("q1", "box", meterDay), opusCall("q1", meterDay, 1000),
+		sandboxSessionLine("q2", "box", meterDay), opusCall("q2", meterDay, 2000))
+	s := &SessionSpend{LedgerDir: dir}
+	s.Refresh()
+	agents := []agent.Agent{
+		{SandboxName: "box", Location: "remote", WorkingDir: "/sandbox", CostUnknown: true},
+		{SessionID: "q2", WorkingDir: "/sandbox"},
+	}
+	s.Apply(agents)
+	if !near(agents[0].EstCostUSD, 1000*4.00/1e6) || !near(agents[1].EstCostUSD, 2000*4.00/1e6) {
+		t.Fatalf("sandbox %v, session %v; want q1 on the sandbox row and q2 on its own", agents[0].EstCostUSD, agents[1].EstCostUSD)
+	}
+	if usd, _ := TotalCost(agents); !near(usd, 3000*4.00/1e6) {
+		t.Errorf("total %v; want each session once", usd)
+	}
+}
+
+// Sandbox rows priced from the ledger have no session id: each sandbox is counted once in totals, two different
+// sandboxes both count, and a sandbox listed twice counts once.
+func TestTotalCost_SandboxRowsKeyedBySandbox(t *testing.T) {
+	agents := []agent.Agent{
+		{SandboxName: "a", WorkingDir: "/sandbox", EstCostUSD: 1, CostFromLedger: true},
+		{SandboxName: "b", WorkingDir: "/sandbox", EstCostUSD: 2, CostFromLedger: true},
+		{SandboxName: "b", WorkingDir: "/sandbox", EstCostUSD: 2, CostFromLedger: true},
+	}
+	if usd, _ := TotalCost(agents); !near(usd, 3) {
+		t.Errorf("total %v; want 3", usd)
+	}
+	if got := CostsByProject(agents); len(got) != 1 || !near(got[0].CostUSD, 3) {
+		t.Errorf("projects %+v; want one at 3", got)
+	}
+}

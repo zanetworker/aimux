@@ -222,7 +222,8 @@ func parseSandboxAgents(output string) []agent.Agent {
 			// (a last activity at creation would let auto-archive hide a working sandbox an hour after it started).
 			StartTime:  created,
 			GroupCount: 1,
-			// Its model calls do not pass the model proxy, so the ledger holds no spend for it.
+			// Unknown until controller.SessionSpend finds sessions the ledger recorded in this sandbox (turns through
+			// the model proxy's sandbox entrance); a sandbox whose calls bypass the proxy stays unknown.
 			CostUnknown: true,
 		})
 	}

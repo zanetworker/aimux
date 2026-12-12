@@ -23,14 +23,14 @@ type ProjectCost struct {
 // project name. The TUI cost view and GET /api/costs both call it.
 func CostsByProject(agents []agent.Agent) []ProjectCost {
 	groups := make(map[string]*ProjectCost)
-	costed := map[string]bool{} // sessions whose ledger cost is counted: two processes may hold one
+	costed := map[string]bool{} // sessions (and sandboxes) whose ledger cost is counted: two processes may hold one
 	for _, a := range agents {
 		cost := a.EstCostUSD
 		if a.CostFromLedger {
-			if costed[a.SessionID] {
+			if costed[ledgerKey(a)] {
 				cost = 0
 			}
-			costed[a.SessionID] = true
+			costed[ledgerKey(a)] = true
 		}
 		proj := a.ShortProject()
 		if proj == "" {

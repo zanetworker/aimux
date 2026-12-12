@@ -127,6 +127,7 @@ type Agent struct {
 	// real cost may be higher.
 	CostFromLedger bool
 	CostFloor      bool
+	// CostFromLedger on a sandbox row (no SessionID) is the spend of the ledger sessions recorded in that sandbox.
 	// CostUnknown: nothing measured this agent's spend (a sandbox whose model calls bypass the model proxy), so
 	// EstCostUSD is no figure at all and is shown as --.
 	CostUnknown  bool
@@ -238,6 +239,12 @@ func (a Agent) FormatMemory() string {
 // FormatCPU returns a human-friendly CPU percentage string.
 func (a Agent) FormatCPU() string {
 	return fmt.Sprintf("%.0f%%", a.CPUPercent)
+}
+
+// SandboxRow reports whether the agent is a sandbox listed with no session of its own (an OpenShell sandbox from the
+// gateway's list): its age is the sandbox's life and its cost the sandbox's, not one session's.
+func (a Agent) SandboxRow() bool {
+	return a.SessionID == "" && a.SandboxName != ""
 }
 
 // FormatCost returns the estimated cost formatted as a dollar amount.
