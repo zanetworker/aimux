@@ -77,7 +77,7 @@ func compressionFinding(f ProxyFacts) []ProxyFinding {
 		} else if r != nil {
 			var since []string
 			if n := r.Plain["retried_plain"]; n > 0 {
-				since = append(since, fmt.Sprintf("%d %s sent twice (refused compressed, then as %s came)", n,
+				since = append(since, fmt.Sprintf("%d %s refused compressed and retried as %s came", n,
 					pluralWord(n, "request was", "requests were"), pluralWord(n, "it", "they")))
 			}
 			if n := r.Plain["refused"]; n > 0 {
@@ -85,6 +85,9 @@ func compressionFinding(f ProxyFacts) []ProxyFinding {
 			}
 			if len(since) > 0 {
 				detail += "; in the last hour " + strings.Join(since, " and ")
+			}
+			if r.Large > 0 {
+				detail += "; " + compressionSummary(r)
 			}
 		}
 		return []ProxyFinding{{ID: "compression", Level: FindingWarn, Detail: detail,
@@ -96,12 +99,18 @@ func compressionFinding(f ProxyFacts) []ProxyFinding {
 	if r == nil || r.Large == 0 {
 		return nil
 	}
-	// Off for the whole hour, and still off now when the running proxy says.
-	offNow := len(f.CompressionStates) == 0 || slices.ContainsFunc(f.CompressionStates, func(s CompressionState) bool { return s.Off })
+	// "Turned off" is said only when the running proxy says it is off now; the ledger's hour alone is history.
+	offNow := slices.ContainsFunc(f.CompressionStates, func(s CompressionState) bool { return s.Off })
 	if r.Plain["off"] == r.Large && offNow {
 		return []ProxyFinding{{ID: "compression", Level: FindingOK, Detail: fmt.Sprintf(
 			"compression is turned off (request_gzip: false): %d %s of 1 MB or more in the last hour went as they came", r.Large, pluralWord(r.Large, "request", "requests"))}}
 	}
+	return []ProxyFinding{{ID: "compression", Level: FindingOK, Detail: compressionSummary(r)}}
+}
+
+// compressionSummary is the last hour's large requests in words: how many went compressed, to what share of their
+// size, and why the rest went as they came.
+func compressionSummary(r *CompressionReport) string {
 	detail := fmt.Sprintf("requests of 1 MB or more in the last hour: %d of %d went compressed", r.Compressed, r.Large)
 	if r.Bytes > 0 { // set only by compressed requests
 		detail += fmt.Sprintf(", to %d%% of their size", (r.Sent*100+r.Bytes/2)/r.Bytes)
@@ -114,5 +123,5 @@ func compressionFinding(f ProxyFacts) []ProxyFinding {
 		slices.Sort(reasons)
 		detail += "; the rest as they came (" + strings.Join(reasons, ", ") + ")"
 	}
-	return []ProxyFinding{{ID: "compression", Level: FindingOK, Detail: detail}}
+	return detail
 }
