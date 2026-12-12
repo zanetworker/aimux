@@ -192,7 +192,9 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 		case resp.StatusCode >= 400:
 			// An error may repeat the credential it was about. It is small: read whole and looked at first.
 			text, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1))
-			if err != nil || len(text) > maxErrorBody || holds(string(text), own) {
+			// Checked as text: an error sent compressed is decoded first, and one that cannot be is not passed on.
+			plain, readable := errorText(text, resp.Header.Values("Content-Encoding"))
+			if err != nil || len(text) > maxErrorBody || !readable || errorHolds(text, own) || errorHolds(plain, own) {
 				writeError(w, http.StatusBadGateway, "api_error", fmt.Sprintf("the upstream answered %d with an error that could not be passed on", resp.StatusCode))
 				return forwardResult{Status: http.StatusBadGateway, Outcome: forwardUpstreamErr}
 			}

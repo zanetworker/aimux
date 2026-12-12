@@ -3,6 +3,8 @@ package modelproxy
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -100,4 +102,72 @@ func compressionHealth(config *handlerConfig) []CompressionHealth {
 		add(name, config.upstreams[name].engine)
 	}
 	return out
+}
+
+// gzipOnly reads a message's Content-Encoding fields, every one and every coding listed in each: none (or only
+// identity) is plain, a single gzip is gzip, and anything else (another coding, or gzip on gzip) is ok false, a
+// body that cannot be read as text here.
+func gzipOnly(fields []string) (gzipped, ok bool) {
+	var codings []string
+	for _, field := range fields {
+		for _, coding := range strings.Split(field, ",") {
+			if coding = strings.TrimSpace(coding); coding != "" && !strings.EqualFold(coding, "identity") {
+				codings = append(codings, coding)
+			}
+		}
+	}
+	switch {
+	case len(codings) == 0:
+		return false, true
+	case len(codings) == 1 && strings.EqualFold(codings[0], "gzip"):
+		return true, true
+	}
+	return false, false
+}
+
+// errorText is a failed answer's body as text, for checking what it says: decoded when it came gzipped, whole and
+// within maxErrorBody. readable is false for a body that cannot be read so: another coding or more than one, a
+// broken gzip, or one that decodes past the limit.
+func errorText(body []byte, encodings []string) (text []byte, readable bool) {
+	gz, ok := gzipOnly(encodings)
+	switch {
+	case !ok:
+		return nil, false
+	case !gz:
+		return body, true
+	}
+	z, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		return nil, false
+	}
+	text, err = io.ReadAll(io.LimitReader(z, maxErrorBody+1))
+	if err != nil || len(text) > maxErrorBody {
+		return nil, false
+	}
+	return text, true
+}
+
+// errorHolds reports whether an error body repeats secret as a client could read it: as written, percent-decoded
+// (holds), or in any JSON string, key or value, once its escapes (\/, \u002b) are undone. The JSON is walked token
+// by token, so a repeated key whose last value would replace an earlier one, or a number too large for a float, hides
+// nothing; a body that stops being JSON part way is checked up to there.
+func errorHolds(body []byte, secret string) bool {
+	if secret == "" {
+		return false
+	}
+	if holds(string(body), secret) {
+		return true
+	}
+	// A byte-order mark stops the decoder before its first token, though many clients' parsers skip it.
+	dec := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))))
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if text, ok := token.(string); ok && holds(text, secret) {
+			return true
+		}
+	}
 }

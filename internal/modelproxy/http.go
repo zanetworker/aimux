@@ -1,6 +1,8 @@
 package modelproxy
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -171,7 +173,38 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", "the request body could not be read")
 		return nil, false
 	}
-	return body, true
+	return decodedRequest(w, r, body)
+}
+
+// decodedRequest is body as the client meant it. A gzip body is decoded here, once, within the same size limit
+// (a small body can decode to a very large one), and its Content-Encoding removed, so the model it names routes
+// it and every later step reads it; it is sent on as any request, compressed again or not. An encoding the proxy
+// cannot decode is refused: nothing could be read from it.
+func decodedRequest(w http.ResponseWriter, r *http.Request, body []byte) ([]byte, bool) {
+	gz, ok := gzipOnly(r.Header.Values("Content-Encoding"))
+	switch {
+	case !ok:
+		writeError(w, http.StatusUnsupportedMediaType, "invalid_request_error", "the proxy reads request bodies as they are or gzip-compressed once, in no other content encoding")
+		return nil, false
+	case !gz:
+		return body, true
+	}
+	z, err := gzip.NewReader(bytes.NewReader(body))
+	var decoded []byte
+	if err == nil {
+		decoded, err = io.ReadAll(io.LimitReader(z, maxRequestBytes+1))
+	}
+	switch {
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "the request body is marked gzip and could not be decoded")
+		return nil, false
+	case int64(len(decoded)) > maxRequestBytes:
+		writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("request body is over %d bytes decoded", maxRequestBytes))
+		return nil, false
+	}
+	r.Header.Del("Content-Encoding")
+	r.ContentLength = int64(len(decoded))
+	return decoded, true
 }
 
 func readRequest(w http.ResponseWriter, r *http.Request) (messageRequest, int, bool) {
