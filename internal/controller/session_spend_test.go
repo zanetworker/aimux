@@ -8,6 +8,7 @@ import (
 
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/ledger"
+	"github.com/zanetworker/aimux/internal/ledger/index"
 )
 
 // An agent whose session the ledger holds shows the ledger's priced cost, each call priced on its own, with the
@@ -53,7 +54,7 @@ func TestSessionSpend_FailedReadKeepsTheLast(t *testing.T) {
 	for _, m := range matches {
 		_ = os.RemoveAll(m)
 	}
-	if err := os.Mkdir(filepath.Join(dir, "index-v8.db"), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, index.Name), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	s.Refresh()

@@ -46,6 +46,13 @@ type WaterfallSpan struct {
 	Asked     string `json:"asked,omitempty"` // the model asked for, when another answered or none did
 	RequestID string `json:"request_id,omitempty"`
 	TTFBMs    int64  `json:"ttfb_ms,omitempty"`
+	// RequestBytes is the size of the request a model call sent, Images how many images it carried; UploadMs how
+	// long it took to go out, nil when the model proxy did not time it (an engine that sends its own requests).
+	RequestBytes int64  `json:"request_bytes,omitempty"`
+	Images       int    `json:"images,omitempty"`
+	UploadMs     *int64 `json:"upload_ms,omitempty"`
+	// Request is the three above in words (RequestLine), what a screen shows.
+	Request string `json:"request,omitempty"`
 }
 
 // WaterfallAgent is one agent of the session's tree, flattened in the order a tree is drawn.
@@ -115,6 +122,7 @@ func SessionWaterfall(dir, session string) (Waterfall, error) {
 			AskedBy: e.AskedBy, Turn: e.Turn, Outcome: e.Outcome, ErrorType: e.ErrorType, Learned: e.Learned, Engine: e.Engine, Effort: e.Effort,
 			Reasoned: e.Reasoned, UsageUnknown: e.UsageUnknown, InputTokens: e.InputTokens, CachedTokens: e.CachedTokens, OutputTokens: e.OutputTokens,
 			Timed: e.DurationKnown, Status: e.Status, Limit: e.Limit, Asked: e.Asked, RequestID: e.RequestID, TTFBMs: e.TTFBMs,
+			RequestBytes: e.RequestBytes, Images: e.Images, UploadMs: e.UploadMs, Request: RequestLine(e.RequestBytes, e.Images, e.UploadMs),
 			Reason: FailureReason(e.Outcome, e.Status, e.Limit, e.ErrorType),
 		}
 		took := time.Duration(e.DurationMs) * time.Millisecond

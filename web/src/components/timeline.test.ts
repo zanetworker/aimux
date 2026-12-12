@@ -136,6 +136,9 @@ test('spanDetail', () => {
   // The model asked for is named only when another one answered.
   assert.deepEqual(spanDetail({ engine: 'codex', name: 'codex:gpt-6.2-sol', asked: 'claude-sonnet-5-5' }), ['codex', 'asked for claude-sonnet-5-5']);
   assert.deepEqual(spanDetail({ name: 'Bash' }), []);
+  // A slow upload sits beside the first byte, so the two can be told apart.
+  assert.deepEqual(spanDetail({ engine: 'anthropic', name: 'claude-opus-5-5', ttfb_ms: 31000, request: 'request 50.1 MB, 178 images, uploaded in 27.4s' }),
+    ['anthropic', 'first byte 31.0s', 'request 50.1 MB, 178 images, uploaded in 27.4s']);
 });
 
 // One or two bars tell nothing alone: a line says what the session is.

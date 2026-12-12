@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/textproto"
 	"net/url"
 	"strconv"
@@ -64,6 +65,10 @@ type forwardResult struct {
 	Asks      []string
 	Reasoned  *bool
 	RequestID string
+	// Upload is how long the request took to go out, from a connection being ready to its last byte written;
+	// Uploaded is false when it never finished going out, and Upload is then zero.
+	Upload   time.Duration
+	Uploaded bool
 }
 
 // newAnthropicEngine checks upstream is a bare origin (scheme and host, nothing else), so a path, a query or a
@@ -92,7 +97,7 @@ func newAnthropicEngine(upstream, proxyKey string) (*anthropicEngine, error) {
 // arrives, and returns what it saw. The body bytes are sent as given and the answer's bytes reach the client as
 // received. One header is narrowed: the upstream is asked for gzip or for no compression, never an encoding the
 // usage reader cannot follow.
-func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, requestPath string, body []byte) forwardResult {
+func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, requestPath string, body []byte) (result forwardResult) {
 	if e.holdsProxyKey(requestPath) || e.holdsProxyKey(r.URL.RawQuery) {
 		// Whatever put it there, the key does not leave in an address.
 		writeError(w, http.StatusBadRequest, "invalid_request_error", keyInAddress)
@@ -110,6 +115,10 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 		return forwardResult{Status: http.StatusBadGateway, Outcome: forwardUnreachable}
 	}
 	out.Header = e.outgoingHeader(r.Header)
+	upload := &uploadClock{}
+	out = out.WithContext(httptrace.WithClientTrace(out.Context(), upload.trace()))
+	// Every return from here on says how the upload went, a refusal after it as much as an answer.
+	defer func() { result.Upload, result.Uploaded = upload.took() }()
 
 	// The address is the engine's fixed upstream; the request supplies only the path and query.
 	resp, err := e.client.Do(out) //nolint:gosec // G704: scheme and host come from newAnthropicEngine, never the request
@@ -149,7 +158,7 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 		}
 	}
 
-	result := forwardResult{Status: resp.StatusCode, Outcome: forwardOK}
+	result = forwardResult{Status: resp.StatusCode, Outcome: forwardOK}
 	// The plan's allowance is read as the answer passes; the headers go on to the session unchanged.
 	result.Allowance, result.AllowanceKnown = allowanceOf(resp.Header)
 	result.Limit = limitKind(resp.StatusCode, result.Allowance, result.AllowanceKnown)

@@ -83,6 +83,10 @@ type ProxyFacts struct {
 	// from the ledger; nil when it was not run. ServedError is why it could not be.
 	Served      *ServedReport
 	ServedError string
+	// Uploads is how long requests took to go out over the last hour, from the ledger; nil when it was not read.
+	// UploadsError is why it could not be.
+	Uploads      *UploadReport
+	UploadsError string
 	// StartedAt is when the proxy that answers started; zero when none answers or it did not say.
 	StartedAt time.Time
 }
@@ -138,7 +142,7 @@ const codexCheckStale = 15 * time.Minute
 // DiagnoseProxy judges what was read about a model proxy: one finding per thing that breaks in practice, each
 // with the command that fixes it. When nothing answers, only what can be known without an answer is reported.
 func DiagnoseProxy(f ProxyFacts) []ProxyFinding {
-	return append(diagnoseProxy(f), servedFinding(f)...)
+	return append(append(diagnoseProxy(f), servedFinding(f)...), uploadFinding(f)...)
 }
 
 func diagnoseProxy(f ProxyFacts) []ProxyFinding {
