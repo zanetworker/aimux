@@ -67,7 +67,7 @@ func TestAnthropicEngine_MeasuresTheUpload(t *testing.T) {
 	}))
 	t.Cleanup(slow.Close)
 
-	big := `{"model":"m","pad":"` + strings.Repeat("a", 32<<20) + `"}`
+	big := `{"model":"m","pad":"` + incompressible(32<<20) + `"}` // as screenshots are: gzip leaves it as large
 	for _, c := range []struct {
 		name     string
 		upstream string
@@ -155,7 +155,7 @@ func TestAnthropicEngine_NoUploadWhenTheUpstreamAnswersFirst(t *testing.T) {
 	}))
 	t.Cleanup(early.Close)
 	front, results := engineFront(t, early.URL)
-	resp, err := http.DefaultClient.Do(messagesRequest(t, front.URL, `{"pad":"`+strings.Repeat("a", 32<<20)+`"}`))
+	resp, err := http.DefaultClient.Do(messagesRequest(t, front.URL, `{"pad":"`+incompressible(32<<20)+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

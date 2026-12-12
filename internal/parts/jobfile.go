@@ -172,6 +172,7 @@ type proxyFlags struct {
 	onLimit            string
 	anthropic          bool
 	entrance           bool
+	noGzip             bool
 	upstreams          map[string]string // name -> address
 	keys               map[string]string // name -> key reference, as JSON
 	vertex             map[string]string // name -> project/location
@@ -210,6 +211,14 @@ func split(service Service, args []string) (program string, owned proxyFlags, ot
 			if joined {
 				if owned.entrance, err = strconv.ParseBool(value); err != nil {
 					return "", owned, nil, errors.New("the job's --sandbox-entrance has a value that is neither true nor false")
+				}
+			}
+			continue
+		case flag == "--no-request-gzip":
+			owned.noGzip = true
+			if joined {
+				if owned.noGzip, err = strconv.ParseBool(value); err != nil {
+					return "", owned, nil, errors.New("the job's --no-request-gzip has a value that is neither true nor false")
 				}
 			}
 			continue
@@ -304,6 +313,9 @@ func (f proxyFlags) args() []string {
 	if f.entrance {
 		out = append(out, "--sandbox-entrance")
 	}
+	if f.noGzip {
+		out = append(out, "--no-request-gzip")
+	}
 	return out
 }
 
@@ -362,6 +374,9 @@ func WantedArgs(service Service, current []string, settings PartSettings) ([]str
 		}
 		if settings.SandboxEntrance != nil {
 			flags.entrance = *settings.SandboxEntrance
+		}
+		if settings.RequestGzip != nil {
+			flags.noGzip = !*settings.RequestGzip
 		}
 		if settings.Engines != nil {
 			flags.anthropic, flags.upstreams, flags.keys, flags.vertex = stated.anthropic, stated.upstreams, stated.keys, stated.vertex

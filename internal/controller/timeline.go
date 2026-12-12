@@ -95,6 +95,7 @@ type TimelineEntry struct {
 	// RequestBytes is the size of the request a model call sent, Images how many images it carried; UploadMs how
 	// long it took to go out, nil when the model proxy did not time it (an engine that sends its own requests).
 	RequestBytes int64  `json:"request_bytes,omitempty"`
+	SentBytes    int64  `json:"sent_bytes,omitempty"` // what went over the wire, when it went compressed
 	Images       int    `json:"images,omitempty"`
 	UploadMs     *int64 `json:"upload_ms,omitempty"`
 }
@@ -224,7 +225,7 @@ func readSession(dir, given string) (sessionData, error) {
 		return d, err
 	}
 	if err := each(db, `SELECT call, agent, role, side, at, turn, engine, request_model, response_model, effort, reasoned, input_tokens,
-			cached_tokens, output_tokens, usage_unknown, duration_ms, outcome, learned, status, limit_kind, request, ttfb_ms, request_bytes, images,
+			cached_tokens, output_tokens, usage_unknown, duration_ms, outcome, learned, status, limit_kind, request, ttfb_ms, request_bytes, sent_bytes, images,
 			upload_ms FROM model_calls
 			WHERE session = ? ORDER BY at, writer, seq`, []any{id},
 		func(scan func(...any) error) error {
@@ -236,7 +237,7 @@ func readSession(dir, given string) (sessionData, error) {
 			var upload sql.NullInt64
 			if err := scan(&e.Call, &agent, &role, &side, &at, &e.Turn, &e.Engine, &asked, &served, &e.Effort, &reasoned, &input,
 				&e.CachedTokens, &e.OutputTokens, &e.UsageUnknown, &e.DurationMs, &e.Outcome, &e.Learned, &e.Status, &e.Limit, &e.RequestID,
-				&e.TTFBMs, &e.RequestBytes, &e.Images, &upload); err != nil {
+				&e.TTFBMs, &e.RequestBytes, &e.SentBytes, &e.Images, &upload); err != nil {
 				return err
 			}
 			// Another model answered than the one asked for; a name with its engine in front (vertex:claude-opus-5-5)

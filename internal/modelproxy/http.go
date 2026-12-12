@@ -32,6 +32,8 @@ type handlerConfig struct {
 	upstreams map[string]*namedUpstream
 	// allowances is the plan allowance last seen in each engine's answers.
 	allowances *allowances
+	// gzipOff: no engine compresses the requests it sends on (WithRequestGzip).
+	gzipOff bool
 	// onLimit is what to do when a plan limit comes back: empty, or OnLimitReport.
 	onLimit string
 	// codexWindow gives a Codex model's context window in tokens, 0 when it is not known; nil knows none.
@@ -57,10 +59,10 @@ func NewHandler(backend Backend, key string, options ...HandlerOption) http.Hand
 		option(&config)
 	}
 	if config.anthropic != nil {
-		config.anthropic.proxyKey = key
+		config.anthropic.proxyKey, config.anthropic.gzipOff = key, config.gzipOff
 	}
 	for _, upstream := range config.upstreams {
-		upstream.engine.proxyKey = key
+		upstream.engine.proxyKey, upstream.engine.gzipOff = key, config.gzipOff
 	}
 	mux := http.NewServeMux()
 	reporter, hasHealth := backend.(interface{ health() Health })
