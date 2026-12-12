@@ -320,17 +320,6 @@ func (p *PreviewPane) View() string {
 	// Left border character for visual separation
 	border := previewBorderStyle.Render("│")
 
-	// Header, cut to leave a row for the trace when there is one: a header wrapped in a short pane would
-	// otherwise fill it, and the newest turn would be clipped off the screen.
-	header := p.renderHeader()
-	if rows := strings.Split(header, "\n"); p.logsView != nil && len(rows) >= p.height {
-		header = strings.Join(rows[:max(p.height-1, 0)], "\n")
-	}
-	for _, line := range strings.Split(header, "\n") {
-		b.WriteString(border + " " + line + "\n")
-	}
-
-	// Diff summary (compact, between header and content)
 	p.diffMu.Lock()
 	compact := diff.FormatCompact(p.diffStat)
 	diffExpanded := p.diffExpanded
@@ -341,11 +330,25 @@ func (p *PreviewPane) View() string {
 	diffFileCursor := p.diffFileCursor
 	p.diffMu.Unlock()
 
+	header := p.renderHeader()
+	headerRows := strings.Split(header, "\n")
+	// Diff summary (compact, between header and content)
+	var summary []string
 	if compact != "" && !diffExpanded && !diffPickerMode {
-		diffStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E"))
-		for _, line := range strings.Split(strings.TrimSpace(compact), "\n") {
-			b.WriteString(border + " " + diffStyle.Render(line) + "\n")
-		}
+		summary = strings.Split(strings.TrimSpace(compact), "\n")
+	}
+	// The header and the summary, cut to leave a row for the trace when there is one: wrapped in a short
+	// pane they would otherwise fill it, and the newest turn would be clipped off the screen.
+	if p.logsView != nil && !diffExpanded && !diffPickerMode {
+		headerRows, summary = leaveATraceRow(headerRows, summary, p.height)
+		header = strings.Join(headerRows, "\n")
+	}
+	for _, line := range headerRows {
+		b.WriteString(border + " " + line + "\n")
+	}
+	diffStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E"))
+	for _, line := range summary {
+		b.WriteString(border + " " + diffStyle.Render(line) + "\n")
 	}
 
 	// File picker mode: show navigable file list
@@ -425,6 +428,15 @@ func (p *PreviewPane) View() string {
 	}
 
 	return b.String()
+}
+
+// leaveATraceRow cuts the rows drawn above the trace (the header's, then the
+// diff summary's) to height-1, so the trace keeps its newest row; the header
+// is kept first. A one-row pane draws none of them.
+func leaveATraceRow(header, summary []string, height int) ([]string, []string) {
+	room := max(height-1, 0)
+	header = header[:min(len(header), room)]
+	return header, summary[:min(len(summary), room-len(header))]
 }
 
 func (p *PreviewPane) renderHeader() string {
