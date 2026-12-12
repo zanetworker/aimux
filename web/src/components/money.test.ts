@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentCost, money, totalCost } from './money.ts';
+import { agentCost, costLabel, money, totalCost } from './money.ts';
 
 // A cost as the dashboard shows it, with ≥ when part of it was priced at the cheap end of a guess.
 test('money', () => {
@@ -32,4 +32,25 @@ test('agentCost', () => {
 // A group's subtotal is a floor when any agent in it is.
 test('group subtotal', () => {
   assert.equal(money(...Object.values(totalCost([{ EstCostUSD: 1 }, { CostUnknown: true }])) as [number, boolean]), '≥$1.00');
+});
+
+// A ledger cost is counted once by the key the server sends (CostKey, the Go totals' rule): a sandbox listed twice
+// is one sandbox's spend; costs without a key (a transcript's estimate) each count.
+test('totalCost counts each cost key once', () => {
+  assert.deepEqual(totalCost([
+    { EstCostUSD: 2, CostKey: 'sandbox:box' },
+    { EstCostUSD: 2, CostKey: 'sandbox:box' },
+    { EstCostUSD: 1, CostKey: 'q1' },
+    { EstCostUSD: 0.5 },
+    { EstCostUSD: 0.5 },
+  ]), { usd: 4, floor: false });
+  assert.deepEqual(totalCost([{ EstCostUSD: 2, CostKey: 'sandbox:a' }, { EstCostUSD: 3, CostKey: 'sandbox:b' }]), { usd: 5, floor: false });
+});
+
+// The label beside an agent's cost: a sandbox row's ledger cost is the sandbox's total, not the shown session's.
+test('costLabel', () => {
+  assert.equal(costLabel({ SandboxName: 'box', CostFromLedger: true }), 'Sandbox total');
+  assert.equal(costLabel({ SandboxName: 'box', CostUnknown: true }), 'Cost');
+  assert.equal(costLabel({ SandboxName: 'box', SessionID: 'q1', CostFromLedger: true }), 'Cost');
+  assert.equal(costLabel({ SessionID: 'q1', CostFromLedger: true }), 'Cost');
 });

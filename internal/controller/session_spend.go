@@ -72,6 +72,7 @@ func (s *SessionSpend) Apply(agents []agent.Agent) {
 		a := &agents[i]
 		if p, ok := spent[a.SessionID]; ok { // the reading holds no calls without a session
 			a.EstCostUSD, a.CostFromLedger, a.CostFloor, a.CostUnknown = p.USD, true, p.Floor, false
+			a.CostKey = ledgerKey(*a)
 			own[a.SessionID] = true
 		}
 	}
@@ -82,6 +83,7 @@ func (s *SessionSpend) Apply(agents []agent.Agent) {
 		}
 		if p, ok := sandboxPrice(inBox[a.SandboxName], a.StartTime, own); ok {
 			a.EstCostUSD, a.CostFromLedger, a.CostFloor, a.CostUnknown = p.USD, true, p.Floor, false
+			a.CostKey = ledgerKey(*a)
 		}
 	}
 }
@@ -174,7 +176,8 @@ func (s *SessionSpend) load() (spendReading, error) {
 }
 
 // ledgerKey is what a ledger-priced cost is counted once by in a total: the session, or for a sandbox row (no
-// session of its own) the sandbox. Two processes can hold one session, and a sandbox can be listed twice.
+// session of its own) the sandbox. Two processes can hold one session, and a sandbox can be listed twice. Apply
+// puts it on each ledger-priced agent as CostKey, so the dashboard, which sums the costs it is sent, counts by it too.
 func ledgerKey(a agent.Agent) string {
 	if a.SandboxRow() {
 		return "sandbox:" + a.SandboxName

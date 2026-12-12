@@ -123,7 +123,7 @@ After launching, the sandbox card shows:
 - **Working dir**: the directory you selected at launch
 - **Status**: unknown while the sandbox is ready (`?` in the TUI, `unknown` on the dashboard card), since aimux does not read whether the agent inside is working; Error when it failed or is being deleted
 - **Age**: from the sandbox's creation time (it has no last activity: aimux does not read what its agent last did)
-- **Cost**: `--`. A sandbox started this way sends its model calls through the gateway's inference proxy, not aimux's model proxy, so nothing measured them, and the session timeline has no record of it either. A total that includes such a sandbox shows `≥`. A sandbox whose turns go through the model proxy's sandbox entrance (a sandbox profile, such as a long-lived sandbox another tool runs its turns in) shows the spend the ledger recorded in it since it was created; see [Cost tracking](/guides/cost-tracking/)
+- **Cost**: `--`. A sandbox started this way sends its model calls through the gateway's inference proxy, not aimux's model proxy, so nothing measured them, and the session timeline has no record of it either. A total that includes such a sandbox shows `≥`. A sandbox whose turns go through the model proxy's sandbox entrance (a sandbox profile, such as a long-lived sandbox another tool runs its turns in) shows the spend the ledger recorded in it since it was created, labelled the sandbox's total in its trace, which shows one session; see [Cost tracking](/guides/cost-tracking/)
 - **Session tab**: live PTY terminal connected to the sandbox shell
 
 ### Kill

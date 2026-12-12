@@ -13,7 +13,24 @@ export function agentCost(a: { EstCostUSD?: number; CostFloor?: boolean; CostUnk
   return money(a.EstCostUSD, a.CostFloor, a.CostUnknown);
 }
 
-export function totalCost(agents: { EstCostUSD?: number; CostFloor?: boolean; CostUnknown?: boolean }[]): { usd: number; floor: boolean } {
-  return agents.reduce<{ usd: number; floor: boolean }>(
-    (t, a) => ({ usd: t.usd + (a.EstCostUSD || 0), floor: t.floor || !!a.CostFloor || !!a.CostUnknown }), { usd: 0, floor: false });
+type Costed = { EstCostUSD?: number; CostFloor?: boolean; CostUnknown?: boolean; CostKey?: string };
+
+// totalCost sums the agents' costs, counting each CostKey once: the server keys a ledger-priced cost by its session,
+// or by its sandbox for a sandbox row (controller.TotalCost's rule), so a sandbox listed twice counts once. A cost
+// without a key (a transcript's estimate) always counts.
+export function totalCost(agents: Costed[]): { usd: number; floor: boolean } {
+  const counted = new Set<string>();
+  return agents.reduce<{ usd: number; floor: boolean }>((t, a) => {
+    if (a.CostKey) {
+      if (counted.has(a.CostKey)) return t;
+      counted.add(a.CostKey);
+    }
+    return { usd: t.usd + (a.EstCostUSD || 0), floor: t.floor || !!a.CostFloor || !!a.CostUnknown };
+  }, { usd: 0, floor: false });
+}
+
+// costLabel names the figure beside an agent's cost: a sandbox row's ledger cost (agent.Agent.SandboxTotal) is every
+// session recorded in the sandbox, not the one session its trace shows.
+export function costLabel(a: { SandboxName?: string; SessionID?: string; CostFromLedger?: boolean }): string {
+  return a.SandboxName && !a.SessionID && a.CostFromLedger ? 'Sandbox total' : 'Cost';
 }

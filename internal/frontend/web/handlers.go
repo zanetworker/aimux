@@ -941,6 +941,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 			"costFromLedger": a.CostFromLedger, // the priced ledger's cost, not the transcript's estimate
 			"costFloor":      a.CostFloor,      // part of it priced at the cheap end of a guess, or not at all
 			"costUnknown":    a.CostUnknown,    // nothing measured it: a sandbox whose calls bypass the model proxy
+			"costKey":        a.CostKey,        // a total counts each non-empty key once (controller.TotalCost's rule)
 			"cpuPercent":     a.CPUPercent,
 			"memoryMB":       a.MemoryMB,
 			"gitBranch":      a.GitBranch,

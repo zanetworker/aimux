@@ -323,7 +323,7 @@ func (a App) handleEnter() (tea.Model, tea.Cmd) {
 	if sessionFile != "" {
 		leftW := a.width - rightW
 		a.splitTrace = views.NewLogsView(selected.PID, sessionFile, a.parserForProvider(p))
-		a.splitTrace.SetSessionCost(selected.EstCostUSD)
+		a.splitTrace.SetCostOf(*selected)
 		a.splitTrace.SetSize(leftW, a.height-1)
 
 		// Set up evaluation store and load annotations into split trace

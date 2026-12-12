@@ -1,4 +1,4 @@
-import { agentCost } from './money';
+import { agentCost, costLabel } from './money';
 import { useState, useEffect, useRef } from 'react';
 import type { Agent } from '../types';
 import { stateLabel } from './stateLabel';
@@ -349,7 +349,7 @@ export function RightPanel({ agent, onClose, isFullscreen, onToggleFullscreen, d
             </span>
           </div>
           <div>
-            <span style={{ color: '#555' }}>Cost: </span>
+            <span style={{ color: '#555' }}>{costLabel(agent)}: </span>
             <span style={{ color: '#b0b0b0' }}>{agentCost(agent)}</span>
           </div>
         </div>

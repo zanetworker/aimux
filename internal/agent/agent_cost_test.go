@@ -35,3 +35,22 @@ func TestSandboxRow(t *testing.T) {
 		}
 	}
 }
+
+// A sandbox row's ledger cost is its sandbox's total, not one session's: SandboxTotal says so; a session's row, or a
+// sandbox row whose cost the ledger did not give, is not.
+func TestAgent_SandboxTotal(t *testing.T) {
+	cases := []struct {
+		a    Agent
+		want bool
+	}{
+		{Agent{SandboxName: "box", CostFromLedger: true}, true},
+		{Agent{SandboxName: "box", CostUnknown: true}, false},
+		{Agent{SandboxName: "box", SessionID: "q1", CostFromLedger: true}, false},
+		{Agent{SessionID: "q1", CostFromLedger: true}, false},
+	}
+	for i, c := range cases {
+		if got := c.a.SandboxTotal(); got != c.want {
+			t.Errorf("case %d: %v; want %v", i, got, c.want)
+		}
+	}
+}
