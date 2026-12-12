@@ -21,6 +21,7 @@ export interface Span {
   input_tokens?: number; cached_input_tokens?: number; output_tokens?: number;
   // Why a failed call failed (controller.FailureReason) and the facts it is said from.
   reason?: string; http_status?: number; limit?: string; asked?: string; request_id?: string; ttfb_ms?: number;
+  request?: string; // what a model call sent, in words: size, images, upload time (controller.RequestLine)
   engine?: string;
   left: number; width: number;
 }
@@ -67,13 +68,14 @@ export function failureText(s: Pick<Span, 'outcome' | 'reason' | 'error_type'>):
 }
 
 // The chosen call's facts beyond its id and tokens: the engine, the model asked for when another answered, why it
-// failed, the time to its first byte and the engine's request id.
-export function spanDetail(s: Pick<Span, 'engine' | 'name' | 'asked' | 'reason' | 'ttfb_ms' | 'request_id'>): string[] {
+// failed, the time to its first byte, what the request sent and the engine's request id.
+export function spanDetail(s: Pick<Span, 'engine' | 'name' | 'asked' | 'reason' | 'ttfb_ms' | 'request' | 'request_id'>): string[] {
   const out: string[] = [];
   if (s.engine) out.push(s.engine);
   if (s.asked && s.name) out.push(`asked for ${s.asked}`);
   if (s.reason) out.push(s.reason);
   if (s.ttfb_ms && s.ttfb_ms > 0) out.push(`first byte ${took(s.ttfb_ms)}`);
+  if (s.request) out.push(s.request);
   if (s.request_id) out.push(s.request_id);
   return out;
 }

@@ -146,9 +146,17 @@ type Line struct {
 	Partial   bool `json:"aimux.usage.partial,omitempty"`
 	Estimated bool `json:"aimux.usage.estimated,omitempty"`
 	// UsageUnknown: the answer carried no token figures, so the zeros above are not a measurement.
-	UsageUnknown bool   `json:"aimux.usage.unknown,omitempty"`
-	TTFBMillis   int64  `json:"aimux.ttfb_ms,omitempty"` // -1: no byte was sent
-	DurationMs   int64  `json:"aimux.duration_ms,omitempty"`
+	UsageUnknown bool  `json:"aimux.usage.unknown,omitempty"`
+	TTFBMillis   int64 `json:"aimux.ttfb_ms,omitempty"` // -1: no byte was sent
+	DurationMs   int64 `json:"aimux.duration_ms,omitempty"`
+	// RequestBytes is the size of the request sent on to the upstream (to an engine the proxy hands it to, the
+	// request as the session sent it), and Images how many images it carried, in its messages and inside tool
+	// results: an image is resent with every later request of the conversation.
+	RequestBytes int64 `json:"aimux.request_bytes,omitempty"`
+	Images       int   `json:"aimux.images,omitempty"`
+	// UploadMillis is how long the request took to go out to the upstream, from a ready connection to its last
+	// byte. Nil when it was not measured: the request never finished going out, or an engine sent it itself.
+	UploadMillis *int64 `json:"aimux.upload_ms,omitempty"`
 	Outcome      string `json:"aimux.outcome,omitempty"`
 	// Status is the HTTP status the session was given for a call that failed: 429 for a rate limit, 401 for a
 	// refused login. Absent for a call that succeeded, and for one that ended before any answer.
