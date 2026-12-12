@@ -356,3 +356,40 @@ func TestForward_NoCompressedSizeForAnUnfinishedUpload(t *testing.T) {
 		t.Errorf("status %d, uploaded %v, sent %d; want 413, not uploaded, no compressed size", resp.StatusCode, result.Uploaded, result.SentBytes)
 	}
 }
+
+// A plain retry that did not succeed (a server error, a redirect) says nothing about the encoding: the next
+// large request still goes compressed.
+func TestForward_AFailedPlainRetryIsNoRefusal(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusMultipleChoices} {
+		upstream, seen := gzipStandIn(t, func(w http.ResponseWriter, got received) {
+			if got.encoding == "gzip" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(status)
+		})
+		engine := gzipEngine(t, upstream.URL)
+		_, resp := sendThrough(t, engine, largeBody(), nil)
+		_, _ = sendThrough(t, engine, largeBody(), nil)
+		if got := encodings(seen()); resp.StatusCode != status || len(got) != 4 || got[2] != "gzip" {
+			t.Errorf("plain answered %d: client got %d, upstream got %v; want gzip again on the second request", status, resp.StatusCode, got)
+		}
+	}
+}
+
+// compress keeps a body gzip would make no smaller: it goes as it came.
+func TestCompress_KeepsWhatWouldGrow(t *testing.T) {
+	engine := gzipEngine(t, "http://127.0.0.1:1")
+	random := make([]byte, gzipFrom+1024) // bytes gzip cannot shrink, as an already-compressed upload
+	seed := uint32(3)
+	for i := range random {
+		seed = seed*1664525 + 1013904223
+		random[i] = byte(seed >> 24)
+	}
+	if payload, compressed := engine.compress(random, http.Header{}); compressed || !bytes.Equal(payload, random) {
+		t.Errorf("random bytes: compressed %v, %d bytes for %d; want them as they came", compressed, len(payload), len(random))
+	}
+	if payload, compressed := engine.compress([]byte(largeBody()), http.Header{}); !compressed || len(payload) >= len(largeBody()) {
+		t.Errorf("a body that shrinks: compressed %v, %d bytes", compressed, len(payload))
+	}
+}

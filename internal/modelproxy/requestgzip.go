@@ -32,8 +32,8 @@ func (e *anthropicEngine) compress(body []byte, from http.Header) (payload []byt
 	if _, err := z.Write(body); err != nil {
 		return body, false
 	}
-	if err := z.Close(); err != nil {
-		return body, false
+	if err := z.Close(); err != nil || b.Len() >= len(body) {
+		return body, false // what does not shrink goes as it came
 	}
 	return b.Bytes(), true
 }

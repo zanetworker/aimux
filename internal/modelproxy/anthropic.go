@@ -147,13 +147,13 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 	resp, err := send(payload, compressed)
 	if err == nil && compressed && mayRefuseCompression(resp.StatusCode) {
 		// An upstream that cannot read a compressed body says so in its own words, or only that the body is not
-		// JSON. Sent again as it came: when that is answered, it was the encoding, and this upstream gets none
-		// compressed again; when it fails too, it was the request's own error, and its answer is the client's.
+		// JSON. Sent again as it came: when that succeeds, it was the encoding, and this upstream gets none
+		// compressed again; when it fails, for whatever reason, its answer is the client's and gzip stays on.
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBody))
 		_ = resp.Body.Close()
 		compressed = false
 		resp, err = send(body, false)
-		if err == nil && !mayRefuseCompression(resp.StatusCode) {
+		if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			e.gzipRefused.Store(true)
 		}
 	}
