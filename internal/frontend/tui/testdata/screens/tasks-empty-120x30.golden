@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Tasks                                                     Permission alerts need `aimux remote hooks install`
- ❯ j/k nav  g/G top/bottom  :new:create  Esc back
+ ❯ j/k nav  g/G top/bottom  :new:launch  Esc back
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Tasks
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -27,4 +27,4 @@
 
 
 
- j/k:nav  g/G:top/bottom  :new:create  Esc:back
+ j/k:nav  g/G:top/bottom  :new:launch  Esc:back
