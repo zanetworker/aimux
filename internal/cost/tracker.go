@@ -114,6 +114,7 @@ var pricing = map[string]ModelPricing{
 	// input. OpenAI's separate cache-write rates are not here: Codex reports no cache-write tokens. A Codex
 	// session on a ChatGPT login is not billed by the token, so for it these are what the same tokens would cost
 	// on the API. gpt-5.6-sol's rate is the promotional one, listed until 2026-11-30.
+	"gpt-6.3-astra": {Input: 8.00, CacheRead: 0.40, Output: 40.00}, // same rates as 6.2-astra (released 2026-12-11)
 	"gpt-6.2-astra": {Input: 8.00, CacheRead: 0.40, Output: 40.00},
 	"gpt-6.2-sol":   {Input: 2.00, CacheRead: 0.10, Output: 10.00},
 	"gpt-6.1-sol":   {Input: 2.00, CacheRead: 0.10, Output: 10.00},
