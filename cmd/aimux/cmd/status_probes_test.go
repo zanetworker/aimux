@@ -113,7 +113,7 @@ func TestProbe_NotInstalled(t *testing.T) {
 		{Name: "mcp proxy", Address: addr, RestartFix: "aimux upgrade mcp-proxy"},
 		{Name: "tool gateway", Address: gateway, RestartFix: "aimux mcp proxy gateway install"},
 		{Name: "collector", Address: addr, RestartFix: "aimux upgrade collector"},
-		{Name: "remote serve", Address: addr, RestartFix: remoteFix},
+		{Name: "remote serve", Address: addr, RestartFix: remoteFix, RestartCaveat: remoteCaveat},
 	}
 	probes := defaultStatusProbes(env)
 	if len(probes) != len(rows) {
@@ -124,9 +124,9 @@ func TestProbe_NotInstalled(t *testing.T) {
 			t.Fatalf("probe %d is %q, want %q", i, probes[i].Name, want.Name)
 		}
 		// The controller fills a timed-out row from these.
-		if probes[i].Address != want.Address || probes[i].RestartFix != want.RestartFix {
-			t.Errorf("probe %q carries address %q and fix %q, want %q and %q",
-				want.Name, probes[i].Address, probes[i].RestartFix, want.Address, want.RestartFix)
+		if probes[i].Address != want.Address || probes[i].RestartFix != want.RestartFix || probes[i].RestartCaveat != want.RestartCaveat {
+			t.Errorf("probe %q carries address %q, fix %q and caveat %q, want %q, %q and %q", want.Name,
+				probes[i].Address, probes[i].RestartFix, probes[i].RestartCaveat, want.Address, want.RestartFix, want.RestartCaveat)
 		}
 		want.State = controller.ServiceNotInstalled
 		assertProbeRow(t, env, want)

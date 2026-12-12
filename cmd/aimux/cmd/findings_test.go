@@ -103,3 +103,51 @@ func TestFindingsFix_Command(t *testing.T) {
 		t.Errorf("--fix nope: %v", err)
 	}
 }
+
+// A row name longer than the name column (remote serve's problem, with what can keep its restart from taking
+// effect) is not cut: it goes on lines of its own, wrapped at 95 columns, and its value under it, whole; the other
+// rows keep their columns.
+func TestFindings_LongRowNameIsWrappedWhole(t *testing.T) {
+	long := "remote serve: no health answer; " + remoteCaveat
+	var out bytes.Buffer
+	_ = writeFindings(&out, controller.FindingsReport{Files: 1, Findings: []controller.UsageFinding{{ID: "services", Level: controller.FindingWarn,
+		Title: "2 services need attention", Rows: []controller.FindingRow{
+			{Name: "model proxy: build 394 is older than the CLI (398)", Value: "aimux upgrade model-proxy"},
+			{Name: long, Value: remoteFix}}}}}, "7d", false)
+	want := `    model proxy: build 394 is older than the CLI (398)  aimux upgrade model-proxy
+    remote serve: no health answer; if Wingman's fallback holds the socket, the restarted serve
+      refuses until the fallback exits after 30 idle minutes or its pid, named in the job's
+      log, is stopped
+      ` + remoteFix + `
+`
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("findings:\n%s\nwant to contain:\n%s", out.String(), want)
+	}
+	// A name of exactly the column's width stays in it.
+	out.Reset()
+	edge := strings.Repeat("x", findingNameWidth)
+	_ = writeFindings(&out, controller.FindingsReport{Files: 1, Findings: []controller.UsageFinding{{ID: "services", Title: "t",
+		Rows: []controller.FindingRow{{Name: edge, Value: "v"}, {Name: "short", Value: "w"}}}}}, "7d", false)
+	if !strings.Contains(out.String(), "    "+edge+"  v\n") {
+		t.Errorf("a %d-column name left its column:\n%s", findingNameWidth, out.String())
+	}
+	// It sets the column's width: a shorter name beside it is padded to it.
+	if pad := "    short" + strings.Repeat(" ", findingNameWidth-len("short")) + "  w\n"; !strings.Contains(out.String(), pad) {
+		t.Errorf("a shorter name is not padded to the %d-column name:\n%s", findingNameWidth, out.String())
+	}
+}
+
+// Names are measured in terminal cells: a name of 40 full-width characters (80 cells) goes on a line of its own,
+// and one of 36 (72 cells) stays in the column, its value lined up with a narrow name's.
+func TestFindings_NamesMeasuredInCells(t *testing.T) {
+	var out bytes.Buffer
+	wide, fits := strings.Repeat("界", 40), strings.Repeat("界", 36)
+	_ = writeFindings(&out, controller.FindingsReport{Files: 1, Findings: []controller.UsageFinding{{ID: "services", Title: "t",
+		Rows: []controller.FindingRow{{Name: wide, Value: "v1"}, {Name: fits, Value: "v2"}, {Name: "ab", Value: "v3"}}}}}, "7d", false)
+	got := out.String()
+	for _, want := range []string{"    " + wide + "\n      v1\n", "    " + fits + "  v2\n", "    ab" + strings.Repeat(" ", 70) + "  v3\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}

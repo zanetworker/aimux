@@ -337,9 +337,10 @@ func (p *PreviewPane) View() string {
 	if compact != "" && !diffExpanded && !diffPickerMode {
 		summary = strings.Split(strings.TrimSpace(compact), "\n")
 	}
-	// The header and the summary, cut to leave a row for the trace when there is one: wrapped in a short
-	// pane they would otherwise fill it, and the newest turn would be clipped off the screen.
-	if p.logsView != nil && !diffExpanded && !diffPickerMode {
+	// The header and the summary, cut to leave a row for what is below them (the trace, a file's diff or the
+	// file picker): wrapped in a short pane they would otherwise fill it, and the newest turn or the first diff
+	// row would be clipped off the screen. The summary is drawn only with the trace.
+	if p.logsView != nil || diffExpanded || diffPickerMode {
 		headerRows, summary = leaveATraceRow(headerRows, summary, p.height)
 		header = strings.Join(headerRows, "\n")
 	}
@@ -358,8 +359,25 @@ func (p *PreviewPane) View() string {
 		selectedStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB")).Bold(true).Background(lipgloss.Color("#374151"))
 		normalStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E"))
 
-		b.WriteString(border + " " + titleStyle.Render("Select file to diff:") + "\n")
-		for i, file := range diffFiles {
+		// With fewer rows under the header than the picker needs, the selected file (what Enter opens) comes
+		// first: the title only with a row to spare, then the files around the cursor, and no key hint.
+		// The header is cut to leave at least one row, and no diff summary is drawn with the picker.
+		room := p.height - len(headerRows)
+		first, last, title, hint := 0, len(diffFiles), true, true
+		if room < len(diffFiles)+2 {
+			title, hint = room >= 2, false
+			rows := room
+			if title {
+				rows--
+			}
+			first = max(diffFileCursor-rows+1, 0)
+			last = min(first+rows, len(diffFiles))
+		}
+		if title {
+			b.WriteString(border + " " + titleStyle.Render("Select file to diff:") + "\n")
+		}
+		for i := first; i < last; i++ {
+			file := diffFiles[i]
 			prefix := "  "
 			style := normalStyle
 			if i == diffFileCursor {
@@ -368,7 +386,9 @@ func (p *PreviewPane) View() string {
 			}
 			b.WriteString(border + " " + style.Render(prefix+"M "+file) + "\n")
 		}
-		b.WriteString(border + " " + hintStyle.Render("j/k:navigate  Enter:view  Esc:close") + "\n")
+		if hint {
+			b.WriteString(border + " " + hintStyle.Render("j/k:navigate  Enter:view  Esc:close") + "\n")
+		}
 
 		contentHeight := p.height - strings.Count(b.String(), "\n") - 1
 		for i := 0; i < contentHeight && i < 20; i++ {

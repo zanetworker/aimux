@@ -356,3 +356,76 @@ func TestOlderBuild_Versions(t *testing.T) {
 		t.Error("a row with a build note was called older")
 	}
 }
+
+// A probe's RestartCaveat (what can keep its restart from taking effect) is said in every problem its restart fixes:
+// the unhealthy reason, the older build and a probe that gave no answer in time. The fix stays the bare command; a
+// problem with another fix, and a row with no caveat, are left as they are.
+func TestServicesOverview_RestartCaveatIsInTheProblemsTheRestartFixes(t *testing.T) {
+	const cliBuild = "v0.14.0-184-g398934a7"
+	const fix, caveat = "launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve", "the job runs /old/aimux"
+	own := Attention{Problem: "1 of 5 backends down (slack)", Fix: "aimux mcp proxy status"}
+	for _, tt := range []struct {
+		name   string
+		row    ServiceStatus
+		caveat string
+		want   []Attention
+	}{
+		{"no health answer", ServiceStatus{State: ServiceDegraded, Reason: "no health answer"}, caveat,
+			[]Attention{{Problem: "no health answer; " + caveat, Fix: fix}}},
+		{"older build", ServiceStatus{State: ServiceOK, Build: "v0.14.0-128-gd7cf3658"}, caveat,
+			[]Attention{{Problem: "build 128 is older than the CLI (184); " + caveat, Fix: fix, Kind: AttentionOlderBuild}}},
+		{"own item keeps its words", ServiceStatus{State: ServiceDegraded, Reason: "slow", Attention: []Attention{own}}, caveat,
+			[]Attention{{Problem: "slow; " + caveat, Fix: fix}, own}},
+		{"no caveat", ServiceStatus{State: ServiceDegraded, Reason: "no health answer", Build: "v0.14.0-128-gd7cf3658"}, "",
+			[]Attention{{Problem: "no health answer", Fix: fix}, {Problem: "build 128 is older than the CLI (184)", Fix: fix, Kind: AttentionOlderBuild}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			row := tt.row
+			row.Name, row.RestartFix, row.RestartCaveat = "remote serve", fix, tt.caveat
+			probes := []StatusProbe{{Name: row.Name, Run: func(context.Context) ServiceStatus { return row }}}
+			got := ServicesOverview(t.Context(), cliBuild, probes, time.Second)
+			if !slices.Equal(got.Services[0].Attention, tt.want) {
+				t.Errorf("attention = %+v, want %+v", got.Services[0].Attention, tt.want)
+			}
+		})
+	}
+	// A probe that gives no answer in time: the row it is given carries the probe's caveat too.
+	probes := []StatusProbe{{Name: "remote serve", RestartFix: fix, RestartCaveat: caveat, Run: func(ctx context.Context) ServiceStatus {
+		<-ctx.Done()
+		return ServiceStatus{}
+	}}}
+	got := ServicesOverview(t.Context(), cliBuild, probes, 50*time.Millisecond)
+	if want := []Attention{{Problem: "no answer in 50ms; " + caveat, Fix: fix}}; !slices.Equal(got.Services[0].Attention, want) {
+		t.Errorf("timed-out attention = %+v, want %+v", got.Services[0].Attention, want)
+	}
+}
+
+// An item's ID is built from its problem before the restart caveat is added, so the needs-you watcher, which keys
+// on it, does not notify again when only the caveat's words change: the overview's list and the
+// System overview's items give the same ID with no caveat, with one, and with another job path.
+func TestServicesOverview_RestartCaveatLeavesTheIDAlone(t *testing.T) {
+	const fix = "launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve"
+	wingman := "if Wingman's fallback holds the socket, the restarted serve refuses"
+	for _, caveat := range []string{"", wingman,
+		"one more fact, /a/aimux; " + wingman,
+		"one more fact, /c/aimux; " + wingman} {
+		row := ServiceStatus{ID: "remote-serve", Name: "remote serve", State: ServiceDegraded, Reason: "no health answer",
+			Build: "v0.14.0-128-gd7cf3658", RestartFix: fix, RestartCaveat: caveat}
+		probes := []StatusProbe{{ID: row.ID, Name: row.Name, Run: func(context.Context) ServiceStatus { return row }}}
+		o := ServicesOverview(t.Context(), "v0.14.0-184-g398934a7", probes, time.Second)
+		var ids []string
+		for _, item := range o.Attention() {
+			ids = append(ids, item.ID)
+		}
+		for _, n := range SystemOverview(SystemSnapshot{At: time.Now(), Services: o}).NeedsYou {
+			if n.Service == "remote-serve" {
+				ids = append(ids, n.ID)
+			}
+		}
+		want := []string{"service:remote-serve:no-health-answer", "service:remote-serve:older-build",
+			"service:remote-serve:no-health-answer", "service:remote-serve:older-build"}
+		if !slices.Equal(ids, want) {
+			t.Errorf("caveat %q: IDs %q, want %q", caveat, ids, want)
+		}
+	}
+}

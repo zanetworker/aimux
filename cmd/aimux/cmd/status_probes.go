@@ -30,7 +30,7 @@ type statusEnv struct {
 	// remoteLocalOnly: remote serve's job runs it with --local-only, so it has no TCP listener to probe.
 	remoteLocalOnly      bool
 	plistDir, cliVersion string
-	mcpStatus            func() (mcpproxy.StatusReport, error)
+	mcpStatus     func() (mcpproxy.StatusReport, error)
 	// Supply the control reader when gatewayAddr is the public address.
 	gatewayStatus   func(context.Context) (toolgateway.ControlStatus, error)
 	collectorHealth func(context.Context, string) (otel.ReceiverHealth, error)
@@ -48,7 +48,8 @@ var (
 
 // remoteRestartCaveat is what can keep a restarted remote serve from starting: Wingman's local-only fallback, which
 // a panel starts when the socket does not answer, may take the socket in the restart's gap. The full serve then
-// refuses, naming the fallback's pid, and launchd keeps retrying until the fallback exits after 30 idle minutes.
+// refuses, naming the fallback's pid, until the fallback exits after 30 idle minutes. It goes in the problem, never
+// after the restart command, so the fix runs as pasted.
 const remoteRestartCaveat = "if Wingman's fallback holds the socket, the restarted serve refuses until the fallback exits after 30 idle minutes or its pid, named in the job's log, is stopped"
 
 // remoteServeID is remote serve's id in the parts registry.
@@ -362,7 +363,15 @@ func (env statusEnv) remoteProbe(remote parts.Service) controller.StatusProbe {
 			return controller.ServiceStatus{Name: remote.Name, State: controller.ServiceOK, Address: addr, ActivityNote: note}
 		}}
 	}
-	return env.probe(remote.Name, env.remoteAddr, remote.Label, remote.Update+" ("+remoteRestartCaveat+")", env.readRemoteStatus)
+	probe := env.probe(remote.Name, env.remoteAddr, remote.Label, remote.Update, env.readRemoteStatus)
+	probe.RestartCaveat = remoteRestartCaveat
+	run := probe.Run
+	probe.Run = func(ctx context.Context) controller.ServiceStatus {
+		row := run(ctx)
+		row.RestartCaveat = remoteRestartCaveat
+		return row
+	}
+	return probe
 }
 
 // readRemoteStatus reads remote serve's keyless liveness answer (remoteapi.LivenessPath), which it gives only to a

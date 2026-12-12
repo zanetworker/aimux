@@ -14,9 +14,12 @@ import (
 	"github.com/zanetworker/aimux/internal/remoteapi"
 )
 
-// remoteFix is the restart command, and what can keep the restarted serve from starting.
-const remoteFix = "launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve (if Wingman's fallback holds the socket, " +
-	"the restarted serve refuses until the fallback exits after 30 idle minutes or its pid, named in the job's log, is stopped)"
+// remoteFix is the restart command alone, so it runs as pasted; what can keep the restarted serve from starting is
+// said in the problem (remoteCaveat).
+const remoteFix = "launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve"
+
+const remoteCaveat = "if Wingman's fallback holds the socket, the restarted serve refuses until the fallback exits " +
+	"after 30 idle minutes or its pid, named in the job's log, is stopped"
 
 // remoteServeHandler is the tailnet listener's handler as remote serve builds it.
 func remoteServeHandler(version string) http.Handler {
@@ -41,7 +44,7 @@ func TestProbe_RemoteServeOK(t *testing.T) {
 	addr := probeHTTPServer(t, remoteServeHandler(probeTestBuild))
 	assertProbeRow(t, statusEnv{remoteAddr: addr, plistDir: t.TempDir()}, controller.ServiceStatus{
 		Name: "remote serve", State: controller.ServiceOK, Build: probeTestBuild, Address: addr,
-		StartedAt: &probeTestStartedAt, RestartFix: remoteFix,
+		StartedAt: &probeTestStartedAt, RestartFix: remoteFix, RestartCaveat: remoteCaveat,
 	})
 }
 
@@ -53,10 +56,10 @@ func TestProbe_RemoteServeOlderBuildHasNoHealthAnswer(t *testing.T) {
 	plists := t.TempDir()
 	installRemoteJob(t, plists, "remote", "serve")
 	assertProbeRow(t, statusEnv{remoteAddr: addr, plistDir: plists}, controller.ServiceStatus{
-		Name: "remote serve", Address: addr, RestartFix: remoteFix, State: controller.ServiceDegraded, Reason: "no health answer",
+		Name: "remote serve", Address: addr, RestartFix: remoteFix, RestartCaveat: remoteCaveat, State: controller.ServiceDegraded, Reason: "no health answer",
 	})
 	assertProbeRow(t, statusEnv{remoteAddr: addr, plistDir: t.TempDir()}, controller.ServiceStatus{
-		Name: "remote serve", Address: addr, RestartFix: remoteFix, State: controller.ServiceDown, Reason: "wrong process",
+		Name: "remote serve", Address: addr, RestartFix: remoteFix, RestartCaveat: remoteCaveat, State: controller.ServiceDown, Reason: "wrong process",
 	})
 }
 
@@ -68,7 +71,7 @@ func TestProbe_RemoteServeWrongService(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			addr := probeHTTPServer(t, probeJSON(t, "/healthz", "", http.StatusOK, body))
 			assertProbeRow(t, statusEnv{remoteAddr: addr, plistDir: t.TempDir()}, controller.ServiceStatus{
-				Name: "remote serve", Address: addr, RestartFix: remoteFix, State: controller.ServiceDown, Reason: "wrong process",
+				Name: "remote serve", Address: addr, RestartFix: remoteFix, RestartCaveat: remoteCaveat, State: controller.ServiceDown, Reason: "wrong process",
 			})
 		})
 	}
@@ -77,12 +80,12 @@ func TestProbe_RemoteServeWrongService(t *testing.T) {
 func TestProbe_RemoteServeNotRunning(t *testing.T) {
 	addr := probeClosedAddress(t)
 	assertProbeRow(t, statusEnv{remoteAddr: addr, plistDir: t.TempDir()}, controller.ServiceStatus{
-		Name: "remote serve", Address: addr, RestartFix: remoteFix, State: controller.ServiceNotInstalled,
+		Name: "remote serve", Address: addr, RestartFix: remoteFix, RestartCaveat: remoteCaveat, State: controller.ServiceNotInstalled,
 	})
 	plists := t.TempDir()
 	installRemoteJob(t, plists, "remote", "serve")
 	assertProbeRow(t, statusEnv{remoteAddr: addr, plistDir: plists}, controller.ServiceStatus{
-		Name: "remote serve", Address: addr, RestartFix: remoteFix, State: controller.ServiceDown, Reason: "not running",
+		Name: "remote serve", Address: addr, RestartFix: remoteFix, RestartCaveat: remoteCaveat, State: controller.ServiceDown, Reason: "not running",
 	})
 }
 
@@ -92,7 +95,7 @@ func TestProbe_RemoteServeOlderThanTheCLI(t *testing.T) {
 	addr := probeHTTPServer(t, remoteServeHandler("v0.15.0-180-gdef4567"))
 	o := controller.ServicesOverview(t.Context(), probeTestBuild, defaultStatusProbes(statusEnv{remoteAddr: addr, plistDir: t.TempDir()}), 2*time.Second)
 	row := o.Services[len(o.Services)-1]
-	want := []controller.Attention{{Problem: "build 180 is older than the CLI (184)", Fix: remoteFix, Kind: controller.AttentionOlderBuild}}
+	want := []controller.Attention{{Problem: "build 180 is older than the CLI (184); " + remoteCaveat, Fix: remoteFix, Kind: controller.AttentionOlderBuild}}
 	if row.ID != "remote-serve" || !reflect.DeepEqual(row.Attention, want) {
 		t.Fatalf("remote serve row %+v, want ID remote-serve and attention %+v", row, want)
 	}
@@ -215,7 +218,7 @@ func TestProbe_RemoteServeLocalOnlyJob(t *testing.T) {
 	installRemoteJob(t, full, "remote", "serve")
 	addr := probeClosedAddress(t)
 	assertProbeRow(t, statusEnv{remoteAddr: addr, plistDir: full}, controller.ServiceStatus{
-		Name: "remote serve", Address: addr, RestartFix: remoteFix, State: controller.ServiceDown, Reason: "not running",
+		Name: "remote serve", Address: addr, RestartFix: remoteFix, RestartCaveat: remoteCaveat, State: controller.ServiceDown, Reason: "not running",
 	})
 }
 

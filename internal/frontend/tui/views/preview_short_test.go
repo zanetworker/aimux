@@ -66,3 +66,106 @@ func TestPreviewView_DiffSummaryLeavesATraceRow(t *testing.T) {
 		t.Errorf("height %d: %d rows ending %q; want the header, the summary, then the newest turn", h+4, len(roomy), roomy[len(roomy)-1])
 	}
 }
+
+// TestPreviewView_ShortPaneKeepsADiffRow: in a pane shorter than its header,
+// an open file diff (or the file picker) still shows a row of it in the
+// pane's height (the picker's selected file): the header is cut for it as it
+// is for the trace.
+func TestPreviewView_ShortPaneKeepsADiffRow(t *testing.T) {
+	p, _ := shortPane(t, 40, "")
+	h := strings.Count(p.renderHeader(), "\n") + 1
+	for _, height := range []int{2, 3, h - 1, h} {
+		p, _ := shortPane(t, height, "")
+		p.diffFull, p.diffExpanded = "+added line\n-removed line", true
+		lines := strings.Split(ansi.Strip(p.View()), "\n")
+		shown := strings.Join(lines[:min(len(lines), height)], "\n")
+		if !strings.Contains(shown, "+added line") {
+			t.Errorf("height %d (header %d rows), file diff open: the pane's rows %q show no diff row", height, h, shown)
+		}
+		p.diffExpanded, p.diffPickerMode, p.diffFiles = false, true, []string{"a.go"}
+		lines = strings.Split(ansi.Strip(p.View()), "\n")
+		shown = strings.Join(lines[:min(len(lines), height)], "\n")
+		if !strings.Contains(shown, "> M a.go") {
+			t.Errorf("height %d (header %d rows), file picker open: the pane's rows %q do not show the selected file", height, h, shown)
+		}
+		// With no trace loaded (no logs view), an open file diff is cut for just the same.
+		p.logsView, p.diffPickerMode, p.diffExpanded = nil, false, true
+		lines = strings.Split(ansi.Strip(p.View()), "\n")
+		shown = strings.Join(lines[:min(len(lines), height)], "\n")
+		if !strings.Contains(shown, "+added line") {
+			t.Errorf("height %d (header %d rows), file diff open with no trace: the pane's rows %q show no diff row", height, h, shown)
+		}
+	}
+}
+
+// TestPreviewView_ShortPickerShowsTheSelectedFile: in a pane with room for
+// one or two rows under the header, the file picker shows the selected file
+// (the one Enter would open), not only its title, wherever the cursor is.
+func TestPreviewView_ShortPickerShowsTheSelectedFile(t *testing.T) {
+	files := []string{"a.go", "b.go", "c.go", "d.go"}
+	for _, height := range []int{2, 3} {
+		for cursor := range files {
+			p, _ := shortPane(t, height, "")
+			p.diffPickerMode, p.diffFiles, p.diffFileCursor = true, files, cursor
+			lines := strings.Split(ansi.Strip(p.View()), "\n")
+			shown := strings.Join(lines[:min(len(lines), height)], "\n")
+			if !strings.Contains(shown, "> M "+files[cursor]) {
+				t.Errorf("height %d, cursor on %s: the pane's rows %q do not show it", height, files[cursor], shown)
+			}
+		}
+	}
+	// With room for the whole picker, it is drawn whole: title, every file, the keys.
+	p, _ := shortPane(t, 40, "")
+	p.diffPickerMode, p.diffFiles, p.diffFileCursor = true, files, 3
+	got := ansi.Strip(p.View())
+	for _, want := range []string{"Select file to diff:", "  M a.go", "> M d.go", "j/k:navigate"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("roomy picker: %q missing:\n%s", want, got)
+		}
+	}
+}
+
+// TestPreviewView_PickerWindow: the picker rows under an uncut header, for
+// each room the pane leaves: the selected file always, the title only with a
+// row to spare, the files around the cursor, the key hint only when it all fits.
+func TestPreviewView_PickerWindow(t *testing.T) {
+	files := []string{"a.go", "b.go", "c.go", "d.go"}
+	p, _ := shortPane(t, 40, "")
+	h := strings.Count(p.renderHeader(), "\n") + 1
+	const title, hint = "Select file to diff:", "j/k:navigate  Enter:view  Esc:close"
+	for _, tc := range []struct {
+		room, cursor int
+		want         []string
+	}{
+		{1, 2, []string{"> M c.go"}},
+		{2, 0, []string{title, "> M a.go"}},
+		{2, 3, []string{title, "> M d.go"}},
+		{3, 0, []string{title, "> M a.go", "  M b.go"}},
+		{3, 2, []string{title, "  M b.go", "> M c.go"}},
+		{5, 3, []string{title, "  M a.go", "  M b.go", "  M c.go", "> M d.go"}},
+		{6, 1, []string{title, "  M a.go", "> M b.go", "  M c.go", "  M d.go", hint}},
+	} {
+		p, _ := shortPane(t, h+tc.room, "")
+		p.diffPickerMode, p.diffFiles, p.diffFileCursor = true, files, tc.cursor
+		lines := strings.Split(ansi.Strip(p.View()), "\n")
+		var got []string
+		for _, line := range lines[h:min(len(lines), h+tc.room)] {
+			if row := strings.TrimSpace(strings.TrimPrefix(line, "│")); row != "" {
+				got = append(got, row)
+			}
+		}
+		want := make([]string, len(tc.want))
+		for i, w := range tc.want {
+			want[i] = strings.TrimSpace(w)
+		}
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("room %d, cursor %d: picker rows %q, want %q", tc.room, tc.cursor, got, want)
+		}
+	}
+	// A picker with no files left draws no file row and does not fail.
+	p, _ = shortPane(t, h+1, "")
+	p.diffPickerMode, p.diffFiles, p.diffFileCursor = true, nil, 0
+	if got := ansi.Strip(p.View()); strings.Contains(got, "> M") {
+		t.Errorf("an empty picker drew a file:\n%s", got)
+	}
+}

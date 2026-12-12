@@ -136,11 +136,13 @@ func upgradeTargets(args []string) ([]string, error) {
 		}
 		for _, other := range notMoved {
 			if other.ID == arg {
-				fix := other.Update
+				// The command ends the message, alone, so it runs as pasted.
 				if other.ID == remoteServeID {
-					fix += " (" + remoteRestartCaveat + ")"
+					return nil, fmt.Errorf("upgrade does not move the %s yet. A restart starts the program the loaded job runs, "+
+						"whatever build is there now (launchctl print names it); %s. Update it with: %s",
+						other.Name, remoteRestartCaveat, other.Update)
 				}
-				return nil, fmt.Errorf("upgrade does not move the %s yet; update it with: %s", other.Name, fix)
+				return nil, fmt.Errorf("upgrade does not move the %s yet; update it with: %s", other.Name, other.Update)
 			}
 		}
 		return nil, fmt.Errorf("unknown service %q: choose from %s", arg, strings.Join(valid, ", "))
