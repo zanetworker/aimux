@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Sessions                                                  Permission alerts need `aimux remote hooks install`
- ❯ j/k nav  Enter resume  B toggle-perms  * pin  t titles  C copy-id  P path-filter  F find-content  s sort  / filter  …
+ ❯ j/k nav  Enter resume  B toggle-perms  * pin  t titles  C copy-cmd  P path-filter  F find-content  s sort  / filter …
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   Sessions ─ /src/api   SAFE
   0 sessions  press A for all projects
@@ -27,4 +27,4 @@
 
 
 
- j/k:nav  Enter:resume  C:copy-id  F:find-content  s:sort  /:filter  A:all  a:annotate  f:failure-mode  N:note  d:delet…
+ j/k:nav  Enter:resume  C:copy-cmd  F:find-content  s:sort  /:filter  A:all  a:annotate  f:failure-mode  N:note  d:dele…

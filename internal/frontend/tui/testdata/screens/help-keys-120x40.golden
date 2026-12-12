@@ -36,5 +36,5 @@ Agent List
   o                 Toggle archived agents visibility
   *                 Star/pin selected session
   B                 Starred sessions view
-  C                 Copy session ID to clipboard
+  C                 Copy the session's resume command to the clipboard
  j/k:scroll  Esc/q:back  :quit

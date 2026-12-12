@@ -38,11 +38,11 @@ func (a App) mainView() string {
 	// Set contextual hints based on current view
 	switch a.currentView {
 	case viewAgents:
-		a.headerView.SetHint("Enter:open  a:attend  *:pin  B:starred  t:traces  w:timeline  c:costs  T:tasks  S:sessions  P:plugins  M:system  R:profiles  C:copy-id  F:focus-tab  d:diff  :new:launch  x:kill  s:sort  /:filter  ?:help")
+		a.headerView.SetHint("Enter:open  a:attend  *:pin  B:starred  t:traces  w:timeline  c:costs  T:tasks  S:sessions  P:plugins  M:system  R:profiles  C:copy-cmd  F:focus-tab  d:diff  :new:launch  x:kill  s:sort  /:filter  ?:help")
 	case viewLogs:
-		a.headerView.SetHint("j/k:scroll  Enter:expand  a:annotate  N:note  *:pin  C:copy-id  $:costs  :export  :export-otel  Esc:back")
+		a.headerView.SetHint("j/k:scroll  Enter:expand  a:annotate  N:note  *:pin  C:copy-cmd  $:costs  :export  :export-otel  Esc:back")
 	case viewSessions:
-		hint := "j/k:nav  Enter:resume  B:toggle-perms  *:pin  t:titles  C:copy-id  P:path-filter  F:find-content  s:sort  /:filter  A:all  a:annotate  f:failure-mode  N:note  R:roi  I:roi-detail  d:delete  D:cleanup  p:preview"
+		hint := "j/k:nav  Enter:resume  B:toggle-perms  *:pin  t:titles  C:copy-cmd  P:path-filter  F:find-content  s:sort  /:filter  A:all  a:annotate  f:failure-mode  N:note  R:roi  I:roi-detail  d:delete  D:cleanup  p:preview"
 		if a.sessionsView.ShowSubagents() {
 			hint += "  H:hide-agents"
 		} else {
@@ -321,7 +321,7 @@ const (
 	costsKeysHint          = "Esc:back  ?:help"
 	teamsKeysHint          = "Esc:back  ?:help"
 	tasksKeysHint          = "j/k:nav  g/G:top/bottom  :new:launch  Esc:back" // :new opens the agent launcher
-	starredKeysHint        = "j/k:nav  *:unpin  /:filter  s:sort  p:preview  Esc:back"
+	starredKeysHint        = "j/k:nav  Enter:resume  C:copy-cmd  *:unpin  s:sort  p:preview  Esc:back"
 	healthKeysHint         = "Esc:back  :health to refresh"
 	pluginKeysHint         = "j/k:scroll  d/u:page  r:refresh  Esc:back"
 	systemOverviewKeysHint = "j/k:move  Enter:open  a:act  1-6:page  r:refresh  Esc:back"
@@ -405,7 +405,7 @@ func (a App) renderStatusBar() string {
 	} else if a.currentView == viewLogs {
 		hints = " j/k:turns  Enter:expand  a:annotate  N:note  $:costs  /:filter  :export  :export-otel  Esc:back"
 	} else if a.currentView == viewSessions {
-		hints = " j/k:nav  Enter:resume  C:copy-id  F:find-content  s:sort  /:filter  A:all  a:annotate  f:failure-mode  N:note  d:delete  D:cleanup  p:preview  Esc:back"
+		hints = " j/k:nav  Enter:resume  C:copy-cmd  F:find-content  s:sort  /:filter  A:all  a:annotate  f:failure-mode  N:note  d:delete  D:cleanup  p:preview  Esc:back"
 		if a.sessionsView.HasActiveFilter() {
 			hints += "  [Esc clears filter]"
 		}
