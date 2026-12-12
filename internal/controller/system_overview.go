@@ -84,11 +84,7 @@ func SystemOverview(s SystemSnapshot) Overview {
 			if svc.State == ServiceDown {
 				level = FindingFail
 			}
-			key := svc.ID
-			if key == "" {
-				key = svc.Name
-			}
-			add(NeedsYou{ID: AttentionID(key, a.Kind, a.Problem), Text: svc.Name + ": " + a.Problem, Level: level, Page: PageServices,
+			add(NeedsYou{ID: svc.attentionID(a), Text: svc.Name + ": " + a.Problem, Level: level, Page: PageServices,
 				Fix: a.Fix, Kind: a.Kind, Service: svc.ID})
 		}
 	}

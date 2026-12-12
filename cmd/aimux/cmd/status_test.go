@@ -269,13 +269,14 @@ func statusOverviewOf(t *testing.T, cliBuild string, rows ...controller.ServiceS
 	return controller.ServicesOverview(t.Context(), cliBuild, probes, time.Second)
 }
 
-// A fix too wide for its column (remote serve's restart command and what can stop it) gets a line of its own under
-// its problem, whole, instead of being cut; the other rows keep their columns.
-func TestStatus_WideFixGetsItsOwnLine(t *testing.T) {
+// A problem too long to share a line with its fix (remote serve's, which says what can keep the restart from
+// taking effect) goes on lines of its own, wrapped at 99 columns and whole, with the fix under it, so the fix stays
+// a command that runs as pasted; the other rows keep their columns.
+func TestStatus_LongProblemGetsItsOwnLines(t *testing.T) {
 	o, now := statusTestOverview()
 	o.Services = append(o.Services, controller.ServiceStatus{
 		Name: "remote serve", State: controller.ServiceOK, Build: "v0.14.0-150-gabc1234", Address: "127.0.0.1:7382",
-		Attention: []controller.Attention{{Problem: "build 150 is older than the CLI (184)", Fix: remoteFix}},
+		Attention: []controller.Attention{{Problem: "build 150 is older than the CLI (184); " + remoteCaveat, Fix: remoteFix}},
 	})
 	var out bytes.Buffer
 	_ = runStatus(context.Background(), o, &out, now, false)
@@ -283,11 +284,32 @@ func TestStatus_WideFixGetsItsOwnLine(t *testing.T) {
 	want := `NEEDS ATTENTION                                   FIX
 tool gateway: 1 of 5 backends down (slack)        aimux mcp proxy status
 mcp proxy: build 128 is older than the CLI (184)  aimux mcp proxy restart
-remote serve: build 150 is older than the CLI (184)
+remote serve: build 150 is older than the CLI (184); if Wingman's fallback holds the socket, the
+  restarted serve refuses until the fallback exits after 30 idle minutes or its pid, named in the
+  job's log, is stopped
   ` + remoteFix + `
 `
 	if !strings.HasSuffix(got, want) {
 		t.Fatalf("status:\n%s\nwant it to end with:\n%s", got, want)
+	}
+}
+
+// A row fits the table while its problem, two spaces and its fix take at most 99 columns; one more and it goes on
+// lines of its own.
+func TestStatus_LongProblemBoundary(t *testing.T) {
+	const fix = "aimux mcp proxy restart" // 23 columns
+	for width, ownLine := range map[int]bool{99 - 2 - len(fix): false, 99 - 2 - len(fix) + 1: true} {
+		problem := strings.Repeat("x", width-len("collector: "))
+		o := controller.StatusOverview{CLIBuild: "v0.14.0-184-g398934a7", Services: []controller.ServiceStatus{{
+			Name: "collector", State: controller.ServiceOK, Attention: []controller.Attention{{Problem: problem, Fix: fix}},
+		}}}
+		var out bytes.Buffer
+		_ = runStatus(context.Background(), o, &out, time.Now(), false)
+		inColumn := strings.Contains(out.String(), "collector: "+problem+"  "+fix+"\n")
+		below := strings.Contains(out.String(), "collector: "+problem+"\n  "+fix+"\n")
+		if inColumn == ownLine || below != ownLine {
+			t.Errorf("a %d-column problem: in the column %v, on its own line %v; want own line %v\n%s", width, inColumn, below, ownLine, out.String())
+		}
 	}
 }
 
@@ -305,5 +327,44 @@ func TestStatus_WideFixBoundary(t *testing.T) {
 		if inColumn == ownLine || below != ownLine {
 			t.Errorf("a %d-column fix: in the column %v, on its own line %v; want own line %v\n%s", width, inColumn, below, ownLine, out.String())
 		}
+	}
+}
+
+// When the rows do not fit 99 columns together, the row whose problem and fix are widest together leaves the table
+// first (the first of equals), whatever its place, and the rest stay in their columns.
+func TestStatus_WidestRowLeavesTheTableFirst(t *testing.T) {
+	row := func(name string, problem, fix int) controller.ServiceStatus {
+		return controller.ServiceStatus{Name: name, State: controller.ServiceOK, Attention: []controller.Attention{{
+			Problem: strings.Repeat("p", problem-len(name+": ")), Fix: "aimux " + strings.Repeat("f", fix-len("aimux "))}}}
+	}
+	text := func(s controller.ServiceStatus) (string, string) {
+		return s.Name + ": " + s.Attention[0].Problem, s.Attention[0].Fix
+	}
+	// narrow: 70 + 10 = 80 wide; wide: 40 + 50 = 90, the widest; together 70 + 2 + 50 does not fit.
+	narrow, wide := row("narrow", 70, 10), row("wide", 40, 50)
+	// equalA and equalB are both 90 wide; either alone fits.
+	equalA, equalB := row("equalA", 70, 20), row("equalB", 50, 40)
+	for _, tc := range []struct {
+		name         string
+		rows         []controller.ServiceStatus
+		table, below controller.ServiceStatus
+	}{
+		{"widest last", []controller.ServiceStatus{narrow, wide}, narrow, wide},
+		{"widest first", []controller.ServiceStatus{wide, narrow}, narrow, wide},
+		{"equals: the first leaves", []controller.ServiceStatus{equalA, equalB}, equalB, equalA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			_ = runStatus(context.Background(), controller.StatusOverview{CLIBuild: "v0.14.0-184-g398934a7", Services: tc.rows}, &out, time.Now(), false)
+			got := out.String()
+			problem, fix := text(tc.table)
+			if !strings.Contains(got, "\n"+problem+"  "+fix+"\n") {
+				t.Errorf("%s is not in the table:\n%s", tc.table.Name, got)
+			}
+			problem, fix = text(tc.below)
+			if !strings.Contains(got, "\n"+problem+"\n  "+fix+"\n") {
+				t.Errorf("%s is not on lines of its own:\n%s", tc.below.Name, got)
+			}
+		})
 	}
 }

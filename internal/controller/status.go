@@ -77,16 +77,20 @@ type ServiceStatus struct {
 	LastActivity *time.Time   `json:"last_activity,omitempty"`
 	ActivityNote string       `json:"activity_note,omitempty"`
 	RestartFix   string       `json:"-"`
-	Attention    []Attention  `json:"attention,omitempty"`
+	// RestartCaveat is what can keep RestartFix from taking effect; it is said in every problem RestartFix fixes,
+	// so the fix stays a command that runs as pasted.
+	RestartCaveat string      `json:"-"`
+	Attention     []Attention `json:"attention,omitempty"`
 }
 
 type StatusProbe struct {
 	ID   string // the service's ID in the parts registry; the row carries it
 	Name string
 	// Address and RestartFix fill the row when the probe gives no answer in time.
-	Address    string
-	RestartFix string
-	Run        func(ctx context.Context) ServiceStatus
+	Address       string
+	RestartFix    string
+	RestartCaveat string
+	Run           func(ctx context.Context) ServiceStatus
 }
 
 type StatusOverview struct {
@@ -109,7 +113,7 @@ func ServicesOverview(ctx context.Context, cliBuild string, probes []StatusProbe
 		service := &overview.Services[i]
 		addReasonItem(service)
 		if problem, older := olderBuild(service, cliBuild); older {
-			service.Attention = append(slices.Clone(service.Attention), Attention{Problem: problem, Fix: service.RestartFix, Kind: AttentionOlderBuild})
+			service.Attention = append(slices.Clone(service.Attention), Attention{Problem: withCaveat(problem, service.RestartCaveat), Fix: service.RestartFix, Kind: AttentionOlderBuild})
 		}
 	}
 	return overview
@@ -132,7 +136,30 @@ func addReasonItem(service *ServiceStatus) {
 	if slices.ContainsFunc(service.Attention, func(item Attention) bool { return item.Problem == problem }) {
 		return
 	}
-	service.Attention = append([]Attention{{Problem: problem, Fix: service.RestartFix}}, service.Attention...)
+	service.Attention = append([]Attention{{Problem: withCaveat(problem, service.RestartCaveat), Fix: service.RestartFix}}, service.Attention...)
+}
+
+// attentionID is the ID of one of the service's items, from its problem before withCaveat added the restart caveat:
+// the caveat's words (a job's path) may change while the problem stays the same one, and the needs-you watcher
+// keys its notifications on the ID.
+func (s ServiceStatus) attentionID(item Attention) string {
+	key := s.ID
+	if key == "" {
+		key = s.Name
+	}
+	problem := item.Problem
+	if s.RestartCaveat != "" {
+		problem = strings.TrimSuffix(problem, "; "+s.RestartCaveat)
+	}
+	return AttentionID(key, item.Kind, problem)
+}
+
+// withCaveat is a problem the restart fixes, with what can keep that restart from taking effect.
+func withCaveat(problem, caveat string) string {
+	if caveat == "" {
+		return problem
+	}
+	return problem + "; " + caveat
 }
 
 // olderBuild reports whether the service runs an older build than the CLI. Two git describe builds of the same tag
@@ -228,7 +255,7 @@ func runStatusProbe(ctx context.Context, probe StatusProbe, limit time.Duration)
 		default:
 			return ServiceStatus{
 				ID: probe.ID, Name: probe.Name, State: ServiceDown, Reason: fmt.Sprintf("no answer in %s", limit),
-				Address: probe.Address, RestartFix: probe.RestartFix,
+				Address: probe.Address, RestartFix: probe.RestartFix, RestartCaveat: probe.RestartCaveat,
 			}
 		}
 	}
@@ -239,11 +266,7 @@ func (o StatusOverview) Attention() []Attention {
 	var items []Attention
 	for _, service := range o.Services {
 		for _, item := range service.Attention {
-			key := service.ID
-			if key == "" {
-				key = service.Name
-			}
-			item.ID = AttentionID(key, item.Kind, item.Problem)
+			item.ID = service.attentionID(item)
 			item.Problem = service.Name + ": " + item.Problem
 			item.Service = service.ID
 			items = append(items, item)

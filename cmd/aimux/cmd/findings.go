@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
 
 	"github.com/zanetworker/aimux/internal/config"
@@ -145,13 +146,25 @@ func writeFindings(out io.Writer, report controller.FindingsReport, since string
 				mark = "!"
 			}
 			_, _ = fmt.Fprintf(&text, "\n%s %s\n", mark, printable(f.Title))
+			// A name too long for its column (a service's problem with what can keep its restart from taking
+			// effect) is not cut: it goes on lines of its own, wrapped at 95 columns, with its value under it.
+			// Widths are terminal cells: a full-width character takes two.
 			width := 0
 			for _, row := range f.Rows {
-				width = max(width, len([]rune(printable(row.Name))))
+				if w := runewidth.StringWidth(printable(row.Name)); w <= findingNameWidth {
+					width = max(width, w)
+				}
 			}
-			width = min(width, findingNameWidth)
 			for _, row := range f.Rows {
-				_, _ = fmt.Fprintf(&text, "    %-*s  %s\n", width, cut(printable(row.Name), findingNameWidth), printable(row.Value))
+				name := printable(row.Name)
+				if w := runewidth.StringWidth(name); w <= findingNameWidth {
+					_, _ = fmt.Fprintf(&text, "    %s%s  %s\n", name, strings.Repeat(" ", width-w), printable(row.Value))
+					continue
+				}
+				for _, line := range wrapWords(name, 91, 2) {
+					text.WriteString("    " + line + "\n")
+				}
+				_, _ = fmt.Fprintf(&text, "      %s\n", printable(row.Value))
 			}
 			if f.Fix != "" {
 				_, _ = fmt.Fprintf(&text, "    do: %s\n", printable(f.Fix))

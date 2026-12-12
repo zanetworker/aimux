@@ -61,7 +61,7 @@ func defaultStatusEnv(home, version string, cfg config.Config) statusEnv {
 		remoteLocalOnly: remoteServeLocalOnly(remoteJob),
 		plistDir:        filepath.Join(home, "Library", "LaunchAgents"),
 		cliVersion:      version,
-		gatewayStatus:   gateway.Status,
+		gatewayStatus: gateway.Status,
 	}
 }
 
@@ -190,30 +190,66 @@ func writeStatusTable(o controller.StatusOverview, out io.Writer, now time.Time,
 
 	if len(items) > 0 {
 		text.WriteByte('\n')
-		const maxFixWidth = 70
-		// A fix wider than its column is not cut: it goes under its problem, after the others, whole.
-		fixWidth := len("FIX")
-		var wide []controller.Attention
-		for _, item := range items {
-			if w := runewidth.StringWidth(printable(item.Fix)); w > maxFixWidth {
-				wide = append(wide, item)
-			} else {
-				fixWidth = max(fixWidth, runewidth.StringWidth(statusCell(item.Fix, maxFixWidth)))
-			}
-		}
-		_, _ = fmt.Fprintln(table, "NEEDS ATTENTION\tFIX")
+		const maxFixWidth, lineWidth = 70, 99
+		// A row whose problem, two spaces and fix would pass 99 columns is not cut: its problem goes on lines of
+		// its own, wrapped and whole, and its fix under it, whole, after the other rows. So is a fix wider than its
+		// column. The longest such row leaves the table first, until the rest fit.
+		var inTable []controller.Attention
 		for _, item := range items {
 			if runewidth.StringWidth(printable(item.Fix)) <= maxFixWidth {
-				_, _ = fmt.Fprintf(table, "%s\t%s\n", statusCell(item.Problem, 99-2-fixWidth), statusCell(item.Fix, maxFixWidth))
+				inTable = append(inTable, item)
 			}
 		}
+		for {
+			widest, problemWidth, fixWidth := -1, 0, len("FIX")
+			for i, item := range inTable {
+				p, f := runewidth.StringWidth(printable(item.Problem)), runewidth.StringWidth(printable(item.Fix))
+				problemWidth, fixWidth = max(problemWidth, p), max(fixWidth, f)
+				if widest < 0 || p+f > runewidth.StringWidth(printable(inTable[widest].Problem))+runewidth.StringWidth(printable(inTable[widest].Fix)) {
+					widest = i
+				}
+			}
+			if widest < 0 || problemWidth+2+fixWidth <= lineWidth {
+				break
+			}
+			inTable = slices.Delete(inTable, widest, widest+1)
+		}
+		_, _ = fmt.Fprintln(table, "NEEDS ATTENTION\tFIX")
+		for _, item := range inTable {
+			_, _ = fmt.Fprintf(table, "%s\t%s\n", statusCell(item.Problem, lineWidth), statusCell(item.Fix, maxFixWidth))
+		}
 		_ = table.Flush()
-		for _, item := range wide {
-			_, _ = fmt.Fprintf(&text, "%s\n  %s\n", statusCell(item.Problem, 99), printable(item.Fix))
+		for _, item := range items {
+			if slices.Contains(inTable, item) {
+				continue
+			}
+			for _, line := range wrapWords(printable(item.Problem), lineWidth, 2) {
+				text.WriteString(line + "\n")
+			}
+			_, _ = fmt.Fprintf(&text, "  %s\n", printable(item.Fix))
 		}
 	}
 	_, err := io.WriteString(out, text.String())
 	return err
+}
+
+// wrapWords breaks text between words so no line passes width, later lines starting with hang spaces; a word longer
+// than a line keeps a line of its own, whole.
+func wrapWords(text string, width, hang int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		switch {
+		case line == "":
+			line = word
+		case runewidth.StringWidth(line)+1+runewidth.StringWidth(word) > width:
+			lines = append(lines, line)
+			line = strings.Repeat(" ", hang) + word
+		default:
+			line += " " + word
+		}
+	}
+	return append(lines, line)
 }
 
 func statusColumns(service controller.ServiceStatus, now time.Time) (build, up, addr, activity string) {

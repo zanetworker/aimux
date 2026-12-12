@@ -180,7 +180,9 @@ func TestUpgradeTargets_SelectsByName(t *testing.T) {
 		t.Fatalf("tool-gateway: %v; want its own command named", err)
 	}
 	_, err = upgradeTargets([]string{"remote-serve"})
-	if want := "upgrade does not move the remote serve yet; update it with: launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve (" + remoteRestartCaveat + ")"; err == nil || err.Error() != want {
+	// The command ends the message, alone, so it runs as pasted; what it needs first and what can stop it come before.
+	if want := "upgrade does not move the remote serve yet. A restart starts the program the loaded job runs, whatever " +
+		"build is there now (launchctl print names it); " + remoteCaveat + ". Update it with: " + remoteFix; err == nil || err.Error() != want {
 		t.Fatalf("remote-serve: %v; want %q", err, want)
 	}
 }
