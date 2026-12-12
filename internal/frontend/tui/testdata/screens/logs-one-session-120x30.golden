@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Logs [PID 101]                                            Permission alerts need `aimux remote hooks install`
- ❯ j/k scroll  Enter expand  a annotate  N note  * pin  C copy-id  $ costs  :export  :export-otel  Esc back
+ ❯ j/k scroll  Enter expand  a annotate  N note  * pin  C copy-cmd  $ costs  :export  :export-otel  Esc back
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
    1 turns | 1 actions | 0 errors | $0.02 total | Rd:1
 

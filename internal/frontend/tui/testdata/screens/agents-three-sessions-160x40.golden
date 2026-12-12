@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │                                       / _` | | '  \ || \ \ /
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯                                       \__,_|_|_|_|_\_,_/_\_\
  Agents                                                                                                     Permission alerts need `aimux remote hooks install`
- ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T tasks  S sessions  P plugins  M system  R profiles  C copy-id  F focus-tab  d diff …
+ ❯ Enter open  a attend  * pin  B starred  t traces  w timeline  c costs  T tasks  S sessions  P plugins  M system  R profiles  C copy-cmd  F focus-tab  d diff…
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  NAME                   AGENT    MODEL        BRANCH       LAST           AGE    COST           │ api
   ▸▶ api                claude   sonnet-4.6   feat/auth                   2h     $0.00          │ Provider: claude  Model: sonnet-4.6

@@ -192,7 +192,8 @@ type SessionsView struct {
 	sortDirToggled bool      // true after first 's' press toggled direction
 
 	// Delete confirmation
-	deleteMode bool // true when showing delete confirmation
+	deleteMode   bool             // true when showing delete confirmation
+	deleteTarget *history.Session // the session the confirmation names; y deletes that one or nothing
 
 	// Cleanup mode
 	cleanupMode   bool
@@ -254,6 +255,7 @@ func NewSessionsView() *SessionsView {
 // SetSessions updates the session list.
 func (v *SessionsView) SetSessions(sessions []history.Session) {
 	v.sessions = sessions
+	v.closeStaleDelete()
 	if v.cursor >= len(sessions) {
 		v.cursor = len(sessions) - 1
 	}
@@ -325,10 +327,11 @@ func (v *SessionsView) SelectedSession() *history.Session {
 	if len(visible) == 0 || v.cursor >= len(visible) {
 		return nil
 	}
-	// Find the matching session in the original slice by ID
-	targetID := visible[v.cursor].ID
+	// Find the matching session in the original slice: by file and id, since
+	// two folders can hold a copy of one transcript under the same id.
+	target := visible[v.cursor]
 	for i := range v.sessions {
-		if v.sessions[i].ID == targetID {
+		if v.sessions[i].FilePath == target.FilePath && v.sessions[i].ID == target.ID {
 			return &v.sessions[i]
 		}
 	}
@@ -517,6 +520,8 @@ func (v *SessionsView) Update(msg tea.Msg) tea.Cmd {
 				return nil
 			}
 			v.deleteMode = true
+			target := *s
+			v.deleteTarget = &target
 		case "D":
 			v.enterCleanupMode()
 		case "s":
@@ -594,6 +599,7 @@ func (v *SessionsView) HandleContentSearchResult(msg SessionContentSearchResultM
 	}
 	v.cursor = 0
 	v.previewLogs = nil
+	v.closeStaleDelete()
 }
 
 // SetContentSearch wires content search (the shared internal/search index);
@@ -733,14 +739,14 @@ func (v *SessionsView) handleDeleteKey(msg tea.KeyMsg) tea.Cmd {
 	switch msg.String() {
 	case "y", "Y":
 		v.deleteMode = false
-		s := v.SelectedSession()
+		s := v.deleteTargetSession()
 		if s == nil {
-			return nil
+			return nil // the session the prompt named is no longer listed
 		}
 		session := *s
 		// Remove from the sessions list
 		for i := range v.sessions {
-			if v.sessions[i].ID == session.ID {
+			if v.sessions[i].FilePath == session.FilePath && v.sessions[i].ID == session.ID {
 				v.sessions = append(v.sessions[:i], v.sessions[i+1:]...)
 				break
 			}
@@ -757,6 +763,30 @@ func (v *SessionsView) handleDeleteKey(msg tea.KeyMsg) tea.Cmd {
 		v.deleteMode = false
 	}
 	return nil
+}
+
+// deleteTargetSession is the session the delete confirmation named, while it
+// is still the selected row (the highlighted one the prompt is about), or nil:
+// a scan, a sort or a search result can change the rows or move the cursor
+// while the prompt is open, and y must delete only the session the screen
+// shows it is about.
+func (v *SessionsView) deleteTargetSession() *history.Session {
+	if v.deleteTarget == nil {
+		return nil
+	}
+	if sel := v.SelectedSession(); sel != nil && sel.FilePath == v.deleteTarget.FilePath && sel.ID == v.deleteTarget.ID {
+		return sel
+	}
+	return nil
+}
+
+// closeStaleDelete closes the delete prompt when the rows change under it (new
+// sessions, a search result) and its session is no longer the selected row, so
+// the next key is not taken as its "no". The cursor is not moved to follow it.
+func (v *SessionsView) closeStaleDelete() {
+	if v.deleteMode && v.deleteTargetSession() == nil {
+		v.deleteMode, v.deleteTarget = false, nil
+	}
 }
 
 // applyTagSuggestion replaces the current partial tag with the selected suggestion.
@@ -1299,7 +1329,7 @@ func (v *SessionsView) View() string {
 		b.WriteString("\n  " + sessDimStyle.Render("  Enter:save  Esc:cancel  (e.g. 3 = 3x faster, 0 = clear)"))
 	}
 	if v.deleteMode {
-		s := v.SelectedSession()
+		s := v.deleteTargetSession()
 		if s != nil {
 			title := shownText(history.ShownTitle(*s))
 			if r := []rune(title); len(r) > 50 {

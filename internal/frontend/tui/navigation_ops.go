@@ -672,9 +672,7 @@ func (a App) openSessions() (tea.Model, tea.Cmd) {
 	}
 
 	a.sessionsView.SetHourlyRate(a.cfg.ROI.HourlyRate)
-	if a.sessionsView.ResumeMode() == "" {
-		a.sessionsView.SetResumeMode(controller.ResolveMode("", a.cfg.DefaultMode))
-	}
+	a.startResumeMode(a.sessionsView)
 
 	load := a.loadSessions(dir)
 	m, cmd := a.navigateTo(viewSessions, "Sessions")
@@ -758,7 +756,17 @@ func (a App) openStarred() (tea.Model, tea.Cmd) {
 	}
 	a.starredView.SetSessions(starred)
 	a.starredView.SetShowAll(true)
+	a.startResumeMode(a.starredView)
 	return a.navigateTo(viewStarred, "Starred")
+}
+
+// startResumeMode gives a sessions list (the sessions view or Starred) the
+// owner's default mode the first time it opens, so its badge shows the mode
+// Enter resumes with; a mode set on the list stays.
+func (a *App) startResumeMode(list *views.SessionsView) {
+	if list.ResumeMode() == "" {
+		list.SetResumeMode(controller.ResolveMode("", a.cfg.DefaultMode))
+	}
 }
 
 func (a App) navigateBack() (tea.Model, tea.Cmd) {
@@ -833,10 +841,11 @@ func (a App) copySessionID() (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
-// copySessionIDFromSessions copies the selected past session's ID (as a resume command) to the clipboard.
+// copySessionIDFromSessions copies the session selected in a sessions list
+// (the sessions view or the Starred list) to the clipboard, as a resume command.
 
-func (a App) copySessionIDFromSessions() (tea.Model, tea.Cmd) {
-	sel := a.sessionsView.SelectedSession()
+func (a App) copySessionIDFromSessions(list *views.SessionsView) (tea.Model, tea.Cmd) {
+	sel := list.SelectedSession()
 	if sel == nil || sel.ID == "" {
 		a.statusHint = "No session ID available"
 		return a, nil

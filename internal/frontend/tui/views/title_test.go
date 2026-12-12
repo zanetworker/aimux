@@ -1,6 +1,7 @@
 package views
 
 import (
+	tea "github.com/charmbracelet/bubbletea"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,7 +61,7 @@ func TestSessionsView_DeletePromptShowsTheTitleRule(t *testing.T) {
 		v.SetSessions(titleSessions())
 		v.SetSize(200, 40)
 		v.cursor = i
-		v.deleteMode = true
+		v.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
 		out = append(out, v.View())
 	}
 	all := strings.Join(out, "\n")
@@ -144,7 +145,7 @@ func TestSessionsView_DeletePromptAndCleanupCutByRunes(t *testing.T) {
 	v := NewSessionsView()
 	v.SetSessions([]history.Session{s})
 	v.SetSize(200, 40)
-	v.deleteMode = true
+	v.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
 	out := v.View()
 	prompt := out[strings.Index(out, "Delete \""):] // the list row uses the shared byte-based truncate
 	if !utf8.ValidString(prompt) || !strings.Contains(prompt, `Delete "`+strings.Repeat("é", 47)+`..."`) {

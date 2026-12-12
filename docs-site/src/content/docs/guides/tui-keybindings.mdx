@@ -11,7 +11,7 @@ description: Keyboard shortcuts for the terminal dashboard.
 | `j` / `k` | Move selection down/up |
 | `Tab` / `x` | Expand/collapse process tree |
 | `*` | Pin/unpin session (star) |
-| `B` | Open starred sessions tab |
+| `B` | Open starred sessions tab. There, as on the sessions list, `Enter` resumes the selected session, `C` copies its resume command, and `B` toggles the resume's permission mode between `default` and `bypass` |
 | `S` | Open sessions browser |
 | `t` | Open the trace. `G` jumps to the last turn; the turn counter stays visible when the attention header changes height. |
 | `w` | Open the timeline: every model and tool call of the session on a clock, from the ledger (`[`/`]` turns, `0` whole session, `Enter` opens the trace at the selected call) |
@@ -98,7 +98,7 @@ A session that is open leads its title with what it is doing: **needs you** (in 
 | `a` / `v` | Cycle annotation (achieved, partial, failed, abandoned) |
 | `f` | Set failure-mode tag |
 | `N` | Add/edit note |
-| `C` | Copy session ID to clipboard |
+| `C` | Copy the session's resume command (`cd <project> && claude --resume <id>`) to the clipboard |
 | `p` | Toggle trace preview pane |
 | `d` | Delete session (with confirmation) |
 | `D` | Cleanup mode (find duplicates/empty sessions) |

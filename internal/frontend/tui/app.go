@@ -1597,8 +1597,11 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if a.currentView == viewAgents {
 			return a.copySessionID()
 		}
-		if a.currentView == viewSessions {
-			return a.copySessionIDFromSessions()
+		if a.currentView == viewSessions && !a.sessionsView.HasActiveInput() { // in its filter, C is text
+			return a.copySessionIDFromSessions(a.sessionsView)
+		}
+		if a.currentView == viewStarred && !a.starredView.HasActiveInput() { // in its filter, C is text
+			return a.copySessionIDFromSessions(a.starredView)
 		}
 		if a.currentView == viewLogs {
 			return a.copySessionIDFromTrace()
@@ -1742,6 +1745,11 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Enter in sessions view -> resume
 		if a.currentView == viewSessions {
 			cmd := a.sessionsView.Update(msg)
+			return a, cmd
+		}
+		// Enter on the Starred list -> resume, as on the sessions list (in its filter Enter does nothing, as before)
+		if a.currentView == viewStarred && !a.starredView.HasActiveInput() {
+			cmd := a.starredView.Update(msg)
 			return a, cmd
 		}
 		return a.handleEnter()

@@ -89,7 +89,7 @@ func (v *HelpView) View() string {
 	v.writeHelp(&b, "o", "Toggle archived agents visibility")
 	v.writeHelp(&b, "*", "Star/pin selected session")
 	v.writeHelp(&b, "B", "Starred sessions view")
-	v.writeHelp(&b, "C", "Copy session ID to clipboard")
+	v.writeHelp(&b, "C", "Copy the session's resume command to the clipboard")
 	v.writeHelp(&b, "F", "Focus the agent's own terminal pane (iTerm2)")
 	v.writeHelp(&b, "d", "Toggle git diff preview in right panel (from 100 columns wide)")
 	v.writeHelp(&b, "Tab", "Expand or collapse the selected session's process group")
