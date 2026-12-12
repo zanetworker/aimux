@@ -330,3 +330,28 @@ func TestTotalCost_SandboxRowsKeyedBySandbox(t *testing.T) {
 		t.Errorf("projects %+v; want one at 3", got)
 	}
 }
+
+// Apply names what each ledger-priced cost is counted once by (CostKey), so a frontend summing the costs itself (the
+// dashboard) counts by the same rule as TotalCost: the session, or the sandbox for a sandbox row; nothing for a cost
+// the ledger did not give.
+func TestSessionSpend_SetsTheCostKey(t *testing.T) {
+	dir := meterLedger(t,
+		sandboxSessionLine("q1", "box", meterDay), opusCall("q1", meterDay, 1000),
+		opusCall("host", meterDay, 2000))
+	s := &SessionSpend{LedgerDir: dir}
+	s.Refresh()
+	agents := []agent.Agent{
+		{SandboxName: "box", Location: "remote", CostUnknown: true},
+		{SandboxName: "box", Location: "remote", CostUnknown: true},
+		{SessionID: "host"},
+		{SessionID: "direct", EstCostUSD: 0.5},
+		{SandboxName: "bypass", Location: "remote", CostUnknown: true},
+	}
+	s.Apply(agents)
+	want := []string{"sandbox:box", "sandbox:box", "host", "", ""}
+	for i, a := range agents {
+		if a.CostKey != want[i] {
+			t.Errorf("agent %d CostKey %q; want %q", i, a.CostKey, want[i])
+		}
+	}
+}

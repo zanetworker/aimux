@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/config"
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/ledger"
 )
 
 func TestSSEStreamsAgentState(t *testing.T) {
@@ -196,4 +199,79 @@ func TestSSENoBadgesWhenNoBadgeRules(t *testing.T) {
 		}
 		break
 	}
+}
+
+// A sandbox listed twice (two gateways, or a duplicate row) is one sandbox's spend. The dashboard sums the costs it
+// is sent, so both the agents stream and /api/agents carry the key the Go totals count each ledger cost once by
+// (controller.TotalCost); the stream keeps both rows, as DedupBySession keeps every row without a session.
+func TestAgentsCarryTheCostKey(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ledger")
+	w, err := ledger.OpenWriter(dir, "model-proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-time.Hour)
+	w.Write(ledger.Line{Kind: ledger.KindSession, Session: "q1", At: at, Harness: "claude-code", Place: ledger.PlaceSandbox, Sandbox: "box", Learned: ledger.LearnedSeen})
+	w.Write(ledger.Line{Kind: ledger.KindModelCall, Session: "q1", At: at, Engine: "anthropic", RequestModel: "claude-opus-5-5",
+		ResponseModel: "claude-opus-5-5", InputTokens: 1000, Outcome: ledger.OutcomeOK})
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	spend := &controller.SessionSpend{LedgerDir: dir}
+	spend.Refresh()
+	s := NewServer(0)
+	s.SetSpend(spend)
+	s.SetDiscoverFunc(func() ([]agent.Agent, error) {
+		return []agent.Agent{
+			{PID: 1, SandboxName: "box", Location: "remote", CostUnknown: true},
+			{PID: 1, SandboxName: "box", Location: "remote", CostUnknown: true},
+			{PID: 2, SessionID: "direct", EstCostUSD: 0.5},
+		}, nil
+	})
+
+	rec := httptest.NewRecorder()
+	s.handleAgents(rec, httptest.NewRequest(http.MethodGet, "/api/agents", nil))
+	var listed struct {
+		Agents []map[string]any `json:"agents"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed.Agents) != 3 {
+		t.Fatalf("/api/agents: %v %s", err, rec.Body.String())
+	}
+	for i, want := range []string{"sandbox:box", "sandbox:box", ""} {
+		if got := listed.Agents[i]["costKey"]; got != want {
+			t.Errorf("/api/agents agent %d costKey %v; want %q", i, got, want)
+		}
+	}
+
+	go func() { _ = s.Start() }()
+	defer s.Stop()
+	time.Sleep(100 * time.Millisecond)
+	resp, err := http.Get(s.URL() + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 1<<20), 1<<20)
+	for scanner.Scan() {
+		data, ok := strings.CutPrefix(scanner.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var streamed struct {
+			Agents []struct{ CostKey string } `json:"agents"`
+		}
+		if err := json.Unmarshal([]byte(data), &streamed); err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, a := range streamed.Agents {
+			keys = append(keys, a.CostKey)
+		}
+		if strings.Join(keys, ",") != "sandbox:box,sandbox:box," {
+			t.Errorf("stream cost keys %q; want both sandbox rows keyed sandbox:box and the other none", keys)
+		}
+		return
+	}
+	t.Fatal("no agents event")
 }

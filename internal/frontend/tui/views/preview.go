@@ -155,7 +155,7 @@ func (p *PreviewPane) SetAgent(a *agent.Agent) tea.Cmd {
 		fileChanged := a.SessionFile != p.agent.SessionFile
 		p.agent = a
 		if p.logsView != nil && !fileChanged {
-			p.logsView.SetSessionCost(a.EstCostUSD)
+			p.logsView.SetCostOf(*a)
 			return nil
 		}
 		if !hasTrace(a) || p.parser == nil {
@@ -217,7 +217,7 @@ func hasTrace(a *agent.Agent) bool {
 // startTrace shows an empty trace for a and returns the command loading it.
 func (p *PreviewPane) startTrace(a *agent.Agent) tea.Cmd {
 	p.logsView = NewLogsView(a.PID, a.SessionFile, nil)
-	p.logsView.SetSessionCost(a.EstCostUSD)
+	p.logsView.SetCostOf(*a)
 	p.logsView.SetPartial(p.tail)
 	p.logsView.compact = true // no interactive hints in preview
 	p.resizeLogsView(headerRowsEstimate)

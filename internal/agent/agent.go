@@ -130,7 +130,11 @@ type Agent struct {
 	// CostFromLedger on a sandbox row (no SessionID) is the spend of the ledger sessions recorded in that sandbox.
 	// CostUnknown: nothing measured this agent's spend (a sandbox whose model calls bypass the model proxy), so
 	// EstCostUSD is no figure at all and is shown as --.
-	CostUnknown  bool
+	CostUnknown bool
+	// CostKey is what a ledger-priced cost is counted once by in a total (controller.TotalCost's rule, set by
+	// controller.SessionSpend): the session, or "sandbox:<name>" for a sandbox row; empty for a cost the ledger did not
+	// give. The dashboard sums the costs it is sent by it.
+	CostKey      string
 	TeamName     string
 	TaskID       string
 	TaskSubject  string
@@ -245,6 +249,12 @@ func (a Agent) FormatCPU() string {
 // gateway's list): its age is the sandbox's life and its cost the sandbox's, not one session's.
 func (a Agent) SandboxRow() bool {
 	return a.SessionID == "" && a.SandboxName != ""
+}
+
+// SandboxTotal reports whether the agent's cost is its sandbox's ledger total (every session recorded in the sandbox
+// since its creation), not one session's: a trace showing one session labels the figure so.
+func (a Agent) SandboxTotal() bool {
+	return a.SandboxRow() && a.CostFromLedger
 }
 
 // FormatCost returns the estimated cost formatted as a dollar amount.
