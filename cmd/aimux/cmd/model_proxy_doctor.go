@@ -124,6 +124,13 @@ func proxyDoctorReport(ctx context.Context, port int, d doctorDeps, shell bool) 
 		} else {
 			facts.Uploads = &uploads
 		}
+		// How large requests went out, from the same record; which upstream refused compression came with health.
+		compression, err := controller.CompressionSince(filepath.Join(d.home, ".aimux", "ledger"), facts.Now.Add(-time.Hour))
+		if err != nil {
+			facts.CompressionError = err.Error()
+		} else {
+			facts.Compression = &compression
+		}
 	}
 	findings := controller.DiagnoseProxy(facts)
 	if !shell {
@@ -196,6 +203,9 @@ func gatherProxyFacts(ctx context.Context, port int, d doctorDeps) (controller.P
 				facts.Allowance = append(facts.Allowance, allowanceName(a.Engine)+" allowance: "+allowanceLine(a, facts.Now))
 			}
 			facts.Vertex = vertexFacts(health.Vertex, filepath.Join(d.home, ".aimux", "ledger"), modelproxy.LedgerName(port), facts.StartedAt)
+			for _, c := range health.Compression {
+				facts.CompressionStates = append(facts.CompressionStates, controller.CompressionState{Engine: c.Engine, Off: c.Off, RefusedAt: c.RefusedAt})
+			}
 		}
 	}
 

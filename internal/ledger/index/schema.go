@@ -8,7 +8,7 @@ import (
 
 // schemaVersion names the shape of the tables below. An index of another version is dropped and built again
 // from the files: nothing in it is the truth.
-const schemaVersion = "10"
+const schemaVersion = "11"
 
 // sessionFacts and agentFacts are the columns that hold a fact, each with the time of the line that said it, so
 // that the latest word wins whatever order the lines arrive in.
@@ -48,7 +48,7 @@ func schemaSQL() []string {
 			estimated INTEGER NOT NULL, usage_unknown INTEGER NOT NULL, ttfb_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
 			outcome TEXT NOT NULL, learned TEXT NOT NULL, status INTEGER NOT NULL, limit_kind TEXT NOT NULL,
 			cache_write_1h_tokens INTEGER, partial INTEGER NOT NULL,
-			request_bytes INTEGER NOT NULL, sent_bytes INTEGER NOT NULL, images INTEGER NOT NULL, upload_ms INTEGER,
+			request_bytes INTEGER NOT NULL, sent_bytes INTEGER NOT NULL, images INTEGER NOT NULL, upload_ms INTEGER, compression TEXT NOT NULL,
 			PRIMARY KEY (writer, seq))`,
 		`CREATE INDEX model_calls_at ON model_calls (at)`,
 		`CREATE INDEX model_calls_session ON model_calls (session, at)`,

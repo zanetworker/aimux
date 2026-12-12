@@ -33,6 +33,16 @@ type Health struct {
 	Allowance []EngineAllowance `json:"allowance,omitempty"`
 	// Vertex is, per Vertex engine, where it sends and whether the proxy's Google login gives it a token now.
 	Vertex []VertexHealth `json:"vertex,omitempty"`
+	// Compression is, per engine that sends over HTTP, whether large requests go compressed to it.
+	Compression []CompressionHealth `json:"compression,omitempty"`
+}
+
+// CompressionHealth is one engine's request compression: Off when it is turned off, RefusedAt when the upstream
+// refused a compressed request since the proxy started (it gets none compressed until a restart).
+type CompressionHealth struct {
+	Engine    string    `json:"engine"`
+	Off       bool      `json:"off,omitempty"`
+	RefusedAt time.Time `json:"refused_at,omitzero"`
 }
 
 // LedgerHealth is how the proxy's ledger writer is doing.

@@ -39,11 +39,11 @@ type anthropicEngine struct {
 	// refuses the credential (401 or 403). It is set where the credential is the proxy's and not the caller's:
 	// such an answer may repeat the key it was sent.
 	refusalNote string
-	// gzipOff: requests go as they came, never compressed. gzipRefused: this upstream refused a compressed
-	// request, so none is compressed to it again until the proxy restarts; shared by the copies a handler takes,
-	// since they send to the same upstream.
-	gzipOff     bool
-	gzipRefused *atomic.Bool
+	// gzipOff: requests go as they came, never compressed. gzipRefusedAt: when this upstream refused a compressed
+	// request (Unix milliseconds, 0 never), after which none is compressed to it until the proxy restarts; shared by
+	// the copies a handler takes, since they send to the same upstream.
+	gzipOff       bool
+	gzipRefusedAt *atomic.Int64
 }
 
 // forwardResult is what the engine saw. It holds no credential and no text of the request or the answer.
@@ -75,8 +75,10 @@ type forwardResult struct {
 	// Uploaded is false when it never finished going out, and Upload is then zero.
 	Upload   time.Duration
 	Uploaded bool
-	// SentBytes is the size of the request as it went out compressed; zero when it went as it came.
-	SentBytes int64
+	// SentBytes is the size of the request as it went out compressed; zero when it went as it came. Compression is
+	// how a request of gzipFrom bytes or more went out (CompressionCompressed and the rest); empty for a smaller one.
+	SentBytes   int64
+	Compression string
 }
 
 // newAnthropicEngine checks upstream is a bare origin (scheme and host, nothing else), so a path, a query or a
@@ -91,9 +93,9 @@ func newAnthropicEngine(upstream, proxyKey string) (*anthropicEngine, error) {
 		return nil, errors.New("anthropic upstream must be an http or https address with a host and nothing after it")
 	}
 	return &anthropicEngine{
-		upstream:    &url.URL{Scheme: origin.Scheme, Host: origin.Host},
-		proxyKey:    proxyKey,
-		gzipRefused: &atomic.Bool{},
+		upstream:      &url.URL{Scheme: origin.Scheme, Host: origin.Host},
+		proxyKey:      proxyKey,
+		gzipRefusedAt: &atomic.Int64{},
 		client: &http.Client{
 			// A redirect would carry the caller's credential to another address. The client gets it instead.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -121,11 +123,13 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 	// Each attempt has a clock of its own, so a retry that never connects does not take an earlier attempt's
 	// upload for its own; send sets it before anything can return.
 	upload := &uploadClock{}
-	payload, compressed := e.compress(body, r.Header)
+	payload, why := e.compress(body, r.Header)
+	compressed := why == CompressionCompressed
 	// Every return from here on says how the upload went, a refusal after it as much as an answer, and what went
 	// over the wire when that was compressed and got there.
 	defer func() {
 		result.Upload, result.Uploaded = upload.took()
+		result.Compression = why
 		if compressed && result.Uploaded {
 			result.SentBytes = int64(len(payload))
 		}
@@ -154,10 +158,10 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 		// compressed again; when it fails, for whatever reason, its answer is the client's and gzip stays on. The
 		// refusal's body is closed unread: one that never finishes must not hold up the retry.
 		_ = resp.Body.Close()
-		compressed = false
+		compressed, why = false, CompressionRetriedPlain
 		resp, err = send(body, false)
 		if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			e.gzipRefused.Store(true)
+			e.gzipRefusedAt.Store(time.Now().UnixMilli())
 		}
 	}
 	if err != nil {

@@ -526,3 +526,35 @@ func TestIndex_RequestSizeAndUpload(t *testing.T) {
 		t.Fatalf("rows %v; want %v", got, want)
 	}
 }
+
+// The index keeps how a large request went out; empty for one with nothing to say.
+func TestIndex_Compression(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ledger")
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	base := ledger.Line{Schema: ledger.Schema, Writer: "model-proxy", Kind: ledger.KindModelCall, Session: "s", At: at, Outcome: ledger.OutcomeOK}
+	a, b, c := base, base, base
+	a.Seq, a.Call, a.Compression = 1, "a", "compressed"
+	b.Seq, b.Call, b.Compression = 2, "b", "retried_plain"
+	c.Seq, c.Call = 3, "c"
+	appendLines(t, dir, a, b, c)
+	ix := open(t, dir)
+	if err := ix.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ix.DB().Query(`SELECT call, compression FROM model_calls ORDER BY call`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var call, compression string
+		if err := rows.Scan(&call, &compression); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, call+":"+compression)
+	}
+	if want := []string{"a:compressed", "b:retried_plain", "c:"}; !slices.Equal(got, want) {
+		t.Fatalf("rows %v; want %v", got, want)
+	}
+}

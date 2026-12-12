@@ -75,6 +75,7 @@ func NewHandler(backend Backend, key string, options ...HandlerOption) http.Hand
 			health.Ledger = LedgerHealth{Seq: stats.Seq, Failed: stats.Failed, Off: config.ledgerOff}
 			health.Allowance = config.allowances.list()
 			health.Vertex = vertexHealth(r.Context(), config.upstreams)
+			health.Compression = compressionHealth(&config)
 			status := http.StatusOK
 			if health.Status != "ok" {
 				status = http.StatusServiceUnavailable
