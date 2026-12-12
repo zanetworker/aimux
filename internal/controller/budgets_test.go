@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zanetworker/aimux/internal/ledger"
+	"github.com/zanetworker/aimux/internal/ledger/index"
 	"github.com/zanetworker/aimux/internal/parts"
 )
 
@@ -178,7 +179,7 @@ func TestBudgets_LedgerGapsMakeItIncomplete(t *testing.T) {
 // A read that fails returns no budgets, never half-summed ones.
 func TestBudgets_FailedReadReturnsNone(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "index-v8.db"), 0o700); err != nil { // a folder where the index should be
+	if err := os.Mkdir(filepath.Join(dir, index.Name), 0o700); err != nil { // a folder where the index should be
 		t.Fatal(err)
 	}
 	got, err := Budgets(dir, map[string]parts.Budget{"vertex": {Limit: 300, Currency: "USD", Per: parts.PerMonth, WarnAt: 0.8}}, time.Now())

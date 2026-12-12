@@ -37,7 +37,8 @@ func newFolder(tx *sql.Tx) (*folder, error) {
 	}{
 		{&f.model, `INSERT OR IGNORE INTO model_calls (writer, seq, session, agent, call, at, turn, request, role, side, engine, request_model,
 			response_model, effort, reasoned, input_tokens, cached_tokens, cache_write_tokens, output_tokens, estimated, usage_unknown, ttfb_ms,
-			duration_ms, outcome, learned, status, limit_kind, cache_write_1h_tokens, partial) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`},
+			duration_ms, outcome, learned, status, limit_kind, cache_write_1h_tokens, partial, request_bytes, images, upload_ms)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`},
 		// The earliest line of its class is the row, by time, then writer, then number: a total order, so the
 		// row is the same whatever order the lines came in.
 		{&f.tool, `INSERT INTO tool_rows (session, k, secondary, call, writer, seq, agent, at, turn, tool, server, outcome, error_type,
@@ -136,7 +137,8 @@ func (f *folder) line(l ledger.Line, counts *fileCounts) error {
 		}
 		if _, err := f.model.Exec(l.Writer, l.Seq, l.Session, l.Agent, l.Call, at, l.Turn, l.Request, l.Role, flag(l.Side), l.Engine,
 			l.RequestModel, l.ResponseModel, l.Effort, reasoned, l.InputTokens, l.CacheRead, l.CacheWrite, l.OutputTokens,
-			flag(l.Estimated), flag(l.UsageUnknown), l.TTFBMillis, l.DurationMs, l.Outcome, l.Learned, l.Status, l.Limit, l.CacheWrite1h, flag(l.Partial)); err != nil {
+			flag(l.Estimated), flag(l.UsageUnknown), l.TTFBMillis, l.DurationMs, l.Outcome, l.Learned, l.Status, l.Limit, l.CacheWrite1h, flag(l.Partial),
+			l.RequestBytes, l.Images, l.UploadMillis); err != nil {
 			return err
 		}
 		if l.Session == "" || l.Call == "" {

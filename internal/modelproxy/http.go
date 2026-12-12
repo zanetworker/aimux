@@ -228,7 +228,7 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 			}
 		}()
 	}
-	request, _, ok := readRequest(w, r)
+	request, size, ok := readRequest(w, r)
 	if !ok {
 		return
 	}
@@ -262,6 +262,8 @@ func serveMessage(w http.ResponseWriter, r *http.Request, backend Backend, confi
 			config.ledger.Write(*change)
 		}
 		added = factLines(config, facts, call, time.Now())
+		// Codex's own process sends it on, so its upload is not the proxy's to time.
+		call.RequestBytes, call.Images = int64(size), imagesIn(request)
 	}
 	model, effort = request.Model, turn.Effort
 	if model == "" {

@@ -359,6 +359,7 @@ func serveForwardedMessage(w http.ResponseWriter, r, out *http.Request, path str
 			config.ledger.Write(*change)
 		}
 		added = factLines(config, facts, call, timing.started)
+		call.RequestBytes, call.Images = int64(len(body)), imagesIn(request)
 	}
 	result := engine.forward(timing, out, path, body)
 	failure := ""
@@ -386,6 +387,10 @@ func serveForwardedMessage(w http.ResponseWriter, r, out *http.Request, path str
 		finishModelCall(call, timing.started, timing.firstByte, result.Usage, failure, timing.status)
 		call.ResponseModel, call.UsageUnknown, call.Limit = ledgerModel(result.Model), !result.UsageKnown, result.Limit
 		call.Asks, call.Reasoned, call.Request = result.Asks, result.Reasoned, result.RequestID
+		if result.Uploaded {
+			upload := result.Upload.Milliseconds()
+			call.UploadMillis = &upload
+		}
 		// A report only: the answer has gone to the session as the upstream gave it.
 		if config.onLimit == OnLimitReport && result.Limit == limitPlan {
 			call.OnLimit = onLimitReport(facts, withProxyKey)

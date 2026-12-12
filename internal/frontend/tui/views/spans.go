@@ -375,8 +375,8 @@ func fewCallsLine(spans []controller.WaterfallSpan) string {
 }
 
 // spanDetailLine is the selected call's facts, why it failed first so a narrow screen keeps it: its id, the
-// reason, the engine, the model asked for when another answered, the time to its first byte, the engine's
-// request id, what asked for it, its tokens and how the ledger learned of it.
+// reason, the engine, the model asked for when another answered, the time to its first byte, what the request
+// sent (its size, images and upload), the engine's request id, what asked for it, its tokens and how the ledger learned of it.
 func spanDetailLine(s controller.WaterfallSpan) string {
 	parts := []string{shortID(s.ID, 28)}
 	add := func(ok bool, text string) {
@@ -388,6 +388,7 @@ func spanDetailLine(s controller.WaterfallSpan) string {
 	add(s.Engine != "", plain(s.Engine))
 	add(s.Asked != "" && s.Name != "", "asked for "+plain(s.Asked))
 	add(s.TTFBMs > 0, "first byte "+spanTook(time.Duration(s.TTFBMs)*time.Millisecond))
+	add(s.Request != "", s.Request)
 	add(s.RequestID != "", plain(s.RequestID))
 	add(s.AskedBy != "", "asked by "+shortID(s.AskedBy, 28))
 	add(s.Kind == controller.TimelineModel && !s.UsageUnknown,

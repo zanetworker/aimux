@@ -193,6 +193,8 @@ func TestHandler_OwnLoginGoesToAnthropic(t *testing.T) {
 	}
 	got := line
 	got.Schema, got.SemConv, got.At, got.Writer, got.Seq, got.Call, got.TTFBMillis, got.DurationMs = "", "", want.At, "", 0, "", 0, 0
+	// The request's size and upload have their own test (TestLedger_RecordsTheRequestSize).
+	got.RequestBytes, got.UploadMillis = 0, nil
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ledger line =\n%+v\nwant\n%+v", got, want)
 	}

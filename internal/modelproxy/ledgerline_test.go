@@ -99,6 +99,7 @@ func TestLedger_OneLinePerAnsweredRequest(t *testing.T) {
 		Agent: ledger.AgentRoot, Learned: ledger.LearnedSeen,
 		RequestModel: "codex:" + defaultModel, ResponseModel: "codex:" + defaultModel, Engine: "codex", Effort: got.Effort,
 		InputTokens: 17, OutputTokens: 3, TTFBMillis: got.TTFBMillis, DurationMs: got.DurationMs, Outcome: ledger.OutcomeOK,
+		RequestBytes: got.RequestBytes, // exact sizes: TestLedger_RecordsTheRequestSize
 	}
 	if !reflect.DeepEqual(got, want) || !strings.HasPrefix(got.Call, "mc_") || len(got.Call) < 10 || got.TTFBMillis < 0 || got.At.IsZero() {
 		t.Fatalf("line\n%+v\nwant\n%+v", got, want)

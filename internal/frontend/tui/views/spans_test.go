@@ -263,6 +263,12 @@ func TestSpanDetailLine(t *testing.T) {
 	if got, want := spanDetailLine(answered), "m1 · asked for claude-sonnet-5-5 · 1.0K in, 2.0K cached, 30 out"; got != want {
 		t.Errorf("answered call:\n got %q\nwant %q", got, want)
 	}
+	// A slow upload sits beside the first byte, so the two can be told apart.
+	heavy := controller.WaterfallSpan{ID: "m2", Kind: controller.TimelineModel, Engine: "anthropic", TTFBMs: 31_000,
+		Request: "request 50.1 MB, 178 images, uploaded in 27.4s", UsageUnknown: true}
+	if got, want := spanDetailLine(heavy), "m2 · anthropic · first byte 31.0s · request 50.1 MB, 178 images, uploaded in 27.4s"; got != want {
+		t.Errorf("heavy call:\n got %q\nwant %q", got, want)
+	}
 	tool := controller.WaterfallSpan{ID: "t1", Kind: controller.TimelineTool, AskedBy: "m1", Reason: "ShellError"}
 	if got, want := spanDetailLine(tool), "t1 · ShellError · asked by m1"; got != want {
 		t.Errorf("tool call:\n got %q\nwant %q", got, want)

@@ -117,6 +117,13 @@ func proxyDoctorReport(ctx context.Context, port int, d doctorDeps, shell bool) 
 		} else {
 			facts.Served = &served
 		}
+		// How long requests took to go out, by the same rule: the ledger is every proxy's record.
+		uploads, err := controller.SlowUploads(filepath.Join(d.home, ".aimux", "ledger"), facts.Now.Add(-time.Hour))
+		if err != nil {
+			facts.UploadsError = err.Error()
+		} else {
+			facts.Uploads = &uploads
+		}
 	}
 	findings := controller.DiagnoseProxy(facts)
 	if !shell {
