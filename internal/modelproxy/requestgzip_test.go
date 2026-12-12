@@ -5,11 +5,13 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // received is one request a stand-in upstream got: its encoding, and its body decoded.
@@ -391,5 +393,65 @@ func TestCompress_KeepsWhatWouldGrow(t *testing.T) {
 	}
 	if payload, compressed := engine.compress([]byte(largeBody()), http.Header{}); !compressed || len(payload) >= len(largeBody()) {
 		t.Errorf("a body that shrinks: compressed %v, %d bytes", compressed, len(payload))
+	}
+}
+
+// A refusal whose body never finishes does not hold up the plain retry.
+func TestForward_AnUnfinishedRefusalDoesNotStallTheRetry(t *testing.T) {
+	release := make(chan struct{})
+	upstream, _ := gzipStandIn(t, func(w http.ResponseWriter, got received) {
+		if got.encoding == "gzip" {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusUnsupportedMediaType)
+			w.(http.Flusher).Flush()
+			<-release // the promised body never comes
+			return
+		}
+		answerOK(t)(w, got)
+	})
+	t.Cleanup(func() { close(release) }) // registered after the server, so it runs before the server's Close waits
+	engine := gzipEngine(t, upstream.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel) // runs first: a forward still waiting is let go before the server closes
+	done := make(chan forwardResult, 1)
+	go func() {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(largeBody()))
+		done <- engine.forward(httptest.NewRecorder(), r, "/v1/messages", []byte(largeBody()))
+	}()
+	select {
+	case result := <-done:
+		if result.Status != 200 {
+			t.Errorf("status %d, want the plain retry's 200", result.Status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the plain retry waited on the refusal's unfinished body")
+	}
+}
+
+// oneConnection accepts one connection and then refuses every other, as an upstream that went away does.
+type oneConnection struct {
+	net.Listener
+	once sync.Once
+}
+
+func (l *oneConnection) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	l.once.Do(func() { _ = l.Close() }) // the connection accepted is served; no other is
+	return conn, err
+}
+
+// A plain retry that never connects did not upload: the compressed attempt's finished upload is not its.
+func TestForward_ARetryThatNeverConnectsHasNoUpload(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Connection", "close")
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+	}))
+	server.Listener = &oneConnection{Listener: server.Listener}
+	server.Start()
+	t.Cleanup(server.Close)
+	result, resp := sendThrough(t, gzipEngine(t, server.URL), largeBody(), nil)
+	if resp.StatusCode != http.StatusBadGateway || result.Uploaded || result.SentBytes != 0 {
+		t.Errorf("client got %d, uploaded %v (%v), sent %d; want 502 and no upload", resp.StatusCode, result.Uploaded, result.Upload, result.SentBytes)
 	}
 }

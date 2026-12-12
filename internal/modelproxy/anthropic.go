@@ -118,8 +118,9 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 		// Sent with its escapes as they came: an escaped slash is not a slash.
 		target.Path, target.RawPath = plain, target.Path
 	}
+	// Each attempt has a clock of its own, so a retry that never connects does not take an earlier attempt's
+	// upload for its own; send sets it before anything can return.
 	upload := &uploadClock{}
-	traced := httptrace.WithClientTrace(r.Context(), upload.trace())
 	payload, compressed := e.compress(body, r.Header)
 	// Every return from here on says how the upload went, a refusal after it as much as an answer, and what went
 	// over the wire when that was compressed and got there.
@@ -133,6 +134,8 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 	// send sends one attempt. Building the request cannot fail for a method and address that came this far, and
 	// an error from it is answered as any other that keeps the request from the upstream.
 	send := func(payload []byte, compressed bool) (*http.Response, error) {
+		upload = &uploadClock{}
+		traced := httptrace.WithClientTrace(r.Context(), upload.trace())
 		out, err := http.NewRequestWithContext(traced, r.Method, target.String(), bytes.NewReader(payload))
 		if err != nil {
 			return nil, err
@@ -148,8 +151,8 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 	if err == nil && compressed && mayRefuseCompression(resp.StatusCode) {
 		// An upstream that cannot read a compressed body says so in its own words, or only that the body is not
 		// JSON. Sent again as it came: when that succeeds, it was the encoding, and this upstream gets none
-		// compressed again; when it fails, for whatever reason, its answer is the client's and gzip stays on.
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBody))
+		// compressed again; when it fails, for whatever reason, its answer is the client's and gzip stays on. The
+		// refusal's body is closed unread: one that never finishes must not hold up the retry.
 		_ = resp.Body.Close()
 		compressed = false
 		resp, err = send(body, false)
