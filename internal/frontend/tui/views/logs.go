@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/trace"
 )
@@ -124,6 +125,7 @@ type LogsView struct {
 	filePath        string
 	parser          TraceParser
 	sessionCost     float64 // session-level cost from agent.EstCostUSD
+	sandboxTotal    bool    // sessionCost is the sandbox's ledger total, not the shown session's (agent.SandboxTotal)
 	width           int
 	height          int
 	cursor          int
@@ -200,9 +202,10 @@ func (v *LogsView) SetFilePath(path string) {
 	v.filePath = path
 }
 
-// SetSessionCost sets the session-level cost for the trace summary.
-func (v *LogsView) SetSessionCost(cost float64) {
-	v.sessionCost = cost
+// SetCostOf sets the cost the trace summary shows: the row's, which for a sandbox row priced from the ledger is the
+// sandbox's total over every session recorded in it, and is labelled so.
+func (v *LogsView) SetCostOf(a agent.Agent) {
+	v.sessionCost, v.sandboxTotal = a.EstCostUSD, a.SandboxTotal()
 }
 
 // SetSize sets the available width and height.
@@ -768,13 +771,15 @@ func (v *LogsView) renderStats() string {
 
 	// Use session-level cost if available (includes cache pricing);
 	// fall back to sum of per-turn costs.
-	displayCost := v.sessionCost
+	displayCost, label := v.sessionCost, "total"
 	if displayCost <= 0 {
 		for _, t := range v.turns {
 			displayCost += t.CostUSD
 		}
+	} else if v.sandboxTotal {
+		label = "sandbox total"
 	}
-	parts = append(parts, costStyle.Render(fmt.Sprintf("$%.2f total", displayCost)))
+	parts = append(parts, costStyle.Render(fmt.Sprintf("$%.2f %s", displayCost, label)))
 
 	// Top tool counts
 	type toolCount struct {

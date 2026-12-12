@@ -226,7 +226,7 @@ func traceCrumb(ag *agent.Agent) string {
 
 func (a App) openLogsForAgent(ag *agent.Agent, sessionFile string) (tea.Model, tea.Cmd) {
 	a.logsView = views.NewLogsView(ag.PID, sessionFile, a.traceParserFor(ag))
-	a.logsView.SetSessionCost(ag.EstCostUSD)
+	a.logsView.SetCostOf(*ag)
 	contentHeight := a.height - a.headerView.Height()
 	if contentHeight < 1 {
 		contentHeight = 10
@@ -267,7 +267,7 @@ func (a App) openLogsForSelected() (tea.Model, tea.Cmd) {
 		}
 	}
 	a.logsView = views.NewLogsView(selected.PID, sessionFile, a.traceParserFor(selected))
-	a.logsView.SetSessionCost(selected.EstCostUSD)
+	a.logsView.SetCostOf(*selected)
 	contentHeight := a.height - a.headerView.Height()
 	if contentHeight < 1 {
 		contentHeight = 10
