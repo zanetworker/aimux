@@ -41,12 +41,6 @@ func (a App) mainView() string {
 		a.headerView.SetHint("Enter:open  a:attend  *:pin  B:starred  t:traces  w:timeline  c:costs  T:tasks  S:sessions  P:plugins  M:system  R:profiles  C:copy-id  F:focus-tab  d:diff  :new:launch  x:kill  s:sort  /:filter  ?:help")
 	case viewLogs:
 		a.headerView.SetHint("j/k:scroll  Enter:expand  a:annotate  N:note  *:pin  C:copy-id  $:costs  :export  :export-otel  Esc:back")
-	case viewCosts:
-		a.headerView.SetHint("Esc:back  ?:help")
-	case viewTeams:
-		a.headerView.SetHint("Esc:back  ?:help")
-	case viewTasks:
-		a.headerView.SetHint("j/k:nav  g/G:top/bottom  :new:create  Esc:back")
 	case viewSessions:
 		hint := "j/k:nav  Enter:resume  B:toggle-perms  *:pin  t:titles  C:copy-id  P:path-filter  F:find-content  s:sort  /:filter  A:all  a:annotate  f:failure-mode  N:note  R:roi  I:roi-detail  d:delete  D:cleanup  p:preview"
 		if a.sessionsView.ShowSubagents() {
@@ -56,24 +50,8 @@ func (a App) mainView() string {
 		}
 		hint += "  Esc:back"
 		a.headerView.SetHint(hint)
-	case viewStarred:
-		a.headerView.SetHint("j/k:nav  Enter:resume  *:unpin  C:copy-id  /:filter  s:sort  p:preview  Esc:back")
-	case viewHealth:
-		a.headerView.SetHint("Esc:back  :health to refresh")
-	case viewPlugin:
-		a.headerView.SetHint("j/k:scroll  d/u:page  r:refresh  Esc:back")
-	case viewSystem:
-		if a.systemView.Page() == "" {
-			a.headerView.SetHint("j/k:move  Enter:open  a:act  1-6:page  r:refresh  Esc:back")
-		} else {
-			a.headerView.SetHint("j/k:scroll  d/u:page  1-6:page  r:refresh  Esc:overview")
-		}
-	case viewProfiles:
-		a.headerView.SetHint("j/k:move  r:refresh  Esc:back")
-	case viewWaterfall:
-		a.headerView.SetHint("j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back")
-	case viewHelp:
-		a.headerView.SetHint(helpKeysHint)
+	default:
+		a.headerView.SetHint(a.viewKeysHint())
 	}
 
 	header := a.headerView.View()
@@ -337,6 +315,52 @@ func padRight(s string, width int) string {
 // list; :quit quits from anywhere).
 const helpKeysHint = "j/k:scroll  Esc/q:back  :quit"
 
+// Each view's keys, shown in its header and on its bottom line (viewKeysHint).
+// The agent list, the trace and the sessions list have hints of their own.
+const (
+	costsKeysHint          = "Esc:back  ?:help"
+	teamsKeysHint          = "Esc:back  ?:help"
+	tasksKeysHint          = "j/k:nav  g/G:top/bottom  :new:launch  Esc:back" // :new opens the agent launcher
+	starredKeysHint        = "j/k:nav  *:unpin  /:filter  s:sort  p:preview  Esc:back"
+	healthKeysHint         = "Esc:back  :health to refresh"
+	pluginKeysHint         = "j/k:scroll  d/u:page  r:refresh  Esc:back"
+	systemOverviewKeysHint = "j/k:move  Enter:open  a:act  1-6:page  r:refresh  Esc:back"
+	systemPageKeysHint     = "j/k:scroll  d/u:page  1-6:page  r:refresh  Esc:overview"
+	profilesKeysHint       = "j/k:move  r:refresh  Esc:back"
+	waterfallKeysHint      = "j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back"
+)
+
+// viewKeysHint is the current view's keys for both its header and its bottom
+// line; "" for the views with hints of their own (agents, logs, sessions).
+func (a App) viewKeysHint() string {
+	switch a.currentView {
+	case viewCosts:
+		return costsKeysHint
+	case viewTeams:
+		return teamsKeysHint
+	case viewTasks:
+		return tasksKeysHint
+	case viewStarred:
+		return starredKeysHint
+	case viewHealth:
+		return healthKeysHint
+	case viewPlugin:
+		return pluginKeysHint
+	case viewSystem:
+		if a.systemView.Page() == "" {
+			return systemOverviewKeysHint
+		}
+		return systemPageKeysHint
+	case viewProfiles:
+		return profilesKeysHint
+	case viewWaterfall:
+		return waterfallKeysHint
+	case viewHelp:
+		return helpKeysHint
+	}
+	return ""
+}
+
 func (a App) renderStatusBar() string {
 	if a.commandMode {
 		return lipgloss.NewStyle().
@@ -385,10 +409,8 @@ func (a App) renderStatusBar() string {
 		if a.sessionsView.HasActiveFilter() {
 			hints += "  [Esc clears filter]"
 		}
-	} else if a.currentView == viewTasks {
-		hints = " j/k:nav  g/G:top/bottom  :new:create  Esc:back"
-	} else if a.currentView == viewHelp {
-		hints = " " + helpKeysHint
+	} else if keys := a.viewKeysHint(); keys != "" {
+		hints = " " + keys
 	} else {
 		// Show group hint if selected agent is grouped
 		selected := a.agentsView.Selected()

@@ -211,7 +211,7 @@ internal/
 
 ## UI Consistency Rules
 
-- **Header hint bar and view logic must stay in sync.** When adding, removing, or renaming a keybinding in any view (`Update()` method), always update the corresponding `SetHint()` call in `tui/app.go` `updateHints()`. The hint bar is the user's only discoverability mechanism for keybindings.
+- **Header hint bar and view logic must stay in sync.** When adding, removing, or renaming a keybinding in any view (`Update()` method), always update its hint. The dashboard views (help, costs, teams, tasks, starred, health, plugin, system overview and pages, profiles, waterfall) keep one string per view, returned by `App.viewKeysHint()` in `render.go`, which both the header hint and the footer show, so the two cannot drift; the agent list, logs and sessions set their header hints in `mainView` and draw their own footers in `renderStatusBar`. The hint bar is the user's only discoverability mechanism for keybindings.
 
 ## Reusability and Extensibility
 
