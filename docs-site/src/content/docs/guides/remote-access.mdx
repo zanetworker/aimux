@@ -45,6 +45,8 @@ From another device on the tailnet: `curl https://<your-mac>.<tailnet>.ts.net:84
    aimux remote hooks install
    ```
 
+If you keep `remote serve` running as the launchd job `com.aimux.remote-serve`, `aimux status` shows it with its build and says when that build is older than the `aimux` you typed. A serve left on an old build keeps its old reading of `~/.aimux/config.yaml`, so a setting a newer aimux added can look like a broken file to it. `aimux upgrade` does not move it yet; restart it on the `aimux` its job runs with `launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve`, the fix status names. If a Wingman panel reconnects in the restart's gap, it can start its `--local-only` fallback, which takes the socket: the restarted serve then refuses (its job's log names the fallback's pid) and launchd retries it until the fallback exits after 30 idle minutes, or until you stop that pid.
+
 ## Web client
 
 On the iPhone, install Tailscale and sign in with the same account as the Mac. Then open `https://<your-mac>.<tailnet>.ts.net:8443/app/` in Safari (`remote serve` prints the address) and use Share, Add to Home Screen to open it like an app. The first time, it asks for a pairing code from `aimux remote pair` (see [Device login](#device-login)); after that it unlocks with Face ID.
@@ -64,7 +66,7 @@ The page is served by `remote serve` itself and loads nothing from elsewhere; it
 
 ## Device login
 
-Tailscale decides who may reach the API; device login decides which of that person's devices may use it. With it on (the default), only a device you paired from the Mac gets in, it logs in with Face ID or Touch ID, and the login ends on its own.
+Tailscale decides who may reach the API; device login decides which of that person's devices may use it. With it on (the default), only a device you paired from the Mac gets in, it logs in with Face ID or Touch ID, and the login ends on its own. The one exception is `GET /healthz` sent by this Mac straight to `127.0.0.1` (see [Security model](#security-model)): it needs no login and answers only the program's name, its build and when it started.
 
 **Pair a device.** On the Mac:
 
@@ -96,7 +98,7 @@ aimux remote revoke iphone    # its next request fails
 
 **What it guarantees, and what it does not.**
 
-- Every request still passes the Tailscale checks in [Security model](#security-model) first; device login is a second wall behind them.
+- Every request on the tailnet listener still passes the Tailscale checks in [Security model](#security-model) first; device login is a second wall behind them. The one request that passes neither is `GET /healthz` sent by this Mac straight to `127.0.0.1`.
 - A login is proven by a key that never left a device you paired: the device proves it holds the key at pairing and signs a fresh challenge at every login. The session that login starts is a token, kept in memory on the iPhone and in an `HttpOnly` cookie on the web, and valid until 1 hour without use or 12 hours, whichever comes first. The server keeps only its SHA-256.
 - Don't serve other apps under the same tailnet host name as `remote serve`, even on another port: browsers send cookies by host name and ignore the port, so a page from another app there could make requests with the web client's login.
 - The server cannot prove that the iPhone's key sits in the Secure Enclave behind Face ID; that would take Apple's App Attest. It trusts the app it paired with.
@@ -562,9 +564,10 @@ Wingman's old broker held `127.0.0.1:7390` while a panel was open and for about 
 ## Security model
 
 - With [device login](#device-login) on (the default), every request other than health, the contract, the web client's files and the three login endpoints also needs a live login from a paired device.
+- One request skips the `Host`, `Tailscale-User-Login` and device login checks below: `GET /healthz` from this Mac straight to the port, with a loopback `Host` (`127.0.0.1`, `localhost`, `::1`), no `Tailscale-*`, `X-Forwarded-*` or `Forwarded` header and no web page's `Origin` or cross-site fetch. It answers `{"service":"aimux-remote-serve","status":"ok","version":...,"started_at":...}` and nothing else, for `aimux status`. Any other request on that path goes through the checks as before.
 - The API listens on `127.0.0.1` only. It is not reachable on the tailnet except through `tailscale serve`.
-- Requests must carry this machine's tailnet name as their `Host` (as `tailscale serve` forwards them). Requests for any other Host, including `127.0.0.1`, are refused, so a web page that rebinds its own domain to your machine cannot use the API. The name is detected from `tailscale status`; set `hostnames` to override it.
-- Every request must carry the `Tailscale-User-Login` header that `tailscale serve` sets for the caller (and overwrites if a client sends its own). The login must be in `allowed_logins`; an empty list admits nobody.
+- Apart from that `/healthz` request, requests must carry this machine's tailnet name as their `Host` (as `tailscale serve` forwards them). Requests for any other Host, including `127.0.0.1`, are refused, so a web page that rebinds its own domain to your machine cannot use the API. The name is detected from `tailscale status`; set `hostnames` to override it.
+- Every other request must carry the `Tailscale-User-Login` header that `tailscale serve` sets for the caller (and overwrites if a client sends its own). The login must be in `allowed_logins`; an empty list admits nobody.
 - Browser requests are accepted only from the API's own origin (a client served by `remote serve` itself) (`https://<this host>:<port>`, as `tailscale serve` exposes it). A request from any other page is refused, including a plain cross-site GET such as an image tag (browsers mark those with `Sec-Fetch-Site`).
 - These checks keep out the tailnet and web pages, not programs on this machine: any local process (of any user account) can connect to `127.0.0.1` and send the same `Host` and `Tailscale-User-Login` headers. Run it only on a machine whose local users and programs you trust as much as yourself.
 - A [local client's](#local-clients) socket is `0600` in a `0700` folder, so only your account reaches it. The client it names is held to its [scope](#client-scopes), its own sessions and its limits, and each of its requests is audited. A program running as you can still open the socket; the scope limits what that client can do, not who may connect.

@@ -50,6 +50,13 @@ func TestItemActions_ByKind(t *testing.T) {
 	if len(col) != 1 || strings.Contains(col[0].Undo, "turns in flight") {
 		t.Errorf("collector upgrade = %+v; only the model proxy ends turns", col)
 	}
+	// A service upgrade does not move (remote serve, the tool gateway) gets no upgrade action: its item's Fix names
+	// the command that updates it.
+	for _, svc := range []string{"remote-serve", "tool-gateway", "no-such-service"} {
+		if acts := ItemActions(NeedsYou{ID: "service:" + svc + ":older-build", Kind: AttentionOlderBuild, Service: svc}, deps); len(acts) != 0 {
+			t.Errorf("%s: actions %+v, want none", svc, acts)
+		}
+	}
 
 	moved := ItemActions(NeedsYou{ID: "service:collector:former-label", Kind: AttentionFormerLabel, Service: "collector"}, deps)
 	if len(moved) != 1 || moved[0].ID != "service:collector:former-label/move" || moved[0].Reversible || moved[0].Undo == "" {

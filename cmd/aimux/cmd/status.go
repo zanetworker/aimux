@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -26,7 +27,7 @@ func newStatusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show the health of aimux background services",
-		Long: "Check the model proxy, MCP proxy, tool gateway, and collector without starting them.\n" +
+		Long: "Check the model proxy, MCP proxy, tool gateway, collector and remote serve without starting them.\n" +
 			"Use --json for machine-readable output. The exit code is 1 if a service needs attention.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -44,21 +45,71 @@ func newStatusCmd() *cobra.Command {
 	}
 }
 
-// defaultStatusEnv is where the four services are found on this machine.
+// defaultStatusEnv is where the services are found on this machine.
 func defaultStatusEnv(home, version string, cfg config.Config) statusEnv {
 	gateway := toolgateway.ControlClient{Path: toolgateway.ControlSocketPath(home)}
 	// The model proxy is where its job starts it: the usual port, unless the job says another.
+	remoteJob := filepath.Join(home, "Library", "LaunchAgents", parts.MustService("remote-serve").Label+".plist")
 	model := parts.MustService("model-proxy")
 	modelPort := parts.InstalledProxyPort(filepath.Join(home, "Library", "LaunchAgents", model.Label+".plist"), modelproxy.StablePort)
 	return statusEnv{
-		modelAddr:     fmt.Sprintf("127.0.0.1:%d", modelPort),
-		mcpAddr:       fmt.Sprintf("127.0.0.1:%d", restartPort(home, defaultPort, false)),
-		gatewayAddr:   toolgateway.ReadonlyAddr,
-		collectorAddr: fmt.Sprintf("127.0.0.1:%d", cfg.OTELReceiverPort()),
-		plistDir:      filepath.Join(home, "Library", "LaunchAgents"),
-		cliVersion:    version,
-		gatewayStatus: gateway.Status,
+		modelAddr:       fmt.Sprintf("127.0.0.1:%d", modelPort),
+		mcpAddr:         fmt.Sprintf("127.0.0.1:%d", restartPort(home, defaultPort, false)),
+		gatewayAddr:     toolgateway.ReadonlyAddr,
+		collectorAddr:   fmt.Sprintf("127.0.0.1:%d", cfg.OTELReceiverPort()),
+		remoteAddr:      remoteServeAddr(remoteJob, cfg),
+		remoteLocalOnly: remoteServeLocalOnly(remoteJob),
+		plistDir:        filepath.Join(home, "Library", "LaunchAgents"),
+		cliVersion:      version,
+		gatewayStatus:   gateway.Status,
 	}
+}
+
+// remoteServeAddr is where remote serve listens, read as its own flags are: the job's --port, else
+// remote_access.port, else the registry's port. A last --port of 0 means the default to the serve too; one that is
+// no port is passed over, as the serve would refuse to start with it.
+func remoteServeAddr(jobFile string, cfg config.Config) string {
+	port := parts.MustService("remote-serve").Port
+	if cfg.RemoteAccess.Port > 0 {
+		port = cfg.RemoteAccess.Port
+	}
+	// Read, not edited: a job file with comments, which the editor refuses, still gives its port.
+	// As the serve's flags are read: the last --port wins, and nothing after -- is a flag.
+	args := mcpproxy.ReadPlistArgs(jobFile)
+	last := ""
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		value, joined := strings.CutPrefix(arg, "--port=")
+		if arg == "--port" && i+1 < len(args) {
+			value, joined = args[i+1], true
+		}
+		if joined {
+			last = value
+		}
+	}
+	if p, err := strconv.ParseInt(last, 0, 32); err == nil && p >= 1 && p <= 65535 {
+		port = int(p)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", port)
+}
+
+// remoteServeLocalOnly reports whether remote serve's job runs it with --local-only, read as its flags are: the last
+// one wins and nothing after -- is a flag. No job, or one that cannot be read, is not local-only.
+func remoteServeLocalOnly(jobFile string) bool {
+	localOnly := false
+	for _, arg := range mcpproxy.ReadPlistArgs(jobFile) {
+		if arg == "--" {
+			break
+		}
+		if value, ok := strings.CutPrefix(arg, "--local-only="); ok {
+			localOnly, _ = strconv.ParseBool(value)
+		} else if arg == "--local-only" {
+			localOnly = true
+		}
+	}
+	return localOnly
 }
 
 func runStatus(_ context.Context, o controller.StatusOverview, out io.Writer, now time.Time, asJSON bool) error {
@@ -140,15 +191,26 @@ func writeStatusTable(o controller.StatusOverview, out io.Writer, now time.Time,
 	if len(items) > 0 {
 		text.WriteByte('\n')
 		const maxFixWidth = 70
+		// A fix wider than its column is not cut: it goes under its problem, after the others, whole.
 		fixWidth := len("FIX")
+		var wide []controller.Attention
 		for _, item := range items {
-			fixWidth = max(fixWidth, runewidth.StringWidth(statusCell(item.Fix, maxFixWidth)))
+			if w := runewidth.StringWidth(printable(item.Fix)); w > maxFixWidth {
+				wide = append(wide, item)
+			} else {
+				fixWidth = max(fixWidth, runewidth.StringWidth(statusCell(item.Fix, maxFixWidth)))
+			}
 		}
 		_, _ = fmt.Fprintln(table, "NEEDS ATTENTION\tFIX")
 		for _, item := range items {
-			_, _ = fmt.Fprintf(table, "%s\t%s\n", statusCell(item.Problem, 99-2-fixWidth), statusCell(item.Fix, maxFixWidth))
+			if runewidth.StringWidth(printable(item.Fix)) <= maxFixWidth {
+				_, _ = fmt.Fprintf(table, "%s\t%s\n", statusCell(item.Problem, 99-2-fixWidth), statusCell(item.Fix, maxFixWidth))
+			}
 		}
 		_ = table.Flush()
+		for _, item := range wide {
+			_, _ = fmt.Fprintf(&text, "%s\n  %s\n", statusCell(item.Problem, 99), printable(item.Fix))
+		}
 	}
 	_, err := io.WriteString(out, text.String())
 	return err

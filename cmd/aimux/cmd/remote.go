@@ -224,6 +224,9 @@ func newRemoteServeCmd() *cobra.Command {
 			"~/.aimux/clients/wingman.sock, 0600): the socket names the client, so it needs no login, and the " +
 			"client is held to the profiles and limits of its scope. --local-only serves only those sockets. " +
 			"Without device login the tailnet listener is refused unless --unsafe-no-device-login is passed. " +
+			"One request needs neither tailscale serve nor an allowed login: GET /healthz sent by this Mac straight " +
+			"to 127.0.0.1 (no Tailscale or forwarding headers, no web page), answered with the program's name, its " +
+			"build and when it started, for aimux status. " +
 			"A second remote serve exits at once when one is already running.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load(config.DefaultPath())

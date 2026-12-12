@@ -119,7 +119,7 @@ func TestSystemReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := SystemReader(home, "v0.14.0-289-gabc", "")(context.Background())
-	if snap.At.IsZero() || len(snap.Services.Services) != 4 || snap.Services.CLIBuild != "v0.14.0-289-gabc" {
+	if snap.At.IsZero() || len(snap.Services.Services) != 5 || snap.Services.CLIBuild != "v0.14.0-289-gabc" {
 		t.Fatalf("services: %+v", snap.Services)
 	}
 	names := map[string]bool{}
@@ -139,7 +139,7 @@ func TestSystemReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken := SystemReader(home, "v0.14.0-289-gabc", "")(context.Background())
-	if broken.EnginesErr == "" || len(broken.Services.Services) != 4 || broken.MeterErr != "" {
+	if broken.EnginesErr == "" || len(broken.Services.Services) != 5 || broken.MeterErr != "" {
 		t.Fatalf("a broken config file: engines %q, services %d, meter %q", broken.EnginesErr, len(broken.Services.Services), broken.MeterErr)
 	}
 }

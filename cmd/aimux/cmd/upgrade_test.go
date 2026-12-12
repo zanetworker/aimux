@@ -174,10 +174,14 @@ func TestUpgradeTargets_SelectsByName(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `unknown service "modelproxy"`) || !strings.Contains(err.Error(), "model-proxy, mcp-proxy, collector") {
 		t.Fatalf("unknown name: %v; want the valid names listed", err)
 	}
-	// The one service upgrade does not move yet says how it is updated instead.
+	// The services upgrade does not move yet say how each is updated instead.
 	_, err = upgradeTargets([]string{"tool-gateway"})
 	if err == nil || !strings.Contains(err.Error(), "aimux mcp proxy gateway install") {
 		t.Fatalf("tool-gateway: %v; want its own command named", err)
+	}
+	_, err = upgradeTargets([]string{"remote-serve"})
+	if want := "upgrade does not move the remote serve yet; update it with: launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve (" + remoteRestartCaveat + ")"; err == nil || err.Error() != want {
+		t.Fatalf("remote-serve: %v; want %q", err, want)
 	}
 }
 
@@ -203,6 +207,8 @@ collector    already current  196
 
 NOTES
 model proxy: its launchd job ran /Users/me/go/bin/aimux; it now runs /Users/me/.aimux/services/model-proxy/aimux
+remote serve: not moved by upgrade yet; update it with: launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve
+remote serve: a Wingman fallback on the socket delays it until the fallback exits idle (30 min) or its pid is stopped
 tool gateway: not moved by upgrade yet; update it with: aimux mcp proxy gateway install
 `
 	if out.String() != want {
@@ -275,7 +281,8 @@ func TestWriteUpgrade_JSON(t *testing.T) {
 	if got.Build != "v0.14.0-196-gdef5678" || !got.DryRun || len(got.Services) != 2 || got.Services[0] != upgradeTestResults()[0] {
 		t.Fatalf("JSON %+v", got)
 	}
-	if len(got.NotMoved) != 1 || got.NotMoved[0].Name != "tool gateway" || got.NotMoved[0].Update != "aimux mcp proxy gateway install" {
+	if len(got.NotMoved) != 2 || got.NotMoved[0].Name != "remote serve" || got.NotMoved[0].Update != "launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve" ||
+		got.NotMoved[1].Name != "tool gateway" || got.NotMoved[1].Update != "aimux mcp proxy gateway install" {
 		t.Fatalf("not_moved %+v", got.NotMoved)
 	}
 }
@@ -354,7 +361,7 @@ func TestEveryManagedServiceHasAStatusProbe(t *testing.T) {
 			t.Errorf("the registry's %s has no status probe named %q", service.ID, service.Name)
 		}
 	}
-	if len(upgradeServices) != 3 || len(notMoved) != 1 || notMoved[0].ID != "tool-gateway" {
-		t.Errorf("upgrade moves %d services and leaves %+v; want three moved and the tool gateway left", len(upgradeServices), notMoved)
+	if len(upgradeServices) != 3 || len(notMoved) != 2 || notMoved[0].ID != "remote-serve" || notMoved[1].ID != "tool-gateway" {
+		t.Errorf("upgrade moves %d services and leaves %+v; want three moved, and remote serve and the tool gateway left", len(upgradeServices), notMoved)
 	}
 }

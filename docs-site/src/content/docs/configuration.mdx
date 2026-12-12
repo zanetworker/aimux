@@ -318,7 +318,7 @@ remote_access:
 | `terminal_input.allow_while_in_use` | bool | `false` | Type even into the session you are using on the Mac; for testing at the Mac only |
 | `terminal_input.allow_slash_commands` | bool | `false` | Let a phone message start with `/` (a slash command); a leading `!` is always refused |
 | `terminal_input.keep_drafts` | bool | `false` | Keep a draft you left in the input box: a phone message is then refused (`409 draft_in_box`) instead of replacing it. Claude Code's grey suggestion is always typed over |
-| `hostnames` | list | detected from `tailscale status` | `Host` names the API accepts (this machine's tailnet names); others are refused |
+| `hostnames` | list | detected from `tailscale status` | `Host` names the API accepts for tailnet requests (this machine's tailnet names); others are refused. A `GET /healthz` this Mac sends straight to `127.0.0.1` is answered with a loopback `Host` whatever this lists |
 | `push.ntfy.topic` | string | off | ntfy topic that gets an alert for each permission request; on when set |
 | `push.ntfy.server` | string | `https://ntfy.sh` | ntfy server (2.16 or later also takes the alert back once the request is settled) |
 | `push.ntfy.token_env` | string | none | Environment variable holding an ntfy access token; `remote serve` refuses to start if it is not set |

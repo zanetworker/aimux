@@ -135,7 +135,6 @@ func TestServicesOverview_NoDriftLineWhenNoted(t *testing.T) {
 func TestServicesOverview_NoDriftWithoutCount(t *testing.T) {
 	for _, tt := range []struct{ cli, service string }{
 		{"dev", "v0.14.0-128-gd7cf3658"},
-		{"v0.15.0", "v0.14.0-128-gd7cf3658"},
 		{"v0.14.0-184-g398934a7", "dev"},
 		{"v0.14.0-184-g398934a7", "v0.15.0"},
 	} {
@@ -235,8 +234,8 @@ func TestServicesOverview_ComparesCountsOnlyUnderTheSameTag(t *testing.T) {
 	}{
 		// A newer tag restarts the count: 2 commits after v0.15.0 is newer than 184 after v0.14.0.
 		{"v0.14.0-184-g398934a7", "v0.15.0-2-gabc1234", false},
-		// And an older tag with a bigger count is not judged newer or older by the count either.
-		{"v0.15.0-2-gabc1234", "v0.14.0-184-g398934a7", false},
+		// And an older tag is older whatever its count: the versions decide (TestOlderBuild_Versions).
+		{"v0.15.0-2-gabc1234", "v0.14.0-184-g398934a7", true},
 		{"v0.15.0-184-g398934a7", "v0.15.0-2-gabc1234", true},
 		{"v0.15.0-2-gabc1234", "v0.15.0-184-g398934a7", false},
 	} {
@@ -315,5 +314,45 @@ func TestStatusOverview_AttentionIDs(t *testing.T) {
 func TestAttentionID_LeadingPunctuationMakesNoLeadingDash(t *testing.T) {
 	if got := AttentionID("x", "", "(2) servers down"); got != "service:x:2-servers-down" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// olderBuild compares release versions (GoReleaser's 0.15.0 or v0.15.0) as well as git describe builds of one tag;
+// a version it cannot read is never called older.
+func TestOlderBuild_Versions(t *testing.T) {
+	cases := []struct {
+		service, cli string
+		want         string // "" when not older
+	}{
+		{"0.14.0", "0.15.0", "build 0.14.0 is older than the CLI (0.15.0)"},
+		{"v0.14.0", "0.14.1", "build v0.14.0 is older than the CLI (0.14.1)"},
+		{"v0.14.9", "v1.0.0", "build v0.14.9 is older than the CLI (v1.0.0)"},
+		{"v0.14.0-695-gabc", "v0.14.0-700-gdef", "build 695 is older than the CLI (700)"},
+		{"v0.14.0-699-gabc", "v0.14.0-700-gdef", "build 699 is older than the CLI (700)"},
+		{"v0.14.0-700-gdef", "v0.15.0", "build v0.14.0-700 is older than the CLI (v0.15.0)"},
+		{"v0.15.0", "v0.15.0-3-gdef", "build v0.15.0 is older than the CLI (v0.15.0-3)"},
+		{"v0.15.0", "v0.14.0-700-gdef", ""},
+		{"v0.14.0-700-gdef", "v0.14.0-700-gdef", ""},
+		{"v0.15.0", "0.15.0", ""},
+		{"v0.14.0-701-gabc", "v0.14.0-700-gdef", ""},
+		{"v1.0.0", "v0.99.99", ""},
+		{"v0.15.0", "v0.15.1-rc1", ""},
+		{"v0.14.0-700-gdef-dirty", "v0.15.0", ""},
+		{"v0.14.0", "v0.15.0-2-gabc-dirty", ""},
+		{"398934a7", "v0.15.0", ""},
+		{"v0.14.0", "398934a7", ""},
+		{"", "v0.15.0", ""},
+		{"v0.14.0", "", ""},
+		{"dev", "v0.15.0", ""},
+	}
+	for _, tc := range cases {
+		got, older := olderBuild(&ServiceStatus{Build: tc.service}, tc.cli)
+		if got != tc.want || older != (tc.want != "") {
+			t.Errorf("olderBuild(%q, CLI %q) = %q, %v; want %q", tc.service, tc.cli, got, older, tc.want)
+		}
+	}
+	// A build note (restart pending) already says it; no second item.
+	if _, older := olderBuild(&ServiceStatus{Build: "0.14.0", BuildNote: "restart pending"}, "0.15.0"); older {
+		t.Error("a row with a build note was called older")
 	}
 }

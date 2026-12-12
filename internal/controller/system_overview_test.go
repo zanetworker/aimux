@@ -281,3 +281,27 @@ func TestSystemOverview_Budgets(t *testing.T) {
 		t.Errorf("verdict %q", o.Verdict)
 	}
 }
+
+// A service that is not installed is not counted: the services line says what the installed ones are doing,
+// as aimux status does, so a machine without remote serve is not told forever that one needs a look.
+func TestSystemOverview_NotInstalledIsNotCounted(t *testing.T) {
+	s := overviewSnapshot()
+	s.Services.Services = append(s.Services.Services, ServiceStatus{ID: "remote-serve", Name: "remote serve", State: ServiceNotInstalled})
+	o := SystemOverview(s)
+	var line string
+	var level string
+	for _, p := range o.Pages {
+		if p.ID == PageServices {
+			line, level = p.Line, p.Level
+		}
+	}
+	if !strings.HasPrefix(line, "3 ok") || level != FindingOK {
+		t.Errorf("services line %q level %q; want the three installed ones ok", line, level)
+	}
+	s.Services.Services[0].State = ServiceDegraded
+	for _, p := range SystemOverview(s).Pages {
+		if p.ID == PageServices && !strings.HasPrefix(p.Line, "2 ok, 1 need a look") {
+			t.Errorf("with one degraded: %q; want 2 ok, 1 need a look", p.Line)
+		}
+	}
+}

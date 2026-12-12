@@ -404,6 +404,7 @@ func TestRun_StartsPrintsAndStopsOnCancel(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	began := time.Now()
 	go func() { done <- s.Run(ctx) }()
 	addr := regexp.MustCompile(`http://(127\.0\.0\.1:\d+)/v1`)
 	deadline := time.Now().Add(10 * time.Second)
@@ -421,6 +422,18 @@ func TestRun_StartsPrintsAndStopsOnCancel(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("health without tailscale headers: %d, want %d", resp.StatusCode, http.StatusForbidden)
+	}
+	// This machine's status reader gets the keyless liveness answer: this serve's build and when it started.
+	live, err := http.Get("http://" + m[1] + remoteapi.LivenessPath)
+	if err != nil {
+		t.Fatalf("liveness: %v", err)
+	}
+	var got remoteapi.Liveness
+	err = json.NewDecoder(live.Body).Decode(&got)
+	_ = live.Body.Close()
+	if err != nil || live.StatusCode != http.StatusOK || got.Service != remoteapi.LivenessService || got.Version != s.opts.Version ||
+		got.StartedAt.Before(began) || got.StartedAt.After(time.Now()) {
+		t.Fatalf("liveness %d %+v (%v), want this serve's build %q started after %v", live.StatusCode, got, err, s.opts.Version, began)
 	}
 	index := filepath.Join(home, ".aimux", "remote-search.db")
 	for _, err := os.Stat(index); err != nil && time.Now().Before(deadline); _, err = os.Stat(index) {

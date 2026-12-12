@@ -135,21 +135,60 @@ func addReasonItem(service *ServiceStatus) {
 	service.Attention = append([]Attention{{Problem: problem, Fix: service.RestartFix}}, service.Attention...)
 }
 
-// olderBuild reports whether the service runs an older build than the CLI. Commit counts restart at each tag, so
-// they are compared only when both builds count from the same tag.
+// olderBuild reports whether the service runs an older build than the CLI. Two git describe builds of the same tag
+// compare by commit count. Otherwise both must be release versions, vMAJOR.MINOR.PATCH with or without the v (as
+// GoReleaser sets them), optionally with git describe's -N-gSHA after: older is a lower version, or the same one
+// with fewer commits. A version neither form reads (a -dirty build, a bare commit, a pre-release, empty) is never
+// called older: there is nothing sound to compare it by.
 func olderBuild(service *ServiceStatus, cliBuild string) (string, bool) {
 	if service.BuildNote != "" {
 		return "", false
 	}
-	cliTag, cliCount, ok := describeParts(cliBuild)
-	if !ok {
-		return "", false
-	}
+	cliTag, cliCount, cliOK := describeParts(cliBuild)
 	tag, count, ok := describeParts(service.Build)
-	if !ok || tag != cliTag || count >= cliCount {
+	if cliOK && ok && tag == cliTag {
+		if count >= cliCount {
+			return "", false
+		}
+		return fmt.Sprintf("build %d is older than the CLI (%d)", count, cliCount), true
+	}
+	// A CLI version that does not read gives nil, which no version is lower than.
+	cli, _ := releaseParts(cliBuild)
+	svc, ok := releaseParts(service.Build)
+	if !ok || slices.Compare(svc, cli) >= 0 {
 		return "", false
 	}
-	return fmt.Sprintf("build %d is older than the CLI (%d)", count, cliCount), true
+	return fmt.Sprintf("build %s is older than the CLI (%s)", shortRelease(service.Build), shortRelease(cliBuild)), true
+}
+
+var releaseVersion = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9]+)-g[0-9a-f]+)?$`)
+
+// releaseParts reads a release version as major, minor, patch and the commits after it (0 for the release itself).
+func releaseParts(version string) ([]uint64, bool) {
+	match := releaseVersion.FindStringSubmatch(version)
+	if match == nil {
+		return nil, false
+	}
+	parts := make([]uint64, 4)
+	for i, field := range match[1:] {
+		if field == "" {
+			continue
+		}
+		n, err := strconv.ParseUint(field, 10, 64)
+		if err != nil {
+			return nil, false
+		}
+		parts[i] = n
+	}
+	return parts, true
+}
+
+// shortRelease is a release version without its commit hash: v0.14.0-700-gdef becomes v0.14.0-700.
+func shortRelease(version string) string {
+	if m := buildNumberSuffix.FindStringSubmatch(version); m != nil {
+		return m[1] + "-" + m[2]
+	}
+	return version
 }
 
 // describeParts splits a git describe version into its tag and commit count.

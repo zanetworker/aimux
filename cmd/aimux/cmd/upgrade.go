@@ -136,7 +136,11 @@ func upgradeTargets(args []string) ([]string, error) {
 		}
 		for _, other := range notMoved {
 			if other.ID == arg {
-				return nil, fmt.Errorf("upgrade does not move the %s yet; update it with: %s", other.Name, other.Update)
+				fix := other.Update
+				if other.ID == remoteServeID {
+					fix += " (" + remoteRestartCaveat + ")"
+				}
+				return nil, fmt.Errorf("upgrade does not move the %s yet; update it with: %s", other.Name, fix)
 			}
 		}
 		return nil, fmt.Errorf("unknown service %q: choose from %s", arg, strings.Join(valid, ", "))
@@ -305,6 +309,9 @@ func writeUpgradeTable(out io.Writer, version, servicesDir string, results []con
 	_ = table.Flush()
 	for _, other := range notMoved {
 		notes = append(notes, fmt.Sprintf("%s: not moved by upgrade yet; update it with: %s", other.Name, other.Update))
+		if other.ID == remoteServeID {
+			notes = append(notes, other.Name+": "+remoteRestartNote)
+		}
 	}
 	text.WriteString("\nNOTES\n")
 	for _, n := range notes {

@@ -390,25 +390,37 @@ func ReadPlistEnv(path string) (env map[string]string, found bool, err error) {
 // ReadPlistBinary is the program the launchd plist at path runs (the first
 // ProgramArguments string), or "" when there is no readable plist.
 func ReadPlistBinary(path string) string {
+	if args := ReadPlistArgs(path); len(args) > 0 {
+		return args[0]
+	}
+	return ""
+}
+
+// ReadPlistArgs is the ProgramArguments list of the launchd plist at path, the program first, read as XML (so
+// comments and entities are as launchd reads them); nil when the file is missing, is not a plist, or names none.
+// It only reads: a file it reads may still be one parts.JobArgs refuses to edit.
+func ReadPlistArgs(path string) []string {
 	b, err := os.ReadFile(path) // #nosec G304 -- the agent's own plist
 	if err != nil {
-		return ""
+		return nil
 	}
 	var root plistNode
 	if xml.Unmarshal(b, &root) != nil || len(root.Nodes) == 0 {
-		return ""
+		return nil
 	}
 	top := root.Nodes[0].Nodes
 	for i := 0; i+1 < len(top); i++ {
 		if top[i].XMLName.Local == "key" && top[i].Text == "ProgramArguments" && top[i+1].XMLName.Local == "array" {
+			var args []string
 			for _, n := range top[i+1].Nodes {
 				if n.XMLName.Local == "string" {
-					return n.Text
+					args = append(args, n.Text)
 				}
 			}
+			return args
 		}
 	}
-	return ""
+	return nil
 }
 
 // SwitchBinary points the installed plist at a.Binary when it runs another
