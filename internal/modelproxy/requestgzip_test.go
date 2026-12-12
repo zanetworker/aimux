@@ -388,11 +388,11 @@ func TestCompress_KeepsWhatWouldGrow(t *testing.T) {
 		seed = seed*1664525 + 1013904223
 		random[i] = byte(seed >> 24)
 	}
-	if payload, compressed := engine.compress(random, http.Header{}); compressed || !bytes.Equal(payload, random) {
-		t.Errorf("random bytes: compressed %v, %d bytes for %d; want them as they came", compressed, len(payload), len(random))
+	if payload, why := engine.compress(random, http.Header{}); why != CompressionNoGain || !bytes.Equal(payload, random) {
+		t.Errorf("random bytes: %q, %d bytes for %d; want them as they came, no gain", why, len(payload), len(random))
 	}
-	if payload, compressed := engine.compress([]byte(largeBody()), http.Header{}); !compressed || len(payload) >= len(largeBody()) {
-		t.Errorf("a body that shrinks: compressed %v, %d bytes", compressed, len(payload))
+	if payload, why := engine.compress([]byte(largeBody()), http.Header{}); why != CompressionCompressed || len(payload) >= len(largeBody()) {
+		t.Errorf("a body that shrinks: %q, %d bytes", why, len(payload))
 	}
 }
 
