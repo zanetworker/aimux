@@ -73,6 +73,9 @@ type PartSettings struct {
 	// SandboxEntrance, when stated, opens the proxy's sandbox entrance (true) or keeps it closed (false), and
 	// with it whether profile sandboxes reach a model through it. nil: as installed.
 	SandboxEntrance *bool
+	// RequestGzip, when stated false, has the proxy send every request as it came; true or left out, a large one
+	// goes compressed to an engine that accepts it. nil: as installed.
+	RequestGzip *bool
 }
 
 // The one role a setting can be given, and what on_limit can say in this build.
@@ -221,6 +224,9 @@ func (p PartSettings) ProxyArgs() []string {
 	}
 	if p.SandboxEntrance != nil && *p.SandboxEntrance {
 		args = append(args, "--sandbox-entrance")
+	}
+	if p.RequestGzip != nil && !*p.RequestGzip {
+		args = append(args, "--no-request-gzip")
 	}
 	return args
 }
@@ -380,7 +386,9 @@ func (s *Settings) part(id string, key, node *yaml.Node) PartSettings {
 			if on := s.boolean(field, value); on != nil {
 				out.SandboxEntrance, entranceNode = on, value
 			}
-		case name == "port" || name == "serves" || name == "engines" || name == "models" || name == "roles" || name == "on_limit" || name == "sandbox_entrance":
+		case name == "request_gzip" && proxyOnly:
+			out.RequestGzip = s.boolean(field, value)
+		case name == "port" || name == "serves" || name == "engines" || name == "models" || name == "roles" || name == "on_limit" || name == "sandbox_entrance" || name == "request_gzip":
 			s.problem(field, node.Content[i], "%s is not a setting of this part", name)
 		default:
 			s.problem(field, node.Content[i], "%q is not a setting of a part", plain(name))

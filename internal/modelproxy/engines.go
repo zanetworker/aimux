@@ -391,6 +391,7 @@ func serveForwardedMessage(w http.ResponseWriter, r, out *http.Request, path str
 			upload := result.Upload.Milliseconds()
 			call.UploadMillis = &upload
 		}
+		call.RequestSentBytes = result.SentBytes
 		// A report only: the answer has gone to the session as the upstream gave it.
 		if config.onLimit == OnLimitReport && result.Limit == limitPlan {
 			call.OnLimit = onLimitReport(facts, withProxyKey)

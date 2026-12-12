@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -38,6 +39,11 @@ type anthropicEngine struct {
 	// refuses the credential (401 or 403). It is set where the credential is the proxy's and not the caller's:
 	// such an answer may repeat the key it was sent.
 	refusalNote string
+	// gzipOff: requests go as they came, never compressed. gzipRefused: this upstream refused a compressed
+	// request, so none is compressed to it again until the proxy restarts; shared by the copies a handler takes,
+	// since they send to the same upstream.
+	gzipOff     bool
+	gzipRefused *atomic.Bool
 }
 
 // forwardResult is what the engine saw. It holds no credential and no text of the request or the answer.
@@ -69,6 +75,8 @@ type forwardResult struct {
 	// Uploaded is false when it never finished going out, and Upload is then zero.
 	Upload   time.Duration
 	Uploaded bool
+	// SentBytes is the size of the request as it went out compressed; zero when it went as it came.
+	SentBytes int64
 }
 
 // newAnthropicEngine checks upstream is a bare origin (scheme and host, nothing else), so a path, a query or a
@@ -83,8 +91,9 @@ func newAnthropicEngine(upstream, proxyKey string) (*anthropicEngine, error) {
 		return nil, errors.New("anthropic upstream must be an http or https address with a host and nothing after it")
 	}
 	return &anthropicEngine{
-		upstream: &url.URL{Scheme: origin.Scheme, Host: origin.Host},
-		proxyKey: proxyKey,
+		upstream:    &url.URL{Scheme: origin.Scheme, Host: origin.Host},
+		proxyKey:    proxyKey,
+		gzipRefused: &atomic.Bool{},
 		client: &http.Client{
 			// A redirect would carry the caller's credential to another address. The client gets it instead.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -109,19 +118,45 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 		// Sent with its escapes as they came: an escaped slash is not a slash.
 		target.Path, target.RawPath = plain, target.Path
 	}
-	out, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(body))
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "api_error", "the request could not be forwarded")
-		return forwardResult{Status: http.StatusBadGateway, Outcome: forwardUnreachable}
-	}
-	out.Header = e.outgoingHeader(r.Header)
 	upload := &uploadClock{}
-	out = out.WithContext(httptrace.WithClientTrace(out.Context(), upload.trace()))
-	// Every return from here on says how the upload went, a refusal after it as much as an answer.
-	defer func() { result.Upload, result.Uploaded = upload.took() }()
-
-	// The address is the engine's fixed upstream; the request supplies only the path and query.
-	resp, err := e.client.Do(out) //nolint:gosec // G704: scheme and host come from newAnthropicEngine, never the request
+	traced := httptrace.WithClientTrace(r.Context(), upload.trace())
+	payload, compressed := e.compress(body, r.Header)
+	// Every return from here on says how the upload went, a refusal after it as much as an answer, and what went
+	// over the wire when that was compressed and got there.
+	defer func() {
+		result.Upload, result.Uploaded = upload.took()
+		if compressed && result.Uploaded {
+			result.SentBytes = int64(len(payload))
+		}
+	}()
+	outgoing := e.outgoingHeader(r.Header)
+	// send sends one attempt. Building the request cannot fail for a method and address that came this far, and
+	// an error from it is answered as any other that keeps the request from the upstream.
+	send := func(payload []byte, compressed bool) (*http.Response, error) {
+		out, err := http.NewRequestWithContext(traced, r.Method, target.String(), bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		out.Header = outgoing.Clone()
+		if compressed {
+			out.Header.Set("Content-Encoding", "gzip")
+		}
+		// The address is the engine's fixed upstream; the request supplies only the path and query.
+		return e.client.Do(out) //nolint:gosec // G704: scheme and host come from newAnthropicEngine, never the request
+	}
+	resp, err := send(payload, compressed)
+	if err == nil && compressed && mayRefuseCompression(resp.StatusCode) {
+		// An upstream that cannot read a compressed body says so in its own words, or only that the body is not
+		// JSON. Sent again as it came: when that is answered, it was the encoding, and this upstream gets none
+		// compressed again; when it fails too, it was the request's own error, and its answer is the client's.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBody))
+		_ = resp.Body.Close()
+		compressed = false
+		resp, err = send(body, false)
+		if err == nil && !mayRefuseCompression(resp.StatusCode) {
+			e.gzipRefused.Store(true)
+		}
+	}
 	if err != nil {
 		if r.Context().Err() != nil {
 			return forwardResult{Outcome: forwardClientGone}
@@ -135,9 +170,9 @@ func (e *anthropicEngine) forward(w http.ResponseWriter, r *http.Request, reques
 	// of it is the caller's to read.
 	own := ""
 	if e.refusalNote != "" {
-		own = out.Header.Get("X-Api-Key")
+		own = outgoing.Get("X-Api-Key")
 		if own == "" { // a Vertex engine's credential is the Mac's Google token
-			own = strings.TrimPrefix(out.Header.Get("Authorization"), "Bearer ")
+			own = strings.TrimPrefix(outgoing.Get("Authorization"), "Bearer ")
 		}
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:

@@ -203,7 +203,7 @@ func newModelProxyStatsCmd() *cobra.Command {
 func newModelProxyServeCmd() *cobra.Command {
 	var port int
 	var command, serviceTier, onLimit string
-	var anthropic, entranceOn bool
+	var anthropic, entranceOn, noRequestGzip bool
 	var entrancePort int
 	var messagesUpstreams, messagesUpstreamKeys, vertexFlags []string
 	cmd := &cobra.Command{
@@ -296,6 +296,7 @@ func newModelProxyServeCmd() *cobra.Command {
 			if onLimit != "" {
 				handlerOptions = append(handlerOptions, modelproxy.WithOnLimit(onLimit))
 			}
+			handlerOptions = append(handlerOptions, modelproxy.WithRequestGzip(!noRequestGzip))
 			// Each Codex model's window, from Codex's own list, read when asked: the list is refreshed by Codex.
 			if userHome, err := os.UserHomeDir(); err == nil {
 				cache := modelproxy.CodexModelsCache(userHome, os.Getenv)
@@ -385,6 +386,8 @@ func newModelProxyServeCmd() *cobra.Command {
 		"Also answer Claude on Google Vertex AI, as name=project/location (may be repeated). A request naming a model as <name>:<model> with the proxy key goes to that project and location (global, us, eu or a region), on this Mac's Google application-default login (gcloud auth application-default login), never a caller's credentials; count_tokens is answered here, and an anthropic-beta Vertex refuses is left out from then on. One payer per session: in a session whose main conversation is on such an engine, a side call or subagent naming a plain Claude model goes there too (a Haiku as the session's own model), whether it carries a login or only the proxy key, and is refused without the proxy key; the main conversation, codex: and other engines' models, and sandboxed sessions are never moved")
 	cmd.Flags().StringArrayVar(&messagesUpstreamKeys, "messages-upstream-key", nil,
 		`Where a --messages-upstream's key is kept, as name=reference, when it is not the secret-store entry <name>-key. The reference is the JSON form the config file's key takes, such as enmaas={"env":{"name":"ENMAAS_KEY"}}; it is never the key itself`)
+	cmd.Flags().BoolVar(&noRequestGzip, "no-request-gzip", false,
+		"Send every request to Anthropic, Vertex and a --messages-upstream as it came. Without it, a request of 1 MB or more (a conversation with screenshots) goes gzip-compressed, which the upstream decodes to the same bytes; a compressed request answered with 400, 415 or 422 is sent once more uncompressed, and when that is answered, that upstream is sent none compressed again. The Codex engine's own process sends its requests, so this does not touch it")
 	cmd.Flags().BoolVar(&entranceOn, "sandbox-entrance", false,
 		"Also open the sandbox entrance: a listener sandboxed sessions reach instead of a provider, at http://host.containers.internal:<port>, taking only a session's lease in an X-Aimux-Lease header (put by its launcher on ~/.aimux/model-proxy.sock). It adds no login: Claude models go to Anthropic with the login Claude Code itself sends, codex: models to the Codex here. Each call is recorded in the ledger as that session, in its sandbox")
 	cmd.Flags().IntVar(&entrancePort, "sandbox-port", modelproxy.EntrancePort, "Port on 127.0.0.1 of the sandbox entrance, which a sandbox reaches as host.containers.internal")

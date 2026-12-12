@@ -49,6 +49,7 @@ type WaterfallSpan struct {
 	// RequestBytes is the size of the request a model call sent, Images how many images it carried; UploadMs how
 	// long it took to go out, nil when the model proxy did not time it (an engine that sends its own requests).
 	RequestBytes int64  `json:"request_bytes,omitempty"`
+	SentBytes    int64  `json:"sent_bytes,omitempty"` // what went over the wire, when it went compressed
 	Images       int    `json:"images,omitempty"`
 	UploadMs     *int64 `json:"upload_ms,omitempty"`
 	// Request is the three above in words (RequestLine), what a screen shows.
@@ -122,8 +123,9 @@ func SessionWaterfall(dir, session string) (Waterfall, error) {
 			AskedBy: e.AskedBy, Turn: e.Turn, Outcome: e.Outcome, ErrorType: e.ErrorType, Learned: e.Learned, Engine: e.Engine, Effort: e.Effort,
 			Reasoned: e.Reasoned, UsageUnknown: e.UsageUnknown, InputTokens: e.InputTokens, CachedTokens: e.CachedTokens, OutputTokens: e.OutputTokens,
 			Timed: e.DurationKnown, Status: e.Status, Limit: e.Limit, Asked: e.Asked, RequestID: e.RequestID, TTFBMs: e.TTFBMs,
-			RequestBytes: e.RequestBytes, Images: e.Images, UploadMs: e.UploadMs, Request: RequestLine(e.RequestBytes, e.Images, e.UploadMs),
-			Reason: FailureReason(e.Outcome, e.Status, e.Limit, e.ErrorType),
+			RequestBytes: e.RequestBytes, SentBytes: e.SentBytes, Images: e.Images, UploadMs: e.UploadMs,
+			Request: RequestLine(RequestSize{Bytes: e.RequestBytes, Sent: e.SentBytes, Images: e.Images, UploadMs: e.UploadMs}),
+			Reason:  FailureReason(e.Outcome, e.Status, e.Limit, e.ErrorType),
 		}
 		took := time.Duration(e.DurationMs) * time.Millisecond
 		if e.Kind == TimelineModel {

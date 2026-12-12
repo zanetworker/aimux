@@ -499,7 +499,7 @@ func TestIndex_RequestSizeAndUpload(t *testing.T) {
 	at := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	base := ledger.Line{Schema: ledger.Schema, Writer: "model-proxy", Kind: ledger.KindModelCall, Session: "s", At: at, Outcome: ledger.OutcomeOK}
 	timed, untimed, small := base, base, base
-	timed.Seq, timed.Call, timed.RequestBytes, timed.Images, timed.UploadMillis = 1, "a", 50_000_000, 178, &upload
+	timed.Seq, timed.Call, timed.RequestBytes, timed.RequestSentBytes, timed.Images, timed.UploadMillis = 1, "a", 50_000_000, 36_000_000, 178, &upload
 	untimed.Seq, untimed.Call, untimed.RequestBytes, untimed.Images = 2, "b", 40_000, 1
 	small.Seq, small.Call = 3, "c"
 	appendLines(t, dir, timed, untimed, small)
@@ -507,7 +507,7 @@ func TestIndex_RequestSizeAndUpload(t *testing.T) {
 	if err := ix.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := ix.DB().Query(`SELECT call, request_bytes, images, upload_ms FROM model_calls ORDER BY call`)
+	rows, err := ix.DB().Query(`SELECT call, request_bytes, sent_bytes, images, upload_ms FROM model_calls ORDER BY call`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,14 +515,14 @@ func TestIndex_RequestSizeAndUpload(t *testing.T) {
 	var got []string
 	for rows.Next() {
 		var call string
-		var size, images int64
+		var size, sent, images int64
 		var ms sql.NullInt64
-		if err := rows.Scan(&call, &size, &images, &ms); err != nil {
+		if err := rows.Scan(&call, &size, &sent, &images, &ms); err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, fmt.Sprintf("%s:%d:%d:%v:%d", call, size, images, ms.Valid, ms.Int64))
+		got = append(got, fmt.Sprintf("%s:%d:%d:%d:%v:%d", call, size, sent, images, ms.Valid, ms.Int64))
 	}
-	if want := []string{"a:50000000:178:true:19000", "b:40000:1:false:0", "c:0:0:false:0"}; !slices.Equal(got, want) {
+	if want := []string{"a:50000000:36000000:178:true:19000", "b:40000:0:1:false:0", "c:0:0:0:false:0"}; !slices.Equal(got, want) {
 		t.Fatalf("rows %v; want %v", got, want)
 	}
 }

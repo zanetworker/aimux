@@ -19,7 +19,7 @@ func TestSessionWaterfall_RequestSizeAndUpload(t *testing.T) {
 			Outcome: ledger.OutcomeOK}
 	}
 	timed, untimed := call("m1", now), call("m2", now.Add(time.Minute))
-	timed.RequestBytes, timed.Images, timed.UploadMillis = 50_000_000, 178, &upload
+	timed.RequestBytes, timed.RequestSentBytes, timed.Images, timed.UploadMillis = 50_000_000, 36_500_000, 178, &upload
 	untimed.Engine, untimed.RequestBytes, untimed.Images = "codex", 40_000, 1
 	dir := meterLedger(t, timed, untimed)
 
@@ -33,7 +33,7 @@ func TestSessionWaterfall_RequestSizeAndUpload(t *testing.T) {
 	if s := act.Spans[0]; s.RequestBytes != 50_000_000 || s.Images != 178 || s.UploadMs == nil || *s.UploadMs != 19_000 {
 		t.Errorf("timed span: %d bytes, %d images, upload %v; want 50000000, 178, 19000 ms", s.RequestBytes, s.Images, s.UploadMs)
 	}
-	if s := act.Spans[0]; s.Request != "request 50.0 MB, 178 images, uploaded in 19.0s" {
+	if s := act.Spans[0]; s.Request != "request 50.0 MB (36.5 MB sent compressed), 178 images, uploaded in 19.0s" || s.SentBytes != 36_500_000 {
 		t.Errorf("timed span's line %q", s.Request)
 	}
 	if s := act.Spans[1]; s.RequestBytes != 40_000 || s.Images != 1 || s.UploadMs != nil {
@@ -46,6 +46,15 @@ func TestSessionWaterfall_RequestSizeAndUpload(t *testing.T) {
 	}
 	if e := report.Entries[0]; e.RequestBytes != 50_000_000 || e.Images != 178 || e.UploadMs == nil || *e.UploadMs != 19_000 {
 		t.Errorf("timeline entry: %d bytes, %d images, upload %v", e.RequestBytes, e.Images, e.UploadMs)
+	}
+}
+
+// A request that went out compressed says what it was and what was sent.
+func TestRequestLine_Compressed(t *testing.T) {
+	upload := int64(20_000)
+	got := RequestLine(RequestSize{Bytes: 50_100_000, Sent: 36_600_000, Images: 178, UploadMs: &upload})
+	if want := "request 50.1 MB (36.6 MB sent compressed), 178 images, uploaded in 20.0s"; got != want {
+		t.Errorf("RequestLine = %q, want %q", got, want)
 	}
 }
 
@@ -74,7 +83,7 @@ func TestRequestLine(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := RequestLine(c.bytes, c.images, c.upload); got != c.want {
+			if got := RequestLine(RequestSize{Bytes: c.bytes, Images: c.images, UploadMs: c.upload}); got != c.want {
 				t.Errorf("RequestLine = %q, want %q", got, c.want)
 			}
 		})
@@ -87,12 +96,17 @@ func uploadCall(session, call string, at time.Time, bytes int64, images int, upl
 		RequestBytes: bytes, Images: images, UploadMillis: uploadMs}
 }
 
+func sent(l ledger.Line, n int64) ledger.Line {
+	l.RequestSentBytes = n
+	return l
+}
+
 func TestSlowUploads(t *testing.T) {
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	ms := func(n int64) *int64 { return &n }
 	dir := meterLedger(t,
 		uploadCall("54c6c510-slow", "m1", now.Add(-30*time.Minute), 50_000_000, 177, ms(26_000)),
-		uploadCall("54c6c510-slow", "m2", now.Add(-20*time.Minute), 50_100_000, 178, ms(27_400)), // the slowest, not the first
+		sent(uploadCall("54c6c510-slow", "m2", now.Add(-20*time.Minute), 50_100_000, 178, ms(27_400)), 36_600_000), // the slowest, not the first
 		uploadCall("b70a5086-fast", "m3", now.Add(-10*time.Minute), 3_500_000, 0, ms(1_200)),
 		uploadCall("a1000000-edge", "m6", now.Add(-9*time.Minute), 9_000_000, 0, ms(5_000)),  // exactly the line: slow
 		uploadCall("a2000000-edge", "m7", now.Add(-8*time.Minute), 9_000_000, 0, ms(4_999)),  // just under: not
@@ -104,7 +118,7 @@ func TestSlowUploads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := UploadReport{Timed: 6, Slow: 4, Slowest: UploadCall{Session: "54c6c510-slow", Bytes: 50_100_000, Images: 178, UploadMs: 27_400}}
+	want := UploadReport{Timed: 6, Slow: 4, Slowest: UploadCall{Session: "54c6c510-slow", Bytes: 50_100_000, Sent: 36_600_000, Images: 178, UploadMs: 27_400}}
 	if report != want {
 		t.Fatalf("report %+v\nwant   %+v", report, want)
 	}
@@ -136,6 +150,10 @@ func TestUploadFinding(t *testing.T) {
 		{"slow without images", &UploadReport{Timed: 3, Slow: 1, Slowest: UploadCall{Session: "b70a5086", Bytes: 900_000, UploadMs: 6_000}},
 			[]ProxyFinding{{ID: "uploads", Level: FindingWarn,
 				Detail: "1 of 3 requests in the last hour took 5s or more to send; the slowest, session b70a5086: request 900.0 KB, uploaded in 6.0s"}}},
+		{"compressed", &UploadReport{Timed: 1, Slow: 1, Slowest: UploadCall{Session: "b70a5086", Bytes: 50_100_000, Sent: 36_600_000, Images: 178, UploadMs: 20_000}},
+			[]ProxyFinding{{ID: "uploads", Level: FindingWarn,
+				Detail: "1 of 1 requests in the last hour took 5s or more to send; the slowest, session b70a5086: request 50.1 MB (36.6 MB sent compressed), 178 images, uploaded in 20.0s",
+				Fix:    "images are sent again with every call of a conversation: /compact that session, or paste smaller screenshots"}}},
 		{"slowest has no session", &UploadReport{Timed: 1, Slow: 1, Slowest: UploadCall{Bytes: 50_100_000, Images: 3, UploadMs: 27_400}},
 			[]ProxyFinding{{ID: "uploads", Level: FindingWarn,
 				Detail: "1 of 1 requests in the last hour took 5s or more to send; the slowest, a call with no session: request 50.1 MB, 3 images, uploaded in 27.4s",

@@ -153,7 +153,9 @@ type Line struct {
 	// request as the session sent it), and Images how many images it carried, in its messages and inside tool
 	// results: an image is resent with every later request of the conversation.
 	RequestBytes int64 `json:"aimux.request_bytes,omitempty"`
-	Images       int   `json:"aimux.images,omitempty"`
+	// RequestSentBytes is the request's size as it went over the wire compressed; absent when it went as it came.
+	RequestSentBytes int64 `json:"aimux.request_sent_bytes,omitempty"`
+	Images           int   `json:"aimux.images,omitempty"`
 	// UploadMillis is how long the request took to go out to the upstream, from a ready connection to its last
 	// byte. Nil when it was not measured: the request never finished going out, or an engine sent it itself.
 	UploadMillis *int64 `json:"aimux.upload_ms,omitempty"`

@@ -6,19 +6,31 @@ import (
 	"time"
 )
 
-// RequestLine is what a model call sent, in words, the same on every screen: its size, its images and how long it
-// took to go out ("request 50.1 MB, 178 images, uploaded in 27.4s"). An upload not timed is left out; empty when
-// nothing of the request was recorded.
-func RequestLine(bytes int64, images int, uploadMs *int64) string {
-	if bytes <= 0 {
+// RequestSize is what the ledger knows of a model call's request: its size, its size as it went over the wire
+// compressed (zero when it went as it came), its images, and how long it took to go out (nil: not timed).
+type RequestSize struct {
+	Bytes, Sent int64
+	Images      int
+	UploadMs    *int64
+}
+
+// RequestLine is what a model call sent, in words, the same on every screen: its size, what went over the wire
+// when that was less, its images and how long it took to go out ("request 50.1 MB (36.6 MB sent compressed), 178
+// images, uploaded in 20.0s"). An upload not timed is left out; empty when nothing of the request was recorded.
+func RequestLine(r RequestSize) string {
+	if r.Bytes <= 0 {
 		return ""
 	}
-	parts := []string{"request " + byteSize(bytes)}
-	if images > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s", images, pluralWord(images, "image", "images")))
+	size := "request " + byteSize(r.Bytes)
+	if r.Sent > 0 {
+		size += " (" + byteSize(r.Sent) + " sent compressed)"
 	}
-	if uploadMs != nil {
-		parts = append(parts, "uploaded in "+uploadTook(*uploadMs))
+	parts := []string{size}
+	if r.Images > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s", r.Images, pluralWord(r.Images, "image", "images")))
+	}
+	if r.UploadMs != nil {
+		parts = append(parts, "uploaded in "+uploadTook(*r.UploadMs))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -50,6 +62,7 @@ const slowUploadSeconds = 5
 type UploadCall struct {
 	Session  string
 	Bytes    int64
+	Sent     int64 // its size compressed, when it went so
 	Images   int
 	UploadMs int64
 }
@@ -71,10 +84,10 @@ func SlowUploads(dir string, since time.Time) (UploadReport, error) {
 		return report, err
 	}
 	defer func() { _ = ix.Close() }()
-	err = each(ix.DB(), `SELECT session, request_bytes, images, upload_ms FROM model_calls
+	err = each(ix.DB(), `SELECT session, request_bytes, sent_bytes, images, upload_ms FROM model_calls
 		WHERE at >= ? AND upload_ms IS NOT NULL ORDER BY at, writer, seq`, []any{since.UnixMilli()}, func(scan func(...any) error) error {
 		var c UploadCall
-		if err := scan(&c.Session, &c.Bytes, &c.Images, &c.UploadMs); err != nil {
+		if err := scan(&c.Session, &c.Bytes, &c.Sent, &c.Images, &c.UploadMs); err != nil {
 			return err
 		}
 		report.Timed++
@@ -110,7 +123,7 @@ func uploadFinding(f ProxyFacts) []ProxyFinding {
 	}
 	finding := ProxyFinding{ID: "uploads", Level: FindingWarn,
 		Detail: fmt.Sprintf("%d of %d requests in the last hour took %ds or more to send; the slowest, %s: %s",
-			r.Slow, r.Timed, slowUploadSeconds, whose, RequestLine(s.Bytes, s.Images, &s.UploadMs))}
+			r.Slow, r.Timed, slowUploadSeconds, whose, RequestLine(RequestSize{Bytes: s.Bytes, Sent: s.Sent, Images: s.Images, UploadMs: &s.UploadMs}))}
 	if s.Images > 0 {
 		finding.Fix = "images are sent again with every call of a conversation: /compact that session, or paste smaller screenshots"
 	}
