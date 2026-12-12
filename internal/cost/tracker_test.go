@@ -229,6 +229,7 @@ func TestHaikuLongPromptPricing(t *testing.T) {
 // them with the engine in front; that prefix is not part of the model.
 func TestCodexModels(t *testing.T) {
 	for model, want := range map[string]ModelPricing{
+		"gpt-6.3-astra": {Input: 8, CacheRead: 0.40, Output: 40},
 		"gpt-6.2-astra": {Input: 8, CacheRead: 0.40, Output: 40},
 		"gpt-6.2-sol":   {Input: 2, CacheRead: 0.10, Output: 10},
 		"gpt-6.1-sol":   {Input: 2, CacheRead: 0.10, Output: 10},

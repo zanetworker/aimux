@@ -186,3 +186,31 @@ func TestPickerLineup_LeavesOutATinyWindow(t *testing.T) {
 		t.Errorf("left out: %v", got.LeftOut)
 	}
 }
+
+// gpt-6.3-astra holds the same explicit 900k picker budget as the 6.2 models it follows, so a session can
+// switch onto it without being held to its smaller listed window; a model with no budget keeps its own.
+func TestPickerLineup_Astra63Budget(t *testing.T) {
+	report := Models(ModelSources{
+		Codex: []CodexModelInfo{
+			{Name: "gpt-6.3-astra", Window: 258400},
+			{Name: "gpt-6.2-sol", Window: 475000},
+			{Name: "gpt-5.6-luna", Window: 258400},
+		},
+		CodexListed:  true,
+		DefaultCodex: "gpt-6.2-sol",
+		EnginesOn:    []string{"codex"},
+		Priced:       func(string) bool { return true },
+	})
+	got := PickerLineup(report, true)
+	if got.Windows["codex:gpt-6.3-astra"] != 900000 {
+		t.Errorf("6.3-astra window %d, want 900000", got.Windows["codex:gpt-6.3-astra"])
+	}
+	if got.Windows["codex:gpt-5.6-luna"] != 258400 {
+		t.Errorf("luna window %d, want its own 258400", got.Windows["codex:gpt-5.6-luna"])
+	}
+	doc, _ := PickerSettings(got)
+	per, _ := doc["modelSettings"].(map[string]any)
+	if entry, _ := per["codex:gpt-6.3-astra"].(map[string]any); entry["autoCompactWindow"] != 900000 {
+		t.Errorf("6.3-astra settings %v, want autoCompactWindow 900000", entry)
+	}
+}

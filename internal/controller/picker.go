@@ -6,6 +6,7 @@ import (
 )
 
 var pickerBudgets = map[string]int{
+	"codex:gpt-6.3-astra": 900_000,
 	"codex:gpt-6.2-astra": 900_000,
 	"codex:gpt-6.2-sol":   900_000,
 }
