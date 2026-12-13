@@ -22,14 +22,7 @@ const needsYouEvery = 5 * time.Minute
 // note says where to look.
 func NeedsYouWatcher(home, version, cwd, systemURL string) func(context.Context) {
 	read := func(ctx context.Context) (controller.Overview, error) {
-		snap := SystemReader(home, version, cwd)(ctx)
-		// A part that could not be read hides its items; such a reading is not taken as what is there.
-		for _, e := range []string{snap.DoctorErr, snap.FindingsErr} {
-			if e != "" {
-				return controller.Overview{}, errors.New(e)
-			}
-		}
-		return controller.SystemOverview(snap), nil
+		return needsYouOverview(SystemReader(home, version, cwd)(ctx))
 	}
 	return func(ctx context.Context) {
 		if runtime.GOOS != "darwin" {
@@ -55,4 +48,15 @@ func needsYouNote(items []controller.NeedsYou, systemURL string, canLink bool) (
 		body += " · System view: M in aimux"
 	}
 	return title, body
+}
+
+// needsYouOverview is the overview the watcher compares with what it has seen. A part that could not be read
+// hides its items, so such a reading is not taken as what is there: an error, and nothing is recorded.
+func needsYouOverview(snap controller.SystemSnapshot) (controller.Overview, error) {
+	for _, e := range []string{snap.DoctorErr, snap.FindingsErr, snap.BudgetsErr} {
+		if e != "" {
+			return controller.Overview{}, errors.New(e)
+		}
+	}
+	return controller.SystemOverview(snap), nil
 }

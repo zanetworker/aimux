@@ -335,9 +335,11 @@ func readEngines(ctx context.Context, home, cwd string) (enginesRead, error) {
 	// A name the proxy answers as another kind than the file says is not running as the file describes it.
 	running := sameKindEngines(live, engineWant(proxy))
 	roles := engineRoles{Roles: controller.RolesView(proxy, running), Subagents: controller.SubagentModels(dirs, proxy)}
-	// A budget that cannot be read is left out here: the list is about the engines; aimux cost says why.
+	// A budget that cannot be read does not fail the list, which is about the engines; it says why instead.
 	if budgets, err := readBudgets(home, time.Now()); err == nil {
 		roles.Budgets = budgets
+	} else {
+		roles.BudgetsErr = err.Error()
 	}
 	return enginesRead{rows: engineRows(views, stated, running, answer), port: port, answer: answer, roles: roles}, nil
 }
@@ -348,6 +350,9 @@ func enginesDocument(rows []engineRow, port int, roles engineRoles) map[string]a
 		"budgets": roles.Budgets}
 	if roles.Budgets == nil {
 		doc["budgets"] = []controller.BudgetState{}
+	}
+	if roles.BudgetsErr != "" {
+		doc["budgets_error"] = roles.BudgetsErr
 	}
 	if roles.Subagents == nil {
 		doc["subagents"] = []controller.SubagentRow{}
@@ -403,6 +408,8 @@ type engineRoles struct {
 	Roles     []controller.RoleRow
 	Subagents []controller.SubagentRow
 	Budgets   []controller.BudgetState // each budgeted engine this period
+	// BudgetsErr says why the budgets could not be read; empty when they were (or there are none).
+	BudgetsErr string
 }
 
 func writeEngines(out io.Writer, rows []engineRow, port, answer int, asJSON bool, more ...engineRoles) error {
