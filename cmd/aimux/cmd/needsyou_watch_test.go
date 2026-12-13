@@ -19,3 +19,17 @@ func TestNeedsYouNote_SaysWhereToLookWithoutALink(t *testing.T) {
 		t.Errorf("link but no terminal-notifier: %q", body)
 	}
 }
+
+// A part that could not be read hides its needs-you items, so the reading must not be recorded as what is
+// there: a budget past its warning would drop out of the seen list and be notified again once it reads.
+func TestNeedsYouOverview_APartUnreadIsNoReading(t *testing.T) {
+	warn := controller.BudgetState{Engine: "vertex", State: controller.BudgetWarn, Share: 0.85, Limit: 300, Spent: 255}
+	if o, err := needsYouOverview(controller.SystemSnapshot{Budgets: []controller.BudgetState{warn}}); err != nil || len(o.NeedsYou) != 1 {
+		t.Fatalf("a full reading: %v, %+v", err, o.NeedsYou)
+	}
+	for _, snap := range []controller.SystemSnapshot{{BudgetsErr: "ledger locked"}, {DoctorErr: "no answer"}, {FindingsErr: "index"}} {
+		if _, err := needsYouOverview(snap); err == nil {
+			t.Errorf("%+v: taken as a reading", snap)
+		}
+	}
+}

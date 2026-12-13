@@ -283,3 +283,34 @@ func TestEngineBudget_SavedEvenWhenTheReadingFails(t *testing.T) {
 		t.Errorf("file:\n%s", text)
 	}
 }
+
+// The dashboard's engines document says when the budgets could not be read, so a page can tell that from none.
+func TestEnginesReader_SaysBudgetsUnread(t *testing.T) {
+	home, config := budgetHome(t)
+	if err := os.WriteFile(config, []byte(budgetConfig+"        budget: {limit: 300, per: month}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := EnginesReader(home, "")(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := doc.(map[string]any); m["budgets_error"] != nil || len(m["budgets"].([]controller.BudgetState)) != 1 {
+		t.Fatalf("a readable budget: %v, %v", m["budgets"], m["budgets_error"])
+	}
+	// A ledger that cannot be read: the engines still list, and the document says the budgets are unread.
+	// (A budget with a mistake fails the whole file, so the engines' error says it.)
+	ledger := filepath.Join(home, ".aimux", "ledger")
+	if err := os.RemoveAll(ledger); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ledger, []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err = EnginesReader(home, "")(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := doc.(map[string]any); m["budgets_error"] == nil || len(m["budgets"].([]controller.BudgetState)) != 0 {
+		t.Fatalf("an unreadable budget: %v, %v", m["budgets"], m["budgets_error"])
+	}
+}

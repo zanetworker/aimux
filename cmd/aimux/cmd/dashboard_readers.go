@@ -107,20 +107,18 @@ func SystemReader(home, version, cwd string) func(context.Context) controller.Sy
 			snap.Doctor = report
 		})
 		reads.Go(func() {
+			// The engines' reading holds the budgets too, so they are read once per refresh.
 			read, err := readEngines(ctx, home, cwd)
 			if err != nil {
 				snap.EnginesErr = err.Error()
-				return
+				// The budgets do not depend on the engines' reading; read them on their own.
+				if read.roles.Budgets, err = readBudgets(home, snap.At); err != nil {
+					read.roles.BudgetsErr = err.Error()
+				}
+			} else {
+				snap.EnginesPort, snap.Engines, snap.Roles, snap.Subagents = read.port, read.rows, read.roles.Roles, read.roles.Subagents
 			}
-			snap.EnginesPort, snap.Engines, snap.Roles, snap.Subagents = read.port, read.rows, read.roles.Roles, read.roles.Subagents
-		})
-		reads.Go(func() {
-			budgets, err := readBudgets(home, snap.At)
-			if err != nil {
-				snap.BudgetsErr = err.Error()
-				return
-			}
-			snap.Budgets = budgets
+			snap.Budgets, snap.BudgetsErr = read.roles.Budgets, read.roles.BudgetsErr
 		})
 		reads.Go(func() {
 			// The ledger is files on disk and its reading takes no context, so it is read to the side: a disk

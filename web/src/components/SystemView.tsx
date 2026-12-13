@@ -228,9 +228,12 @@ function Engines() {
             </details>
           )}
 
-          {(data.budgets ?? []).length > 0 && (
+          {((data.budgets ?? []).length > 0 || data.budgets_error) && (
             <div style={{ marginTop: 12 }}>
               <div style={{ fontSize: 12, color: 'var(--fg-2)', marginBottom: 4 }}>Budgets (aimux engine budget)</div>
+              {data.budgets_error && (
+                <div style={{ ...mono, fontSize: 12, color: levelColor.warn }}>could not be read: {data.budgets_error}</div>
+              )}
               {(data.budgets ?? []).map(b => {
                 const level = budgetLevel(b.state);
                 return (

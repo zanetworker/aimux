@@ -40,7 +40,7 @@ export interface Subagent { name: string; defined_in: string; model?: string; ru
 
 // A budget as GET /api/engines carries it; line is controller.BudgetLine's words.
 export interface Budget { engine: string; state: string; line: string; }
-export interface EnginesDoc { port: number; engines: Engine[]; roles: Role[]; subagents: Subagent[]; budgets?: Budget[]; }
+export interface EnginesDoc { port: number; engines: Engine[]; roles: Role[]; subagents: Subagent[]; budgets?: Budget[]; budgets_error?: string; }
 
 // A budget's state, in the page's levels: past its warning is warn, at its limit fail.
 export function budgetLevel(state: string): 'ok' | 'warn' | 'fail' {
