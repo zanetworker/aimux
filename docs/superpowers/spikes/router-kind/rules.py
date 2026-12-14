@@ -130,11 +130,7 @@ def main(argv):
     for r in rows:
         r["type_only"] = by_type(r["agent_type"], r["brief"])
         r["type_and_cues"] = by_type_and_cues(r["agent_type"], r["brief"])
-    os.makedirs(os.path.dirname(a.out), mode=0o700, exist_ok=True)
-    fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
+    extract.write_private(a.out, rows)
     out = {"transcripts": len(paths), "rows": len(rows), "by_kind": dict(Counter(r["kind"] for r in rows)),
            "by_type": dict(Counter(r["agent_type"] or "(none)" for r in rows).most_common(8)),
            "type_only": score(rows, "type_only"), "type_and_cues": score(rows, "type_and_cues")}

@@ -93,6 +93,26 @@ class Turns(unittest.TestCase):
         self.assertEqual([(r["kind"], r["session"], r["project"]) for r in rows], [("understand", "s1", "proj")])
 
 
+class WritePrivate(unittest.TestCase):
+    def test_a_bare_name_and_an_existing_open_file(self):
+        import stat
+        import tempfile
+        d = tempfile.mkdtemp()
+        old = os.getcwd()
+        os.chdir(d)
+        try:
+            x.write_private("rows.jsonl", [{"a": 1}])  # no folder in the path
+            self.assertEqual(open("rows.jsonl").read(), '{"a": 1}\n')
+            os.chmod("rows.jsonl", 0o644)  # a file someone left readable
+            x.write_private("rows.jsonl", [{"b": 2}])
+            self.assertEqual(stat.S_IMODE(os.stat("rows.jsonl").st_mode), 0o600)
+            self.assertEqual(open("rows.jsonl").read(), '{"b": 2}\n')
+            x.write_private(os.path.join("new", "dir", "rows.jsonl"), [])
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join("new", "dir")).st_mode), 0o700)  # the folder holding the file
+        finally:
+            os.chdir(old)
+
+
 class Sample(unittest.TestCase):
     def test_caps_each_kind_and_is_repeatable(self):
         rows = [{"kind": k, "prompt": f"{k}{i}"} for k in x.KINDS for i in range(5)]

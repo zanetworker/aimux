@@ -163,6 +163,19 @@ def collect(paths):
     return rows
 
 
+def write_private(path, rows):
+    """Write rows as JSON lines readable by the owner only: the folder is made 0700, and the file is 0600 even when
+    it already existed with a wider mode. A bare file name writes in the current folder."""
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)  # O_CREAT's mode applies only to a new file
+    with os.fdopen(fd, "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+
+
 def sample(rows, per_kind, seed=7):
     """At most per_kind rows of each kind, picked at random with a fixed seed, in a fixed order."""
     rng = random.Random(seed)
@@ -184,11 +197,7 @@ def main(argv):
     paths = sorted(p for p in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")) if os.path.getmtime(p) >= since)
     rows = collect(paths)
     picked = sample(rows, a.per_kind)
-    os.makedirs(os.path.dirname(a.out), mode=0o700, exist_ok=True)
-    fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        for r in picked:
-            f.write(json.dumps(r) + "\n")
+    write_private(a.out, picked)
     counts = {k: sum(1 for r in rows if r["kind"] == k) for k in KINDS}
     print(json.dumps({"transcripts": len(paths), "labelled": len(rows), "by_kind": counts, "written": len(picked), "out": a.out}))
 
