@@ -17,6 +17,8 @@ prompts: they are written to `~/.aimux/router-kind/` with mode 0600 and never co
 |---|---|---|---|
 | `extract.py` | Labels typed requests in `~/.claude/projects/*/*.jsonl` by their turn's tools; a typed message always ends the turn before it, kept or not | `--since` (default 2026-11-01), `--per-kind` (default 150), `--out` (default `~/.aimux/router-kind/dataset.jsonl`) | counts as JSON on stdout; a sample per kind in `--out` |
 | `rules.py` | Labels every subagent transcript (`*/subagents/agent-*.jsonl`, brief from its first message, type from its `.meta.json`) by what the subagent did, and scores two rule sets against it: the agent type alone, and the type then keyword cues in the brief | `--since` (default 2026-11-01), `--out` (default `~/.aimux/router-kind/subagents.jsonl`) | scores and a confusion table as JSON on stdout; every row with both predictions in `--out` |
+| `records.py` | Builds a compact record per subagent task for labelling by judgment: the brief (cut), the description, and what it did (tools, files, commands, the start of its answer); picks the same number per tool-based kind | `--per-kind` (default 120), `--src`, `--out` (default `~/.aimux/router-kind/records.jsonl`) | records in `--out` |
+| `labels.py` | Checks the labellers' files (`labels-*.jsonl`) against LABELLING.md's vocabulary, merges them with the records, and counts kinds, spec, review focus, dispatchers, and how the tool-based label and the rules agree with judgment | none | counts as JSON on stdout; `judged.jsonl` (0600) |
 | `zdrcheck/` | Asks OpenRouter's Decisions API one dummy question per model with zero data retention required, using the router's Keychain key `aimux-openrouter` (never printed) | model names as arguments | one line per model: accepted (time, served model) or refused (status and OpenRouter's reason) |
 
 ```bash
@@ -47,6 +49,17 @@ Gemini Decision 1 is refused under zero retention (its one provider is Google AI
 catalog. Gemini 3.5 Flash answers through the work Vertex project in 0.93 to 1.13 s with thinking off; it is for
 work data only. Any of them answers in about a second, so a decision model can only decide beside a call, never in
 front of it.
+
+**Judged labels (LABELLING.md).** 600 subagent tasks, 120 per tool-based kind, labelled by Claude subagents
+reading the brief and what the subagent did (`records.py`, then `labels.py` checks every label against the
+vocabulary: 0 problems). Judged kinds: research 189, review 174, write 138, implement 86, understand 13 (the pick
+was stratified by the tool-based kind, so these are not the population's shares). The tool-based label agrees
+with judgment on 42.5%, the type-and-cues rules on 36%: neither can stand in for a classifier. 92% of briefs are
+specified (they are written by agents, with files, steps and an output), so that attribute separates little.
+Review focus: goal alignment 76, correctness 36, fact-check 32, security 5. 67% of tasks were sent by a named skill
+or recurring pattern (subagent-driven-development 119, book refresh 100, AI news 27, book research 27, behavior
+validator 21, pr-review 19, deep research 18): a skill that tags its own briefs would route most subagent calls
+with no classifier at all.
 
 ## Next
 

@@ -80,7 +80,7 @@ def collect(paths):
         project = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(path))))
         rows.append({"brief": brief[:4000], "agent_type": meta.get("agentType", ""),
                      "description": meta.get("description", ""), "kind": kind, "signals": sorted(signals),
-                     "project": project, "model": meta.get("model", "")})
+                     "project": project, "model": meta.get("model", ""), "path": path})
     return rows
 
 
