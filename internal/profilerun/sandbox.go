@@ -336,6 +336,16 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 	if err := e.ensure(ctx, c); err != nil {
 		return "", err
 	}
+	lost := false
+	if created {
+		if created, err = e.restoreTranscript(ctx, c.Sandbox, session); err != nil {
+			return "", err
+		}
+		lost = !created
+		if lost && first == nil {
+			first = PageFrom(ctx) // the new conversation needs its page
+		}
+	}
 	harness := c.Harness
 	if harness == "" {
 		harness = "claude-code"
@@ -416,6 +426,9 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 	}
 	if review.Notice != "" {
 		emit(LaneEvent{Type: "notice", Text: review.Notice, Sets: review.Sets})
+	}
+	if lost {
+		emit(LaneEvent{Type: "notice", Text: lostTranscriptNotice})
 	}
 
 	// The model route: the sandbox entrance with a lease of this turn's own, or the provider's own route. The
@@ -570,6 +583,39 @@ func (e *SandboxEngine) Cancel(session string) error {
 	}
 	st.cancel()
 	return nil
+}
+
+// lostTranscriptNotice tells the client a resumed session started over.
+const lostTranscriptNotice = "The earlier conversation on this page was lost when its sandbox was rebuilt; this answer starts a new one."
+
+// restoreTranscript reports whether session can be resumed: its transcript
+// is in the sandbox, or was copied back from the archive after a rebuild.
+// When the sandbox cannot be asked the resume goes ahead as before; when
+// the transcript is known gone and the copy back fails, resuming would fail
+// too, so the turn fails with the reason and the next one tries again.
+func (e *SandboxEngine) restoreTranscript(ctx context.Context, sandbox, session string) (bool, error) {
+	got, err := sandboxlaunch.Restore(ctx, e.L.Backend, sandbox, session, e.ArchiveDir)
+	switch {
+	case errors.Is(err, sandboxlaunch.ErrTranscriptUnchecked):
+		if e.Log != nil {
+			e.Log.Warn("profile session: transcript check failed; resuming anyway", "session", session, "err", err)
+		}
+		return true, nil
+	case err != nil && ctx.Err() != nil:
+		return false, ctx.Err() // the turn was stopped while the copy ran
+	case err != nil:
+		return false, e.sandboxFailure(ctx, fmt.Errorf("restore the earlier conversation from the archive: %w", err))
+	case got == sandboxlaunch.TranscriptRestored:
+		if e.Log != nil {
+			e.Log.Info("profile session: transcript restored from the archive", "session", session, "sandbox", sandbox)
+		}
+	case got == sandboxlaunch.TranscriptMissing:
+		if e.Log != nil {
+			e.Log.Warn("profile session: transcript gone from the sandbox and the archive; starting it again", "session", session, "sandbox", sandbox)
+		}
+		return false, nil
+	}
+	return true, nil
 }
 
 // archive copies the transcript out; a failure is logged, never the turn's.

@@ -33,6 +33,10 @@ func (r *recBackend) Exec(_ context.Context, c profile.Compiled, cfg string, _ M
 
 func (r *recBackend) Download(context.Context, string, string, string) error { return r.err }
 
+func (r *recBackend) Exists(context.Context, string, string) (bool, error) { return true, r.err }
+
+func (r *recBackend) Upload(context.Context, string, string, string) error { return r.err }
+
 func TestLauncher_Delegates(t *testing.T) {
 	rb := &recBackend{}
 	l := &Launcher{Backend: rb}

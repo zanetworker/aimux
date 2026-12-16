@@ -34,7 +34,12 @@ type sbBackend struct {
 	inEnsure  atomic.Int32
 	maxEnsure atomic.Int32
 	execs     []sbExec
-	downloads []string // remote paths
+	downloads []string        // remote paths
+	gone      map[string]bool // remote paths missing from the sandbox (a rebuild)
+	uploads   []string        // remote paths written by Upload
+	existsErr error           // Exists cannot ask the sandbox
+	uploadErr error           // Upload fails
+	onUpload  func()          // called as Upload starts (a test cancels the turn there)
 	script    func(session string) (out string, closeErr, execErr error)
 	block     chan struct{}               // when set, the exec reader blocks until closed
 	head      func(session string) string // read before the block (claude's first lines)
@@ -123,6 +128,32 @@ func (b *sbBackend) Download(_ context.Context, sandbox, remote, local string) e
 		return err
 	}
 	return os.WriteFile(local, []byte(`{"type":"user"}`+"\n"), 0o600)
+}
+
+func (b *sbBackend) Exists(_ context.Context, _, remote string) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.existsErr != nil {
+		return false, b.existsErr
+	}
+	return !b.gone[remote], nil
+}
+
+func (b *sbBackend) Upload(_ context.Context, _, local, remote string) error {
+	if _, err := os.Stat(local); err != nil {
+		return err
+	}
+	if b.onUpload != nil {
+		b.onUpload()
+	}
+	if b.uploadErr != nil {
+		return b.uploadErr
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.uploads = append(b.uploads, remote)
+	delete(b.gone, remote)
+	return nil
 }
 
 type sbReader struct {

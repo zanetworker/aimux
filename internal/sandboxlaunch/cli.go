@@ -631,6 +631,60 @@ func (b *cliBackend) Download(ctx context.Context, sandbox, remotePath, localPat
 	return writeFile0600(localPath, []byte(out))
 }
 
+// existsScript prints whether $1 is there. openshell exits 1 for a sandbox
+// that is gone or not Ready, so the answer is what it prints, never the
+// exit code.
+const existsScript = `if [ -e "$1" ]; then echo present; else echo absent; fi`
+
+// Exists asks the sandbox whether remotePath is there; a failed or garbled
+// check is an error.
+func (b *cliBackend) Exists(ctx context.Context, sandbox, remotePath string) (bool, error) {
+	if err := checkRemote(sandbox, remotePath); err != nil {
+		return false, err
+	}
+	out, err := b.output(ctx, nil, "sandbox", "exec", "--no-login-shell", "--no-tty", sandbox, "--", "sh", "-c", existsScript, "sh", remotePath)
+	if err != nil {
+		return false, fmt.Errorf("check %s in %s: %w", remotePath, sandbox, err)
+	}
+	switch strings.TrimSpace(out) {
+	case "present":
+		return true, nil
+	case "absent":
+		return false, nil
+	}
+	return false, fmt.Errorf("check %s in %s: unexpected answer %q", remotePath, sandbox, out)
+}
+
+// uploadScript writes stdin beside $1 (0600) and moves it into place unless
+// a file is there already; the path is an argument, never script text.
+const uploadScript = `umask 077 && mkdir -p -- "$(dirname -- "$1")" && t="$1.restore.$$" && cat > "$t" && mv -n -- "$t" "$1"; s=$?; rm -f -- "$t"; exit $s`
+
+// Upload streams localPath on stdin into the sandbox at remotePath.
+func (b *cliBackend) Upload(ctx context.Context, sandbox, localPath, remotePath string) error {
+	if err := checkRemote(sandbox, remotePath); err != nil {
+		return err
+	}
+	f, err := os.Open(localPath) //nolint:gosec // G304: the caller's archive path
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := b.output(ctx, f, "sandbox", "exec", "--no-login-shell", "--no-tty", sandbox, "--", "sh", "-c", uploadScript, "sh", remotePath); err != nil {
+		return fmt.Errorf("upload %s to %s: %w", remotePath, sandbox, err)
+	}
+	return nil
+}
+
+func checkRemote(sandbox, remotePath string) error {
+	if !profile.ValidSandboxName(sandbox) {
+		return fmt.Errorf("invalid sandbox name %q", sandbox)
+	}
+	if !filepath.IsAbs(remotePath) || strings.ContainsAny(remotePath, "\r\n") {
+		return fmt.Errorf("remote path %q must be absolute", remotePath)
+	}
+	return nil
+}
+
 // ModelRoute is how a turn reaches its model through the sandbox entrance: its plain address and the session's
 // lease. The zero value is the provider's own route.
 type ModelRoute struct {

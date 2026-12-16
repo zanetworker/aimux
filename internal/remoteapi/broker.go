@@ -201,6 +201,9 @@ type TurnOptions struct {
 	// Caller is the authenticated client that asked for the turn, handed
 	// to the engine as profilerun.WithCaller; "" when not known.
 	Caller string
+	// Page is the page the turn was asked from, handed to the engine as
+	// profilerun.WithPage; nil for none.
+	Page *profilerun.AskRequest
 }
 
 // StartWith is Start with the turn's options.
@@ -252,6 +255,9 @@ func (b *Broker) StartWith(session, text, key string, opt TurnOptions) (string, 
 	}
 	if opt.Caller != "" {
 		ctx = profilerun.WithCaller(ctx, opt.Caller)
+	}
+	if opt.Page != nil {
+		ctx = profilerun.WithPage(ctx, opt.Page)
 	}
 	links := &turnLinks{}
 	ctx = profilerun.WithTurnLinks(ctx, links.set)
