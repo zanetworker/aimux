@@ -233,3 +233,308 @@ func TestSandboxEngine_CancelDuringRestoreIsCancel(t *testing.T) {
 		t.Fatalf("err %v, want context.Canceled", err)
 	}
 }
+
+// A page session that lost its conversation, asked without its page (a
+// /messages follow-up), is refused with a code asking for the page, and
+// nothing runs; the next turn from the page starts it again with the page
+// (#372).
+func TestSandboxEngine_LostPageSessionNeedsPage(t *testing.T) {
+	e, b := newSandbox(t)
+	b.gone = map[string]bool{rebuiltRemote: true}
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", URL: "https://e.example/a", Started: true}, nil)
+	_, _, err := sendCollect(t, e, adoptedID, "again")
+	wantCode(t, err, errcode.ConversationLost)
+	if len(b.execs) != 0 {
+		t.Fatalf("claude ran %d times without the page", len(b.execs))
+	}
+	ctx := WithPage(t.Context(), &AskRequest{URL: "https://e.example/a", Page: "PAGE-BODY-372"})
+	if _, err := e.Send(ctx, adoptedID, "again", func(acprun.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if p := b.execs[0].prompt; argAfter(b.execs[0].args, "--session-id") != adoptedID || !strings.Contains(p, "PAGE-BODY-372") {
+		t.Fatalf("args %q prompt %q, want a fresh start with the page", b.execs[0].args, p)
+	}
+}
+
+// A stale archive is restored, and the client is told recent turns may be
+// missing (#373).
+func TestSandboxEngine_StaleRestoreNotice(t *testing.T) {
+	e, b := newSandbox(t)
+	archiveFor(t, e, adoptedID)
+	if err := os.WriteFile(filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", adoptedID+".jsonl.stale"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.gone = map[string]bool{rebuiltRemote: true}
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	_, evs, err := sendCollect(t, e, adoptedID, "again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argAfter(b.execs[0].args, "--resume") != adoptedID {
+		t.Fatalf("args %q, want a resume", b.execs[0].args)
+	}
+	n := noticeTexts(evs)
+	if len(n) != 1 || !strings.Contains(n[0], "recent turns") {
+		t.Fatalf("notices %q, want one about missing recent turns", n)
+	}
+}
+
+// The stale notice waits for a turn that reaches the client: a turn that
+// fails after the restore keeps it for the next one, which finds the
+// transcript already in place.
+func TestSandboxEngine_StaleNoticeSurvivesFailedTurn(t *testing.T) {
+	e, b := newSandbox(t)
+	logs := logTo(e)
+	archiveFor(t, e, adoptedID)
+	if err := os.WriteFile(filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", adoptedID+".jsonl.stale"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.gone = map[string]bool{rebuiltRemote: true}
+	gateway := e.Gateway
+	e.Gateway = func() (string, Leases, error) { return "", nil, errors.New("tool gateway down") }
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	if _, _, err := sendCollect(t, e, adoptedID, "again"); err == nil {
+		t.Fatal("the turn succeeded without its gateway")
+	}
+	if !strings.Contains(logs.String(), "restored from a stale archive") {
+		t.Fatalf("log %q", logs)
+	}
+	e.Gateway = gateway
+	_, evs, err := sendCollect(t, e, adoptedID, "again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := noticeTexts(evs); len(n) != 1 || !strings.Contains(n[0], "recent turns") {
+		t.Fatalf("notices %q, want the pending stale notice", n)
+	}
+	_, evs, _ = sendCollect(t, e, adoptedID, "more")
+	if n := noticeTexts(evs); len(n) != 0 {
+		t.Fatalf("the notice repeated: %q", n)
+	}
+}
+
+// Sessions made with New are page sessions by URL or by page text.
+func TestSandboxEngine_NewPageSessionsNeedPage(t *testing.T) {
+	for name, m := range map[string]Meta{
+		"url":       {Profile: "work-readonly", URL: "https://e.example/a"},
+		"page text": {Profile: "work-readonly", WithPage: true},
+	} {
+		e, b := newSandbox(t)
+		sid, err := e.New(t.Context(), m, "") // each case one signal only
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := sendCollect(t, e, sid, "q"); err != nil {
+			t.Fatal(err)
+		}
+		b.gone = map[string]bool{"/sandbox/.claude/projects/-sandbox/" + sid + ".jsonl": true}
+		if err := os.Remove(filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", sid+".jsonl")); err != nil {
+			t.Fatal(err) // the first turn archived it; lost from both places
+		}
+		_, _, err = sendCollect(t, e, sid, "again")
+		if ec, ok := errcode.Of(err); !ok || ec.Code != errcode.ConversationLost {
+			t.Fatalf("%s: err %v, want conversation_lost", name, err)
+		}
+	}
+	// Adopted with page text but no URL: the same.
+	e, b := newSandbox(t)
+	b.gone = map[string]bool{rebuiltRemote: true}
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", WithPage: true, Started: true}, nil)
+	_, _, err := sendCollect(t, e, adoptedID, "again")
+	wantCode(t, err, errcode.ConversationLost)
+}
+
+// The pending stale notice survives a restart of the engine (a new engine
+// adopting the session), and a conversation that then starts over drops it.
+func TestSandboxEngine_StaleNoticeSurvivesRestart(t *testing.T) {
+	e, b := newSandbox(t)
+	archiveFor(t, e, adoptedID)
+	if err := os.WriteFile(filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", adoptedID+".jsonl.stale"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.gone = map[string]bool{rebuiltRemote: true}
+	e.Gateway = func() (string, Leases, error) { return "", nil, errors.New("tool gateway down") }
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	if _, _, err := sendCollect(t, e, adoptedID, "again"); err == nil {
+		t.Fatal("the turn succeeded without its gateway")
+	}
+	e2, b2 := newSandbox(t) // remote serve restarted
+	e2.ArchiveDir = e.ArchiveDir
+	e2.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	_, evs, err := sendCollect(t, e2, adoptedID, "again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := noticeTexts(evs); len(n) != 1 || !strings.Contains(n[0], "recent turns") || argAfter(b2.execs[0].args, "--resume") != adoptedID {
+		t.Fatalf("notices %q args %q", n, b2.execs[0].args)
+	}
+}
+
+// A conversation that starts over says only that it was lost.
+func TestSandboxEngine_FreshStartDropsStaleNotice(t *testing.T) {
+	e, b := newSandbox(t)
+	dir := filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, adoptedID+".jsonl.notify-stale"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.gone = map[string]bool{rebuiltRemote: true}
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	_, evs, err := sendCollect(t, e, adoptedID, "again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := noticeTexts(evs); len(n) != 1 || !strings.Contains(n[0], "was lost") {
+		t.Fatalf("notices %q, want only the lost one", n)
+	}
+}
+
+// A new conversation never warns of a stale restore, whatever is on disk.
+func TestSandboxEngine_FirstTurnNoStaleNotice(t *testing.T) {
+	e, _ := newSandbox(t)
+	sid, err := e.New(t.Context(), Meta{Profile: "work-readonly"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sid+".jsonl.notify-stale"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, evs, err := sendCollect(t, e, sid, "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := noticeTexts(evs); len(n) != 0 {
+		t.Fatalf("a first turn warned: %q", n)
+	}
+}
+
+// A notice that cannot be cleared is logged, on delivery and on a fresh
+// start, so a repeated warning has a reason in the log.
+func TestSandboxEngine_UnclearableNoticeLogged(t *testing.T) {
+	stuck := func(t *testing.T, e *SandboxEngine) {
+		t.Helper()
+		n := filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", adoptedID+".jsonl.notify-stale")
+		if err := os.MkdirAll(filepath.Join(n, "x"), 0o700); err != nil { // a non-empty folder: it cannot be removed
+			t.Fatal(err)
+		}
+	}
+	// Delivered on a resumed turn.
+	e, _ := newSandbox(t)
+	logs := logTo(e)
+	stuck(t, e)
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	_, evs, err := sendCollect(t, e, adoptedID, "again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := noticeTexts(evs); len(n) != 1 || !strings.Contains(logs.String(), "it may be given again") {
+		t.Fatalf("notices %q log %q", n, logs)
+	}
+	// Dropped on a fresh start.
+	e, b := newSandbox(t)
+	logs = logTo(e)
+	stuck(t, e)
+	b.gone = map[string]bool{rebuiltRemote: true}
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	if _, _, err := sendCollect(t, e, adoptedID, "again"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "stale notice not cleared") {
+		t.Fatalf("log %q", logs)
+	}
+}
+
+// The stale notice is acknowledged only by a turn that completes: a turn
+// that shows it and then fails shows it again next time.
+func TestSandboxEngine_StaleNoticeAckedOnlyOnSuccess(t *testing.T) {
+	e, b := newSandbox(t)
+	n := filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", adoptedID+".jsonl.notify-stale")
+	if err := os.MkdirAll(filepath.Dir(n), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(n, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	ok := b.script
+	b.script = func(string) (string, error, error) { return "", errors.New("exit status 1"), nil }
+	_, evs, err := sendCollect(t, e, adoptedID, "again")
+	if err == nil || len(noticeTexts(evs)) != 1 {
+		t.Fatalf("err %v notices %q, want a failed turn that showed the notice", err, noticeTexts(evs))
+	}
+	if _, err := os.Stat(n); err != nil {
+		t.Fatal("a failed turn acknowledged the notice")
+	}
+	b.script = ok
+	if _, evs, err = sendCollect(t, e, adoptedID, "again"); err != nil || len(noticeTexts(evs)) != 1 {
+		t.Fatalf("err %v notices %q, want the notice again", err, noticeTexts(evs))
+	}
+	if _, err := os.Stat(n); err == nil {
+		t.Fatal("a completed turn left the notice")
+	}
+}
+
+// Page text given straight to New makes a page session, even without the
+// WithPage flag.
+func TestSandboxEngine_NewWithPageTextIsPageSession(t *testing.T) {
+	e, b := newSandbox(t)
+	sid, err := e.New(t.Context(), Meta{Profile: "work-readonly"}, "PAGE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := sendCollect(t, e, sid, "q"); err != nil {
+		t.Fatal(err)
+	}
+	b.gone = map[string]bool{"/sandbox/.claude/projects/-sandbox/" + sid + ".jsonl": true}
+	if err := os.Remove(filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", sid+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = sendCollect(t, e, sid, "again")
+	wantCode(t, err, errcode.ConversationLost)
+}
+
+// The WithPage flag alone makes a page session (page text bound elsewhere).
+func TestSandboxEngine_NewWithPageFlagIsPageSession(t *testing.T) {
+	e, b := newSandbox(t)
+	sid, err := e.New(t.Context(), Meta{Profile: "work-readonly", WithPage: true}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := sendCollect(t, e, sid, "q"); err != nil {
+		t.Fatal(err)
+	}
+	b.gone = map[string]bool{"/sandbox/.claude/projects/-sandbox/" + sid + ".jsonl": true}
+	if err := os.Remove(filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", sid+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = sendCollect(t, e, sid, "again")
+	wantCode(t, err, errcode.ConversationLost)
+}
+
+// The turn that restores a stale copy shows the notice even if the pending
+// notice file cannot be seen afterwards.
+func TestSandboxEngine_StaleRestoreShownWithoutNoticeFile(t *testing.T) {
+	e, b := newSandbox(t)
+	archiveFor(t, e, adoptedID)
+	if err := os.WriteFile(filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", adoptedID+".jsonl.stale"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.gone = map[string]bool{rebuiltRemote: true}
+	b.onUpload = func() { // the pending notice vanishes once the copy starts
+		_ = os.Remove(filepath.Join(e.ArchiveDir, "openshell-aimux-work-readonly", adoptedID+".jsonl.notify-stale"))
+	}
+	e.Adopt(adoptedID, Meta{Profile: "work-readonly", Started: true}, nil)
+	_, evs, err := sendCollect(t, e, adoptedID, "again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := noticeTexts(evs); len(n) != 1 || !strings.Contains(n[0], "recent turns") {
+		t.Fatalf("notices %q", n)
+	}
+}

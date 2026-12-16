@@ -2225,6 +2225,12 @@ components:
         "sets" (string array, sorted, each once): the sets, as the profile
         names them, whose tools are held; a client can open GET
         /v1/tools/{set}/diff for each. Absent when no held tool is in a set.
+        A sandbox turn can also send an aimux_notice without sets, before
+        the answer and alongside a held-tools notice, when the page's earlier
+        conversation could not be resumed: "...was lost when its sandbox was
+        rebuilt; this answer starts a new one", or "...was restored from an
+        older copy; its most recent turns may be missing" (given on every
+        resumed turn until one that shows it completes, so it can repeat).
         A research-with-work turn also sends its stage progress lines as
         aimux_notice without sets, and passes on its workspace (planner)
         stage's held-tools notice at most once per turn: its full text, with
@@ -2295,4 +2301,4 @@ components:
         code:
           type: string
           description: A stable code for programs, when the failure has one (see ErrorBody's codes).
-          enum: [tool_gateway_not_running, gateway_backend_down, image_invalid, profile_unavailable, sandbox_gateway_down, sandbox_replaced, run_planner_failed, planner_output_invalid, run_reader_failed, run_writer_failed]
+          enum: [tool_gateway_not_running, gateway_backend_down, image_invalid, profile_unavailable, sandbox_gateway_down, sandbox_replaced, conversation_lost, run_planner_failed, planner_output_invalid, run_reader_failed, run_writer_failed]

@@ -130,6 +130,7 @@ type sbSession struct {
 	created bool               // a claude process has run under this id: resume it
 	cancel  context.CancelFunc // the running turn's, nil between turns
 	dropped bool               // adopted unstarted without its page: unusable
+	onPage  bool               // a page session (Meta.URL or page text): starting it again needs its page
 	// compiled is what the latest turn ran under (New's until a turn runs),
 	// without its policy text.
 	compiled *profile.Compiled
@@ -202,7 +203,7 @@ func (e *SandboxEngine) New(ctx context.Context, m Meta, page string) (string, e
 	if e.sessions == nil {
 		e.sessions = map[string]*sbSession{}
 	}
-	e.sessions[id] = &sbSession{profile: m.Profile, first: &AskRequest{URL: m.URL, Title: m.Title, Page: page, OriginOnly: m.OriginOnly}, compiled: slim(c)}
+	e.sessions[id] = &sbSession{profile: m.Profile, onPage: m.URL != "" || m.WithPage || page != "", first: &AskRequest{URL: m.URL, Title: m.Title, Page: page, OriginOnly: m.OriginOnly}, compiled: slim(c)}
 	return id, nil
 }
 
@@ -269,7 +270,7 @@ func (e *SandboxEngine) Adopt(session string, m Meta, page *string) {
 	if _, ok := e.sessions[session]; ok {
 		return
 	}
-	st := &sbSession{profile: m.Profile}
+	st := &sbSession{profile: m.Profile, onPage: m.URL != "" || m.WithPage}
 	switch {
 	case m.Started:
 		st.created = true
@@ -341,14 +342,22 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 		e.forgetEnsured(c.Sandbox)
 		return "", e.sandboxFailure(ctx, fmt.Errorf("sandbox %s: %w", c.Sandbox, err))
 	}
-	lost := false
+	lost, staleRestore := false, false
 	if created {
-		if created, err = e.restoreTranscript(ctx, c, session); err != nil {
+		if created, staleRestore, err = e.restoreTranscript(ctx, c, session); err != nil {
 			return "", err
 		}
 		lost = !created
+		if lost { // started over: no older copy resumed
+			if err := sandboxlaunch.AckStaleNotice(c.Sandbox, session, e.ArchiveDir); err != nil && e.Log != nil {
+				e.Log.Warn("profile session: stale notice not cleared", "session", session, "err", err)
+			}
+		}
 		if lost && first == nil {
 			first = PageFrom(ctx) // the new conversation needs its page
+			if first == nil && st.onPage {
+				return "", errcode.Wrap(errcode.ConversationLost, fmt.Errorf("session %s: transcript gone and the turn carries no page", session))
+			}
 		}
 	}
 	harness := c.Harness
@@ -434,6 +443,12 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 	}
 	if lost {
 		emit(LaneEvent{Type: "notice", Text: lostTranscriptNotice})
+	}
+	// Only a resumed conversation can have come from a stale copy; the notice
+	// is acknowledged when the turn completes (a repeat beats a loss).
+	staleShown := created && (staleRestore || sandboxlaunch.HasStaleNotice(c.Sandbox, session, e.ArchiveDir))
+	if staleShown {
+		emit(LaneEvent{Type: "notice", Text: staleTranscriptNotice})
 	}
 
 	// The model route: the sandbox entrance with a lease of this turn's own, or the provider's own route. The
@@ -521,6 +536,11 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 		st.first = nil // the page is in the transcript now
 		e.mu.Unlock()
 	}
+	if staleShown { // acknowledged only by a turn that completed
+		if err := sandboxlaunch.AckStaleNotice(c.Sandbox, session, e.ArchiveDir); err != nil && e.Log != nil {
+			e.Log.Warn("profile session: stale notice not cleared; it may be given again", "session", session, "err", err)
+		}
+	}
 	return "end_turn", nil
 }
 
@@ -595,12 +615,16 @@ func (e *SandboxEngine) Cancel(session string) error {
 // lostTranscriptNotice tells the client a resumed session started over.
 const lostTranscriptNotice = "The earlier conversation on this page was lost when its sandbox was rebuilt; this answer starts a new one."
 
+// staleTranscriptNotice tells the client a restored conversation may lack
+// its latest turns (an archive after them failed).
+const staleTranscriptNotice = "The earlier conversation on this page was restored from an older copy; its most recent turns may be missing."
+
 // restoreTranscript reports whether session can be resumed: its transcript
 // is in the sandbox, or was copied back from the archive after a rebuild.
 // When the sandbox cannot be asked the resume goes ahead as before; when
 // the transcript is known gone and the copy back fails, resuming would fail
 // too, so the turn fails with the reason and the next one tries again.
-func (e *SandboxEngine) restoreTranscript(ctx context.Context, c profile.Compiled, session string) (bool, error) {
+func (e *SandboxEngine) restoreTranscript(ctx context.Context, c profile.Compiled, session string) (resume, stale bool, err error) {
 	sandbox := c.Sandbox
 	// The transcript is gone, so the sandbox was rebuilt: check it again
 	// (Ensure ties it to the one aimux created) before the conversation goes in.
@@ -608,18 +632,23 @@ func (e *SandboxEngine) restoreTranscript(ctx context.Context, c profile.Compile
 		e.forgetEnsured(sandbox)
 		return e.ensure(ctx, c)
 	}
-	got, err := sandboxlaunch.Restore(ctx, e.L.Backend, sandbox, session, e.ArchiveDir, verify)
+	got, rerr := sandboxlaunch.Restore(ctx, e.L.Backend, sandbox, session, e.ArchiveDir, verify)
 	switch {
-	case errors.Is(err, sandboxlaunch.ErrTranscriptUnchecked):
+	case errors.Is(rerr, sandboxlaunch.ErrTranscriptUnchecked):
 		e.forgetEnsured(sandbox) // the sandbox may be gone: the next turn ensures it again
 		if e.Log != nil {
-			e.Log.Warn("profile session: transcript check failed; resuming anyway", "session", session, "err", err)
+			e.Log.Warn("profile session: transcript check failed; resuming anyway", "session", session, "err", rerr)
 		}
-		return true, nil
-	case err != nil && ctx.Err() != nil:
-		return false, ctx.Err() // the turn was stopped while the copy ran
-	case err != nil:
-		return false, e.sandboxFailure(ctx, fmt.Errorf("restore the earlier conversation from the archive: %w", err))
+		return true, false, nil
+	case rerr != nil && ctx.Err() != nil:
+		return false, false, ctx.Err() // the turn was stopped while the copy ran
+	case rerr != nil:
+		return false, false, e.sandboxFailure(ctx, fmt.Errorf("restore the earlier conversation from the archive: %w", rerr))
+	case got == sandboxlaunch.TranscriptRestoredStale:
+		if e.Log != nil {
+			e.Log.Warn("profile session: transcript restored from a stale archive", "session", session, "sandbox", sandbox)
+		}
+		return true, true, nil
 	case got == sandboxlaunch.TranscriptRestored:
 		if e.Log != nil {
 			e.Log.Info("profile session: transcript restored from the archive", "session", session, "sandbox", sandbox)
@@ -628,9 +657,9 @@ func (e *SandboxEngine) restoreTranscript(ctx context.Context, c profile.Compile
 		if e.Log != nil {
 			e.Log.Warn("profile session: transcript gone from the sandbox and the archive; starting it again", "session", session, "sandbox", sandbox)
 		}
-		return false, nil
+		return false, false, nil
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // archive copies the transcript out; a failure is logged, never the turn's.
