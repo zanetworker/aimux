@@ -252,6 +252,23 @@ func CallerFrom(ctx context.Context) string {
 	return c
 }
 
+// pageKey carries the page a turn was asked from.
+type pageKey struct{}
+
+// WithPage returns ctx carrying the page the turn was asked from (URL,
+// title, text when sent, origin-only flag). The sandbox engine puts it in
+// the prompt only when it has to start a lost conversation again; a turn
+// that resumes never repeats it.
+func WithPage(ctx context.Context, page *AskRequest) context.Context {
+	return context.WithValue(ctx, pageKey{}, page)
+}
+
+// PageFrom is the turn's page in ctx, nil when none.
+func PageFrom(ctx context.Context) *AskRequest {
+	p, _ := ctx.Value(pageKey{}).(*AskRequest)
+	return p
+}
+
 // imageKey carries a turn's attached image in its context.
 type imageKey struct{}
 

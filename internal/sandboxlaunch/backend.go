@@ -26,6 +26,11 @@ type Backend interface {
 	Exec(ctx context.Context, c profile.Compiled, mcpConfig string, route ModelRoute, prompt string, env map[string]string, args []string) (io.ReadCloser, error)
 	// Download copies one file out of the sandbox to localPath (0600).
 	Download(ctx context.Context, sandbox, remotePath, localPath string) error
+	// Exists reports whether remotePath is in the sandbox.
+	Exists(ctx context.Context, sandbox, remotePath string) (bool, error)
+	// Upload copies localPath into the sandbox at remotePath (0600), leaving
+	// a file already there untouched.
+	Upload(ctx context.Context, sandbox, localPath, remotePath string) error
 }
 
 // Launcher is what the engines hold: the one backend.

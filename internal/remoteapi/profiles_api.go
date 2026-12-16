@@ -356,7 +356,11 @@ func (a *API) newProfileSession(w http.ResponseWriter, r *http.Request, req newS
 		a.writeProfileFailure(w, req.Profile, err)
 		return
 	}
-	turn, err := a.Broker.StartWith(id, req.Text, req.Key, TurnOptions{Model: req.Model, Prior: req.Prior, Earlier: earlier, Image: req.Image.image(), Caller: client})
+	var page *profilerun.AskRequest
+	if req.URL != "" {
+		page = &profilerun.AskRequest{URL: req.URL, Title: req.Title, Page: req.PageText, OriginOnly: req.OriginOnly}
+	}
+	turn, err := a.Broker.StartWith(id, req.Text, req.Key, TurnOptions{Model: req.Model, Prior: req.Prior, Earlier: earlier, Image: req.Image.image(), Caller: client, Page: page})
 	done(err == nil)
 	if err != nil {
 		a.writeProfileFailure(w, req.Profile, err)
