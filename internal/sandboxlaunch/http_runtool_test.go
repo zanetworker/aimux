@@ -37,7 +37,7 @@ func TestHTTPSourceCall_ThroughRunTool(t *testing.T) {
 			return base(argv)
 		}
 	}(f.respond)
-	ts := NewToolSandbox(f.run, t.TempDir(), func(func(string) bool) (profile.Compiled, map[string]error, error) {
+	ts := NewToolSandbox(f.run, ownedDir(t), func(func(string) bool) (profile.Compiled, map[string]error, error) {
 		return profile.Compiled{Sandbox: profile.RunnerSandbox, Image: profile.RunnerImage, PolicyDigest: "sha256:r", PolicyYAML: []byte("version: 1\n")}, nil, nil
 	})
 	ts.b.pollEvery = 0

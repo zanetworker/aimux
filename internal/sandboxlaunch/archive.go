@@ -59,8 +59,10 @@ var ErrTranscriptUnchecked = errors.New("could not check the transcript in the s
 
 // Restore makes sure a session about to be resumed has its transcript in the
 // sandbox: a rebuilt sandbox has lost it, and Archive kept a copy on the
-// host after each turn. An empty archiveDir means no archive.
-func Restore(ctx context.Context, b Backend, sandbox, sessionID, archiveDir string) (Transcript, error) {
+// host after each turn. An empty archiveDir means no archive. verify, when
+// set, runs once a copy is about to go in (a missing transcript means the
+// sandbox was rebuilt): its error stops the copy.
+func Restore(ctx context.Context, b Backend, sandbox, sessionID, archiveDir string, verify func(context.Context) error) (Transcript, error) {
 	if !uuidRE.MatchString(sessionID) {
 		return 0, fmt.Errorf("session id %q is not a UUID", sessionID)
 	}
@@ -83,6 +85,11 @@ func Restore(ctx context.Context, b Backend, sandbox, sessionID, archiveDir stri
 		return TranscriptMissing, nil
 	} else if err != nil {
 		return 0, err
+	}
+	if verify != nil {
+		if err := verify(ctx); err != nil {
+			return 0, err
+		}
 	}
 	if err := b.Upload(ctx, sandbox, local, remote); err != nil {
 		return 0, fmt.Errorf("restore session %s: %w", sessionID, err)

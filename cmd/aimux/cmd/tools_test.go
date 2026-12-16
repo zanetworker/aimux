@@ -527,6 +527,9 @@ func (o *openshellRec) run(_ context.Context, _ io.Reader, argv ...string) (io.R
 		}
 	case "sandbox create":
 		o.ready = true
+		out = `{"id":"sb-tools"}`
+	case "sandbox get":
+		out = `{"id":"sb-tools"}`
 	case "provider list":
 		out = "wingman-claude\naimux-github\n"
 	case "sandbox exec":

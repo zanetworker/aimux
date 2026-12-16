@@ -8,8 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // localSandbox runs the command after "--" on this machine, as openshell
@@ -177,48 +179,48 @@ func TestRestore(t *testing.T) {
 
 	// In the sandbox already: nothing is copied, even with an archive.
 	b := &rsBackend{have: map[string][]byte{remote: []byte("live")}}
-	got, err := Restore(context.Background(), b, "aimux-work-readonly", sid, archived(t))
+	got, err := Restore(context.Background(), b, "aimux-work-readonly", sid, archived(t), nil)
 	if err != nil || got != TranscriptPresent || len(b.uploads) != 0 || string(b.have[remote]) != "live" {
 		t.Fatalf("present: %v %v uploads %q", got, err, b.uploads)
 	}
 
 	// Gone from a rebuilt sandbox, kept in the archive: copied back.
 	b = &rsBackend{have: map[string][]byte{}}
-	got, err = Restore(context.Background(), b, "aimux-work-readonly", sid, archived(t))
+	got, err = Restore(context.Background(), b, "aimux-work-readonly", sid, archived(t), nil)
 	if err != nil || got != TranscriptRestored || !slices.Equal(b.uploads, []string{remote}) || string(b.have[remote]) != "{\"type\":\"user\"}\n" {
 		t.Fatalf("restored: %v %v uploads %q", got, err, b.uploads)
 	}
 
 	// Gone from both.
 	b = &rsBackend{have: map[string][]byte{}}
-	got, err = Restore(context.Background(), b, "aimux-work-readonly", sid, t.TempDir())
+	got, err = Restore(context.Background(), b, "aimux-work-readonly", sid, t.TempDir(), nil)
 	if err != nil || got != TranscriptMissing || len(b.uploads) != 0 {
 		t.Fatalf("missing: %v %v uploads %q", got, err, b.uploads)
 	}
 	// No archive folder configured counts as no archive.
-	got, err = Restore(context.Background(), b, "aimux-work-readonly", sid, "")
+	got, err = Restore(context.Background(), b, "aimux-work-readonly", sid, "", nil)
 	if err != nil || got != TranscriptMissing {
 		t.Fatalf("no archive dir: %v %v", got, err)
 	}
 
 	// The sandbox cannot be asked: an error, nothing copied.
 	b = &rsBackend{have: map[string][]byte{}, existsErr: errors.New("gateway down")}
-	if _, err = Restore(context.Background(), b, "aimux-work-readonly", sid, archived(t)); !errors.Is(err, ErrTranscriptUnchecked) || len(b.uploads) != 0 {
+	if _, err = Restore(context.Background(), b, "aimux-work-readonly", sid, archived(t), nil); !errors.Is(err, ErrTranscriptUnchecked) || len(b.uploads) != 0 {
 		t.Fatalf("exists error: %v uploads %q", err, b.uploads)
 	}
 
 	// Known missing but the copy back failed: an error that is not "unchecked".
 	b = &rsBackend{have: map[string][]byte{}, uploadErr: errors.New("disk full")}
-	if _, err = Restore(context.Background(), b, "aimux-work-readonly", sid, archived(t)); err == nil || errors.Is(err, ErrTranscriptUnchecked) {
+	if _, err = Restore(context.Background(), b, "aimux-work-readonly", sid, archived(t), nil); err == nil || errors.Is(err, ErrTranscriptUnchecked) {
 		t.Fatalf("upload error: %v", err)
 	}
 
 	// Names that could escape the folders are refused before anything runs.
 	b = &rsBackend{have: map[string][]byte{}}
-	if _, err = Restore(context.Background(), b, "aimux-work-readonly", "../x", archived(t)); err == nil {
+	if _, err = Restore(context.Background(), b, "aimux-work-readonly", "../x", archived(t), nil); err == nil {
 		t.Fatal("a non-UUID session was accepted")
 	}
-	if _, err = Restore(context.Background(), b, "../evil", sid, archived(t)); err == nil {
+	if _, err = Restore(context.Background(), b, "../evil", sid, archived(t), nil); err == nil {
 		t.Fatal("a sandbox name with a path was accepted")
 	}
 }
@@ -239,4 +241,235 @@ func uploadIntoReadOnly(t *testing.T, b Backend, src string) {
 		t.Fatalf("a failed write left %v", entries)
 	}
 
+}
+
+// verify runs only when a copy is about to go in, and its refusal stops it.
+func TestRestore_VerifiesBeforeUpload(t *testing.T) {
+	remote := "/sandbox/.claude/projects/-sandbox/" + sid + ".jsonl"
+	dir := t.TempDir()
+	p := filepath.Join(dir, "openshell-aimux-work-readonly", sid+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	refuse := func(context.Context) error { calls++; return errors.New("not ours") }
+
+	b := &rsBackend{have: map[string][]byte{remote: []byte("live")}}
+	if got, err := Restore(context.Background(), b, "aimux-work-readonly", sid, dir, refuse); err != nil || got != TranscriptPresent || calls != 0 {
+		t.Fatalf("present: %v %v calls %d", got, err, calls)
+	}
+	b = &rsBackend{have: map[string][]byte{}}
+	if got, err := Restore(context.Background(), b, "aimux-work-readonly", sid, t.TempDir(), refuse); err != nil || got != TranscriptMissing || calls != 0 {
+		t.Fatalf("missing: %v %v calls %d", got, err, calls)
+	}
+	if _, err := Restore(context.Background(), b, "aimux-work-readonly", sid, dir, refuse); err == nil || calls != 1 || len(b.uploads) != 0 {
+		t.Fatalf("refused: %v calls %d uploads %q", err, calls, b.uploads)
+	}
+}
+
+// A file larger than one exec's stdin goes in several pieces and arrives
+// whole, 0600, with no piece over the limit.
+func TestCLIUpload_Chunks(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "s.jsonl")
+	data := []byte("0123456789abcdefghij-tail")
+	if err := os.WriteFile(src, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := localCLI(t)
+	b.(*cliBackend).uploadChunk = 7
+	dst := filepath.Join(t.TempDir(), "p", "a.jsonl")
+	if err := b.Upload(context.Background(), "aimux-x", src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != string(data) { //nolint:gosec // G304: test temp dir
+		t.Fatalf("content %q", got)
+	}
+	if st, _ := os.Stat(dst); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode().Perm())
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(dst)); len(entries) != 1 {
+		t.Fatalf("left %v", entries)
+	}
+
+	f := &fakeRunner{respond: func([]string) (string, error) { return "", nil }}
+	fb := newTestCLI(f, t.TempDir())
+	fb.(*cliBackend).uploadChunk = 7
+	if err := fb.Upload(context.Background(), "aimux-x", src, "/sandbox/a.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.stdins) < 4 {
+		t.Fatalf("%d execs for %d bytes in pieces of 7", len(f.stdins), len(data))
+	}
+	for i, in := range f.stdins {
+		if len(in) > 7 {
+			t.Fatalf("exec %d got %d bytes", i, len(in))
+		}
+	}
+}
+
+// A piece that fails stops the upload, removes the partial file and
+// reports the error.
+func TestCLIUpload_ChunkFailureCleansUp(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(src, []byte("0123456789abcdefghij"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	f := &fakeRunner{respond: func([]string) (string, error) {
+		n++
+		if n == 2 {
+			return "", errExit
+		}
+		return "", nil
+	}}
+	b := newTestCLI(f, t.TempDir())
+	b.(*cliBackend).uploadChunk = 7
+	if err := b.Upload(context.Background(), "aimux-x", src, "/sandbox/a.jsonl"); err == nil {
+		t.Fatal("a failed piece succeeded")
+	}
+	last := f.calls[len(f.calls)-1]
+	if !strings.Contains(strings.Join(last, " "), "rm -f") {
+		t.Fatalf("no cleanup after the failed piece: %q", last)
+	}
+	if len(f.calls) != 3 {
+		t.Fatalf("%d calls, want 2 pieces and the cleanup", len(f.calls))
+	}
+}
+
+// A turn stopped during the upload still removes the staged file: the
+// cleanup does not run under the cancelled context.
+func TestCLIUpload_CleanupAfterCancel(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(src, []byte("0123456789abcdefghij"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	n := 0
+	f := &fakeRunner{respond: func([]string) (string, error) {
+		n++
+		if n == 1 {
+			cancel()
+			return "", context.Canceled
+		}
+		return "", nil
+	}}
+	b := newTestCLI(f, t.TempDir())
+	b.(*cliBackend).uploadChunk = 7
+	if err := b.Upload(ctx, "aimux-x", src, "/sandbox/a.jsonl"); err == nil {
+		t.Fatal("a cancelled upload succeeded")
+	}
+	last := len(f.calls) - 1
+	if !strings.Contains(strings.Join(f.calls[last], " "), "rm -f") || f.ctxErrs[last] != nil {
+		t.Fatalf("cleanup %q ran with ctx err %v", f.calls[last], f.ctxErrs[last])
+	}
+	if d := f.deadlines[last]; d.IsZero() || time.Until(d) > uploadCleanupTimeout || time.Until(d) < 5*time.Second {
+		t.Fatalf("cleanup deadline %v, want one within %v and long enough to run", d, uploadCleanupTimeout)
+	}
+}
+
+// The pieces end exactly at the file's end: a file of two whole pieces is
+// two execs and the move; an empty file is one exec and the move. The move
+// is told the size, so it refuses a staging file that is missing or short.
+func TestCLIUpload_PieceBoundaries(t *testing.T) {
+	for name, tc := range map[string]struct {
+		data   string
+		pieces int
+	}{
+		"two whole pieces": {"0123456789abcd", 2},
+		"one short piece":  {"0123", 1},
+		"empty":            {"", 1},
+	} {
+		src := filepath.Join(t.TempDir(), "s.jsonl")
+		if err := os.WriteFile(src, []byte(tc.data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f := &fakeRunner{respond: func([]string) (string, error) { return "", nil }}
+		b := newTestCLI(f, t.TempDir())
+		b.(*cliBackend).uploadChunk = 7
+		if err := b.Upload(context.Background(), "aimux-x", src, "/sandbox/a.jsonl"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(f.calls) != tc.pieces+1 {
+			t.Fatalf("%s: %d calls, want %d pieces and the move", name, len(f.calls), tc.pieces)
+		}
+		move := f.calls[len(f.calls)-1]
+		if move[len(move)-1] != strconv.Itoa(len(tc.data)) {
+			t.Fatalf("%s: move %q not told the size %d", name, move, len(tc.data))
+		}
+	}
+}
+
+// Against a real shell: a piece appended to a staging file that is gone
+// fails, and a short staging file is never moved into place.
+func TestCLIUpload_ScriptsRefuseMissingOrShortStaging(t *testing.T) {
+	dir := t.TempDir()
+	target, tmp := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "a.jsonl.restore.x")
+	sh := func(script string, in string, args ...string) error {
+		cmd := exec.Command("sh", append([]string{"-c", script, "sh"}, args...)...) //nolint:gosec // G204: the package's own scripts
+		cmd.Stdin = strings.NewReader(in)
+		return cmd.Run()
+	}
+	if err := sh(uploadAppend, "more", target, tmp); err == nil {
+		t.Fatal("appended to a staging file that does not exist")
+	}
+	if _, err := os.Stat(tmp); err == nil {
+		t.Fatal("the append created the staging file")
+	}
+	if err := os.WriteFile(tmp, []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sh(uploadFinish, "", target, tmp, "100"); err == nil {
+		t.Fatal("moved a short staging file")
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Fatal("a short file reached the target")
+	}
+	if _, err := os.Stat(tmp); err == nil {
+		t.Fatal("the short staging file was left")
+	}
+	if err := os.WriteFile(tmp, []byte("exact"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sh(uploadFinish, "", target, tmp, "5"); err != nil {
+		t.Fatalf("a whole file was refused: %v", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "exact" { //nolint:gosec // G304: test temp dir
+		t.Fatalf("target %q", got)
+	}
+}
+
+// The default piece stays under openshell's 4 MiB stdin limit and is not
+// so small that a transcript takes hundreds of execs.
+func TestDefaultUploadChunk(t *testing.T) {
+	if defaultUploadChunk >= 4<<20 || defaultUploadChunk < 1<<20 {
+		t.Fatalf("defaultUploadChunk = %d", defaultUploadChunk)
+	}
+}
+
+// A backend with no piece size set uses the default, not pieces of nothing.
+func TestCLIUpload_ZeroChunkUsesDefault(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(src, []byte("whole"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRunner{respond: func([]string) (string, error) { return "", nil }}
+	b := newTestCLI(f, t.TempDir())
+	b.(*cliBackend).uploadChunk = 0
+	if err := b.Upload(context.Background(), "aimux-x", src, "/sandbox/a.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.stdins) != 2 || f.stdins[0] != "whole" {
+		t.Fatalf("stdins %q, want the file in one piece and the move", f.stdins)
+	}
+}
+
+// A failed upload's cleanup gets long enough for one exec on a slow
+// gateway, but cannot hold a stopped turn for long.
+func TestUploadCleanupTimeout(t *testing.T) {
+	if uploadCleanupTimeout < 5*time.Second || uploadCleanupTimeout > time.Minute {
+		t.Fatalf("uploadCleanupTimeout = %v", uploadCleanupTimeout)
+	}
 }

@@ -37,6 +37,8 @@ func (r *recBackend) Exists(context.Context, string, string) (bool, error) { ret
 
 func (r *recBackend) Upload(context.Context, string, string, string) error { return r.err }
 
+func (r *recBackend) CheckOwned(context.Context, string) error { return r.err }
+
 func TestLauncher_Delegates(t *testing.T) {
 	rb := &recBackend{}
 	l := &Launcher{Backend: rb}
