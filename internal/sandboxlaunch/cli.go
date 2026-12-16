@@ -3,6 +3,9 @@ package sandboxlaunch
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zanetworker/aimux/internal/errcode"
 	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/mcpproxy"
 	"github.com/zanetworker/aimux/internal/profile"
@@ -240,6 +244,8 @@ type cliBackend struct {
 	gateway    string
 	pollEvery  time.Duration
 	readyPolls int
+	// uploadChunk is the most stdin one Upload exec gets.
+	uploadChunk int
 }
 
 var (
@@ -306,26 +312,56 @@ func (b *cliBackend) Ensure(ctx context.Context, c profile.Compiled) error {
 		return err
 	}
 	providersFile := filepath.Join(b.dir, c.Sandbox+".providers")
+	idFile := filepath.Join(b.dir, c.Sandbox+".id")
+	createdID := "" // the id `sandbox create` returned, when this call created it
+	if exists {
+		// Before anything else, even deleting a dead one: only aimux's own sandbox is touched.
+		if err := b.checkOwned(ctx, c.Sandbox, idFile, digestFile, providersFile); err != nil {
+			return err
+		}
+	}
 	if exists && deadPhases[phase] {
-		if err := b.replaceDead(ctx, c.Sandbox, phase, digestFile, providersFile); err != nil {
+		if err := b.replaceDead(ctx, c.Sandbox, phase, digestFile, providersFile, idFile); err != nil {
 			return err
 		}
 		exists = false
 	}
 	if !exists {
+		// The sandbox is gone: records of an earlier one must not vouch for whatever holds the name next
+		// (a digest for its policy, the digest or providers file for its ownership).
+		for _, f := range []string{digestFile, providersFile} {
+			if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
 		args := []string{"sandbox", "create", "--name", c.Sandbox, "--from", c.Image, "--policy", policy}
 		for _, p := range c.Providers {
 			args = append(args, "--provider", p)
 		}
-		args = append(args, "--no-auto-providers", "--no-tty", "--detach", "--", "sleep", "infinity")
-		if _, err := b.output(ctx, nil, args...); err != nil {
+		args = append(args, "--no-auto-providers", "--no-tty", "--detach", "-o", "json", "--", "sleep", "infinity")
+		out, err := b.output(ctx, nil, args...)
+		if err != nil {
 			return fmt.Errorf("create sandbox %s: %w", c.Sandbox, err)
+		}
+		if createdID, err = idOf(out); err != nil {
+			return fmt.Errorf("create sandbox %s: %w", c.Sandbox, err)
+		}
+		// Recorded before anything else can fail, so a retry still holds the sandbox to this id.
+		if err := writeFile0600(idFile, []byte(createdID)); err != nil {
+			return err
 		}
 		if err := writeProviders(providersFile, c.Providers); err != nil {
 			return err
 		}
 	}
 	if err := b.waitReady(ctx, c.Sandbox); err != nil {
+		return err
+	}
+	if createdID != "" {
+		if err := b.checkCreated(ctx, c.Sandbox, createdID); err != nil {
+			return err
+		}
+	} else if err := b.CheckOwned(ctx, c.Sandbox); err != nil { // it may have been swapped while it got Ready
 		return err
 	}
 	if exists {
@@ -437,17 +473,115 @@ func writeProviders(file string, providers []string) error {
 
 // isConflict reports the gateway's optimistic-concurrency refusal as the CLI
 // prints it.
+// ErrSandboxReplaced is a sandbox under a profile's name that aimux did not
+// create (its id is not the one recorded when aimux created it): its policy
+// and image were never checked, so no turn or transcript goes in.
+var ErrSandboxReplaced = errors.New("was recreated outside aimux")
+
+// replacedError is the refusal of a sandbox aimux did not create.
+func (b *cliBackend) replacedError(name string) error {
+	return errcode.Wrap(errcode.SandboxReplaced, fmt.Errorf("sandbox %s %w; delete it with `openshell -g %s sandbox delete %s` and aimux creates it again", name, ErrSandboxReplaced, b.gateway, name))
+}
+
+// checkOwned holds an existing sandbox to the id recorded when aimux
+// created it. Without an id record, a sandbox aimux has other records of
+// (its digest or providers file, from before ids were recorded) is adopted
+// once; one aimux has no record of is refused.
+func (b *cliBackend) checkOwned(ctx context.Context, name, idFile, digestFile, providersFile string) error {
+	live, err := b.sandboxID(ctx, name)
+	if err != nil {
+		return err
+	}
+	recorded, err := os.ReadFile(idFile) //nolint:gosec // G304: idFile is under the backend's policyDir, named from a validated sandbox name
+	switch {
+	case err == nil:
+		if string(recorded) != live {
+			return b.replacedError(name)
+		}
+		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("read the recorded identity of sandbox %s: %w", name, err)
+	case fileExists(digestFile) || fileExists(providersFile):
+		return writeFile0600(idFile, []byte(live))
+	}
+	return b.replacedError(name)
+}
+
+// CheckOwned holds the live sandbox to the id recorded for it. Ensure
+// always leaves a record, so none is a refusal too.
+func (b *cliBackend) CheckOwned(ctx context.Context, sandbox string) error {
+	if !profile.ValidSandboxName(sandbox) {
+		return fmt.Errorf("invalid sandbox name %q", sandbox)
+	}
+	live, err := b.sandboxID(ctx, sandbox)
+	if err != nil {
+		return err
+	}
+	recorded, err := os.ReadFile(filepath.Join(b.dir, sandbox+".id")) //nolint:gosec // G304: under the backend's policyDir, named from a validated sandbox name
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return b.replacedError(sandbox)
+	case err != nil:
+		return fmt.Errorf("read the recorded identity of sandbox %s: %w", sandbox, err)
+	case string(recorded) != live:
+		return b.replacedError(sandbox)
+	}
+	return nil
+}
+
+// checkCreated holds a sandbox this Ensure created to the id `sandbox
+// create` returned (recorded then).
+func (b *cliBackend) checkCreated(ctx context.Context, name, createdID string) error {
+	live, err := b.sandboxID(ctx, name)
+	if err != nil {
+		return err
+	}
+	if live != createdID {
+		return b.replacedError(name)
+	}
+	return nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// sandboxID is the id the gateway gives the sandbox, from `sandbox get`.
+func (b *cliBackend) sandboxID(ctx context.Context, name string) (string, error) {
+	out, err := b.output(ctx, nil, "sandbox", "get", "-o", "json", name)
+	if err != nil {
+		return "", fmt.Errorf("read the identity of sandbox %s: %w", name, err)
+	}
+	id, err := idOf(out)
+	if err != nil {
+		return "", fmt.Errorf("read the identity of sandbox %s: %w", name, err)
+	}
+	return id, nil
+}
+
+// idOf is the id in a gateway's JSON answer about one sandbox.
+func idOf(out string) (string, error) {
+	var got struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got.ID == "" {
+		return "", errors.New("no sandbox id in the gateway's answer")
+	}
+	return got.ID, nil
+}
+
 func isConflict(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), "Conflict:") || strings.Contains(err.Error(), "concurrent modification"))
 }
 
 // replaceDead deletes a sandbox in a dead phase and its recorded digest and
 // providers, and waits until the gateway no longer lists it.
-func (b *cliBackend) replaceDead(ctx context.Context, name, phase, digestFile, providersFile string) error {
+func (b *cliBackend) replaceDead(ctx context.Context, name, phase, digestFile, providersFile, idFile string) error {
 	if _, err := b.output(ctx, nil, "sandbox", "delete", name); err != nil {
 		return fmt.Errorf("delete sandbox %s (phase %s): %w", name, phase, err)
 	}
-	for _, f := range []string{digestFile, providersFile} {
+	for _, f := range []string{digestFile, providersFile, idFile} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -655,12 +789,30 @@ func (b *cliBackend) Exists(ctx context.Context, sandbox, remotePath string) (bo
 	return false, fmt.Errorf("check %s in %s: unexpected answer %q", remotePath, sandbox, out)
 }
 
-// uploadScript writes stdin beside $1 (0600) and moves it into place unless
-// a file is there already; the path is an argument, never script text.
-const uploadScript = `umask 077 && mkdir -p -- "$(dirname -- "$1")" && t="$1.restore.$$" && cat > "$t" && mv -n -- "$t" "$1"; s=$?; rm -f -- "$t"; exit $s`
+// The upload scripts take the target as $1 and the temporary file beside it
+// as $2; paths are arguments, never script text. openshell refuses more
+// than 4 MiB of stdin per exec, so a file goes in pieces of uploadChunk.
+const (
+	uploadFirst = `umask 077 && mkdir -p -- "$(dirname -- "$1")" && cat > "$2"`
+	// A later piece only extends a staging file that is there.
+	uploadAppend = `[ -f "$2" ] && cat >> "$2"`
+	// $3 is the file's size: a staging file that is missing or not whole is
+	// never moved into place.
+	uploadFinish = `[ -f "$2" ] && [ "$(($(wc -c < "$2")))" -eq "$3" ] && mv -n -- "$2" "$1"; s=$?; rm -f -- "$2"; exit $s`
+	uploadAbort  = `rm -f -- "$2"`
+)
 
-// Upload streams localPath on stdin into the sandbox at remotePath.
-func (b *cliBackend) Upload(ctx context.Context, sandbox, localPath, remotePath string) error {
+// defaultUploadChunk stays under openshell's 4 MiB stdin limit.
+const defaultUploadChunk = 3 << 20
+
+// uploadCleanupTimeout bounds removing a failed upload's staging file.
+const uploadCleanupTimeout = 10 * time.Second
+
+// Upload copies localPath into the sandbox at remotePath through a
+// temporary file beside it, in pieces, then moves it into place unless a
+// file is there already. A failed or stopped upload removes the temporary
+// file.
+func (b *cliBackend) Upload(ctx context.Context, sandbox, localPath, remotePath string) (err error) {
 	if err := checkRemote(sandbox, remotePath); err != nil {
 		return err
 	}
@@ -669,7 +821,52 @@ func (b *cliBackend) Upload(ctx context.Context, sandbox, localPath, remotePath 
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := b.output(ctx, f, "sandbox", "exec", "--no-login-shell", "--no-tty", sandbox, "--", "sh", "-c", uploadScript, "sh", remotePath); err != nil {
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	tmp := remotePath + ".restore." + hex.EncodeToString(nonce[:])
+	run := func(ctx context.Context, script string, in []byte, extra ...string) error {
+		var stdin io.Reader
+		if in != nil {
+			stdin = bytes.NewReader(in)
+		}
+		args := append([]string{"sandbox", "exec", "--no-login-shell", "--no-tty", sandbox, "--", "sh", "-c", script, "sh", remotePath, tmp}, extra...)
+		_, err := b.output(ctx, stdin, args...)
+		return err
+	}
+	staged := false
+	defer func() {
+		if err != nil && staged {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uploadCleanupTimeout)
+			defer cancel()
+			_ = run(cctx, uploadAbort, nil)
+		}
+	}()
+	chunk := b.uploadChunk
+	if chunk <= 0 {
+		chunk = defaultUploadChunk
+	}
+	buf := make([]byte, chunk)
+	size := 0
+	for script := uploadFirst; ; script = uploadAppend {
+		n, rerr := io.ReadFull(f, buf)
+		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+			return rerr
+		}
+		if n == 0 && script == uploadAppend {
+			break // the file ended on a whole piece
+		}
+		staged = true
+		if err := run(ctx, script, buf[:n]); err != nil {
+			return fmt.Errorf("upload %s to %s: %w", remotePath, sandbox, err)
+		}
+		size += n
+		if n < chunk {
+			break
+		}
+	}
+	if err := run(ctx, uploadFinish, nil, strconv.Itoa(size)); err != nil {
 		return fmt.Errorf("upload %s to %s: %w", remotePath, sandbox, err)
 	}
 	return nil

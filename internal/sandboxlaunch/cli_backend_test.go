@@ -21,13 +21,17 @@ import (
 
 // fakeRunner records every openshell call and answers from respond.
 type fakeRunner struct {
-	mu      sync.Mutex
-	calls   [][]string
-	stdins  []string
-	respond func(argv []string) (string, error)
+	mu        sync.Mutex
+	calls     [][]string
+	stdins    []string
+	ctxErrs   []error     // each call's context error as it started
+	deadlines []time.Time // each call's context deadline (zero for none)
+	respond   func(argv []string) (string, error)
+	// noDefaultID: an empty `sandbox get` answer stays empty.
+	noDefaultID bool
 }
 
-func (f *fakeRunner) run(_ context.Context, stdin io.Reader, argv ...string) (io.ReadCloser, error) {
+func (f *fakeRunner) run(ctx context.Context, stdin io.Reader, argv ...string) (io.ReadCloser, error) {
 	in := ""
 	if stdin != nil {
 		b, _ := io.ReadAll(stdin)
@@ -36,8 +40,14 @@ func (f *fakeRunner) run(_ context.Context, stdin io.Reader, argv ...string) (io
 	f.mu.Lock()
 	f.calls = append(f.calls, argv)
 	f.stdins = append(f.stdins, in)
+	f.ctxErrs = append(f.ctxErrs, ctx.Err())
+	d, _ := ctx.Deadline()
+	f.deadlines = append(f.deadlines, d)
 	f.mu.Unlock()
 	out, err := f.respond(argv)
+	if out == "" && err == nil && !f.noDefaultID && len(argv) > 4 && (argv[3]+" "+argv[4] == "sandbox get" || argv[3]+" "+argv[4] == "sandbox create") {
+		out = `{"id":"sb-1"}` // a sandbox the test gave no identity
+	}
 	return &fakeOut{Reader: strings.NewReader(out), err: err}, nil
 }
 
@@ -54,6 +64,9 @@ func (f *fakeRunner) verbs() []string {
 	defer f.mu.Unlock()
 	var v []string
 	for _, c := range f.calls {
+		if c[3]+" "+c[4] == "sandbox get" { // the identity check; identity tests assert it themselves
+			continue
+		}
 		v = append(v, c[3]+" "+c[4])
 	}
 	return v
@@ -107,7 +120,7 @@ func TestCLIEnsure_CreatesWithPolicyAndProvider(t *testing.T) {
 	policy := filepath.Join(dir, "aimux-work-readonly.policy.yaml")
 	want := []string{"openshell", "-g", "local", "sandbox", "create", "--name", "aimux-work-readonly",
 		"--from", "localhost/wingman-sandbox:2.1.319", "--policy", policy, "--provider", "wingman-claude",
-		"--no-auto-providers", "--no-tty", "--detach", "--", "sleep", "infinity"}
+		"--no-auto-providers", "--no-tty", "--detach", "-o", "json", "--", "sleep", "infinity"}
 	if got := f.call("sandbox create"); !slices.Equal(got, want) {
 		t.Fatalf("create = %q\nwant     %q", got, want)
 	}
@@ -155,7 +168,7 @@ func TestEnsure_PassesEveryProvider(t *testing.T) {
 		}
 		want := append([]string{"openshell", "-g", "local", "sandbox", "create", "--name", "aimux-tools",
 			"--from", profile.RunnerImage, "--policy", filepath.Join(dir, "aimux-tools.policy.yaml")}, tc.want...)
-		want = append(want, "--no-auto-providers", "--no-tty", "--detach", "--", "sleep", "infinity")
+		want = append(want, "--no-auto-providers", "--no-tty", "--detach", "-o", "json", "--", "sleep", "infinity")
 		got := f.call("sandbox create")
 		if !slices.Equal(got, want) {
 			t.Fatalf("create = %q\nwant     %q", got, want)
@@ -216,7 +229,7 @@ func TestCLIEnsure_ReplacesDeadSandbox(t *testing.T) {
 // with its phase named, and is not deleted again.
 func TestCLIEnsure_DeadAfterReplaceFails(t *testing.T) {
 	f := phaseSeq("Error", "", "Error")
-	err := newTestCLI(f, t.TempDir()).Ensure(context.Background(), compiled("sha256:one"))
+	err := newTestCLI(f, ownedDir(t)).Ensure(context.Background(), compiled("sha256:one"))
 	if err == nil || !strings.Contains(err.Error(), "phase Error") {
 		t.Fatalf("err = %v, want the Error phase named", err)
 	}
@@ -228,7 +241,7 @@ func TestCLIEnsure_DeadAfterReplaceFails(t *testing.T) {
 // Stopped is someone's choice: Ensure leaves it and says so.
 func TestCLIEnsure_StoppedNotReplaced(t *testing.T) {
 	f := phaseSeq("Stopped")
-	err := newTestCLI(f, t.TempDir()).Ensure(context.Background(), compiled("sha256:one"))
+	err := newTestCLI(f, ownedDir(t)).Ensure(context.Background(), compiled("sha256:one"))
 	if err == nil || !strings.Contains(err.Error(), "phase Stopped") {
 		t.Fatalf("err = %v, want the Stopped phase named", err)
 	}
@@ -240,7 +253,7 @@ func TestCLIEnsure_StoppedNotReplaced(t *testing.T) {
 // A delete that never finishes fails instead of creating over it.
 func TestCLIEnsure_DeleteNeverFinishes(t *testing.T) {
 	f := phaseSeq("Error", "Deleting")
-	err := newTestCLI(f, t.TempDir()).Ensure(context.Background(), compiled("sha256:one"))
+	err := newTestCLI(f, ownedDir(t)).Ensure(context.Background(), compiled("sha256:one"))
 	if err == nil || !strings.Contains(err.Error(), "still") {
 		t.Fatalf("err = %v, want the stuck delete named", err)
 	}
@@ -292,7 +305,7 @@ func TestCLIEnsure_UpdatesOnlyWhenDigestChanged(t *testing.T) {
 
 func TestCLIEnsure_UnknownDigestUpdates(t *testing.T) {
 	f := readyRunner(func() error { return nil })
-	if err := newTestCLI(f, t.TempDir()).Ensure(context.Background(), compiled("sha256:one")); err != nil {
+	if err := newTestCLI(f, ownedDir(t)).Ensure(context.Background(), compiled("sha256:one")); err != nil {
 		t.Fatal(err)
 	}
 	if f.call("policy set") == nil {
@@ -312,7 +325,7 @@ func TestCLIEnsure_StaleVersionRetriedOnce(t *testing.T) {
 		}
 		return nil
 	})
-	if err := newTestCLI(f, t.TempDir()).Ensure(context.Background(), compiled("sha256:two")); err != nil {
+	if err := newTestCLI(f, ownedDir(t)).Ensure(context.Background(), compiled("sha256:two")); err != nil {
 		t.Fatalf("Ensure after one conflict: %v", err)
 	}
 	if n != 2 {
@@ -321,14 +334,14 @@ func TestCLIEnsure_StaleVersionRetriedOnce(t *testing.T) {
 
 	n = 0
 	f = readyRunner(func() error { n++; return conflict })
-	err := newTestCLI(f, t.TempDir()).Ensure(context.Background(), compiled("sha256:two"))
+	err := newTestCLI(f, ownedDir(t)).Ensure(context.Background(), compiled("sha256:two"))
 	if err == nil || !strings.Contains(err.Error(), "concurrent modification") || n != 2 {
 		t.Fatalf("err = %v after %d calls, want the conflict after exactly 2", err, n)
 	}
 
 	n = 0
 	f = readyRunner(func() error { n++; return errExit })
-	if err := newTestCLI(f, t.TempDir()).Ensure(context.Background(), compiled("sha256:two")); err == nil || n != 1 {
+	if err := newTestCLI(f, ownedDir(t)).Ensure(context.Background(), compiled("sha256:two")); err == nil || n != 1 {
 		t.Fatalf("err = %v after %d calls; a non-conflict error must not retry", err, n)
 	}
 }
@@ -574,7 +587,7 @@ func providerCalls(f *fakeRunner) []string {
 // sandbox is attached and detached; a sandbox with no recorded list keeps
 // the one it was created with.
 func TestCLIEnsure_SyncsProvidersOnChange(t *testing.T) {
-	dir := t.TempDir()
+	dir := ownedDir(t)
 	f := readyRunner(func() error { return nil })
 	b := newTestCLI(f, dir)
 	c := compiled("sha256:two")
@@ -594,7 +607,7 @@ func TestCLIEnsure_SyncsProvidersOnChange(t *testing.T) {
 	}
 
 	// No recorded list: nothing to diff against; the list is recorded.
-	dir = t.TempDir()
+	dir = ownedDir(t)
 	f = readyRunner(func() error { return nil })
 	if err := newTestCLI(f, dir).Ensure(context.Background(), c); err != nil {
 		t.Fatal(err)
@@ -607,7 +620,7 @@ func TestCLIEnsure_SyncsProvidersOnChange(t *testing.T) {
 	}
 
 	// A failed attach leaves the digest unrecorded, so the next Ensure retries.
-	dir = t.TempDir()
+	dir = ownedDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "aimux-work-readonly.providers"), []byte("wingman-claude\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +691,7 @@ func TestToolSandbox_DropsSourceWithoutProvider(t *testing.T) {
 		return profile.Compiled{Sandbox: profile.RunnerSandbox, Image: profile.RunnerImage, PolicyDigest: "sha256:r", PolicyYAML: []byte("version: 1\n"), Providers: []string{"aimux-jira"}},
 			map[string]error{"github": errors.New("source github: provider aimux-github is not on the OpenShell gateway")}, nil
 	}
-	ts := NewToolSandbox(f.run, t.TempDir(), compile)
+	ts := NewToolSandbox(f.run, ownedDir(t), compile)
 	ts.b.pollEvery = 0
 	if err := ts.For("github").Ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "aimux-github") {
 		t.Fatalf("github Ensure = %v", err)
@@ -702,7 +715,7 @@ func TestToolSandbox_DropsSourceWithoutProvider(t *testing.T) {
 	}
 
 	// A compile failure or an unreachable gateway fails every source.
-	bad := NewToolSandbox(f.run, t.TempDir(), func(func(string) bool) (profile.Compiled, map[string]error, error) {
+	bad := NewToolSandbox(f.run, ownedDir(t), func(func(string) bool) (profile.Compiled, map[string]error, error) {
 		return profile.Compiled{}, nil, errors.New("pack gh: broken")
 	})
 	if err := bad.For("jira").Ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "broken") {
@@ -869,7 +882,7 @@ func TestToolSandbox_FailedReplaced(t *testing.T) {
 		}
 		return "", nil
 	}}
-	ts := NewToolSandbox(f.run, t.TempDir(), func(func(string) bool) (profile.Compiled, map[string]error, error) {
+	ts := NewToolSandbox(f.run, ownedDir(t), func(func(string) bool) (profile.Compiled, map[string]error, error) {
 		return profile.Compiled{Sandbox: profile.RunnerSandbox, Image: profile.RunnerImage, PolicyDigest: "d", PolicyYAML: []byte("version: 1\n")}, nil, nil
 	})
 	if err := ts.For("github").Ensure(context.Background()); err != nil {

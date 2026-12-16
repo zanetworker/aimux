@@ -653,6 +653,7 @@ Responses are JSON. Errors are `{"error": "<message for people>", "code": "<stab
 | `image_invalid` | 400 | The reason the image is refused (type, base64, size) |
 | `profile_unavailable` | 409 | This mode's profile could not be loaded: run aimux profile check. A failure after the catalog admitted the profile, when a session starts or a turn compiles it (a missing tool set, or compilation refusing the profile's own sandbox name, for example); a profile the catalog already refused (it does not resolve, or a role does not check) answers `400 unknown_profile` on `POST /v1/sessions` and `403 profile_not_allowed` on a later message instead |
 | `sandbox_gateway_down` | 503 | The OpenShell gateway is not reachable: check it with openshell -g local status |
+| `sandbox_replaced` | 409 | This mode's sandbox was recreated outside aimux, so nothing is sent into it: delete it with `openshell -g local sandbox delete aimux-<profile>` and aimux creates it again |
 | `run_planner_failed` | `turn_error` only | Looking in your workspace failed, so nothing was searched: try again, or ask in Workspace mode |
 | `planner_output_invalid` | `turn_error` only | The workspace step did not return a usable plan, so nothing was searched: try again or rephrase |
 | `run_reader_failed` | `turn_error` only | Searching the web failed: try again, or ask in Web mode |

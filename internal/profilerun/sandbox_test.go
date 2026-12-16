@@ -40,6 +40,11 @@ type sbBackend struct {
 	existsErr error           // Exists cannot ask the sandbox
 	uploadErr error           // Upload fails
 	onUpload  func()          // called as Upload starts (a test cancels the turn there)
+	// ensureErr, if set, answers each Ensure after it has been counted
+	// (n is the count for that sandbox so far, from 1).
+	ensureErr func(n int) error
+	ownErr    error // CheckOwned refuses the sandbox
+	ownChecks int   // CheckOwned calls
 	script    func(session string) (out string, closeErr, execErr error)
 	block     chan struct{}               // when set, the exec reader blocks until closed
 	head      func(session string) string // read before the block (claude's first lines)
@@ -78,6 +83,9 @@ func (b *sbBackend) Ensure(_ context.Context, c profile.Compiled) error {
 		b.ensures = map[string]int{}
 	}
 	b.ensures[c.Sandbox]++
+	if b.ensureErr != nil {
+		return b.ensureErr(b.ensures[c.Sandbox])
+	}
 	return nil
 }
 
@@ -154,6 +162,13 @@ func (b *sbBackend) Upload(_ context.Context, _, local, remote string) error {
 	b.uploads = append(b.uploads, remote)
 	delete(b.gone, remote)
 	return nil
+}
+
+func (b *sbBackend) CheckOwned(context.Context, string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ownChecks++
+	return b.ownErr
 }
 
 type sbReader struct {

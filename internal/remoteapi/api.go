@@ -440,6 +440,7 @@ var codedStatus = map[string]int{
 	errcode.GatewayBackendDown:    http.StatusServiceUnavailable,
 	errcode.SandboxGatewayDown:    http.StatusServiceUnavailable,
 	errcode.ProfileUnavailable:    http.StatusConflict,
+	errcode.SandboxReplaced:       http.StatusConflict,
 	errcode.ImageInvalid:          http.StatusBadRequest,
 }
 

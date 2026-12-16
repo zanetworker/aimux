@@ -57,6 +57,7 @@ func TestWriteFailure_CodedError(t *testing.T) {
 		errcode.GatewayBackendDown:    http.StatusServiceUnavailable,
 		errcode.SandboxGatewayDown:    http.StatusServiceUnavailable,
 		errcode.ProfileUnavailable:    http.StatusConflict,
+		errcode.SandboxReplaced:       http.StatusConflict,
 	} {
 		rec := httptest.NewRecorder()
 		writeFailure(rec, fmt.Errorf("wrapped: %w", errcode.Wrap(code, errors.New("secret cause"))))

@@ -1237,6 +1237,7 @@ components:
             - gateway_backend_down     # 503, also on turn_error: the tool gateway worker runs but did not take the turn's lease
             - profile_unavailable      # 409 on POST /v1/sessions when the new session's profile fails to compile there (a missing set, an invalid sandbox name); as a turn_error code when an accepted turn fails to compile. A profile the catalog refused answers 400 unknown_profile or 403 profile_not_allowed instead
             - sandbox_gateway_down     # 503, also on turn_error: the OpenShell gateway is not reachable
+            - sandbox_replaced         # 409, also on turn_error: the profile's sandbox was recreated outside aimux
             - run_planner_failed       # turn_error only (research-with-work): the workspace stage failed, nothing was searched
             - planner_output_invalid   # turn_error only (research-with-work): the workspace stage returned no usable plan
             - run_reader_failed        # turn_error only (research-with-work): the web stage failed
@@ -2294,4 +2295,4 @@ components:
         code:
           type: string
           description: A stable code for programs, when the failure has one (see ErrorBody's codes).
-          enum: [tool_gateway_not_running, gateway_backend_down, image_invalid, profile_unavailable, sandbox_gateway_down, run_planner_failed, planner_output_invalid, run_reader_failed, run_writer_failed]
+          enum: [tool_gateway_not_running, gateway_backend_down, image_invalid, profile_unavailable, sandbox_gateway_down, sandbox_replaced, run_planner_failed, planner_output_invalid, run_reader_failed, run_writer_failed]

@@ -31,6 +31,9 @@ type Backend interface {
 	// Upload copies localPath into the sandbox at remotePath (0600), leaving
 	// a file already there untouched.
 	Upload(ctx context.Context, sandbox, localPath, remotePath string) error
+	// CheckOwned refuses (ErrSandboxReplaced) a sandbox that is not the one
+	// aimux created, by its live id; the engine runs it before every turn.
+	CheckOwned(ctx context.Context, sandbox string) error
 }
 
 // Launcher is what the engines hold: the one backend.

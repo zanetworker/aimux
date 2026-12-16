@@ -336,9 +336,14 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 	if err := e.ensure(ctx, c); err != nil {
 		return "", err
 	}
+	// Every turn, cached readiness or not: nothing goes into a sandbox aimux did not create.
+	if err := e.L.Backend.CheckOwned(ctx, c.Sandbox); err != nil {
+		e.forgetEnsured(c.Sandbox)
+		return "", e.sandboxFailure(ctx, fmt.Errorf("sandbox %s: %w", c.Sandbox, err))
+	}
 	lost := false
 	if created {
-		if created, err = e.restoreTranscript(ctx, c.Sandbox, session); err != nil {
+		if created, err = e.restoreTranscript(ctx, c, session); err != nil {
 			return "", err
 		}
 		lost = !created
@@ -503,8 +508,10 @@ func (e *SandboxEngine) Send(ctx context.Context, session, text string, onEvent 
 	case res.resultErr != "":
 		return "", redact(fmt.Errorf("claude failed: %s", res.resultErr))
 	case !res.sawResult && closeErr != nil:
+		e.forgetEnsured(c.Sandbox) // the sandbox may be gone or dead: the next turn ensures it again
 		return "", e.sandboxFailure(ctx, redact(fmt.Errorf("claude produced no result: %w", closeErr)))
 	case !res.sawResult:
+		e.forgetEnsured(c.Sandbox)
 		return "", errors.New("claude produced no result")
 	case res.sid != session:
 		return "", fmt.Errorf("claude ran session %q, not %q", res.sid, session)
@@ -593,10 +600,18 @@ const lostTranscriptNotice = "The earlier conversation on this page was lost whe
 // When the sandbox cannot be asked the resume goes ahead as before; when
 // the transcript is known gone and the copy back fails, resuming would fail
 // too, so the turn fails with the reason and the next one tries again.
-func (e *SandboxEngine) restoreTranscript(ctx context.Context, sandbox, session string) (bool, error) {
-	got, err := sandboxlaunch.Restore(ctx, e.L.Backend, sandbox, session, e.ArchiveDir)
+func (e *SandboxEngine) restoreTranscript(ctx context.Context, c profile.Compiled, session string) (bool, error) {
+	sandbox := c.Sandbox
+	// The transcript is gone, so the sandbox was rebuilt: check it again
+	// (Ensure ties it to the one aimux created) before the conversation goes in.
+	verify := func(ctx context.Context) error {
+		e.forgetEnsured(sandbox)
+		return e.ensure(ctx, c)
+	}
+	got, err := sandboxlaunch.Restore(ctx, e.L.Backend, sandbox, session, e.ArchiveDir, verify)
 	switch {
 	case errors.Is(err, sandboxlaunch.ErrTranscriptUnchecked):
+		e.forgetEnsured(sandbox) // the sandbox may be gone: the next turn ensures it again
 		if e.Log != nil {
 			e.Log.Warn("profile session: transcript check failed; resuming anyway", "session", session, "err", err)
 		}
