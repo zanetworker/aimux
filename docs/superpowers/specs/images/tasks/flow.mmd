@@ -1,0 +1,18 @@
+flowchart TD
+  S["From your session<br/>'add this as a task'"] --> Q
+  G["GitHub issue<br/>labelled ready"] --> Q
+  B["Bulk<br/>aimux tasks add bugs"] --> Q
+  Q["Tasks: up next<br/>by priority, dependencies respected"] --> R["Runners, automatic count up to 10<br/>starting asks you, or fits a budget"]
+  R --> T["Test first: must fail on main"]
+  T --> F["Fix session (agent) in a sandbox"]
+  F --> V["Review on another model"]
+  V -->|"P0/P1 and rounds left"| F
+  V -->|"stuck on a technical point"| A["Arbiter rules, next round"]
+  A --> F
+  V --> P["Checks on the head commit"]
+  P -->|"bug, chore, security:<br/>no flow change, nothing protected"| M["Merged on its own<br/>(after shadow)"]
+  P -->|"flow change, ux, protected, P1"| N["Triage: you decide<br/>(only P0 interrupts)"]
+  N --> M2["Accepted by you"]
+  N -->|"revise"| F
+  M --> L["Learning report:<br/>outcomes, cost, lessons"]
+  M2 --> L
