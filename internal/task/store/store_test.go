@@ -1,0 +1,221 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/zanetworker/aimux/internal/task"
+)
+
+func openTemp(t *testing.T) (*Store, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "tasks")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s, dir
+}
+
+func bug(issue int) NewTask {
+	return NewTask{Repo: "zanetworker/aimux", Issue: issue, Title: "Esc clears a hidden filter", Kind: task.KindBug, Priority: task.P2,
+		Outcome: "Esc in Costs acts on Costs, not the agent list"}
+}
+
+func TestOpen_CreatesTheFileOwnerOnly(t *testing.T) {
+	_, dir := openTemp(t)
+	info, err := os.Stat(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatalf("store file: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("mode = %o, want 600", got)
+	}
+}
+
+func TestOpen_TwiceKeepsWhatWasAdded(t *testing.T) {
+	s, dir := openTemp(t)
+	if _, err := s.Add(context.Background(), bug(347)); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	_ = s.Close()
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = again.Close() }()
+	got, err := again.List(context.Background(), Filter{})
+	if err != nil || len(got) != 1 || got[0].Issue != 347 {
+		t.Fatalf("after reopen: %+v, %v; want the one task #347", got, err)
+	}
+}
+
+func TestAdd_StoresAPendingAimuxTaskWithAnEvent(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	got, err := s.Add(ctx, bug(347))
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if got.ID == "" || got.Status != task.StatusPending || got.Location != task.LocationAimux {
+		t.Fatalf("task = %+v; want an id, pending, location aimux", got)
+	}
+	if got.Repo != "zanetworker/aimux" || got.Issue != 347 || got.Kind != task.KindBug || got.Priority != task.P2 || got.Prompt != "Esc clears a hidden filter" {
+		t.Fatalf("task fields = %+v", got)
+	}
+	events, err := s.Events(ctx, got.ID)
+	if err != nil || len(events) != 1 || events[0].Kind != EventAdded {
+		t.Fatalf("events = %+v, %v; want one %q", events, err, EventAdded)
+	}
+}
+
+func TestAdd_IsStoredPendingAsListedBack(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	added, err := s.Add(ctx, bug(347))
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	got, err := s.List(ctx, Filter{Status: task.StatusPending})
+	if err != nil || len(got) != 1 || got[0].ID != added.ID {
+		t.Fatalf("pending tasks = %+v, %v; want the one just added", got, err)
+	}
+	if got[0].Kind != task.KindBug || got[0].Priority != task.P2 || got[0].Outcome != "Esc in Costs acts on Costs, not the agent list" {
+		t.Fatalf("stored fields = %+v", got[0])
+	}
+}
+
+func TestAdd_RefusesASecondOpenTaskForTheSameIssue(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	if _, err := s.Add(ctx, bug(347)); err != nil {
+		t.Fatalf("first Add: %v", err)
+	}
+	_, err := s.Add(ctx, bug(347))
+	if !errors.Is(err, ErrAlreadyListed) {
+		t.Fatalf("second Add err = %v, want ErrAlreadyListed", err)
+	}
+	other := bug(347)
+	other.Repo = "zanetworker/highstakes"
+	if _, err := s.Add(ctx, other); err != nil {
+		t.Fatalf("same number in another repo: %v", err)
+	}
+}
+
+func TestAdd_LocalOnlyTasksHaveNoIssueAndNeverCollide(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if _, err := s.Add(ctx, bug(0)); err != nil {
+			t.Fatalf("local-only Add %d: %v", i, err)
+		}
+	}
+}
+
+func TestAdd_RefusesWhatItCannotRun(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	cases := map[string]NewTask{
+		"no repo":      {Title: "x", Kind: task.KindBug, Priority: task.P2},
+		"no title":     {Repo: "r", Kind: task.KindBug, Priority: task.P2},
+		"unknown kind": {Repo: "r", Title: "x", Kind: "feature", Priority: task.P2},
+		"bad priority": {Repo: "r", Title: "x", Kind: task.KindBug, Priority: "p9"},
+		"bad issue":    {Repo: "r", Title: "x", Kind: task.KindBug, Priority: task.P2, Issue: -1},
+	}
+	for name, nt := range cases {
+		if _, err := s.Add(ctx, nt); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+func TestList_HighestPriorityFirstThenOldest(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	add := func(issue int, p task.Priority) {
+		nt := bug(issue)
+		nt.Priority = p
+		if _, err := s.Add(ctx, nt); err != nil {
+			t.Fatalf("Add #%d: %v", issue, err)
+		}
+	}
+	add(1, task.P3)
+	add(2, task.P1)
+	add(3, task.P2)
+	add(4, task.P1)
+	got, err := s.List(ctx, Filter{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var order []int
+	for _, x := range got {
+		order = append(order, x.Issue)
+	}
+	want := []int{2, 4, 3, 1}
+	if len(order) != len(want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("order = %v, want %v", order, want)
+		}
+	}
+}
+
+func TestList_FiltersByStatusAndRun(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	a := bug(1)
+	a.Run = "bugs-dec-17"
+	if _, err := s.Add(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(ctx, bug(2)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.List(ctx, Filter{Run: "bugs-dec-17"})
+	if err != nil || len(got) != 1 || got[0].Issue != 1 {
+		t.Fatalf("run filter = %+v, %v; want only #1", got, err)
+	}
+	got, err = s.List(ctx, Filter{Status: task.StatusCompleted})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("status filter = %+v, %v; want none", got, err)
+	}
+}
+
+func TestOpen_AFailingMigrationIsReportedAndNothingIsRecorded(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A table of that name already there makes the first migration fail.
+	if _, err := s.db.Exec(`PRAGMA user_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	_, err = Open(dir)
+	if err == nil || !strings.Contains(err.Error(), "migration 1") {
+		t.Fatalf("Open over a half-migrated file: err = %v, want a migration 1 error", err)
+	}
+}
+
+func TestOpen_RefusesAStoreFromANewerAimux(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`PRAGMA user_version = 99`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "newer aimux") {
+		t.Fatalf("err = %v, want a newer-aimux refusal", err)
+	}
+}

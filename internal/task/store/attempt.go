@@ -1,0 +1,171 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/zanetworker/aimux/internal/task"
+)
+
+var (
+	// ErrNotFound is a task or attempt the store does not have.
+	ErrNotFound = errors.New("not found")
+	// ErrClaimed is a task that already has an active attempt.
+	ErrClaimed = errors.New("task already has an active attempt")
+	// ErrStale is a write from an attempt that has ended or been superseded: a runner whose claim lapsed.
+	ErrStale = errors.New("attempt is no longer active")
+)
+
+// Events written by attempts.
+const (
+	EventAttemptStarted = "attempt.started"
+	EventAttemptEnded   = "attempt.ended"
+)
+
+// Step is what an attempt does for its task.
+type Step string
+
+const (
+	StepFix       Step = "fix"
+	StepReview    Step = "review"
+	StepCheck     Step = "check"
+	StepArbitrate Step = "arbitrate"
+)
+
+func (s Step) valid() bool {
+	switch s {
+	case StepFix, StepReview, StepCheck, StepArbitrate:
+		return true
+	}
+	return false
+}
+
+// EndReason is why an attempt ended. The task service decides what happens next from it: a crash is retried,
+// an expired login waits for the owner.
+type EndReason string
+
+const (
+	EndBranchReady  EndReason = "branch_ready"
+	EndReviewed     EndReason = "reviewed"
+	EndChecked      EndReason = "checked"
+	EndBlocked      EndReason = "blocked"
+	EndReleased     EndReason = "released"
+	EndCrashed      EndReason = "crashed"
+	EndLoginExpired EndReason = "login_expired"
+	EndDeadline     EndReason = "deadline"
+	EndBudget       EndReason = "budget"
+)
+
+func (r EndReason) valid() bool {
+	switch r {
+	case EndBranchReady, EndReviewed, EndChecked, EndBlocked, EndReleased, EndCrashed, EndLoginExpired, EndDeadline, EndBudget:
+		return true
+	}
+	return false
+}
+
+// Attempt is one session doing one step of a task. Generation counts the task's attempts; every write an
+// attempt makes carries it, so a runner whose claim lapsed cannot write over its successor.
+type Attempt struct {
+	ID         string
+	TaskID     string
+	Step       Step
+	Session    string
+	Generation int
+}
+
+// Claim starts an attempt on a task and marks the task claimed. A task has at most one active attempt, which
+// the store enforces (ErrClaimed), so two runners racing for one task cannot both win. A task that does not
+// exist is ErrNotFound; a finished one (completed, failed or dead) is ErrStale.
+func (s *Store) Claim(ctx context.Context, taskID string, step Step, session string) (Attempt, error) {
+	if !step.valid() {
+		return Attempt{}, fmt.Errorf("%w: step %q is not fix, review, check or arbitrate", ErrInvalid, step)
+	}
+	id, err := newID()
+	if err != nil {
+		return Attempt{}, err
+	}
+	id = "a" + id[1:]
+	now := s.now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Attempt{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var status string
+	switch err := tx.QueryRowContext(ctx, `SELECT status FROM task WHERE id = ?`, taskID).Scan(&status); {
+	case errors.Is(err, sql.ErrNoRows):
+		return Attempt{}, fmt.Errorf("%w: task %s", ErrNotFound, taskID)
+	case err != nil:
+		return Attempt{}, err
+	}
+	if t := (task.Task{Status: task.Status(status)}); t.IsTerminal() {
+		return Attempt{}, fmt.Errorf("%w: task %s is %s", ErrStale, taskID, status)
+	}
+	var generation int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) + 1 FROM attempt WHERE task = ?`, taskID).Scan(&generation); err != nil {
+		return Attempt{}, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO attempt (id, task, step, session, generation, started_at, ended_at, end_reason)
+		VALUES (?, ?, ?, ?, ?, ?, 0, '')`, id, taskID, string(step), session, generation, now.UnixNano())
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return Attempt{}, fmt.Errorf("%w: task %s", ErrClaimed, taskID)
+		}
+		return Attempt{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task SET status = ? WHERE id = ?`, string(task.StatusClaimed), taskID); err != nil {
+		return Attempt{}, err
+	}
+	if err := addEvent(ctx, tx, taskID, now, EventAttemptStarted, string(step)); err != nil {
+		return Attempt{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		if strings.Contains(err.Error(), "SQLITE_BUSY") {
+			return Attempt{}, fmt.Errorf("%w: task %s", ErrClaimed, taskID)
+		}
+		return Attempt{}, err
+	}
+	return Attempt{ID: id, TaskID: taskID, Step: step, Session: session, Generation: generation}, nil
+}
+
+// EndAttempt ends an active attempt for reason and puts its task back to waiting for its next step. It is
+// refused (ErrStale) unless the attempt is still active and generation is its own, so a runner whose claim
+// lapsed cannot end its successor's work.
+func (s *Store) EndAttempt(ctx context.Context, attemptID string, generation int, reason EndReason) error {
+	if !reason.valid() {
+		return fmt.Errorf("%w: end reason %q", ErrInvalid, reason)
+	}
+	now := s.now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var taskID string
+	var gen int
+	var ended int64
+	switch err := tx.QueryRowContext(ctx, `SELECT task, generation, ended_at FROM attempt WHERE id = ?`, attemptID).Scan(&taskID, &gen, &ended); {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("%w: attempt %s", ErrNotFound, attemptID)
+	case err != nil:
+		return err
+	}
+	if ended != 0 || gen != generation {
+		return fmt.Errorf("%w: attempt %s", ErrStale, attemptID)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE attempt SET ended_at = ?, end_reason = ? WHERE id = ?`, now.UnixNano(), string(reason), attemptID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task SET status = ? WHERE id = ? AND status = ?`,
+		string(task.StatusPending), taskID, string(task.StatusClaimed)); err != nil {
+		return err
+	}
+	if err := addEvent(ctx, tx, taskID, now, EventAttemptEnded, string(reason)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

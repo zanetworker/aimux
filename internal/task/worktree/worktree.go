@@ -1,0 +1,189 @@
+// Package worktree makes and removes the git worktrees aimux's tasks run in: one per task, under one root
+// folder, on a branch cut from the freshly fetched main. It only ever touches worktrees under its root, never
+// the owner's own, and never removes one with uncommitted changes. A worktree is aimux's only when Create made
+// it: Create leaves a marker in the worktree's git admin folder (never in its files), and Remove and Orphans
+// act on nothing without one.
+//
+// This is a core package: it must not import bubbletea, lipgloss or any frontend package.
+package worktree
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var (
+	// ErrInvalid is a task id or branch name that could escape the root or confuse git.
+	ErrInvalid = errors.New("invalid worktree name")
+	// ErrExists is a second worktree for a task that has one.
+	ErrExists = errors.New("task already has a worktree")
+	// ErrNotFound is a task with no worktree under the root.
+	ErrNotFound = errors.New("no worktree for this task")
+	// ErrDirty is a worktree with uncommitted or untracked changes; it is never removed.
+	ErrDirty = errors.New("worktree has uncommitted changes")
+)
+
+// Manager makes task worktrees from one clone of a repository.
+type Manager struct {
+	Root  string // folder that holds the task worktrees, one per task id
+	Clone string // the repository clone they are made from
+}
+
+// Worktree is a task's worktree.
+type Worktree struct {
+	Path   string
+	Branch string
+}
+
+var (
+	idPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	branchPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+)
+
+func (m *Manager) check() error {
+	if !filepath.IsAbs(m.Root) || !filepath.IsAbs(m.Clone) {
+		return fmt.Errorf("%w: root %q and clone %q must be absolute paths", ErrInvalid, m.Root, m.Clone)
+	}
+	return nil
+}
+
+func (m *Manager) path(taskID string) (string, error) {
+	if err := m.check(); err != nil {
+		return "", err
+	}
+	if !idPattern.MatchString(taskID) {
+		return "", fmt.Errorf("%w: task id %q", ErrInvalid, taskID)
+	}
+	return filepath.Join(m.Root, taskID), nil
+}
+
+func validBranch(b string) bool {
+	return branchPattern.MatchString(b) && !strings.Contains(b, "..") && !strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".lock")
+}
+
+// Create fetches origin and adds a worktree for taskID on a new branch cut from origin/main.
+func (m *Manager) Create(ctx context.Context, taskID, branch string) (Worktree, error) {
+	p, err := m.path(taskID)
+	if err != nil {
+		return Worktree{}, err
+	}
+	if !validBranch(branch) {
+		return Worktree{}, fmt.Errorf("%w: branch %q", ErrInvalid, branch)
+	}
+	if _, err := os.Stat(p); err == nil {
+		return Worktree{}, fmt.Errorf("%w: %s", ErrExists, p)
+	}
+	if err := os.MkdirAll(m.Root, 0o700); err != nil {
+		return Worktree{}, fmt.Errorf("worktree root %s: %w", m.Root, err)
+	}
+	if _, err := m.git(ctx, m.Clone, "fetch", "-q", "origin", "main"); err != nil {
+		return Worktree{}, err
+	}
+	if _, err := m.git(ctx, m.Clone, "worktree", "add", "-q", "-b", branch, p, "origin/main"); err != nil {
+		return Worktree{}, err
+	}
+	admin, err := m.git(ctx, p, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return Worktree{}, err
+	}
+	if err := os.WriteFile(filepath.Join(admin, markerFile), []byte(taskID), 0o600); err != nil {
+		return Worktree{}, fmt.Errorf("mark worktree %s as aimux's: %w", p, err)
+	}
+	return Worktree{Path: p, Branch: branch}, nil
+}
+
+// Remove removes taskID's worktree through git, so git forgets it too. A worktree with uncommitted or untracked
+// changes, ignored files included, is left alone (ErrDirty); a task folder that is a symlink, or not a folder,
+// is refused (ErrInvalid); a task with no worktree is ErrNotFound. The branch is kept.
+func (m *Manager) Remove(ctx context.Context, taskID string) error {
+	p, err := m.path(taskID)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: %s", ErrNotFound, taskID)
+	}
+	if err != nil {
+		return err
+	}
+	// A symlink in the root could point at a worktree elsewhere, which git would follow and delete.
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !m.owns(ctx, p, taskID) {
+		return fmt.Errorf("%w: %s is not a worktree aimux made", ErrInvalid, p)
+	}
+	// Ignored files count too: git worktree remove deletes them, and they may be the only copy (.env, a database).
+	status, err := m.git(ctx, p, "status", "--porcelain", "--untracked-files=all", "--ignored=matching")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return fmt.Errorf("%w: %s", ErrDirty, p)
+	}
+	_, err = m.git(ctx, m.Clone, "worktree", "remove", p)
+	return err
+}
+
+// Orphans lists the task ids of worktrees under the root that no live task owns. Worktrees outside the root
+// (the owner's own) are never listed.
+func (m *Manager) Orphans(ctx context.Context, live map[string]bool) ([]string, error) {
+	if err := m.check(); err != nil {
+		return nil, err
+	}
+	out, err := m.git(ctx, m.Clone, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	// git lists worktrees by their resolved path, so the root is resolved too (on macOS /var is /private/var).
+	root, err := filepath.EvalSymlinks(m.Root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var orphans []string
+	sc := bufio.NewScanner(strings.NewReader(out))
+	for sc.Scan() {
+		path, ok := strings.CutPrefix(sc.Text(), "worktree ")
+		if !ok {
+			continue
+		}
+		if filepath.Dir(path) != root {
+			continue
+		}
+		if id := filepath.Base(path); !live[id] && m.owns(ctx, path, id) {
+			orphans = append(orphans, id)
+		}
+	}
+	return orphans, sc.Err()
+}
+
+// markerFile, in a worktree's git admin folder, holds the id of the task Create made the worktree for.
+const markerFile = "aimux-task"
+
+// owns reports whether the worktree at path was made by Create for taskID.
+func (m *Manager) owns(ctx context.Context, path, taskID string) bool {
+	admin, err := m.git(ctx, path, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false
+	}
+	id, err := os.ReadFile(filepath.Join(admin, markerFile)) // #nosec G304 -- git's own admin folder for path
+	return err == nil && string(id) == taskID
+}
+
+func (m *Manager) git(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommands; names checked above
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
