@@ -175,3 +175,31 @@ func TestGuardArgs_ShellCommandsCannotReadOutsideTheWorktree(t *testing.T) {
 		t.Fatalf("permissions.blockReadsOutsideWorkingDirectories = %v, want true: without it a sandboxed command reads the owner's home folder", perms["blockReadsOutsideWorkingDirectories"])
 	}
 }
+
+func TestGuardArgs_RefusesPathsWithPatternCharacters(t *testing.T) {
+	h, _ := HostFor("claude-code")
+	for _, wt := range []string{"/Users/x/tasks[1]/task-1", "/Users/x/t*/task-1", "/Users/x/t?/task-1"} {
+		g := guard()
+		g.Worktree = wt
+		if _, err := h.(Guarded).GuardArgs(g); err == nil {
+			t.Errorf("worktree %q accepted; Claude Code does not enforce its shell-read block there", wt)
+		}
+	}
+	g := guard()
+	g.DenyFiles = []string{"/Users/x/secrets[prod].env"}
+	if _, err := h.(Guarded).GuardArgs(g); err == nil {
+		t.Error("a credential path with [ ] accepted; its rule would be a pattern that misses the file")
+	}
+}
+
+func TestGuardArgs_NoCredentialsListedStillSendsArrays(t *testing.T) {
+	g := guard()
+	g.DenyFiles, g.DenyEnv = nil, nil
+	_, s := guardSettings(t, g)
+	creds := s["sandbox"].(map[string]any)["credentials"].(map[string]any)
+	for _, key := range []string{"files", "envVars"} {
+		if _, ok := creds[key].([]any); !ok {
+			t.Errorf("credentials.%s = %v; want [] (Claude Code rejects null and drops the whole settings document)", key, creds[key])
+		}
+	}
+}

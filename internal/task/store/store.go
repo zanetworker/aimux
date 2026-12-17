@@ -12,9 +12,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	_ "modernc.org/sqlite" // the SQLite driver
@@ -73,7 +75,7 @@ var migrations = []string{
 		id TEXT PRIMARY KEY, repo TEXT NOT NULL, issue INTEGER NOT NULL, title TEXT NOT NULL,
 		kind TEXT NOT NULL, priority TEXT NOT NULL, priority_rank INTEGER NOT NULL, outcome TEXT NOT NULL,
 		run TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, closed_at INTEGER NOT NULL);
-	 CREATE UNIQUE INDEX task_open_issue ON task(repo, issue)
+	 CREATE UNIQUE INDEX task_open_issue ON task(repo COLLATE NOCASE, issue)
 		WHERE issue > 0 AND status NOT IN ('completed', 'failed', 'dead');
 	 CREATE TABLE event (
 		seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -98,7 +100,20 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("task store %s: %w", path, err)
 	}
 	_ = file.Close()
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_txlock=immediate")
+	// Opening takes a lock beside the store: switching a new file to WAL takes a lock SQLite's busy timeout does
+	// not wait for, so two first opens at once would otherwise fail.
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- beside the store
+	if err != nil {
+		return nil, fmt.Errorf("task store lock %s: %w", path, err)
+	}
+	defer func() { _ = lock.Close() }() // closing releases the lock
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor fits in int
+		return nil, fmt.Errorf("task store lock %s: %w", path, err)
+	}
+	// An escaped file: URI, so a folder name with ? or # cannot address another file.
+	dsn := (&url.URL{Scheme: "file", Path: path,
+		RawQuery: "_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_txlock=immediate"}).String()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("task store %s: %w", path, err)
 	}
@@ -113,35 +128,39 @@ func Open(dir string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func migrate(db *sql.DB) error {
-	var version int
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		return err
-	}
-	if version > len(migrations) {
-		return fmt.Errorf("written by a newer aimux (schema %d, this one knows %d)", version, len(migrations))
-	}
-	for i := version; i < len(migrations); i++ {
-		if err := applyMigration(db, i); err != nil {
-			return fmt.Errorf("migration %d: %w", i+1, err)
+	for {
+		done, err := migrateOne(db)
+		if err != nil || done {
+			return err
 		}
 	}
-	return nil
 }
 
-// applyMigration runs migration i and records its version in one transaction.
-func applyMigration(db *sql.DB, i int) error {
-	tx, err := db.Begin()
+// migrateOne applies the next migration, if any, in one write transaction. The version is read inside it, after
+// the write lock is taken, so a process opening the store at the same moment never repeats a migration.
+func migrateOne(db *sql.DB) (done bool, err error) {
+	tx, err := db.Begin() // _txlock=immediate: takes the write lock now
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(migrations[i]); err != nil {
-		return err
+	var version int
+	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return false, err
 	}
-	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
-		return err
+	switch {
+	case version > len(migrations):
+		return false, fmt.Errorf("written by a newer aimux (schema %d, this one knows %d)", version, len(migrations))
+	case version == len(migrations):
+		return true, nil
 	}
-	return tx.Commit()
+	if _, err := tx.Exec(migrations[version]); err != nil {
+		return false, fmt.Errorf("migration %d: %w", version+1, err)
+	}
+	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, version+1)); err != nil {
+		return false, err
+	}
+	return false, tx.Commit()
 }
 
 func newID() (string, error) {

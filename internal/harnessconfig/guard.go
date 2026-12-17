@@ -24,6 +24,9 @@ type Guarded interface {
 	GuardArgs(g Guard) ([]string, error)
 }
 
+// patternChars are read as wildcards in a permission rule path.
+const patternChars = "*?["
+
 func (g Guard) check() error {
 	wt := g.Worktree
 	switch {
@@ -33,6 +36,15 @@ func (g Guard) check() error {
 		return fmt.Errorf("guard: worktree %q is not an absolute path", wt)
 	case filepath.Clean(wt) != wt || wt == "/":
 		return fmt.Errorf("guard: worktree %q must be a clean path below /", wt)
+	case strings.ContainsAny(wt, patternChars):
+		// Claude Code does not enforce its shell-read block when the start folder holds one of these.
+		return fmt.Errorf("guard: worktree %q holds one of %s", wt, patternChars)
+	}
+	for _, f := range g.DenyFiles {
+		if strings.ContainsAny(f, patternChars) {
+			// A rule would read them as a pattern and miss the file itself.
+			return fmt.Errorf("guard: credential path %q holds one of %s", f, patternChars)
+		}
 	}
 	return nil
 }
@@ -47,7 +59,7 @@ func (claudeCode) GuardArgs(g Guard) ([]string, error) {
 	}
 	wt := "/" + g.Worktree // "//abs/path": absolute in a permission rule
 	deny := []string{"Bash(git push *)", "Bash(git push)", "Bash(gh *)", "Bash(gh)"}
-	var files []map[string]string
+	files := []map[string]string{} // never null: Claude Code rejects it and drops the whole document
 	for _, f := range g.DenyFiles {
 		f = strings.TrimSuffix(f, "/")
 		rule := f
@@ -58,7 +70,7 @@ func (claudeCode) GuardArgs(g Guard) ([]string, error) {
 		deny = append(deny, "Read("+rule+")", "Read("+rule+"/**)", "Edit("+rule+")", "Edit("+rule+"/**)")
 		files = append(files, map[string]string{"path": f, "mode": "deny"})
 	}
-	var env []map[string]string
+	env := []map[string]string{}
 	for _, name := range g.DenyEnv {
 		env = append(env, map[string]string{"name": name, "mode": "deny"})
 	}

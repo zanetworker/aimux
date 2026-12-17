@@ -280,3 +280,23 @@ func TestOwnership_AMovedWorktreeIsNotTakenForTheTaskItsFolderNames(t *testing.T
 		t.Fatalf("orphans = %v, want none: the folder name and the marker disagree", got)
 	}
 }
+
+func TestCreate_StartsFromTheNewestMainEvenWhenTheCloneDoesNotFetchIt(t *testing.T) {
+	m, clone := manager(t)
+	run(t, clone, "git", "config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other")
+	other := filepath.Join(t.TempDir(), "other")
+	run(t, filepath.Dir(other), "git", "clone", "-q", run(t, clone, "git", "remote", "get-url", "origin"), other)
+	if err := os.WriteFile(filepath.Join(other, "later.go"), []byte("package app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, other, "git", "add", ".")
+	run(t, other, "git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "later")
+	run(t, other, "git", "push", "-q", "origin", "HEAD:main")
+	wt, err := m.Create(context.Background(), "t-9", "task/9")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if got, want := run(t, wt.Path, "git", "rev-parse", "HEAD"), run(t, other, "git", "rev-parse", "HEAD"); got != want {
+		t.Fatalf("worktree starts at %s, want the newest main %s", got, want)
+	}
+}

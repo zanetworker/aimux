@@ -83,7 +83,7 @@ func (m *Manager) Create(ctx context.Context, taskID, branch string) (Worktree, 
 	if err := os.MkdirAll(m.Root, 0o700); err != nil {
 		return Worktree{}, fmt.Errorf("worktree root %s: %w", m.Root, err)
 	}
-	if _, err := m.git(ctx, m.Clone, "fetch", "-q", "origin", "main"); err != nil {
+	if _, err := m.git(ctx, m.Clone, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
 		return Worktree{}, err
 	}
 	if _, err := m.git(ctx, m.Clone, "worktree", "add", "-q", "-b", branch, p, "origin/main"); err != nil {

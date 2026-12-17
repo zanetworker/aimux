@@ -219,3 +219,70 @@ func TestOpen_RefusesAStoreFromANewerAimux(t *testing.T) {
 		t.Fatalf("err = %v, want a newer-aimux refusal", err)
 	}
 }
+
+func TestAdd_TheSameIssueInDifferentlyCasedRepoNamesIsOneTask(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	if _, err := s.Add(ctx, bug(347)); err != nil {
+		t.Fatal(err)
+	}
+	again := bug(347)
+	again.Repo = "ZaNetworker/Aimux" // GitHub treats owner and repository names case-insensitively
+	if _, err := s.Add(ctx, again); !errors.Is(err, ErrAlreadyListed) {
+		t.Fatalf("err = %v, want ErrAlreadyListed", err)
+	}
+}
+
+func TestOpen_AFolderNameWithURICharactersGetsItsOwnStore(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	a, err := Open(filepath.Join(base, "part?tail"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+	if _, err := a.Add(ctx, bug(1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "part?tail", FileName)); err != nil {
+		t.Fatalf("the store is not in its own folder: %v", err)
+	}
+	b, err := Open(filepath.Join(base, "part"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+	if got, _ := b.List(ctx, Filter{}); len(got) != 0 {
+		t.Fatalf("another folder's store sees %d tasks, want 0", len(got))
+	}
+}
+
+func TestOpen_ManyFirstOpensAtOnceAllSucceed(t *testing.T) {
+	for round := 0; round < 10; round++ {
+		dir := filepath.Join(t.TempDir(), "tasks")
+		errs := make(chan error, 8)
+		for i := 0; i < 8; i++ {
+			go func() {
+				s, err := Open(dir)
+				if err == nil {
+					_ = s.Close()
+				}
+				errs <- err
+			}()
+		}
+		for i := 0; i < 8; i++ {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: a concurrent first Open failed: %v", round, err)
+			}
+		}
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mode string
+		if err := s.db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "wal" {
+			t.Fatalf("journal mode = %q (%v), want wal", mode, err)
+		}
+		_ = s.Close()
+	}
+}
