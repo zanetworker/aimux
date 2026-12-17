@@ -1,0 +1,30 @@
+erDiagram
+  task ||--o{ attempt : "done in steps by"
+  session ||--o{ attempt : "carries"
+  task ||--o| pr : "fixed in"
+  pr ||--o{ check : "proved by"
+  attempt ||--o{ finding : "review found"
+  task ||--o{ decision : "owner decides"
+  task ||--o{ event : "history"
+  task ||--o{ action : "outbox to GitHub"
+  task {
+    text repo
+    int issue "optional"
+    text kind "bug ux chore security"
+    text priority
+    text outcome
+    text state "waiting working needs_you done ..."
+    text depends_on "tasks it waits for"
+    text source "aimux, k8s team, claude team"
+  }
+  attempt {
+    text step "fix review check arbitrate"
+    text driver "you or agent"
+    text checkpoints "policy that applied"
+    text session_id "joins the ledger"
+    text sandbox
+    text end_reason
+  }
+  session {
+    text id "today's aimux sessions"
+  }
