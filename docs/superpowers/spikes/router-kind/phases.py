@@ -13,6 +13,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 
@@ -106,6 +107,13 @@ def profile(sessions, labelled):
             "per_project": {p: dict(c) for p, c in per_project.items()}}
 
 
+def judge_files(folder):
+    """The judges' output files (phases-<n>.jsonl), never the checked file this script writes beside them."""
+    return sorted((f for f in glob.glob(os.path.join(folder, "phases-*.jsonl"))
+                   if re.fullmatch(r"phases-\d+\.jsonl", os.path.basename(f))),
+                  key=lambda f: int(re.search(r"\d+", os.path.basename(f)).group()))
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=("batch", "profile"))
@@ -123,7 +131,7 @@ def main(argv):
         return
     turns_of = {s["session"]: len(s["turns"]) for s in sessions}
     labelled, bad = {}, []
-    for path in sorted(glob.glob(f"{DIR}/phases-*.jsonl")):
+    for path in judge_files(DIR):
         for x in open(path):
             if not x.strip():
                 continue

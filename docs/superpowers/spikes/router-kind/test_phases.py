@@ -42,6 +42,15 @@ class Batches(unittest.TestCase):
         self.assertEqual(len(big), 3)
 
 
+class Files(unittest.TestCase):
+    def test_only_the_judges_files_are_read(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        for name in ("phases-1.jsonl", "phases-12.jsonl", "phases-checked.jsonl", "phase-batch-1.txt"):
+            open(os.path.join(d, name), "w").close()
+        self.assertEqual([os.path.basename(f) for f in phases.judge_files(d)], ["phases-1.jsonl", "phases-12.jsonl"])
+
+
 class Profile(unittest.TestCase):
     def test_shares_by_kind_and_changes(self):
         sessions = [{"session": "a", "project": "p", "turns": [dict(TURN, n=i, out=10, seconds=60) for i in (1, 2, 3, 4)]}]
