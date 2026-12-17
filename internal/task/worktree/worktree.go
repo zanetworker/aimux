@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -50,6 +51,10 @@ var (
 func (m *Manager) check() error {
 	if !filepath.IsAbs(m.Root) || !filepath.IsAbs(m.Clone) {
 		return fmt.Errorf("%w: root %q and clone %q must be absolute paths", ErrInvalid, m.Root, m.Clone)
+	}
+	// git lists worktrees one per line, so a path holding a control character would be misread.
+	if strings.ContainsFunc(m.Root+m.Clone, unicode.IsControl) {
+		return fmt.Errorf("%w: root %q or clone %q holds a control character", ErrInvalid, m.Root, m.Clone)
 	}
 	return nil
 }
@@ -125,6 +130,17 @@ func (m *Manager) Remove(ctx context.Context, taskID string) error {
 	}
 	if status != "" {
 		return fmt.Errorf("%w: %s", ErrDirty, p)
+	}
+	// Files marked skip-worktree (tag S) or assume-unchanged (a lowercase tag) hide their edits from git status
+	// and from git worktree remove, so a worktree holding any is not taken for clean.
+	files, err := m.git(ctx, p, "ls-files", "-v")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(files, "\n") {
+		if tag := line[:min(1, len(line))]; tag == "S" || (tag != "" && unicode.IsLower(rune(tag[0]))) {
+			return fmt.Errorf("%w: %s has files whose edits git hides (%s)", ErrDirty, p, line)
+		}
 	}
 	_, err = m.git(ctx, m.Clone, "worktree", "remove", p)
 	return err

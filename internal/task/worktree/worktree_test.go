@@ -300,3 +300,26 @@ func TestCreate_StartsFromTheNewestMainEvenWhenTheCloneDoesNotFetchIt(t *testing
 		t.Fatalf("worktree starts at %s, want the newest main %s", got, want)
 	}
 }
+
+func TestRemove_EditsHiddenByIndexFlagsCountAsChanges(t *testing.T) {
+	for _, flag := range []string{"--skip-worktree", "--assume-unchanged"} {
+		m, _ := manager(t)
+		ctx := context.Background()
+		wt, _ := m.Create(ctx, "t-1", "task/1")
+		run(t, wt.Path, "git", "update-index", flag, "app.go")
+		if err := os.WriteFile(filepath.Join(wt.Path, "app.go"), []byte("package app // hidden edit\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Remove(ctx, "t-1"); !errors.Is(err, ErrDirty) {
+			t.Fatalf("%s: Remove err = %v, want ErrDirty (git status does not show the edit)", flag, err)
+		}
+	}
+}
+
+func TestManager_RefusesControlCharactersInPaths(t *testing.T) {
+	_, clone := manager(t)
+	m := &Manager{Root: filepath.Join(t.TempDir(), "work\ntrees"), Clone: clone}
+	if _, err := m.Create(context.Background(), "t-1", "task/1"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Create with a newline in the root: err = %v, want ErrInvalid", err)
+	}
+}

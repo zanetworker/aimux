@@ -107,7 +107,8 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("task store lock %s: %w", path, err)
 	}
 	defer func() { _ = lock.Close() }() // closing releases the lock
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor fits in int
+	fd := int(lock.Fd())                // #nosec G115 -- a file descriptor fits in int
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
 		return nil, fmt.Errorf("task store lock %s: %w", path, err)
 	}
 	// An escaped file: URI, so a folder name with ? or # cannot address another file.
