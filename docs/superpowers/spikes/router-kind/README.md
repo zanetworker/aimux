@@ -69,12 +69,45 @@ but the owner's own conversations are the target: by phase, not by message. Deci
 change aimux suggests a switch first (a status line note and a ledger line with the answer); a particular change
 switches by itself only once the owner has accepted it often enough.
 
-**The work profile (next).** 127 of 4,958 sessions since 2026-11-01 have at least 15 typed turns; 100 of them
-(research 50, aimux 11, morning-briefing 7, OpenShell 5, then 18 more projects; 6,486 turns) go to judges that split each into phases:
-design, implement, review, research, write, understand, operate.
+**The work profile.** 127 of 4,958 sessions since 2026-11-01 have at least 15 typed turns; 100 of them (research
+50, aimux 11, morning-briefing 7, OpenShell 5, then 18 more projects; 6,486 turns) were split into phases by judges
+(PHASES.md); every split covers its session's turns once each (`phases.py profile`: 0 problems). The owner checked a
+sample of 10 and agreed.
+
+| Phase | Turns | Wall-clock time | Context tokens | Median phase length |
+|---|---|---|---|---|
+| design | 24% | 25% | 10% | 5 turns |
+| implement | 24% | 26% | 55% | 3 |
+| operate | 15% | 5% | 13% | 3 |
+| write | 20% | 36% | 14% | 5 |
+| research | 8% | 1% | 4% | 3 |
+| understand | 7% | 5% | 3% | 4 |
+| review | 2% | 2% | 2% | 3 |
+
+11 phases per session; the changes are mostly design to implement (137), implement to operate (113) and implement
+back to design (97). Opus answered almost every phase; the model changed 80 times in 6,486 turns, 24 of them at a
+phase boundary. Half the sample is research, so the shares lean that way.
+
+## Conclusions (6a)
+
+1. **Route per task where a task starts, not inside a conversation.** A phase of the main conversation lasts 3 to
+   5 turns and depends on what came before; moving it to another model makes that model read the conversation
+   without the cache, which costs more than a short phase saves. The router decides at three moments: a session's
+   start (from its opening request), each handoff to a subagent (from the task's kind), and, as a suggestion the
+   owner accepts or not, a long stretch of one kind (a 10-turn build, a 30-turn writing run).
+2. **The kind of a handed-off task comes from the skill that sent it when it can.** 67% of subagent tasks came from
+   a named skill or pattern; a tag in the brief routes those with no model. A decision model is needed only for the
+   rest (ad-hoc briefs), and neither tool use (42.5%) nor type and keyword rules (36%) can stand in for it.
+3. **Implement is where a cheaper model pays most**: a quarter of the turns, 55% of the context. Handing build
+   stretches to a subagent on the engine the kind table names keeps the main conversation's context and pays no
+   switching cost.
+4. **The kind table (kind to model) is what changes when a new model arrives**, measured on the owner's own labelled
+   tasks; nothing else does.
+5. **Decision models**: Clef-flash (zero retention) and Gemini 3.5 Flash (work Vertex) answer in about a second;
+   Gemini Decision 1 has no zero-retention route. None can sit in front of a call.
 
 ## Next
 
-1. The owner checks 30 subagent labels.
-2. Model run: Clef-flash, Haiku and Gemini 3.5 Flash on work tasks; Gemini Decision 1 as well on a personal-projects
-   subset; each given the full brief and the short description, for accuracy, p50 and p95, and cost.
+6b: the design of which model can take each call, around conclusions 1 to 4, for the owner's approval. The decision
+model comparison runs on the ad-hoc subagent briefs only, once the owner says which projects are personal and
+whether Clef-flash may see work briefs under zero retention.
