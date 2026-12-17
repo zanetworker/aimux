@@ -19,6 +19,7 @@ prompts: they are written to `~/.aimux/router-kind/` with mode 0600 and never co
 | `rules.py` | Labels every subagent transcript (`*/subagents/agent-*.jsonl`, brief from its first message, type from its `.meta.json`) by what the subagent did, and scores two rule sets against it: the agent type alone, and the type then keyword cues in the brief | `--since` (default 2026-11-01), `--out` (default `~/.aimux/router-kind/subagents.jsonl`) | scores and a confusion table as JSON on stdout; every row with both predictions in `--out` |
 | `records.py` | Builds a compact record per subagent task for labelling by judgment: the brief (cut), the description, and what it did (tools, files, commands, the start of its answer); picks the same number per tool-based kind | `--per-kind` (default 120), `--src`, `--out` (default `~/.aimux/router-kind/records.jsonl`) | records in `--out` |
 | `labels.py` | Checks the labellers' files (`labels-*.jsonl`) against LABELLING.md's vocabulary, merges them with the records, and counts kinds, spec, review focus, dispatchers, and how the tool-based label and the rules agree with judgment | none | counts as JSON on stdout; `judged.jsonl` (0600) |
+| `sessions.py` | Turns interactive sessions into turns (each typed message and every reply until the next: tools, files edited, models, tokens, seconds) and picks sessions with enough turns, spread across projects, for splitting into phases by judgment | `--since`, `--total` (100), `--min-turns` (15), `--per-project` (12), `--out` (default `~/.aimux/router-kind/sessions.jsonl`) | the project mix as JSON; sessions in `--out` (0600) |
 | `zdrcheck/` | Asks OpenRouter's Decisions API one dummy question per model with zero data retention required, using the router's Keychain key `aimux-openrouter` (never printed) | model names as arguments | one line per model: accepted (time, served model) or refused (status and OpenRouter's reason) |
 
 ```bash
@@ -60,6 +61,16 @@ Review focus: goal alignment 76, correctness 36, fact-check 32, security 5. 67% 
 or recurring pattern (subagent-driven-development 119, book refresh 100, AI news 27, book research 27, behavior
 validator 21, pr-review 19, deep research 18): a skill that tags its own briefs would route most subagent calls
 with no classifier at all.
+
+**Where the money is.** In the 7 days to 2026-12-17 the main conversation was 11,907 of 14,970 model calls and
+88% of the cost at list prices (subagents 11%, background calls almost none). Routing subagents well matters,
+but the owner's own conversations are the target: by phase, not by message. Decided with the owner: at a phase
+change aimux suggests a switch first (a status line note and a ledger line with the answer); a particular change
+switches by itself only once the owner has accepted it often enough.
+
+**The work profile (next).** 127 of 4,958 sessions since 2026-11-01 have at least 15 typed turns; 81 of them
+(research 30, aimux 11, morning-briefing 7, OpenShell 5, then the rest) go to judges that split each into phases:
+design, implement, review, research, write, understand, operate.
 
 ## Next
 
