@@ -20,6 +20,7 @@ prompts: they are written to `~/.aimux/router-kind/` with mode 0600 and never co
 | `records.py` | Builds a compact record per subagent task for labelling by judgment: the brief (cut), the description, and what it did (tools, files, commands, the start of its answer); picks the same number per tool-based kind | `--per-kind` (default 120), `--src`, `--out` (default `~/.aimux/router-kind/records.jsonl`) | records in `--out` |
 | `labels.py` | Checks the labellers' files (`labels-*.jsonl`) against LABELLING.md's vocabulary, merges them with the records, and counts kinds, spec, review focus, dispatchers, and how the tool-based label and the rules agree with judgment | none | counts as JSON on stdout; `judged.jsonl` (0600) |
 | `sessions.py` | Turns interactive sessions into turns (each typed message and every reply until the next: tools, files edited, models, tokens, seconds) and picks sessions with enough turns, spread across projects, for splitting into phases by judgment | `--since`, `--total` (100), `--min-turns` (15), `--per-project` (12), `--out` (default `~/.aimux/router-kind/sessions.jsonl`) | the project mix as JSON; sessions in `--out` (0600) |
+| `phases.py` | `batch`: packs whole sessions into files of about `--budget` characters, one compact line per turn, for the phase judges (PHASES.md); `profile`: checks every judged split covers its session's turns once each, in order, and builds the work profile (turns, seconds and tokens per phase kind, the changes between kinds, phases per session, per project) | `batch --budget` (default 300000), `profile` | batch files, or the profile as JSON; `phases-checked.jsonl` (0600) |
 | `zdrcheck/` | Asks OpenRouter's Decisions API one dummy question per model with zero data retention required, using the router's Keychain key `aimux-openrouter` (never printed) | model names as arguments | one line per model: accepted (time, served model) or refused (status and OpenRouter's reason) |
 
 ```bash
@@ -68,8 +69,8 @@ but the owner's own conversations are the target: by phase, not by message. Deci
 change aimux suggests a switch first (a status line note and a ledger line with the answer); a particular change
 switches by itself only once the owner has accepted it often enough.
 
-**The work profile (next).** 127 of 4,958 sessions since 2026-11-01 have at least 15 typed turns; 81 of them
-(research 30, aimux 11, morning-briefing 7, OpenShell 5, then the rest) go to judges that split each into phases:
+**The work profile (next).** 127 of 4,958 sessions since 2026-11-01 have at least 15 typed turns; 100 of them
+(research 50, aimux 11, morning-briefing 7, OpenShell 5, then 18 more projects; 6,486 turns) go to judges that split each into phases:
 design, implement, review, research, write, understand, operate.
 
 ## Next
