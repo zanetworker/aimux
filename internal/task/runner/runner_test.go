@@ -41,6 +41,7 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...) // #nosec G204 -- test helper running git with fixed arguments
 	cmd.Dir = dir
+	cmd.Env = worktree.CleanGitEnv(os.Environ()) // a test run from a git hook must not touch the caller's repository
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -679,5 +680,15 @@ func TestRunNext_AFolderNamedGcloudInTheSourceIsNotACredential(t *testing.T) {
 	}
 	if log := gitRun(t, wt, "log", "--name-only", "--format=", "origin/main..HEAD"); !strings.Contains(log, "internal/gcloud/client.go") {
 		t.Errorf("the source change in internal/gcloud was not committed:\n%s", log)
+	}
+}
+
+func TestRunNext_InheritedPathspecAndShallowSettingsDoNotBreakTheCommit(t *testing.T) {
+	g := newRig(t, "edit")
+	g.add(t, 1, task.P2)
+	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
+	t.Setenv("GIT_SHALLOW_FILE", filepath.Join(t.TempDir(), "shallow"))
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Reason != store.EndBranchReady {
+		t.Fatalf("RunNext = %s, %v (%s); want branch_ready", res.Reason, err, res.Detail)
 	}
 }

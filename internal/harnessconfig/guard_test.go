@@ -266,3 +266,21 @@ func TestGuardArgs_SettingsFileKeepsTheArgumentsShort(t *testing.T) {
 		t.Fatalf("settings file = %s (%v)", raw, err)
 	}
 }
+
+func TestGuardArgs_AnExistingSettingsFileIsMadeOwnerOnly(t *testing.T) {
+	h, _ := HostFor("claude-code")
+	g := guard()
+	g.SettingsFile = filepath.Join(t.TempDir(), "guard.json")
+	if err := os.WriteFile(g.SettingsFile, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(g.SettingsFile, 0o666); err != nil { // #nosec G302 -- the loose mode under test
+		t.Fatal(err)
+	}
+	if _, err := h.(Guarded).GuardArgs(g); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(g.SettingsFile); info.Mode().Perm() != 0o600 {
+		t.Fatalf("settings file mode = %v, want 0600", info.Mode().Perm())
+	}
+}

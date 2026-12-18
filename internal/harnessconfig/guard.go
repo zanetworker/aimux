@@ -133,6 +133,10 @@ func (claudeCode) GuardArgs(g Guard) ([]string, error) {
 		if err := os.WriteFile(g.SettingsFile, doc, 0o600); err != nil {
 			return nil, fmt.Errorf("guard: settings file: %w", err)
 		}
+		// WriteFile sets the mode only when it creates the file: an existing one is made owner-only too.
+		if err := os.Chmod(g.SettingsFile, 0o600); err != nil {
+			return nil, fmt.Errorf("guard: settings file: %w", err)
+		}
 		setting = g.SettingsFile
 	}
 	// A clean start too: none of the owner's settings, hooks or MCP servers, which would otherwise run in every

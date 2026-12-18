@@ -359,7 +359,7 @@ func TestCreate_RepositoryHooksDoNotRun(t *testing.T) {
 func TestCleanGitEnv_DropsRepositoryAndConfigurationOverrides(t *testing.T) {
 	in := []string{"HOME=/h", "GIT_DIR=/x", "GIT_INDEX_FILE=/i", "GIT_CONFIG_PARAMETERS='http.extraHeader=Authorization: x'",
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer t", "GIT_CONFIG_GLOBAL=/g",
-		"GIT_AUTHOR_NAME=Owner", "PATH=/bin"}
+		"GIT_LITERAL_PATHSPECS=1", "GIT_GLOB_PATHSPECS=1", "GIT_ICASE_PATHSPECS=1", "GIT_SHALLOW_FILE=/s", "GIT_AUTHOR_NAME=Owner", "PATH=/bin"}
 	got := CleanGitEnv(in)
 	want := []string{"HOME=/h", "GIT_AUTHOR_NAME=Owner", "PATH=/bin"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
