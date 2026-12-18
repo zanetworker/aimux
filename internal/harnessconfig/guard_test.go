@@ -2,6 +2,8 @@ package harnessconfig
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -201,5 +203,66 @@ func TestGuardArgs_NoCredentialsListedStillSendsArrays(t *testing.T) {
 		if _, ok := creds[key].([]any); !ok {
 			t.Errorf("credentials.%s = %v; want [] (Claude Code rejects null and drops the whole settings document)", key, creds[key])
 		}
+	}
+}
+
+func TestHeadless_ClaudeRunsOnePromptAndExits(t *testing.T) {
+	h, _ := HostFor("claude-code")
+	hl, ok := h.(Headless)
+	if !ok {
+		t.Fatal("claude-code does not implement Headless")
+	}
+	got := hl.HeadlessArgs()
+	if !slices.Equal(got, []string{"-p"}) {
+		t.Fatalf("HeadlessArgs = %v", got)
+	}
+}
+
+func TestHeadless_CodexDoesNotClaimIt(t *testing.T) {
+	h, ok := HostFor("codex")
+	if !ok {
+		t.Skip("no codex host")
+	}
+	if _, ok := h.(Headless); ok {
+		t.Fatal("codex claims Headless; it is not Guarded, so it must not run tasks")
+	}
+}
+
+func TestHeadless_ClaudeNamesTheVariablesItNeeds(t *testing.T) {
+	h, _ := HostFor("claude-code")
+	got := h.(Headless).HeadlessEnv()
+	if slices.Contains(got, "ANTHROPIC_*_API_KEY") || slices.Contains(got, "ANTHROPIC_ADMIN_API_KEY") {
+		t.Error("an administration key would reach the session; provider keys are listed one by one")
+	}
+	for _, routing := range []string{"CLAUDE_CODE_USE_*", "ANTHROPIC_*_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_AWS_API_KEY"} {
+		if !slices.Contains(got, routing) {
+			t.Errorf("HeadlessEnv drops %s: a session routed through it would go to another provider", routing)
+		}
+	}
+	if !slices.Contains(got, "ANTHROPIC_BASE_URL") || !slices.Contains(got, "CLAUDE_CODE_OAUTH_TOKEN") || slices.ContainsFunc(got, func(n string) bool { return strings.HasSuffix(n, "_") }) {
+		t.Fatalf("HeadlessEnv = %v", got)
+	}
+}
+
+func TestGuardArgs_SettingsFileKeepsTheArgumentsShort(t *testing.T) {
+	h, _ := HostFor("claude-code")
+	g := guard()
+	g.SettingsFile = filepath.Join(t.TempDir(), "guard.json")
+	args, err := h.(Guarded).GuardArgs(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.Index(args, "--settings")
+	if i < 0 || args[i+1] != g.SettingsFile {
+		t.Fatalf("args = %v; want --settings %s", args, g.SettingsFile)
+	}
+	info, err := os.Stat(g.SettingsFile)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("settings file: %v, mode %v; want 0600", err, info)
+	}
+	raw, _ := os.ReadFile(g.SettingsFile)
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil || doc["sandbox"] == nil {
+		t.Fatalf("settings file = %s (%v)", raw, err)
 	}
 }

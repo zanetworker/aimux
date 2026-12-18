@@ -108,20 +108,9 @@ func (m *Manager) Create(ctx context.Context, taskID, branch string) (Worktree, 
 // changes, ignored files included, is left alone (ErrDirty); a task folder that is a symlink, or not a folder,
 // is refused (ErrInvalid); a task with no worktree is ErrNotFound. The branch is kept.
 func (m *Manager) Remove(ctx context.Context, taskID string) error {
-	p, err := m.path(taskID)
+	p, err := m.owned(ctx, taskID)
 	if err != nil {
 		return err
-	}
-	info, err := os.Lstat(p)
-	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: %s", ErrNotFound, taskID)
-	}
-	if err != nil {
-		return err
-	}
-	// A symlink in the root could point at a worktree elsewhere, which git would follow and delete.
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !m.owns(ctx, p, taskID) {
-		return fmt.Errorf("%w: %s is not a worktree aimux made", ErrInvalid, p)
 	}
 	// Ignored files count too: git worktree remove deletes them, and they may be the only copy (.env, a database).
 	status, err := m.git(ctx, p, "status", "--porcelain", "--untracked-files=all", "--ignored=matching")
@@ -181,6 +170,60 @@ func (m *Manager) Orphans(ctx context.Context, live map[string]bool) ([]string, 
 	return orphans, sc.Err()
 }
 
+// Open returns taskID's worktree, made by Create: ErrNotFound when it has none, ErrInvalid when the folder is
+// not a worktree aimux made for it.
+func (m *Manager) Open(ctx context.Context, taskID string) (Worktree, error) {
+	p, err := m.owned(ctx, taskID)
+	if err != nil {
+		return Worktree{}, err
+	}
+	branch, err := m.git(ctx, p, "branch", "--show-current")
+	if err != nil {
+		return Worktree{}, err
+	}
+	return Worktree{Path: p, Branch: branch}, nil
+}
+
+// owned returns the path of taskID's worktree when Create made it, refusing anything else under the root.
+func (m *Manager) owned(ctx context.Context, taskID string) (string, error) {
+	p, err := m.path(taskID)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("%w: %s", ErrNotFound, taskID)
+	}
+	if err != nil {
+		return "", err
+	}
+	// A symlink in the root could point at a worktree elsewhere, which git would follow (and delete).
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !m.owns(ctx, p, taskID) {
+		return "", fmt.Errorf("%w: %s is not a worktree aimux made", ErrInvalid, p)
+	}
+	return p, nil
+}
+
+// CleanGitEnv returns env without the variables that point git at another repository, index or object store, so
+// a git command acts on the folder it runs in even when aimux was started from a git hook, and without
+// configuration passed in the environment (GIT_CONFIG*), which can carry credentials such as an auth header.
+func CleanGitEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "GIT_CONFIG") {
+			continue
+		}
+		switch name {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_PREFIX":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // markerFile, in a worktree's git admin folder, holds the id of the task Create made the worktree for.
 const markerFile = "aimux-task"
 
@@ -195,8 +238,10 @@ func (m *Manager) owns(ctx context.Context, path, taskID string) bool {
 }
 
 func (m *Manager) git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommands; names checked above
+	// No hooks: git worktree add runs post-checkout, which would run repository code with the owner's powers.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...) // #nosec G204 -- fixed git subcommands; names checked above
 	cmd.Dir = dir
+	cmd.Env = CleanGitEnv(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(string(out)))
