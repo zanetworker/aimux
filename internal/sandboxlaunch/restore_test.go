@@ -444,7 +444,10 @@ func TestCLIUpload_ScriptsRefuseMissingOrShortStaging(t *testing.T) {
 // The default piece stays under openshell's 4 MiB stdin limit and is not
 // so small that a transcript takes hundreds of execs.
 func TestDefaultUploadChunk(t *testing.T) {
-	if defaultUploadChunk >= 4<<20 || defaultUploadChunk < 1<<20 {
+	// Under the 1 MiB request cap of older gateways (OpenShell #3685) with
+	// room for the request's own framing, and not so small that a transcript
+	// takes many execs.
+	if defaultUploadChunk > 1<<20-64<<10 || defaultUploadChunk < 256<<10 {
 		t.Fatalf("defaultUploadChunk = %d", defaultUploadChunk)
 	}
 }
@@ -471,5 +474,208 @@ func TestCLIUpload_ZeroChunkUsesDefault(t *testing.T) {
 func TestUploadCleanupTimeout(t *testing.T) {
 	if uploadCleanupTimeout < 5*time.Second || uploadCleanupTimeout > time.Minute {
 		t.Fatalf("uploadCleanupTimeout = %v", uploadCleanupTimeout)
+	}
+}
+
+// A failed archive marks the archive stale; the next good one clears the
+// mark; a restore from a stale archive says so (#373).
+func TestArchive_StaleMark(t *testing.T) {
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "openshell-aimux-work-readonly", sid+".jsonl.stale")
+	good := &dlBackend{}
+	if err := Archive(context.Background(), good, "aimux-work-readonly", sid, dir); err != nil {
+		t.Fatal(err)
+	}
+	bad := &dlBackend{recBackend: recBackend{err: errors.New("cat: no such file")}}
+	if err := Archive(context.Background(), &failDownload{bad}, "aimux-work-readonly", sid, dir); err == nil {
+		t.Fatal("a failed archive succeeded")
+	}
+	if st, err := os.Stat(mark); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("stale mark %v %v", st, err)
+	}
+	remote := "/sandbox/.claude/projects/-sandbox/" + sid + ".jsonl"
+	rb := &rsBackend{have: map[string][]byte{}}
+	if got, err := Restore(context.Background(), rb, "aimux-work-readonly", sid, dir, nil); err != nil || got != TranscriptRestoredStale || len(rb.uploads) != 1 || rb.uploads[0] != remote {
+		t.Fatalf("restore from a stale archive: %v %v %q", got, err, rb.uploads)
+	}
+	if err := Archive(context.Background(), good, "aimux-work-readonly", sid, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("a good archive left the stale mark")
+	}
+	rb = &rsBackend{have: map[string][]byte{}}
+	if got, _ := Restore(context.Background(), rb, "aimux-work-readonly", sid, dir, nil); got != TranscriptRestored {
+		t.Fatalf("restore after a good archive: %v", got)
+	}
+	// A failed archive with no earlier copy marks nothing: there is nothing to restore.
+	empty := t.TempDir()
+	_ = Archive(context.Background(), &failDownload{bad}, "aimux-work-readonly", sid, empty)
+	if _, err := os.Stat(filepath.Join(empty, "openshell-aimux-work-readonly", sid+".jsonl.stale")); err == nil {
+		t.Fatal("marked an archive that does not exist")
+	}
+}
+
+// failDownload is a sandbox whose transcript cannot be read.
+type failDownload struct{ *dlBackend }
+
+func (f *failDownload) Download(context.Context, string, string, string) error {
+	return errors.New("cat: no such file")
+}
+
+// A stale mark that cannot be written, or a stale mark that cannot be
+// cleared, is reported, never dropped.
+func TestArchive_StaleMarkErrors(t *testing.T) {
+	dir := t.TempDir()
+	good := &dlBackend{}
+	if err := Archive(context.Background(), good, "aimux-work-readonly", sid, dir); err != nil {
+		t.Fatal(err)
+	}
+	mark := filepath.Join(dir, "openshell-aimux-work-readonly", sid+".jsonl.stale")
+	if err := os.MkdirAll(filepath.Join(mark, "x"), 0o700); err != nil { // a folder where the mark goes
+		t.Fatal(err)
+	}
+	bad := &failDownload{&dlBackend{}}
+	if err := Archive(context.Background(), bad, "aimux-work-readonly", sid, dir); err == nil || !strings.Contains(err.Error(), ".stale") {
+		t.Fatalf("err %v, want the mark failure named", err)
+	}
+	if err := Archive(context.Background(), good, "aimux-work-readonly", sid, dir); err == nil {
+		t.Fatal("a mark that could not be cleared was ignored")
+	}
+}
+
+// A stale restore leaves a pending notice on disk until the engine takes
+// it, so a restart between the restore and the notice does not lose it.
+func TestRestore_PendingStaleNotice(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "openshell-aimux-work-readonly", sid+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{p, p + ".stale"} {
+		if err := os.WriteFile(f, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if HasStaleNotice("aimux-work-readonly", sid, dir) {
+		t.Fatal("a notice before any restore")
+	}
+	if got, err := Restore(context.Background(), &rsBackend{have: map[string][]byte{}}, "aimux-work-readonly", sid, dir, nil); err != nil || got != TranscriptRestoredStale {
+		t.Fatalf("%v %v", got, err)
+	}
+	if !HasStaleNotice("aimux-work-readonly", sid, dir) {
+		t.Fatal("the pending notice was not kept")
+	}
+	if err := AckStaleNotice("aimux-work-readonly", sid, dir); err != nil || HasStaleNotice("aimux-work-readonly", sid, dir) {
+		t.Fatalf("ack: %v", err)
+	}
+	// Dropped without being given (the conversation started over).
+	if _, err := Restore(context.Background(), &rsBackend{have: map[string][]byte{}}, "aimux-work-readonly", sid, dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = AckStaleNotice("aimux-work-readonly", sid, dir) // dropped: the conversation started over
+	if HasStaleNotice("aimux-work-readonly", sid, dir) {
+		t.Fatal("a dropped notice was given")
+	}
+}
+
+// A stale mark that cannot be read counts as stale: warn rather than trust.
+func TestRestore_UnreadableMarkIsStale(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "openshell-aimux-work-readonly")
+	p := filepath.Join(parent, sid+".jsonl")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(p+".stale", p+".stale"); err != nil { // a loop: Stat fails, not with ErrNotExist
+		t.Fatal(err)
+	}
+	if got, err := Restore(context.Background(), &rsBackend{have: map[string][]byte{}}, "aimux-work-readonly", sid, dir, nil); err != nil || got != TranscriptRestoredStale {
+		t.Fatalf("%v %v, want stale", got, err)
+	}
+}
+
+// The pending notice is written before the transcript goes in: a notice
+// that cannot be recorded stops the restore, and a failed upload leaves no
+// notice behind.
+func TestRestore_NoticeBeforeUpload(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "openshell-aimux-work-readonly")
+	p := filepath.Join(parent, sid+".jsonl")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{p, p + ".stale"} {
+		if err := os.WriteFile(f, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(p+".notify-stale", 0o700); err != nil { // occupied: the notice cannot be written
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p+".notify-stale", "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := &rsBackend{have: map[string][]byte{}}
+	if _, err := Restore(context.Background(), b, "aimux-work-readonly", sid, dir, nil); err == nil || len(b.uploads) != 0 {
+		t.Fatalf("err %v uploads %q, want no upload without a recorded notice", err, b.uploads)
+	}
+	if err := os.RemoveAll(p + ".notify-stale"); err != nil {
+		t.Fatal(err)
+	}
+	b = &rsBackend{have: map[string][]byte{}, uploadErr: errors.New("connection reset")}
+	if _, err := Restore(context.Background(), b, "aimux-work-readonly", sid, dir, nil); err == nil {
+		t.Fatal("a failed upload succeeded")
+	}
+	// The copy may have landed before the error: the notice stays.
+	if _, err := os.Stat(p + ".notify-stale"); err != nil {
+		t.Fatal("a failed upload dropped the pending notice")
+	}
+}
+
+// HasStaleNotice reports a pending notice without taking it; AckStaleNotice
+// takes it once delivered, and a notice not delivered stays.
+func TestStaleNotice_CheckThenAck(t *testing.T) {
+	dir := t.TempDir()
+	n := filepath.Join(dir, "openshell-aimux-work-readonly", sid+".jsonl.notify-stale")
+	if HasStaleNotice("aimux-work-readonly", sid, dir) {
+		t.Fatal("a notice with none recorded")
+	}
+	if err := os.MkdirAll(filepath.Dir(n), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(n, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasStaleNotice("aimux-work-readonly", sid, dir) {
+		t.Fatal("the recorded notice was not seen")
+	}
+	if !HasStaleNotice("aimux-work-readonly", sid, dir) {
+		t.Fatal("checking took the notice")
+	}
+	if err := AckStaleNotice("aimux-work-readonly", sid, dir); err != nil || HasStaleNotice("aimux-work-readonly", sid, dir) {
+		t.Fatalf("ack: %v", err)
+	}
+	if err := AckStaleNotice("aimux-work-readonly", sid, dir); err != nil {
+		t.Fatalf("a second ack: %v", err)
+	}
+	if HasStaleNotice("aimux-work-readonly", sid, "") || HasStaleNotice("aimux-work-readonly", "../x", dir) {
+		t.Fatal("a notice for no archive or a bad id")
+	}
+}
+
+// A pending notice that cannot be removed is an error, so the engine can
+// say it may be given again.
+func TestAckStaleNotice_RemoveFailure(t *testing.T) {
+	dir := t.TempDir()
+	n := filepath.Join(dir, "openshell-aimux-work-readonly", sid+".jsonl.notify-stale")
+	if err := os.MkdirAll(filepath.Join(n, "x"), 0o700); err != nil { // a non-empty folder: Remove fails
+		t.Fatal(err)
+	}
+	if err := AckStaleNotice("aimux-work-readonly", sid, dir); err == nil {
+		t.Fatal("a notice that could not be removed was acknowledged")
 	}
 }

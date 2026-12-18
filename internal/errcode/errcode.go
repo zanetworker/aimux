@@ -14,6 +14,7 @@ const (
 	ProfileUnavailable    = "profile_unavailable"      // the turn's profile does not resolve or compile
 	SandboxGatewayDown    = "sandbox_gateway_down"     // the OpenShell gateway is not reachable
 	SandboxReplaced       = "sandbox_replaced"         // the profile's sandbox was recreated outside aimux
+	ConversationLost      = "conversation_lost"        // a page conversation was lost and the turn did not carry its page
 	RunPlannerFailed      = "run_planner_failed"       // research-with-work: the workspace stage failed
 	PlannerOutputInvalid  = "planner_output_invalid"   // research-with-work: the planner did not return its plan
 	RunReaderFailed       = "run_reader_failed"        // research-with-work: the web stage failed
@@ -28,6 +29,7 @@ var messages = map[string]string{
 	ImageInvalid:          "The image cannot be used: paste a PNG, JPEG, WebP or GIF of at most 1.5 MiB",
 	ProfileUnavailable:    "This mode's profile could not be loaded: run aimux profile check",
 	SandboxGatewayDown:    "The OpenShell gateway is not reachable: check it with openshell -g local status",
+	ConversationLost:      "The earlier conversation on this page was lost: ask again from the page to start a new one",
 	SandboxReplaced:       "This mode's sandbox was recreated outside aimux, so nothing is sent into it: delete it with openshell -g local sandbox delete aimux-<profile> and aimux creates it again",
 	RunPlannerFailed:      "Looking in your workspace failed, so nothing was searched: try again, or ask in Workspace mode",
 	PlannerOutputInvalid:  "The workspace step did not return a usable plan, so nothing was searched: try again or rephrase",

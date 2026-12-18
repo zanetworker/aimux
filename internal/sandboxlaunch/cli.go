@@ -802,8 +802,9 @@ const (
 	uploadAbort  = `rm -f -- "$2"`
 )
 
-// defaultUploadChunk stays under openshell's 4 MiB stdin limit.
-const defaultUploadChunk = 3 << 20
+// defaultUploadChunk stays under the 1 MiB request cap of older OpenShell
+// gateways (OpenShell #3685), well inside the CLI's 4 MiB stdin limit.
+const defaultUploadChunk = 768 << 10
 
 // uploadCleanupTimeout bounds removing a failed upload's staging file.
 const uploadCleanupTimeout = 10 * time.Second
