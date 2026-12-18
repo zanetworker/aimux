@@ -444,7 +444,10 @@ func TestCLIUpload_ScriptsRefuseMissingOrShortStaging(t *testing.T) {
 // The default piece stays under openshell's 4 MiB stdin limit and is not
 // so small that a transcript takes hundreds of execs.
 func TestDefaultUploadChunk(t *testing.T) {
-	if defaultUploadChunk >= 4<<20 || defaultUploadChunk < 1<<20 {
+	// Under the 1 MiB request cap of older gateways (OpenShell #3685) with
+	// room for the request's own framing, and not so small that a transcript
+	// takes many execs.
+	if defaultUploadChunk > 1<<20-64<<10 || defaultUploadChunk < 256<<10 {
 		t.Fatalf("defaultUploadChunk = %d", defaultUploadChunk)
 	}
 }
