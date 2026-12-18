@@ -475,3 +475,27 @@ func TestTask_ZeroValue(t *testing.T) {
 		t.Error("zero-value CreatedAt should be zero time")
 	}
 }
+
+func TestPriority_RankAndValid(t *testing.T) {
+	for p, rank := range map[Priority]int{P0: 0, P1: 1, P2: 2, P3: 3, "p4": 4, "": 4} {
+		if got := p.Rank(); got != rank {
+			t.Errorf("%q.Rank() = %d, want %d", p, got, rank)
+		}
+		if got := p.Valid(); got != (rank < 4) {
+			t.Errorf("%q.Valid() = %v", p, got)
+		}
+	}
+}
+
+func TestKind_Valid(t *testing.T) {
+	for _, k := range []Kind{KindBug, KindUX, KindChore, KindSecurity, KindResearch, KindSpike} {
+		if !k.Valid() {
+			t.Errorf("%q should be valid", k)
+		}
+	}
+	for _, k := range []Kind{"", "feature", "Bug"} {
+		if k.Valid() {
+			t.Errorf("%q should not be valid", k)
+		}
+	}
+}
