@@ -328,6 +328,7 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /v1/tools/{set}/diff", a.toolsDiff)
 	mux.HandleFunc("POST /v1/tools/approve", a.audited(devicelogin.ActionToolsApprove, false, a.approveTools))
 	mux.HandleFunc("POST /v1/route", a.audited(devicelogin.ActionRoute, false, a.route))
+	mux.HandleFunc("POST /v1/route/label", a.audited(devicelogin.ActionRouteLabel, false, a.routeLabel))
 	mux.HandleFunc("PATCH /v1/sessions/{id}/meta", a.patchMeta)
 	mux.HandleFunc("POST /v1/sessions/{id}/describe", a.audited(devicelogin.ActionDescribe, true, a.describe))
 	mux.HandleFunc("POST /v1/sessions/{id}/open-on-mac", a.audited(devicelogin.ActionOpenOnMac, true, a.openOnMac))

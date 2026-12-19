@@ -1399,3 +1399,61 @@ func TestRelay_CancelEndsAProfilesList(t *testing.T) {
 		t.Fatal("the profiles request was not cancelled")
 	}
 }
+
+// The route event carries run, so the panel answers without asking when
+// aimux says so.
+func TestRelay_RouteCarriesRun(t *testing.T) {
+	sock := sockPath(t)
+	f := newFakeV1()
+	f.mux.HandleFunc("POST /v1/route", func(w http.ResponseWriter, r *http.Request) {
+		writeJSONStatus(w, http.StatusOK, map[string]any{"mode": "page", "profile": "page", "decided": false, "run": true, "source": "model", "text": "q", "decisionId": "D2"})
+	})
+	listenV1(t, sock, f)
+	p := startPanel(t, &Relay{Socket: sock})
+	p.send(t, Request{ID: "r", Type: "route", Text: "q", Facts: &RouteFacts{PageReadable: true, UsePage: true}})
+	evs := p.routeEvents(t, "r")
+	if e := evs[len(evs)-1]; e.Type != "route" || !e.Run || e.Decided || e.Mode != "page" {
+		t.Fatalf("event %+v, want run on an undecided page route", e)
+	}
+}
+
+// route.label forwards the panel's thumbs to POST /v1/route/label with
+// only the decision id and the label, and answers done.
+func TestRelay_RouteLabelForwards(t *testing.T) {
+	sock := sockPath(t)
+	f := newFakeV1()
+	f.mux.HandleFunc("POST /v1/route/label", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	listenV1(t, sock, f)
+	p := startPanel(t, &Relay{Socket: sock})
+	p.send(t, Request{ID: "l", Type: "route.label", DecisionID: "D2", Label: "up", Mode: "web", Question: "never sent", URL: "https://a.example/"})
+	evs := p.routeEvents(t, "l")
+	if e := evs[len(evs)-1]; e.Type != "done" {
+		t.Fatalf("event %+v, want done", e)
+	}
+	posts := f.find("POST", "/v1/route/label")
+	if len(posts) != 1 {
+		t.Fatalf("posts %d", len(posts))
+	}
+	b, _ := json.Marshal(posts[0].Body)
+	if string(b) != `{"decisionId":"D2","label":"up","mode":"web"}` {
+		t.Fatalf("body %s", b)
+	}
+}
+
+// routed.how reaches the session create.
+func TestRelay_AskForwardsRoutedHow(t *testing.T) {
+	sock := sockPath(t)
+	f := newFakeV1()
+	acceptOnce(f)
+	listenV1(t, sock, f)
+	p := startPanel(t, &Relay{Socket: sock})
+	p.send(t, Request{ID: "a", Type: "ask", Lane: "page", URL: "https://a.example/", Question: "q", Routed: &Routed{DecisionID: "D1", Mode: "page", Source: "model", How: "unsure"}})
+	p.until(t, "a")
+	posts := f.find("POST", "/v1/sessions")
+	b, _ := json.Marshal(posts[0].Body["routed"])
+	if string(b) != `{"decisionId":"D1","how":"unsure","mode":"page","source":"model"}` {
+		t.Fatalf("routed = %s", b)
+	}
+}

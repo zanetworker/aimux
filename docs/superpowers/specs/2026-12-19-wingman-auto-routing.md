@@ -1,6 +1,6 @@
 # Wingman Auto routing: answer first, ask only for tools
 
-Status: proposal, revised after a Codex review (gpt-6.3-astra); awaiting the owner's approval.
+Status: approved by the owner on 2026-12-19, revised after a Codex review (gpt-6.3-astra); steps 1 to 3 built together.
 
 ## Problem
 

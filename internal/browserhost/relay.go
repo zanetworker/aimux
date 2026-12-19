@@ -207,6 +207,17 @@ func (s *relaySession) handle(ctx context.Context, req Request, f *inflight, emi
 			return
 		}
 		emit(e)
+	case "route.label":
+		// Only the decision id and the label leave the relay: never the question or the page.
+		body := map[string]string{"decisionId": req.DecisionID, "label": req.Label}
+		if req.Mode != "" {
+			body["mode"] = req.Mode
+		}
+		if err := s.call(ctx, http.MethodPost, "/v1/route/label", body, nil); err != nil {
+			fail(err)
+			return
+		}
+		emit(Event{Type: "done"})
 	case "history.list":
 		pages, err := s.listPages(ctx, req.Instance, req.Query)
 		if err != nil {
@@ -358,6 +369,7 @@ func (s *relaySession) route(ctx context.Context, req Request, emit func(Event))
 		Reason        string             `json:"reason"`
 		Text          string             `json:"text"`
 		DecisionID    string             `json:"decisionId"`
+		Run           bool               `json:"run"`
 	}
 	err = s.call(ctx, http.MethodPost, "/v1/route", map[string]any{"text": req.Text, "facts": facts}, &res)
 	var ae *apiError
@@ -368,7 +380,7 @@ func (s *relaySession) route(ctx context.Context, req Request, emit func(Event))
 		return Event{}, err
 	}
 	return Event{Type: "route", Mode: res.Mode, Profile: res.Profile, Confidence: res.Confidence, Probabilities: res.Probabilities,
-		Decided: res.Decided, Source: res.Source, Reason: res.Reason, Text: res.Text, DecisionID: res.DecisionID}, nil
+		Decided: res.Decided, Source: res.Source, Reason: res.Reason, Text: res.Text, DecisionID: res.DecisionID, Run: res.Run}, nil
 }
 
 // cancel answers the panel's cancel of request id: done at once (and only

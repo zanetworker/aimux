@@ -42,6 +42,14 @@ func TestContract_Route(t *testing.T) {
 	if st != 202 {
 		t.Fatalf("routed session: %d %v", st, body)
 	}
+	st, body = c.call("POST", "/v1/route/label", `{"decisionId":"`+id+`","label":"up"}`, testLogin)
+	if st != 204 {
+		t.Fatalf("label: %d %v", st, body)
+	}
+	st, body = c.call("POST", "/v1/route/label", `{"decisionId":"dec_made_up","label":"down"}`, testLogin)
+	if st != 404 || body["code"] != "unknown_decision" {
+		t.Fatalf("label unknown: %d %v", st, body)
+	}
 	for range routesPerMinute {
 		c.call("POST", "/v1/route", `{"text":"latest x?","facts":{}}`, testLogin)
 	}

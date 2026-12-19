@@ -44,6 +44,10 @@ type RouteResult struct {
 	Reason        string             `json:"reason,omitempty"`
 	Text          string             `json:"text"`
 	DecisionID    string             `json:"decisionId,omitempty"`
+	// Run: answer in Mode now without asking the person (autoroute
+	// Result.RunNow): a decided route, or an undecided one whose suggestion
+	// is Page. A client that does not know run asks when undecided.
+	Run bool `json:"run"`
 }
 
 // routesPerMinute caps each client's POST /v1/route calls that ask the
@@ -92,7 +96,7 @@ func (a *API) route(w http.ResponseWriter, r *http.Request) {
 		probs = map[string]float64{}
 	}
 	writeJSON(w, http.StatusOK, RouteResult{Mode: res.Mode, Profile: res.Profile, Confidence: res.Confidence, Probabilities: probs,
-		Decided: res.Decided, Source: res.Source, Reason: res.Reason, Text: res.Text, DecisionID: res.DecisionID})
+		Decided: res.Decided, Source: res.Source, Reason: res.Reason, Text: res.Text, DecisionID: res.DecisionID, Run: res.RunNow(facts)})
 }
 
 // orDash is s, or "-" when empty, so a log field is never blank.
@@ -131,7 +135,19 @@ type routedRequest struct {
 	DecisionID string `json:"decisionId"`
 	Mode       string `json:"mode"`
 	Source     string `json:"source"`
+	// How says how the client reached the session's mode: decided (Auto's
+	// confident pick), unsure (Auto's Page suggestion run without asking)
+	// or pick (the person chose, in the picker or with Change). Recorded on
+	// the feedback line; any other value is left out (a typed @mode has no
+	// decision id, so it never reaches the log).
+	How string `json:"how,omitempty"`
 }
+
+// routedHows are the values of routed.how the decision log records.
+var routedHows = map[string]bool{"decided": true, "unsure": true, "pick": true}
+
+// routedModes are the modes a route answer can suggest.
+var routedModes = map[string]bool{"page": true, "web": true, "workspace": true, "both": true}
 
 // routeFeedback records which mode a routed session finally ran in
 // (decide.Log.Feedback), so the decision log says whether the pick was
@@ -141,9 +157,59 @@ func (a *API) routeFeedback(client, profileName string, routed *routedRequest) {
 	if routed == nil || routed.DecisionID == "" || a.ModeRouter == nil || a.ModeRouter.Log == nil {
 		return
 	}
-	err := a.ModeRouter.Log.Feedback(routed.DecisionID, modeOfProfile(profileName), map[string]any{"client": client})
+	extra := map[string]any{"client": client}
+	if routedHows[routed.How] {
+		extra["how"] = routed.How
+	}
+	// The mode the route answer gave (its pick, or its suggestion when
+	// undecided): the decision line keeps only the model's choice, so a
+	// suggestion run as is would otherwise read as a correction.
+	if routedModes[routed.Mode] {
+		extra["suggested"] = routed.Mode
+	}
+	err := a.ModeRouter.Log.Feedback(routed.DecisionID, modeOfProfile(profileName), extra)
 	if err != nil && !errors.Is(err, decide.ErrUnknownDecision) {
 		a.logf("route feedback for decision %s: %v", routed.DecisionID, err)
+	}
+}
+
+// routeLabelRequest is POST /v1/route/label: the person's thumbs on the
+// answer that followed a route. Nothing else may be sent.
+type routeLabelRequest struct {
+	DecisionID string `json:"decisionId"`
+	Label      string `json:"label"`
+	// Mode is the mode of the answer rated (a retry in another mode keeps
+	// the decision id); optional.
+	Mode string `json:"mode,omitempty"`
+}
+
+// routeLabel records a thumbs up or down for the answer that followed a
+// decision (decide.Log.Label), with the client and no text.
+func (a *API) routeLabel(w http.ResponseWriter, r *http.Request) {
+	var req routeLabelRequest
+	if err := decodeStrict(w, r, &req); err != nil || req.DecisionID == "" || req.Label != "up" && req.Label != "down" || req.Mode != "" && !routedModes[req.Mode] {
+		writeError(w, http.StatusBadRequest, "bad_request", errors.New("body must be JSON with decisionId, label (up or down) and optionally mode (page, web, workspace or both)"))
+		return
+	}
+	if a.ModeRouter == nil || a.ModeRouter.Log == nil {
+		writeError(w, http.StatusNotFound, "unknown_decision", errors.New("this aimux keeps no decision log"))
+		return
+	}
+	extra := map[string]any{"client": a.clientOf(r)}
+	if req.Mode != "" {
+		extra["mode"] = req.Mode
+	}
+	err := a.ModeRouter.Log.Label(req.DecisionID, req.Label, extra)
+	switch {
+	case errors.Is(err, decide.ErrBadLabel):
+		writeError(w, http.StatusBadRequest, "bad_request", err)
+	case errors.Is(err, decide.ErrUnknownDecision):
+		writeError(w, http.StatusNotFound, "unknown_decision", errors.New("no such decision"))
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "internal", errors.New("the label could not be recorded"))
+		a.logf("route label for decision %s: %v", req.DecisionID, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

@@ -15,6 +15,9 @@ import (
 // ErrUnknownDecision means Feedback named an id the log has no decision for.
 var ErrUnknownDecision = errors.New("unknown decision id")
 
+// ErrBadLabel means Label was given a label other than up or down.
+var ErrBadLabel = errors.New("label must be up or down")
+
 // DefaultMaxLogBytes is the size at which the decision log rotates when
 // Log.MaxBytes is zero.
 const DefaultMaxLogBytes = 10 << 20
@@ -130,28 +133,9 @@ func (l *Log) record(decider, stateSHA string, a Answer, test, hasURL bool) erro
 func (l *Log) Feedback(id, final string, extra map[string]any) error {
 	l.idxMu.Lock()
 	defer l.idxMu.Unlock()
-	var e *indexed
-	for attempt := 0; attempt < 2; attempt++ {
-		gen := l.rotations.Load()
-		if l.idx == nil || l.idxGen != gen {
-			l.inUse.Store(true)
-			idx, err := l.loadIndex()
-			if err != nil {
-				return err
-			}
-			l.idx, l.idxGen = idx, gen
-		}
-		l.drainPending()
-		if e = l.idx[id]; e != nil && e.decided {
-			break
-		}
-		if l.rotations.Load() == gen {
-			break // no rotation raced the build: the id is truly unknown
-		}
-		l.idx = nil // a rotation moved files mid-build: rebuild once
-	}
-	if e == nil || !e.decided {
-		return fmt.Errorf("decision %s: %w", id, ErrUnknownDecision)
+	e, err := l.decisionEntry(id)
+	if err != nil {
+		return err
 	}
 	if e.fed && e.last == final {
 		return nil
@@ -169,6 +153,58 @@ func (l *Log) Feedback(id, final string, extra map[string]any) error {
 	}
 	e.last, e.fed = final, true
 	return nil
+}
+
+// Label records the person's verdict on the answer that followed decision
+// id: up or down. extra adds fields to the line (time, id and label cannot
+// be overridden); it must hold no state text. An id the log does not hold
+// returns ErrUnknownDecision and a label other than up or down ErrBadLabel;
+// neither writes anything. Every call writes a line, so the latest label
+// per id is the verdict.
+func (l *Log) Label(id, label string, extra map[string]any) error {
+	if label != "up" && label != "down" {
+		return ErrBadLabel
+	}
+	l.idxMu.Lock()
+	defer l.idxMu.Unlock()
+	if _, err := l.decisionEntry(id); err != nil {
+		return err
+	}
+	line := map[string]any{}
+	for k, v := range extra {
+		line[k] = v
+	}
+	line["time"] = time.Now().UTC()
+	line["id"] = id
+	line["label"] = label
+	return l.append(line)
+}
+
+// decisionEntry is the index entry of decision id, building the index
+// when it is missing or stale; ErrUnknownDecision when the log holds no
+// decision line for id. Callers hold idxMu.
+func (l *Log) decisionEntry(id string) (*indexed, error) {
+	var e *indexed
+	for attempt := 0; attempt < 2; attempt++ {
+		gen := l.rotations.Load()
+		if l.idx == nil || l.idxGen != gen {
+			l.inUse.Store(true)
+			idx, err := l.loadIndex()
+			if err != nil {
+				return nil, err
+			}
+			l.idx, l.idxGen = idx, gen
+		}
+		l.drainPending()
+		if e = l.idx[id]; e != nil && e.decided {
+			return e, nil
+		}
+		if l.rotations.Load() == gen {
+			break // no rotation raced the build: the id is truly unknown
+		}
+		l.idx = nil // a rotation moved files mid-build: rebuild once
+	}
+	return nil, fmt.Errorf("decision %s: %w", id, ErrUnknownDecision)
 }
 
 // drainPending adds the decisions recorded while idxMu was held. Callers
