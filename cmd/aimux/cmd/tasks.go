@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -131,25 +130,6 @@ func cloneAndRepo(ctx context.Context, env tasksEnv, dir string) (clone, repo st
 	return clone, repo, nil
 }
 
-// statusWord is how a task's status reads in the list.
-func statusWord(s task.Status) string {
-	switch s {
-	case task.StatusPending:
-		return "waiting"
-	case task.StatusClaimed:
-		return "running"
-	case task.StatusInProgress:
-		return "ready for review"
-	case task.StatusBlocked:
-		return "needs you"
-	case task.StatusApproved:
-		return "ready to merge"
-	case task.StatusCompleted:
-		return "done"
-	}
-	return string(s)
-}
-
 func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) error {
 	st, err := openTaskStore(env)
 	if err != nil {
@@ -164,7 +144,7 @@ func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) er
 		rows := make([]map[string]any, 0, len(all))
 		for _, t := range all {
 			rows = append(rows, map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt,
-				"kind": t.Kind, "priority": t.Priority, "status": statusWord(t.Status)})
+				"kind": t.Kind, "priority": t.Priority, "status": controller.TaskStatusWord(t.Status)})
 		}
 		return json.NewEncoder(out).Encode(rows)
 	}
@@ -172,12 +152,7 @@ func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) er
 		_, err := fmt.Fprintln(out, "No tasks yet. Add one of this repository's issues with: aimux tasks create <issue>")
 		return err
 	}
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tKIND\tPRI\tSTATUS\tISSUE\tTITLE")
-	for _, t := range all {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s#%d\t%s\n", t.ID, t.Kind, t.Priority, statusWord(t.Status), t.Repo, t.Issue, t.Prompt)
-	}
-	return w.Flush()
+	return writeTaskList(out, all, termWidth(out), statusColor(out))
 }
 
 func newTasksCreateCmd(env tasksEnv) *cobra.Command {
@@ -371,7 +346,7 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	}()
 	switch res.Reason {
 	case store.EndReviewed:
-		writeReview(out, *res.Review)
+		_ = writeRound(out, *res.Review, termWidth(out), statusColor(out)) // the lines after it report the same failure
 		switch res.Review.Verdict {
 		case store.VerdictApprove:
 			_, _ = fmt.Fprintf(out, "Ready to merge: read it with git -C %s log -p origin/main..HEAD\n", res.Worktree.Path)
@@ -502,14 +477,6 @@ func reviewJSON(r *store.Review) any {
 	return map[string]any{"round": r.Round, "model": r.Model, "verdict": r.Verdict, "commit": r.Head, "findings": r.Findings}
 }
 
-// writeReview prints one review: its round, model and verdict, then each finding.
-func writeReview(out io.Writer, r store.Review) {
-	_, _ = fmt.Fprintf(out, "Round %d · %s · %s · of %s\n", r.Round, r.Model, r.Verdict, r.Head[:min(len(r.Head), 12)])
-	for _, f := range r.Findings {
-		_, _ = fmt.Fprintf(out, "  [%s] %s:%d: %s\n", f.Severity, f.File, f.Line, f.Summary)
-	}
-}
-
 func newTasksGetCmd(env tasksEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <task>",
@@ -548,18 +515,9 @@ func tasksGet(ctx context.Context, env tasksEnv, id string, asJSON bool, out io.
 			rs = append(rs, reviewJSON(&reviews[k]))
 		}
 		return json.NewEncoder(out).Encode(map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt,
-			"kind": t.Kind, "priority": t.Priority, "status": statusWord(t.Status), "reviews": rs})
+			"kind": t.Kind, "priority": t.Priority, "status": controller.TaskStatusWord(t.Status), "reviews": rs})
 	}
-	_, _ = fmt.Fprintf(out, "%s: %s#%d %s (%s, %s), %s\n", t.ID, t.Repo, t.Issue, t.Prompt, t.Kind, t.Priority, statusWord(t.Status))
-	if len(reviews) == 0 {
-		_, err := fmt.Fprintln(out, "No reviews yet.")
-		return err
-	}
-	_, _ = fmt.Fprintln(out, "Reviews:")
-	for _, r := range reviews {
-		writeReview(out, r)
-	}
-	return nil
+	return writeTaskDetail(out, t, reviews, termWidth(out), statusColor(out))
 }
 
 const tasksHelp = `Tasks are issues handed to agents. aimux tasks lists them; aimux tasks create <issue> takes one of this
@@ -605,7 +563,7 @@ that kept finding problems), retry puts it back where it left off: a fix waits f
 			case err != nil:
 				return err
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "%s is %s again; run it with: aimux tasks start\n", args[0], statusWord(statusOf(c.Context(), st, args[0])))
+			_, err = fmt.Fprintf(c.OutOrStdout(), "%s is %s again; run it with: aimux tasks start\n", args[0], controller.TaskStatusWord(statusOf(c.Context(), st, args[0])))
 			return err
 		},
 	}

@@ -96,13 +96,21 @@ aimux tasks retry t-5288ea92fbb6b35c   # after it needs you: back in its queue
 ```
 
 ```text
-t-5288ea92fbb6b35c: zanetworker/aimux#353 Esc clears a hidden filter (bug, p2), ready to merge
-Reviews:
-Round 1 · codex:gpt-6.3-astra · changes
-  [P1] internal/frontend/tui/app.go:412: Esc still clears the filter when the Costs view is open
-Round 2 · codex:gpt-6.3-astra · approve
-  [P3] internal/frontend/tui/app_test.go:88: the test name could say which view
+Esc clears a hidden filter
+zanetworker/aimux#353 · bug · p2 · ready to merge
+
+Round 1 · codex:gpt-6.3-astra · changes requested · commit 4be0c2d91a7f
+  P1  internal/frontend/tui/app.go:412
+      Esc still clears the filter when the Costs view is open
+
+Round 2 · codex:gpt-6.3-astra · approved · commit 9adaa42b88db
+  P3  internal/frontend/tui/app_test.go:88
+      the test name could say which view
+
+Ready to merge: the branch task/t-5288ea92fbb6b35c passed review.
 ```
+
+On a terminal, long findings wrap to its width, P0 and P1 show in red, and a task that needs you shows its status in yellow. The last lines say what to do next, with the command on a line of its own; `aimux tasks start` takes no task: in the checkout you run it from, it runs the most urgent waiting fix, and a review only when no fix is waiting, so the last lines name the repository to run it from. Piped output is plain and unwrapped. `aimux tasks` fits each task on one line, cutting the title at a word to the terminal's width; on a narrow terminal it leaves out kind and priority first.
 
 Every review records the model that made it, so you can later compare how reviewers differ.
 
