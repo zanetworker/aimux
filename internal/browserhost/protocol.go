@@ -6,8 +6,8 @@ import (
 )
 
 // Request is one message from the Wingman side panel.
-// Type is ask | route | history.list | history.get | history.delete |
-// tools.diff | tools.approve | profiles.list | cancel.
+// Type is ask | route | route.label | history.list | history.get |
+// history.delete | tools.diff | tools.approve | profiles.list | cancel.
 type Request struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
@@ -34,6 +34,13 @@ type Request struct {
 	Facts *RouteFacts `json:"facts,omitempty"`
 	// Routed is an ask's route answer it followed (POST /v1/sessions routed).
 	Routed *Routed `json:"routed,omitempty"`
+	// DecisionID and Label are a route.label request: the person's thumbs
+	// (up or down) on the answer that followed a route, all that POST
+	// /v1/route/label is sent.
+	DecisionID string `json:"decisionId,omitempty"`
+	Label      string `json:"label,omitempty"`
+	// Mode (route.label) is the mode of the answer rated.
+	Mode string `json:"mode,omitempty"`
 	// Image is one image pasted into an ask's question, forwarded to POST
 	// /v1/sessions as is (the server checks it).
 	Image *Image `json:"image,omitempty"`
@@ -71,6 +78,9 @@ type Routed struct {
 	DecisionID string `json:"decisionId"`
 	Mode       string `json:"mode"`
 	Source     string `json:"source"`
+	// How says how the panel reached the mode: decided, unsure, pick or
+	// override (POST /v1/sessions routed.how).
+	How string `json:"how,omitempty"`
 }
 
 // Event is one message streamed back to the side panel.
@@ -114,6 +124,8 @@ type Event struct {
 	Source        string             `json:"source,omitempty"`
 	Reason        string             `json:"reason,omitempty"`
 	DecisionID    string             `json:"decisionId,omitempty"`
+	// Run (route only): answer in Mode now without asking the person.
+	Run bool `json:"run,omitempty"`
 }
 
 // Turn is one question and answer on a page, as the panel shows it.

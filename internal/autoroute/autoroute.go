@@ -270,6 +270,20 @@ func promotePage(a decide.Answer, allowedModes []string, f Facts) (choice, rule 
 	return "page", RulePageAttached
 }
 
+// RunNow reports whether the client should answer in r's mode without
+// asking the person: always for a decided route with a mode, and for an
+// undecided one only when its suggestion is Page (no tools, no web) and the
+// person attached the page (readable, "Use this page" on). Page can also be
+// suggested by probability, or as the first allowed mode on a timeout, with
+// the page not attached; that still asks. A suggested tool mode (Web,
+// Workspace, Both), a blocked override and steering (no mode) wait too.
+func (r Result) RunNow(f Facts) bool {
+	if r.Mode == "" {
+		return false
+	}
+	return r.Decided || r.Mode == "page" && f.PageReadable && f.UsePage
+}
+
 // finish sets the suggested mode of an undecided result: page when the page
 // is readable, in use and allowed, else the most probable allowed mode,
 // else the first allowed mode.

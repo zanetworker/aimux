@@ -37,7 +37,7 @@ Once `aimux servers migrate` has run, `<registry>` above is `~/.config/aimux/ser
 
 | Check id | Status | Problem | Fix |
 |---|---|---|---|
-| `router.config` | fail | `~/.config/aimux/deciders.yaml` does not load; Auto asks every time until it is fixed. | `fix ~/.config/aimux/deciders.yaml, then aimux router status` |
+| `router.config` | fail | `~/.config/aimux/deciders.yaml` does not load; Auto cannot decide until it is fixed: it answers from the page when that is the suggestion and the page is attached, and asks you otherwise. | `fix ~/.config/aimux/deciders.yaml, then aimux router status` |
 | `router.key` | warn | No OpenRouter key, or the key is only in `OPENROUTER_API_KEY` in your shell. The serve Chrome starts for Wingman does not inherit your shell's environment. The key itself is never read or printed. | macOS: `security add-generic-password -U -a "$USER" -s aimux-openrouter -w` (the service named in `deciders.yaml`). Linux: `put the key in a file with mode 0600 at ~/.config/aimux/keys/openrouter` |
 
 ## Serve and port 7390

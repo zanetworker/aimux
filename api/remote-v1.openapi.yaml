@@ -108,7 +108,7 @@ info:
     URLs). Local clients other than `cli` reach only health, the contract,
     the profiles, the tool sets (`GET /v1/tools`; the diff and approve
     routes also need `tools_approve`, and approve a step-up, `mac-confirm`
-    for a local client), the session list, new sessions, `POST /v1/route` and, for the sessions
+    for a local client), the session list, new sessions, `POST /v1/route`, `POST /v1/route/label` and, for the sessions
     they started, the detail, events, messages, cancel and meta (any
     other session is `404 not_found`); every other route, describe and
     the queue routes included, is `403 forbidden_for_client`. A follow-up message counts
@@ -131,9 +131,13 @@ info:
     page text, titles or URLs. A question starting with `@page`, `@web`,
     `@workspace` or `@both` skips the model. The answer is always `200`: without a
     key, a working model or a confident pick it is `decided: false` with a
-    suggested mode for the client to confirm. `routed` on the
-    `POST /v1/sessions` that follows records in the Mac's decision log
-    whether the pick was kept. Each call writes an audit line with the
+    suggested mode; `run` says whether to answer in it at once (a decided
+    pick, or a `page` suggestion with the page readable and attached) or to
+    let the person confirm (a suggested tool mode, or a page not attached).
+    `routed` on the `POST /v1/sessions` that follows records in the Mac's
+    decision log whether the pick was kept, how it was reached and the
+    suggestion, and `POST /v1/route/label` records a thumbs up or down for
+    the answer. Each call writes an audit line with the
     question's SHA-256, never its text.
 
     Known gaps for app clients (not offered yet):
@@ -998,6 +1002,36 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Limit" }
 
+  /v1/route/label:
+    post:
+      summary: Thumbs up or down on a routed answer
+      description: >
+        Records the person's verdict on the answer that followed a
+        `POST /v1/route` decision, in the decision log with the client and no
+        text; the latest label per decision counts. `404 unknown_decision`
+        for a decision the log does not hold, `400 bad_request` for another
+        label or any field not listed.
+      operationId: routeLabel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decisionId, label]
+              properties:
+                decisionId: { type: string }
+                label: { type: string, enum: [up, down] }
+                mode: { type: string, enum: [page, web, workspace, both], description: "The mode of the answer rated: a retry in another mode keeps the decision id." }
+      responses:
+        "204": { description: Recorded }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+
   /v1/profiles/{name}:
     get:
       summary: One profile, resolved
@@ -1231,6 +1265,7 @@ components:
             - page_too_large        # 413: pageText is over 512 KiB
             - image_invalid         # 400: the question's image is not png, jpeg, webp or gif, not plain base64, not of its stated type, or over 1.5 MiB of base64
             - not_found             # 404: a local client (not cli) asked about a session it did not start; such sessions do not exist for it
+            - unknown_decision      # 404: POST /v1/route/label names a decision the log does not hold
             - forbidden_for_client  # 403: a local client (not cli) may not use this route (search, projects, terminal, open on Mac, approvals, devices, describe, queue)
             - client_limit          # 429: the client runs as many sessions, or started as many turns this minute, as it may; see Retry-After
             - tool_gateway_not_running # 503 (new profile session), also on turn_error: the sandbox tool gateway worker is not running (aimux mcp proxy gateway install)
@@ -1858,6 +1893,7 @@ components:
             decisionId: { type: string }
             mode: { type: string, enum: [page, web, workspace, both] }
             source: { type: string, enum: [override, model, unavailable, override_blocked] }
+            how: { type: string, description: "How the client reached this mode: decided (Auto's confident pick), unsure (Auto's page suggestion run without asking, route run true) or pick (the person chose, in the picker or with Change). Recorded on the decision log's feedback line with mode as the route's suggestion; any other value is left out (a typed @mode has no decision id)." }
         image:
           type: object
           additionalProperties: false
@@ -1890,11 +1926,12 @@ components:
         profile: { type: string, description: "The profile mode runs under (page, research, work-readonly, research-with-work); empty with mode." }
         confidence: { type: number, minimum: 0, maximum: 1 }
         probabilities: { type: object, additionalProperties: { type: number }, description: "Over the allowed modes only; empty when the model was not asked or did not answer." }
-        decided: { type: boolean, description: "True for an override and for a confident model pick; otherwise the client asks the person, with mode preselected." }
+        decided: { type: boolean, description: "True for an override and for a confident model pick. Otherwise mode is a suggestion: run says whether the client answers in it at once or asks the person, with mode preselected." }
         source: { type: string, enum: [override, model, unavailable, override_blocked], description: "unavailable: no key, the model failed or its decision request timed out (2 s by default; the key read is not counted), or no mode is in scope. override_blocked: the question named a mode that is not allowed here; nothing was routed." }
         reason: { type: string, description: "Why the answer is undecided: for override_blocked a sentence for the person; steering (the question tells the router which mode to pick, so the model was not asked); or the decider's reason: low_confidence, timeout, error, no_key (no OpenRouter key), key_error (the key could not be read)." }
         text: { type: string, description: "The question with any override prefix removed: send this one on." }
         decisionId: { type: string, description: "Set when the model was asked; send it as routed.decisionId on POST /v1/sessions." }
+        run: { type: boolean, description: "Answer in mode now, without asking the person: true for a decided route, and for an undecided one whose suggestion is page (no tools, no web) when facts say the page is readable and usePage is on. False when the suggestion is a tool mode (web, workspace, both), when page is suggested without the page attached, or when there is no mode; then the client asks the person. A client that does not know run asks whenever decided is false." }
 
     ProfileInfo:
       type: object
