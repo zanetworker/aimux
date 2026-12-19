@@ -542,7 +542,7 @@ func TestTasksStart_AReadyBranchIsReviewedAndShown(t *testing.T) {
 	}
 	id, _ := res["task"].(string)
 	got, err := runTasks(t, env, "get", id)
-	if err != nil || !strings.Contains(got, "Round 1") || !strings.Contains(got, "codex:gpt-6.3-astra") || !strings.Contains(got, "[P3] app.go:1: a nit") {
+	if err != nil || !strings.Contains(got, "Round 1") || !strings.Contains(got, "codex:gpt-6.3-astra") || !strings.Contains(got, "P3  app.go:1\n      a nit") {
 		t.Fatalf("get = %q, %v", got, err)
 	}
 	asJSON, err := runTasks(t, env, "get", id, "--json")
