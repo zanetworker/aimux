@@ -483,6 +483,14 @@ func TestTasks(t *testing.T) {
 	if err == nil || json.Unmarshal([]byte(strings.TrimSpace(out)), &e) != nil || !strings.Contains(fmt.Sprint(e["error"]), "implement") {
 		t.Fatalf("tasks start --json with no role = %v\n%s; want a JSON error", err, out)
 	}
+	// tasks retry of an unknown task says so.
+	if out, err := run("tasks", "retry", "t-nope"); err == nil || !strings.Contains(out, "no task") {
+		t.Fatalf("tasks retry t-nope = %v\n%s", err, out)
+	}
+	// tasks get: an unknown task is an error, as JSON with --json.
+	if out, err := run("tasks", "get", "t-nope", "--json"); err == nil || !strings.Contains(out, `"error"`) || !strings.Contains(out, "no task") {
+		t.Fatalf("tasks get t-nope --json = %v\n%s", err, out)
+	}
 	if out, err := run("tasks", "create", "x"); err == nil || !strings.Contains(out, "number") {
 		t.Fatalf("tasks create x = %v\n%s", err, out)
 	}

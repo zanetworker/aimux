@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/parts"
+	"github.com/zanetworker/aimux/internal/task"
 	"github.com/zanetworker/aimux/internal/task/store"
 	"github.com/zanetworker/aimux/internal/task/worktree"
 )
@@ -32,7 +34,8 @@ const fakeClaude = `#!/bin/sh
 printf '%s\0' "$@" > "$FAKE_ARGS"
 [ -n "$FAKE_ENV" ] && env > "$FAKE_ENV"
 cat > /dev/null
-[ "$FAKE_CHANGE" = none ] || printf 'package app // fixed\n' > app.go
+if [ -n "$FAKE_REVIEW" ]; then printf '%s' "$FAKE_REVIEW" > .aimux-review.json; exit 0; fi
+[ "$FAKE_CHANGE" = none ] || printf 'package app // fixed %s\n' "$FAKE_LINE" > app.go
 `
 
 func tasksGit(t *testing.T, dir string, args ...string) string {
@@ -446,7 +449,7 @@ func TestTasksStart_TheTextSaysWhatToReadAndWhatItSpent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start: %v\n%s", err, out)
 	}
-	for _, want := range []string{"Ready for review: commit", "log -p origin/main..HEAD", "What it spent: aimux cost --session "} {
+	for _, want := range []string{", fix on claude-opus-5-5", "Ready for review: commit", "log -p origin/main..HEAD", "What it spent: aimux cost --session "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("start said %q; want %q", out, want)
 		}
@@ -499,5 +502,164 @@ func TestFailedEnding(t *testing.T) {
 	err := failedEnding(store.EndDeadline, errors.New("store gone"))
 	if err == nil || !strings.Contains(err.Error(), "ended deadline") || strings.Contains(err.Error(), "waits") {
 		t.Errorf("deadline, not recorded: %v; must not promise a retry", err)
+	}
+}
+
+const reviewConfig = "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n    models:\n      opus: claude-opus-5-5\n      astra: codex:gpt-6.3-astra\n    roles:\n      implement: opus\n      review: astra\n"
+
+func TestTasksStart_AReadyBranchIsReviewedAndShown(t *testing.T) {
+	env := tasksRig(t, reviewConfig)
+	var models []string
+	env.ProxyEnv = func(_ context.Context, _ parts.PartSettings, model string) (proxySession, error) {
+		models = append(models, model)
+		return proxySession{Env: []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/test-key"}, Hidden: []string{"test-key"}}, nil
+	}
+	t.Setenv("FAKE_ISSUE", `{"number":21,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "21"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	if out, err := runTasks(t, env, "start"); err != nil {
+		t.Fatalf("fix: %v\n%s", err, out)
+	}
+	if !slices.Equal(models, []string{"claude-opus-5-5", "codex:gpt-6.3-astra"}) {
+		t.Fatalf("the proxy was checked for %v; want both the fix's and the review's model", models)
+	}
+	t.Setenv("FAKE_REVIEW", `{"findings":[{"severity":"P3","file":"app.go","line":1,"summary":"a nit"}]}`)
+	out, err := runTasks(t, env, "start", "--json")
+	if err != nil {
+		t.Fatalf("review: %v\n%s", err, out)
+	}
+	var res map[string]any
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("not JSON: %s", out)
+	}
+	review, _ := res["review"].(map[string]any)
+	if res["reason"] != "reviewed" || review["verdict"] != "approve" || review["model"] != "codex:gpt-6.3-astra" || review["round"] != float64(1) {
+		t.Fatalf("start = %v", res)
+	}
+	if list, _ := runTasks(t, env, "--json"); !strings.Contains(list, `"status":"ready to merge"`) {
+		t.Fatalf("list = %s", list)
+	}
+	id, _ := res["task"].(string)
+	got, err := runTasks(t, env, "get", id)
+	if err != nil || !strings.Contains(got, "Round 1") || !strings.Contains(got, "codex:gpt-6.3-astra") || !strings.Contains(got, "[P3] app.go:1: a nit") {
+		t.Fatalf("get = %q, %v", got, err)
+	}
+	asJSON, err := runTasks(t, env, "get", id, "--json")
+	var doc struct {
+		Status  string `json:"status"`
+		Reviews []struct {
+			Round   int    `json:"round"`
+			Model   string `json:"model"`
+			Verdict string `json:"verdict"`
+		} `json:"reviews"`
+	}
+	if err != nil || json.Unmarshal([]byte(asJSON), &doc) != nil || doc.Status != "ready to merge" || len(doc.Reviews) != 1 ||
+		doc.Reviews[0].Model != "codex:gpt-6.3-astra" || doc.Reviews[0].Verdict != "approve" {
+		t.Fatalf("get --json = %s, %v", asJSON, err)
+	}
+}
+
+func TestTasksStart_AReviewerFromTheFixersVendorIsRefused(t *testing.T) {
+	env := tasksRig(t, strings.Replace(reviewConfig, "astra: codex:gpt-6.3-astra", "astra: claude-sonnet-5-5", 1))
+	if _, err := runTasks(t, env, "start"); err == nil || !strings.Contains(err.Error(), "another vendor") {
+		t.Fatalf("err = %v; want the review role refused for the fixer's vendor", err)
+	}
+}
+
+func TestTasksGet_AnUnknownTask(t *testing.T) {
+	env := tasksRig(t, "")
+	if _, err := runTasks(t, env, "get", "t-nope"); err == nil || !strings.Contains(err.Error(), "no task") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTasksRetry_ABlockedTaskGoesBackInTheQueue(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	t.Setenv("FAKE_CHANGE", "none")
+	t.Setenv("FAKE_ISSUE", `{"number":31,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "31"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	out, err := runTasks(t, env, "start", "--json")
+	var res map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || res["reason"] != "blocked" {
+		t.Fatalf("start = %s, %v; want blocked (the session changed nothing)", out, err)
+	}
+	id, _ := res["task"].(string)
+	if out, err := runTasks(t, env, "retry", id); err != nil || !strings.Contains(out, "waiting") {
+		t.Fatalf("retry = %q, %v", out, err)
+	}
+	if list, _ := runTasks(t, env, "--json"); !strings.Contains(list, `"status":"waiting"`) {
+		t.Fatalf("after retry: %s", list)
+	}
+	if _, err := runTasks(t, env, "retry", id); err == nil || !strings.Contains(err.Error(), "not waiting for you") {
+		t.Fatalf("retry of a waiting task: err = %v", err)
+	}
+	if _, err := runTasks(t, env, "retry", "t-nope"); err == nil || !strings.Contains(err.Error(), "no task") {
+		t.Fatalf("retry of an unknown task: err = %v", err)
+	}
+}
+
+func TestTasksStart_AfterAReviewTheOutcomeIsNamed(t *testing.T) {
+	env := tasksRig(t, reviewConfig)
+	env.ProxyEnv = func(context.Context, parts.PartSettings, string) (proxySession, error) { return proxySession{}, nil }
+	t.Setenv("FAKE_ISSUE", `{"number":32,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "32"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	if out, err := runTasks(t, env, "start"); err != nil {
+		t.Fatalf("fix: %v\n%s", err, out)
+	}
+	t.Setenv("FAKE_REVIEW", `{"findings":[{"severity":"P1","file":"app.go","line":1,"summary":"wrong"}]}`)
+	out, err := runTasks(t, env, "start")
+	if err != nil || !strings.Contains(out, ", review on codex:gpt-6.3-astra") || !strings.Contains(out, "Back to a fix: the next aimux tasks start answers these findings") {
+		t.Fatalf("start = %q, %v; want the outcome named", out, err)
+	}
+}
+
+func TestTasksStart_AfterTheLastRoundItSaysTheTaskNeedsYou(t *testing.T) {
+	env := tasksRig(t, reviewConfig)
+	env.ProxyEnv = func(context.Context, parts.PartSettings, string) (proxySession, error) { return proxySession{}, nil }
+	t.Setenv("FAKE_ISSUE", `{"number":33,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "33"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	var out string
+	for round := 1; round <= 3; round++ {
+		t.Setenv("FAKE_REVIEW", "")
+		t.Setenv("FAKE_LINE", fmt.Sprint(round)) // each fix changes something new
+		if o, err := runTasks(t, env, "start"); err != nil {
+			t.Fatalf("fix %d: %v\n%s", round, err, o)
+		}
+		t.Setenv("FAKE_REVIEW", `{"findings":[{"severity":"P1","file":"app.go","line":1,"summary":"still wrong"}]}`)
+		o, err := runTasks(t, env, "start")
+		if err != nil {
+			t.Fatalf("review %d: %v\n%s", round, err, o)
+		}
+		out = o
+	}
+	if !strings.Contains(out, "Needs you: the review rounds are used up") || !strings.Contains(out, "aimux tasks retry") {
+		t.Fatalf("after the third round = %q", out)
+	}
+}
+
+func TestStatusOf_FoundAndUnknown(t *testing.T) {
+	env := tasksRig(t, "")
+	t.Setenv("FAKE_ISSUE", `{"number":41,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "41"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	all, _ := st.List(context.Background(), store.Filter{})
+	if got := statusOf(context.Background(), st, all[0].ID); got != task.StatusPending {
+		t.Errorf("statusOf(the only task) = %q, want pending", got)
+	}
+	if got := statusOf(context.Background(), st, "t-nope"); got != "" {
+		t.Errorf("statusOf(unknown) = %q, want empty", got)
 	}
 }

@@ -91,6 +91,8 @@ type Attempt struct {
 	Step       Step
 	Session    string
 	Generation int
+	Model      string // the model the attempt's session runs on
+	Vendor     string // the company behind Model, as told when the attempt was claimed
 }
 
 // Claim starts an attempt on a task and marks the task claimed. A task has at most one active attempt, which
@@ -115,14 +117,19 @@ func (s *Store) Claim(ctx context.Context, taskID string, step Step, session str
 	if t := (task.Task{Status: task.Status(status)}); t.IsTerminal() {
 		return Attempt{}, fmt.Errorf("%w: task %s is %s", ErrStale, taskID, status)
 	}
-	return s.claimIn(ctx, tx, taskID, step, session)
+	return s.claimIn(ctx, tx, taskID, step, session, "", "")
 }
 
-// Next is what ClaimNext may take: a waiting fix of Repo (whatever its case) whose kind is one of Kinds.
+// Next is what ClaimNext may take: a task of Repo (whatever its case) whose kind is one of Kinds and that waits
+// for Step: a fix waits as pending, a review as in progress (its fix left a ready branch). Model is recorded on
+// the attempt.
 type Next struct {
 	Repo    string
 	Kinds   []task.Kind
 	Session string
+	Step    Step // StepFix when empty
+	Model   string
+	Vendor  string // the company behind Model, kept with the attempt: a later change of settings does not alter it
 }
 
 // ClaimNext takes the most urgent waiting task n allows and starts its fix, in one write transaction, so two
@@ -138,7 +145,15 @@ func (s *Store) ClaimNext(ctx context.Context, n Next) (task.Task, Attempt, erro
 	defer func() { _ = tx.Rollback() }()
 	q := `SELECT ` + taskColumns + ` FROM task WHERE status = ? AND repo = ? COLLATE NOCASE AND kind IN (` +
 		strings.TrimSuffix(strings.Repeat("?,", len(n.Kinds)), ",") + `) ORDER BY priority_rank, created_at, id LIMIT 1`
-	args := []any{string(task.StatusPending), n.Repo}
+	step, waiting := StepFix, task.StatusPending
+	switch n.Step {
+	case "", StepFix:
+	case StepReview:
+		step, waiting = StepReview, task.StatusInProgress
+	default:
+		return task.Task{}, Attempt{}, fmt.Errorf("%w: ClaimNext takes a fix or a review, not %q", ErrInvalid, n.Step)
+	}
+	args := []any{string(waiting), n.Repo}
 	for _, k := range n.Kinds {
 		args = append(args, string(k))
 	}
@@ -150,7 +165,7 @@ func (s *Store) ClaimNext(ctx context.Context, n Next) (task.Task, Attempt, erro
 	case err != nil:
 		return task.Task{}, Attempt{}, err
 	}
-	a, err := s.claimIn(ctx, tx, t.ID, StepFix, n.Session)
+	a, err := s.claimIn(ctx, tx, t.ID, step, n.Session, n.Model, n.Vendor)
 	if err != nil {
 		return task.Task{}, Attempt{}, err
 	}
@@ -159,7 +174,7 @@ func (s *Store) ClaimNext(ctx context.Context, n Next) (task.Task, Attempt, erro
 }
 
 // claimIn starts an attempt on taskID inside tx and commits it.
-func (s *Store) claimIn(ctx context.Context, tx *sql.Tx, taskID string, step Step, session string) (Attempt, error) {
+func (s *Store) claimIn(ctx context.Context, tx *sql.Tx, taskID string, step Step, session, model, vendor string) (Attempt, error) {
 	id, err := newID()
 	if err != nil {
 		return Attempt{}, err
@@ -170,8 +185,8 @@ func (s *Store) claimIn(ctx context.Context, tx *sql.Tx, taskID string, step Ste
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) + 1 FROM attempt WHERE task = ?`, taskID).Scan(&generation); err != nil {
 		return Attempt{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO attempt (id, task, step, session, generation, started_at, ended_at, end_reason)
-		VALUES (?, ?, ?, ?, ?, ?, 0, '')`, id, taskID, string(step), session, generation, now.UnixNano())
+	_, err = tx.ExecContext(ctx, `INSERT INTO attempt (id, task, step, session, generation, started_at, ended_at, end_reason, model, vendor)
+		VALUES (?, ?, ?, ?, ?, ?, 0, '', ?, ?)`, id, taskID, string(step), session, generation, now.UnixNano(), model, vendor)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return Attempt{}, fmt.Errorf("%w: task %s", ErrClaimed, taskID)
@@ -190,13 +205,22 @@ func (s *Store) claimIn(ctx context.Context, tx *sql.Tx, taskID string, step Ste
 		}
 		return Attempt{}, err
 	}
-	return Attempt{ID: id, TaskID: taskID, Step: step, Session: session, Generation: generation}, nil
+	return Attempt{ID: id, TaskID: taskID, Step: step, Session: session, Generation: generation, Model: model, Vendor: vendor}, nil
 }
 
 // EndAttempt ends an active attempt for reason and moves its task to the status afterEnd gives its step and reason. It is
 // refused (ErrStale) unless the attempt is still active and generation is its own, so a runner whose claim
 // lapsed cannot end its successor's work.
 func (s *Store) EndAttempt(ctx context.Context, attemptID string, generation int, reason EndReason) error {
+	return s.endAttempt(ctx, attemptID, generation, reason, "")
+}
+
+// EndFix ends a fix attempt whose branch is ready at commit head: the commit a review of it must see.
+func (s *Store) EndFix(ctx context.Context, attemptID string, generation int, head string) error {
+	return s.endAttempt(ctx, attemptID, generation, EndBranchReady, head)
+}
+
+func (s *Store) endAttempt(ctx context.Context, attemptID string, generation int, reason EndReason, head string) error {
 	if !reason.valid() {
 		return fmt.Errorf("%w: end reason %q", ErrInvalid, reason)
 	}
@@ -218,7 +242,7 @@ func (s *Store) EndAttempt(ctx context.Context, attemptID string, generation int
 	if ended != 0 || gen != generation {
 		return fmt.Errorf("%w: attempt %s", ErrStale, attemptID)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE attempt SET ended_at = ?, end_reason = ? WHERE id = ?`, now.UnixNano(), string(reason), attemptID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE attempt SET ended_at = ?, end_reason = ?, head = ? WHERE id = ?`, now.UnixNano(), string(reason), head, attemptID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE task SET status = ? WHERE id = ? AND status = ?`,

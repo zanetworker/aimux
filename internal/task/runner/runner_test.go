@@ -31,7 +31,17 @@ orphan) sleep 30 & echo $! > "$FAKE_ARGS.child" ;;
 hangchild) sleep 30 & echo $! > "$FAKE_ARGS.child"; wait ;;
 breakgit) rm .git; printf 'x\n' > app.go ;;
 revert) printf 'package app\n' > app.go ;;
+files) for f in $FAKE_FILES; do mkdir -p "$(dirname "$f")"; printf x > "$f"; done; printf 'package app // fixed\n' > app.go ;;
+review-move) printf '{"findings":[]}' > .aimux-review.json; git -C "$FAKE_FIXWT" commit --allow-empty -qm "moved during the review" ;;
 leakcrash) echo "cannot reach ${FAKE_LEAK:-$ANTHROPIC_BASE_URL}" >&2; exit 3 ;;
+review-approve) printf '{"findings":[{"severity":"P2","file":"app.go","line":1,"summary":"a nit"}]}' > .aimux-review.json ;;
+review-changes) printf '{"findings":[{"severity":"P1","file":"app.go","line":1,"summary":"the fix misses the empty case"}]}' > .aimux-review.json ;;
+review-none) ;;
+review-garbage) printf 'not json' > .aimux-review.json ;;
+review-empty-object) printf '{}' > .aimux-review.json ;;
+review-fifo) mkfifo .aimux-review.json ;;
+review-link) ln -s /etc/hosts .aimux-review.json ;;
+review-edit) printf '{"findings":[]}' > .aimux-review.json; printf 'package app // reviewer was here\n' > app.go; printf 'x' > reviewer-notes.txt ;;
 crash) echo "boom" >&2; exit 3 ;;
 hang) sleep 30 ;;
 stubborn) trap '' TERM; sleep 30 ;;
@@ -249,7 +259,7 @@ func TestRunNext_RefusesAHarnessThatCannotBeGuardedBeforeClaiming(t *testing.T) 
 }
 
 func TestPrompt_ATaskWithoutAnIssueNamesNone(t *testing.T) {
-	got := Prompt(task.Task{Prompt: "Tidy the README", Repo: "zanetworker/aimux", Kind: task.KindChore, Priority: task.P3})
+	got := Prompt(nil, task.Task{Prompt: "Tidy the README", Repo: "zanetworker/aimux", Kind: task.KindChore, Priority: task.P3})
 	if strings.Contains(got, "Issue:") || strings.Contains(got, "#0") {
 		t.Fatalf("prompt names an issue the task does not have:\n%s", got)
 	}
@@ -305,7 +315,7 @@ func TestRunNext_ARetryCountsOnlyItsOwnChanges(t *testing.T) {
 		t.Fatalf("a retry that changed nothing = %s (commit %q); want blocked: the crashed attempt's leftovers are not its work", second.Reason, second.Commit)
 	}
 	log := gitRun(t, second.Worktree.Path, "log", "--format=%s", "origin/main..HEAD")
-	if !strings.Contains(log, "left by an earlier attempt") {
+	if !strings.Contains(log, "Work left by attempt 1") {
 		t.Fatalf("the leftovers were not kept as their own commit; log:\n%s", log)
 	}
 	if got := gitRun(t, second.Worktree.Path, "show", "HEAD:app.go"); got != "package app // half done" {
@@ -477,7 +487,7 @@ func TestRunNext_CredentialFilesAnywhereInTheWorktreeAreDeniedAndNeverCommitted(
 	wt := first.Worktree.Path
 	private := filepath.Join(wt, "config", "private.json")
 	g.r.Guard.DenyFiles = []string{private} // the caller's own
-	for name, body := range map[string]string{"services/api/.env": "DB=x", ".env.local": "K=y", "certs/server.pem": "pem", ".env.example": "K=",
+	for name, body := range map[string]string{"services/api/.env": "DB=x", ".env.local": "K=y", "certs/server.pem": "pem",
 		".aws/credentials": "[default]", "deploy/auth.json": "{}", "config/private.json": "{}", ".config/gcloud/access_tokens.db": "t", "tools/gc/application_default_credentials.json": "{}",
 		"tools/gc/legacy_credentials/me/.boto": "refresh", "tools/gc/adc.json": "{}"} {
 		p := filepath.Join(wt, name)
@@ -488,7 +498,9 @@ func TestRunNext_CredentialFilesAnywhereInTheWorktreeAreDeniedAndNeverCommitted(
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("FAKE_MODE", "edit")
+	// The session itself writes an example file: documentation, which is committed.
+	t.Setenv("FAKE_FILES", ".env.example")
+	t.Setenv("FAKE_MODE", "files")
 	res, err := g.r.RunNext(context.Background())
 	if err != nil || res.Reason != store.EndBranchReady {
 		t.Fatalf("RunNext = %s, %v (%s)", res.Reason, err, res.Detail)
@@ -665,14 +677,9 @@ func TestRunNext_AFolderNamedGcloudInTheSourceIsNotACredential(t *testing.T) {
 	g.add(t, 1, task.P2)
 	first, _ := g.r.RunNext(context.Background())
 	wt := first.Worktree.Path
-	src := filepath.Join(wt, "internal", "gcloud", "client.go")
-	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(src, []byte("package gcloud\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("FAKE_MODE", "edit")
+	// The session writes a source package named gcloud.
+	t.Setenv("FAKE_FILES", "internal/gcloud/client.go")
+	t.Setenv("FAKE_MODE", "files")
 	if res, err := g.r.RunNext(context.Background()); err != nil || res.Reason != store.EndBranchReady {
 		t.Fatalf("RunNext = %s, %v", res.Reason, err)
 	}
@@ -721,15 +728,15 @@ func TestRunNext_TheModelAndTheExplicitEnvironmentReachTheSession(t *testing.T) 
 }
 
 func TestPrompt_CarriesTheDescriptionCutToItsLimit(t *testing.T) {
-	short := Prompt(task.Task{Prompt: "Esc clears a hidden filter", Kind: task.KindBug, Priority: task.P2, Description: "Open Costs, press Esc."})
+	short := Prompt(nil, task.Task{Prompt: "Esc clears a hidden filter", Kind: task.KindBug, Priority: task.P2, Description: "Open Costs, press Esc."})
 	if !strings.Contains(short, "Description:\nOpen Costs, press Esc.") {
 		t.Fatalf("prompt lacks the description:\n%s", short)
 	}
-	long := Prompt(task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2, Description: strings.Repeat("é", descriptionLimit+50)})
+	long := Prompt(nil, task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2, Description: strings.Repeat("é", descriptionLimit+50)})
 	if !strings.Contains(long, "[cut at 20000 characters]") || strings.Count(long, "é") != descriptionLimit {
 		t.Fatalf("a long description is not cut at %d characters (%d kept)", descriptionLimit, strings.Count(long, "é"))
 	}
-	if none := Prompt(task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2}); strings.Contains(none, "Description:") {
+	if none := Prompt(nil, task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2}); strings.Contains(none, "Description:") {
 		t.Fatalf("an empty description is shown:\n%s", none)
 	}
 }
@@ -783,7 +790,7 @@ func TestRunNext_AnEscapedValueIsHiddenInItsDecodedFormToo(t *testing.T) {
 }
 
 func TestPrompt_ADescriptionOfExactlyTheLimitIsNotCut(t *testing.T) {
-	got := Prompt(task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2, Description: strings.Repeat("a", descriptionLimit)})
+	got := Prompt(nil, task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2, Description: strings.Repeat("a", descriptionLimit)})
 	if strings.Contains(got, "[cut at") || strings.Count(got, "a") < descriptionLimit {
 		t.Fatalf("a description of exactly %d characters was cut", descriptionLimit)
 	}
@@ -810,5 +817,358 @@ func TestTail_DropsAPartialFirstLineWhenItCuts(t *testing.T) {
 	_, _ = whole.Write([]byte("one\ntwo\n"))
 	if got := whole.String(); got != "one\ntwo\n" {
 		t.Fatalf("an uncut tail = %q", got)
+	}
+}
+
+// reviewRig is a rig whose runner also reviews, and a task whose fix has left a ready branch.
+func reviewRig(t *testing.T) (rig, task.Task, Result) {
+	t.Helper()
+	g := newRig(t, "edit")
+	// As the command runs it: the fixer's vendor is recorded, and the reviewer is another's.
+	g.r.Model, g.r.ReviewModel = "vertex:claude-opus-5-5", "codex:gpt-6.3-astra"
+	g.r.Vendor = func(m string) string {
+		if strings.HasPrefix(m, "codex:") {
+			return "openai"
+		}
+		return "anthropic"
+	}
+	tk := g.add(t, 1, task.P2)
+	fix, err := g.r.RunNext(context.Background())
+	if err != nil || fix.Reason != store.EndBranchReady {
+		t.Fatalf("fix = %s, %v", fix.Reason, err)
+	}
+	return g, tk, fix
+}
+
+func TestRunNext_AReadyBranchIsReviewedOnTheReviewModel(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	t.Setenv("FAKE_MODE", "review-approve")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndReviewed || res.Review == nil || res.Review.Verdict != store.VerdictApprove {
+		t.Fatalf("review = %s, %+v, %v", res.Reason, res.Review, err)
+	}
+	if g.status(t, tk.ID) != task.StatusApproved {
+		t.Fatalf("status = %s, want approved", g.status(t, tk.ID))
+	}
+	raw, _ := os.ReadFile(g.args)
+	if !strings.Contains(string(raw), "--model\x00codex:gpt-6.3-astra") {
+		t.Errorf("the review did not run on the review model: %q", raw)
+	}
+	stdin, _ := os.ReadFile(g.args + ".stdin")
+	if !strings.Contains(string(stdin), "git diff origin/main...HEAD") || !strings.Contains(string(stdin), ".aimux-review.json") {
+		t.Errorf("the review prompt does not say how to read the change and where the verdict goes:\n%s", stdin)
+	}
+	if _, err := os.Stat(filepath.Join(fix.Worktree.Path, ".aimux-review.json")); err == nil {
+		t.Error("the verdict file was left in the worktree")
+	}
+}
+
+func TestRunNext_ABlockingFindingGoesBackToAFixThatSeesIt(t *testing.T) {
+	g, tk, _ := reviewRig(t)
+	t.Setenv("FAKE_MODE", "review-changes")
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Review == nil || res.Review.Verdict != store.VerdictChanges {
+		t.Fatalf("review = %+v, %v", res.Review, err)
+	}
+	if g.status(t, tk.ID) != task.StatusPending {
+		t.Fatalf("status = %s, want pending: a P1 sends it back", g.status(t, tk.ID))
+	}
+	t.Setenv("FAKE_MODE", "none")
+	if _, err := g.r.RunNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stdin, _ := os.ReadFile(g.args + ".stdin")
+	if !strings.Contains(string(stdin), "[P1] app.go:1: the fix misses the empty case") {
+		t.Fatalf("the next fix's prompt does not carry the finding:\n%s", stdin)
+	}
+}
+
+func TestRunNext_AReviewWithoutAVerdictIsTriedAgain(t *testing.T) {
+	for _, mode := range []string{"review-none", "review-garbage"} {
+		g, tk, _ := reviewRig(t)
+		t.Setenv("FAKE_MODE", mode)
+		res, err := g.r.RunNext(context.Background())
+		if err != nil || res.Reason != store.EndCrashed || g.status(t, tk.ID) != task.StatusInProgress {
+			t.Fatalf("%s: %s, %v, status %s; want crashed and the review waiting again", mode, res.Reason, err, g.status(t, tk.ID))
+		}
+	}
+}
+
+func TestRunNext_WhatAReviewerChangesIsThrownAwayButTheOwnersFilesStay(t *testing.T) {
+	g, _, fix := reviewRig(t)
+	wt := fix.Worktree.Path
+	mine := filepath.Join(wt, "owners-notes.txt") // untracked, there before the review
+	if err := os.WriteFile(mine, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	head := gitRun(t, wt, "rev-parse", "HEAD")
+	t.Setenv("FAKE_MODE", "review-edit")
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Review == nil {
+		t.Fatalf("review = %s, %v", res.Reason, err)
+	}
+	if got := gitRun(t, wt, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD moved from %s to %s", head, got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(wt, "app.go")); string(got) != "package app // fixed\n" { // #nosec G304 -- the test's worktree
+		t.Errorf("the reviewer's edit was kept: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "reviewer-notes.txt")); err == nil {
+		t.Error("a file the reviewer created was kept")
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Errorf("the owner's untracked file was removed: %v", err)
+	}
+}
+
+func TestRunNext_WithoutAReviewModelNoReviewRuns(t *testing.T) {
+	g := newRig(t, "edit")
+	g.add(t, 1, task.P2)
+	if _, err := g.r.RunNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.r.RunNext(context.Background()); !errors.Is(err, ErrNoTask) {
+		t.Fatalf("err = %v, want ErrNoTask: no review model, so nothing runs", err)
+	}
+}
+
+func TestRunNext_AReviewGetsItsOwnEnvironment(t *testing.T) {
+	g, _, _ := reviewRig(t)
+	g.r.Env = []string{"ANTHROPIC_API_KEY"}
+	g.r.ReviewEnv = []string{"ANTHROPIC_API_KEY=review-key"}
+	t.Setenv("ANTHROPIC_API_KEY", "inherited")
+	t.Setenv("FAKE_MODE", "review-approve")
+	if _, err := g.r.RunNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	env, _ := os.ReadFile(g.args + ".env")
+	if !strings.Contains(string(env), "ANTHROPIC_API_KEY=review-key") {
+		t.Fatalf("the review did not get its own environment:\n%s", env)
+	}
+}
+
+func TestRunNext_AVerdictMustBeAPlainFileWithAFindingsList(t *testing.T) {
+	for _, mode := range []string{"review-empty-object", "review-fifo", "review-link"} {
+		g, tk, _ := reviewRig(t)
+		t.Setenv("FAKE_MODE", mode)
+		start := time.Now()
+		res, err := g.r.RunNext(context.Background())
+		if err != nil || res.Reason != store.EndCrashed || g.status(t, tk.ID) != task.StatusInProgress {
+			t.Errorf("%s: %s, %v, %s; want crashed and the review waiting again, never approved", mode, res.Reason, err, g.status(t, tk.ID))
+		}
+		if took := time.Since(start); took > 20*time.Second {
+			t.Errorf("%s: the runner waited %s on the verdict", mode, took)
+		}
+	}
+}
+
+func TestRunNext_TheReviewSeesTheFixsCommitInACheckoutOfItsOwn(t *testing.T) {
+	g, _, fix := reviewRig(t)
+	t.Setenv("FAKE_MODE", "review-edit")
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Review == nil {
+		t.Fatalf("review = %s, %v", res.Reason, err)
+	}
+	cwd, _ := os.ReadFile(g.args + ".cwd")
+	ran := strings.TrimSpace(string(cwd)) // as the session saw it: the checkout is gone now, so it cannot be resolved
+	if filepath.Base(ran) == filepath.Base(fix.Worktree.Path) || !strings.Contains(filepath.Base(ran), "-review-") {
+		t.Fatalf("the review ran in %s; want a checkout of its own, not the fix's %s", ran, fix.Worktree.Path)
+	}
+	if _, err := os.Stat(ran); !os.IsNotExist(err) { // #nosec G703 -- a path the test's own stand-in wrote
+		t.Fatalf("the review's checkout was left behind: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(fix.Worktree.Path, "app.go")); string(got) != "package app // fixed\n" { // #nosec G304 -- the test's worktree
+		t.Fatalf("the fix's worktree was changed: %q", got)
+	}
+}
+
+func TestRunNext_AReviewerFromTheFixersVendorOrOfAnUnknownFixerIsRefused(t *testing.T) {
+	g := newRig(t, "edit")
+	tk := g.add(t, 1, task.P2)
+	if fix, err := g.r.RunNext(context.Background()); err != nil || fix.Reason != store.EndBranchReady { // no Vendor: none recorded
+		t.Fatalf("fix = %s, %v", fix.Reason, err)
+	}
+	g.r.Vendor = func(m string) string { return strings.SplitN(m, ":", 2)[0] }
+	g.r.ReviewModel = "codex:gpt-6.3-astra" // another vendor's, but the fixer's is unknown
+	t.Setenv("FAKE_MODE", "review-approve")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "another vendor") || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked", res.Reason, res.Detail, err)
+	}
+}
+
+func TestRunNext_AFixCommitThisCloneDoesNotHaveIsBlocked(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	// Lose the fix's commit, as when the fix ran in another clone.
+	gitRun(t, fix.Worktree.Path, "checkout", "-q", "--detach", "origin/main")
+	gitRun(t, g.clone, "worktree", "remove", "--force", fix.Worktree.Path)
+	gitRun(t, g.clone, "branch", "-D", "task/"+tk.ID)
+	gitRun(t, g.clone, "reflog", "expire", "--expire=now", "--all")
+	gitRun(t, g.clone, "gc", "-q", "--prune=now")
+	t.Setenv("FAKE_MODE", "review-approve")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "not in this clone") {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked: the fix's branch is not here", res.Reason, res.Detail, err)
+	}
+}
+
+func TestRunNext_ABranchThatHoldsAVerdictFileIsBlocked(t *testing.T) {
+	g := newRig(t, "edit")
+	g.r.ReviewModel = "codex:gpt-6.3-astra"
+	if err := os.WriteFile(filepath.Join(g.clone, ".aimux-review.json"), []byte(`{"findings":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, g.clone, "add", ".")
+	gitRun(t, g.clone, "commit", "-qm", "a stale verdict")
+	gitRun(t, g.clone, "push", "-q", "origin", "HEAD:main")
+	tk := g.add(t, 1, task.P2)
+	if fix, err := g.r.RunNext(context.Background()); err != nil || fix.Reason != store.EndBranchReady {
+		t.Fatalf("fix = %s, %v", fix.Reason, err)
+	}
+	t.Setenv("FAKE_MODE", "review-none")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("RunNext = %s, %v; want blocked, never approved by the stale verdict", res.Reason, err)
+	}
+}
+
+func TestRunNext_TheOwnersChangesBeforeAReworkAreNeverCommitted(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	t.Setenv("FAKE_MODE", "review-changes")
+	if _, err := g.r.RunNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(fix.Worktree.Path, "owners-notes.txt")
+	if err := os.WriteFile(mine, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Hidden from a plain git status, and still the owner's.
+	gitRun(t, fix.Worktree.Path, "config", "status.showUntrackedFiles", "no")
+	t.Setenv("FAKE_MODE", "edit")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("rework = %s, %v; want blocked on the owner's change", res.Reason, err)
+	}
+	if log := gitRun(t, fix.Worktree.Path, "log", "--name-only", "--format=", "origin/main..HEAD"); strings.Contains(log, "owners-notes.txt") {
+		t.Fatalf("the owner's file was committed:\n%s", log)
+	}
+}
+
+func TestRunNext_AReviewerFromTheSameVendorAsAKnownFixerIsRefused(t *testing.T) {
+	g := newRig(t, "edit")
+	g.r.Model, g.r.ReviewModel = "vertex:claude-opus-5-5", "anthropic:claude-sonnet-5-5"
+	g.r.Vendor = func(m string) string {
+		if strings.Contains(m, "claude") {
+			return "anthropic"
+		}
+		return "other"
+	}
+	tk := g.add(t, 1, task.P2)
+	if fix, err := g.r.RunNext(context.Background()); err != nil || fix.Reason != store.EndBranchReady {
+		t.Fatalf("fix = %s, %v", fix.Reason, err)
+	}
+	t.Setenv("FAKE_MODE", "review-approve")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "vertex:claude-opus-5-5") || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked naming the fixer's model", res.Reason, res.Detail, err)
+	}
+}
+
+func TestRunNext_AVerdictDoesNotCoverABranchThatMovedDuringTheReview(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	t.Setenv("FAKE_FIXWT", fix.Worktree.Path)
+	t.Setenv("FAKE_MODE", "review-move")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "moved") || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked, never approved", res.Reason, res.Detail, err)
+	}
+	// Retried, the review reads the branch as it is now, and its verdict stands.
+	if err := g.store.Retry(context.Background(), tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_MODE", "review-approve")
+	res, err = g.r.RunNext(context.Background())
+	if err != nil || res.Review == nil || res.Review.Head != gitRun(t, fix.Worktree.Path, "rev-parse", "HEAD") || g.status(t, tk.ID) != task.StatusApproved {
+		t.Fatalf("retried review = %s, %+v, %v; want approved, of the branch as it is now", res.Reason, res.Review, err)
+	}
+}
+
+func TestRunNext_ReworkOutsideTheCloneOfTheFixIsBlocked(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	t.Setenv("FAKE_MODE", "review-changes")
+	if _, err := g.r.RunNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, g.clone, "worktree", "remove", "--force", fix.Worktree.Path) // as if this were another clone
+	t.Setenv("FAKE_MODE", "edit")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "not in this clone") || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked rather than a fresh branch from main", res.Reason, res.Detail, err)
+	}
+}
+
+func TestRunNext_AFailureBeforeTheSessionRanLeavesNoLeftoversToCommit(t *testing.T) {
+	g := newRig(t, "crash")
+	tk := g.add(t, 1, task.P2)
+	first, _ := g.r.RunNext(context.Background()) // a session that ran and crashed: it records where it began
+	ctx := context.Background()
+	// Then an attempt that failed before its session started, as a setup failure would: no start recorded.
+	_, a, err := g.store.ClaimNext(ctx, store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.store.EndAttempt(ctx, a.ID, a.Generation, store.EndCrashed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(first.Worktree.Path, "owners-notes.txt"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_MODE", "edit")
+	res, err := g.r.RunNext(ctx)
+	if err != nil || res.Reason != store.EndBlocked || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("RunNext = %s, %v; want blocked: no session left those changes", res.Reason, err)
+	}
+	if log := gitRun(t, first.Worktree.Path, "log", "--name-only", "--format=", "origin/main..HEAD"); strings.Contains(log, "owners-notes.txt") {
+		t.Fatalf("the owner's file was committed as leftovers:\n%s", log)
+	}
+}
+
+func TestRunNext_AReviewOfABranchThatLostTheReadyFixIsBlocked(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	gitRun(t, fix.Worktree.Path, "reset", "-q", "--hard", "origin/main") // the branch no longer holds the fix
+	t.Setenv("FAKE_MODE", "review-approve")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "no longer holds its ready fix") || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked, never an approval of main", res.Reason, res.Detail, err)
+	}
+}
+
+func TestRunNext_ReworkMustHoldWhatWasLastReviewed(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	ready := gitRun(t, fix.Worktree.Path, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(fix.Worktree.Path, "more.go"), []byte("package app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, fix.Worktree.Path, "add", ".")
+	gitRun(t, fix.Worktree.Path, "commit", "-qm", "the owner's addition") // reviewed along with the fix
+	t.Setenv("FAKE_MODE", "review-changes")
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Review == nil {
+		t.Fatalf("review = %s, %v", res.Reason, err)
+	}
+	gitRun(t, fix.Worktree.Path, "reset", "-q", "--hard", ready) // drops what the review judged
+	t.Setenv("FAKE_MODE", "edit")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "what was last reviewed") || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("rework = %s, %q, %v; want blocked", res.Reason, res.Detail, err)
+	}
+}
+
+func TestRunNext_ASessionThatNeverStartedLeavesNothingToKeep(t *testing.T) {
+	g := newRig(t, "edit")
+	g.r.Binary = filepath.Join(t.TempDir(), "no-such-harness")
+	tk := g.add(t, 1, task.P2)
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndCrashed || !strings.Contains(res.Detail, "did not start") || g.status(t, tk.ID) != task.StatusPending {
+		t.Fatalf("RunNext = %s, %q, %v", res.Reason, res.Detail, err)
+	}
+	if log := gitRun(t, res.Worktree.Path, "log", "--format=%s", "origin/main..HEAD"); log != "" {
+		t.Fatalf("a commit was made for a session that never ran: %q", log)
 	}
 }

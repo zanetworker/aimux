@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -304,23 +306,23 @@ func TestAdd_TheDescriptionIsKeptAndListedBack(t *testing.T) {
 
 func TestOpen_AStoreFromBeforeDescriptionsGainsTheColumnAndKeepsItsTasks(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tasks")
-	s, err := Open(dir)
+	// A file as the first aimux with tasks left it: schema 1 only, with a task in it.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, FileName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Roll the file back to schema 1 as an earlier aimux left it, with a task in it.
-	if _, err := s.db.Exec(`ALTER TABLE task DROP COLUMN description`); err != nil {
-		t.Fatal(err)
+	for _, q := range []string{migrations[0], `PRAGMA user_version = 1`,
+		`INSERT INTO task (id, repo, issue, title, kind, priority, priority_rank, outcome, run, status, created_at, closed_at)
+		VALUES ('t-old', 'zanetworker/aimux', 1, 'old', 'bug', 'p2', 2, '', '', 'pending', 1, 0)`} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := s.db.Exec(`PRAGMA user_version = 1`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`INSERT INTO task (id, repo, issue, title, kind, priority, priority_rank, outcome, run, status, created_at, closed_at)
-		VALUES ('t-old', 'zanetworker/aimux', 1, 'old', 'bug', 'p2', 2, '', '', 'pending', 1, 0)`); err != nil {
-		t.Fatal(err)
-	}
-	_ = s.Close()
-	s, err = Open(dir)
+	_ = old.Close()
+	s, err := Open(dir)
 	if err != nil {
 		t.Fatalf("Open after the migration: %v", err)
 	}
@@ -328,5 +330,39 @@ func TestOpen_AStoreFromBeforeDescriptionsGainsTheColumnAndKeepsItsTasks(t *test
 	got, _ := s.List(context.Background(), Filter{})
 	if len(got) != 1 || got[0].ID != "t-old" || got[0].Description != "" {
 		t.Fatalf("after the migration: %+v", got)
+	}
+}
+
+// A store some build left at schema 3, before the fix's commit was recorded, gains the column and keeps working.
+func TestOpen_AStoreAtSchema3GainsTheFixHead(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range append(slices.Clone(migrations[:3]), `PRAGMA user_version = 3`) {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	if _, err := s.Add(ctx, bug(1)); err != nil {
+		t.Fatal(err)
+	}
+	_, a, err := s.ClaimNext(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EndFix(ctx, a.ID, a.Generation, "abc"); err != nil {
+		t.Fatalf("EndFix on a migrated store: %v", err)
 	}
 }
