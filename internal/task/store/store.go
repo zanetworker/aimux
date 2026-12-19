@@ -96,6 +96,7 @@ var migrations = []string{
 	`ALTER TABLE attempt ADD COLUMN head TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE attempt ADD COLUMN vendor TEXT NOT NULL DEFAULT '';
 	 ALTER TABLE review ADD COLUMN head TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE attempt ADD COLUMN detail TEXT NOT NULL DEFAULT ''`,
 }
 
 // Open opens the store in dir, creating the folder and the file (owner-only) when there is none, and applies

@@ -178,7 +178,8 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 	// The attempt is recorded as ended even when the caller's context is done.
 	end := func(reason store.EndReason, detail string) error {
 		res.Reason, res.Detail = reason, detail
-		return r.Store.EndAttempt(context.WithoutCancel(ctx), res.Attempt.ID, res.Attempt.Generation, reason)
+		// Kept for the task screen, with what the output hides hidden there too.
+		return r.Store.EndAttemptWith(context.WithoutCancel(ctx), res.Attempt.ID, res.Attempt.Generation, reason, r.hide(detail))
 	}
 	// finish ends the attempt, then returns the result it filled in: in "return res, end(...)" Go does not say
 	// whether res is read before or after end has set its reason.

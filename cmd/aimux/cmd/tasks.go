@@ -95,7 +95,7 @@ func newTasksCmdWith(env tasksEnv) *cobra.Command {
 	}
 	// The shared flag: with --json an error is written as JSON too (Execute reads it).
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the tasks as JSON")
-	cmd.AddCommand(newTasksCreateCmd(env), newTasksStartCmd(env), newTasksGetCmd(env), newTasksRetryCmd(env))
+	cmd.AddCommand(newTasksCreateCmd(env), newTasksStartCmd(env), newTasksGetCmd(env), newTasksRetryCmd(env), newTasksDropCmd(env))
 	return cmd
 }
 
@@ -140,11 +140,31 @@ func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) er
 	if err != nil {
 		return err
 	}
+	// An approval covers the commit it read: one whose branch moved since says so here too. Only a clone of the
+	// task's own repository can tell.
+	words := map[string]string{}
+	clone, repo, cerr := cloneAndRepo(ctx, env, env.Cwd)
+	for _, t := range all {
+		words[t.ID] = controller.TaskStatusWord(t.Status)
+		if t.Status != task.StatusApproved {
+			continue
+		}
+		if cerr != nil || !strings.EqualFold(repo, t.Repo) {
+			words[t.ID] = "approved, not checked here"
+			continue
+		}
+		switch ok, err := controller.ApprovalCurrent(ctx, st, t.ID, clone); {
+		case err != nil:
+			words[t.ID] = "approved, not checked here"
+		case !ok:
+			words[t.ID] = "changed since review"
+		}
+	}
 	if asJSON {
 		rows := make([]map[string]any, 0, len(all))
 		for _, t := range all {
 			rows = append(rows, map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt,
-				"kind": t.Kind, "priority": t.Priority, "status": controller.TaskStatusWord(t.Status)})
+				"kind": t.Kind, "priority": t.Priority, "status": words[t.ID]})
 		}
 		return json.NewEncoder(out).Encode(rows)
 	}
@@ -152,7 +172,7 @@ func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) er
 		_, err := fmt.Fprintln(out, "No tasks yet. Add one of this repository's issues with: aimux tasks create <issue>")
 		return err
 	}
-	return writeTaskList(out, all, termWidth(out), statusColor(out))
+	return writeTaskList(out, all, words, termWidth(out), statusColor(out))
 }
 
 func newTasksCreateCmd(env tasksEnv) *cobra.Command {
@@ -478,53 +498,107 @@ func reviewJSON(r *store.Review) any {
 }
 
 func newTasksGetCmd(env tasksEnv) *cobra.Command {
+	var allRounds bool
 	cmd := &cobra.Command{
 		Use:   "get <task>",
-		Short: "Show a task and its reviews",
+		Short: "Show a task: why it is where it is, its change, its rounds, and what you can do",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			return tasksGet(c.Context(), env, args[0], jsonOutput, c.OutOrStdout())
+			return tasksGet(c.Context(), env, args[0], jsonOutput, allRounds, c.OutOrStdout())
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the task and its reviews as JSON")
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the task screen as JSON")
+	cmd.Flags().BoolVar(&allRounds, "rounds", false, "show every round's findings, not only the last round's")
 	return cmd
 }
 
-func tasksGet(ctx context.Context, env tasksEnv, id string, asJSON bool, out io.Writer) error {
+func tasksGet(ctx context.Context, env tasksEnv, id string, asJSON, allRounds bool, out io.Writer) error {
 	st, err := openTaskStore(env)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = st.Close() }()
-	all, err := st.List(ctx, store.Filter{})
+	v, err := readTaskScreen(ctx, env, st, id, true)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("no task %s; see: aimux tasks", id)
+	}
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(all, func(t task.Task) bool { return t.ID == id })
-	if i < 0 {
-		return fmt.Errorf("no task %s; see: aimux tasks", id)
-	}
-	t := all[i]
 	reviews, err := st.Reviews(ctx, id)
 	if err != nil {
 		return err
 	}
 	if asJSON {
-		rs := []any{}
-		for k := range reviews {
-			rs = append(rs, reviewJSON(&reviews[k]))
-		}
-		return json.NewEncoder(out).Encode(map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt,
-			"kind": t.Kind, "priority": t.Priority, "status": controller.TaskStatusWord(t.Status), "reviews": rs})
+		return json.NewEncoder(out).Encode(taskScreenJSON(v, reviews))
 	}
-	return writeTaskDetail(out, t, reviews, termWidth(out), statusColor(out))
+	return writeTaskDetail(out, v, taskScreen{width: termWidth(out), color: statusColor(out), allRounds: allRounds, reviews: reviews,
+		homeDir: env.Home})
+}
+
+// readTaskScreen reads a task's screen with its branch from this clone when the clone is the task's repository's,
+// and without it otherwise: another repository's branch of that name is not the task's.
+func readTaskScreen(ctx context.Context, env tasksEnv, st *store.Store, id string, withCost bool) (controller.TaskDetail, error) {
+	ledger := "" // the list shows no cost: it reads no ledger
+	if withCost {
+		ledger = filepath.Join(env.Home, ".aimux", "ledger")
+	}
+	clone, repo, err := cloneAndRepo(ctx, env, env.Cwd)
+	if err != nil {
+		clone = ""
+	}
+	_, worktrees := controller.TaskPaths(env.Home, clone)
+	v, err := controller.ReadTaskDetail(ctx, st, id, clone, worktrees, ledger)
+	if err == nil && clone != "" && !strings.EqualFold(repo, v.Task.Repo) { // GitHub names are not case-sensitive
+		v, err = controller.ReadTaskDetail(ctx, st, id, "", "", ledger)
+	}
+	return v, err
+}
+
+// taskScreenJSON is the task screen as aimux tasks get --json prints it: the same facts as the text, every
+// review in full.
+func taskScreenJSON(v controller.TaskDetail, reviews []store.Review) map[string]any {
+	t := v.Task
+	rs := []any{}
+	for k := range reviews {
+		rs = append(rs, reviewJSON(&reviews[k]))
+	}
+	rounds := []any{}
+	for _, r := range v.Rounds {
+		round := map[string]any{"round": r.N, "fix": stepJSON(r.Fix), "verdict": r.Verdict,
+			"counts": map[string]int{"P0": r.Counts[0], "P1": r.Counts[1], "P2": r.Counts[2], "P3": r.Counts[3]}}
+		if r.Review != nil {
+			round["review"] = stepJSON(*r.Review)
+		}
+		rounds = append(rounds, round)
+	}
+	commands := func(list []controller.TaskCommand) []any {
+		out := []any{}
+		for _, c := range list {
+			out = append(out, map[string]string{"label": c.Label, "command": c.Command})
+		}
+		return out
+	}
+	branch := map[string]any{"name": v.Branch.Name, "exists": v.Branch.Exists, "tip": v.Branch.Tip, "reviewed": v.Reviewed,
+		"moved": v.Moved, "worktree": v.Branch.Worktree, "commits": v.Branch.Stat.Commits, "files": v.Branch.Stat.Files,
+		"insertions": v.Branch.Stat.Insertions, "deletions": v.Branch.Stat.Deletions,
+		"stats_known": v.Branch.Exists && v.Branch.StatErr == nil} // false: commits, files and lines are not read
+	return map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt, "kind": t.Kind, "priority": t.Priority,
+		"status": v.Status, "why": v.Why, "description": t.Description, "branch": branch, "rounds": rounds,
+		"spent_usd": v.Spent.USD, "spent_floor": v.Spent.Floor || !v.Spent.Priced, "sessions": v.Sessions,
+		"read": commands(v.Read), "actions": commands(v.Actions), "reviews": rs}
+}
+
+func stepJSON(s controller.TaskStep) map[string]any {
+	return map[string]any{"model": s.Model, "commit": s.Commit, "session": s.Session, "cost_usd": s.Cost.USD, "priced": s.Cost.Priced}
 }
 
 const tasksHelp = `Tasks are issues handed to agents. aimux tasks lists them; aimux tasks create <issue> takes one of this
 repository's issues; aimux tasks start runs the next step of the most urgent one: a fix in a worktree of its own
 on the implement role's model, or, with the review role set, a review of a ready fix by another vendor's model;
-aimux tasks get <task> shows its reviews. Everything goes through the model proxy. Nothing is pushed: you read
-the branch.`
+aimux tasks get <task> shows why it is where it is, its change, its rounds and what you can do; aimux tasks
+retry <task> and aimux tasks drop <task> act on it. Everything goes through the model proxy. Nothing is pushed:
+you read the branch.`
 
 const tasksStartHelp = `Runs the next step of this repository's most urgent task, under guard rails, through the model proxy:
 - a waiting fix: Claude Code on the implement role's model, in the task's worktree beside the clone. When the
@@ -545,26 +619,93 @@ func statusOf(ctx context.Context, st *store.Store, id string) task.Status {
 }
 
 func newTasksRetryCmd(env tasksEnv) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "retry <task>",
-		Short: "Put a task that needs you back in its queue",
+		Short: "Put a task that needs you back in its queue, or have a changed approved one reviewed again",
 		Long: `Once you have dealt with why a task needs you (changes of yours in its worktree, a branch that moved, reviews
-that kept finding problems), retry puts it back where it left off: a fix waits for a fix, a review for a review.`,
+that kept finding problems), retry puts it back where it left off: a fix waits for a fix, a review for a review.
+On an approved task whose branch moved since its review, retry asks for a review of the branch as it is now.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
+			ctx, out, id := c.Context(), c.OutOrStdout(), args[0]
 			st, err := openTaskStore(env)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = st.Close() }()
-			switch err := st.Retry(c.Context(), args[0]); {
-			case errors.Is(err, store.ErrNotFound):
-				return fmt.Errorf("no task %s; see: aimux tasks", args[0])
-			case err != nil:
+			v, err := readTaskScreen(ctx, env, st, id, false)
+			if errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("no task %s; see: aimux tasks", id)
+			}
+			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "%s is %s again; run it with: aimux tasks start\n", args[0], controller.TaskStatusWord(statusOf(c.Context(), st, args[0])))
+			if v.Task.Status == task.StatusApproved && !v.Moved {
+				return fmt.Errorf("%s is approved at the commit its branch is at; nothing to retry", id)
+			}
+			if v.Task.Status == task.StatusApproved {
+				err = st.ReviewAgain(ctx, id)
+			} else {
+				err = st.Retry(ctx, id)
+			}
+			if err != nil {
+				return err
+			}
+			now := controller.TaskStatusWord(statusOf(ctx, st, id))
+			if jsonOutput {
+				return json.NewEncoder(out).Encode(map[string]string{"id": id, "status": now})
+			}
+			_, err = fmt.Fprintf(out, "%s is %s again; run it with: aimux tasks start\n", id, now)
 			return err
 		},
 	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the result as JSON")
+	return cmd
+}
+
+func newTasksDropCmd(env tasksEnv) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "drop <task>",
+		Short: "Give up on a task: it is never run again; its worktree goes, its branch stays",
+		Long: `drop ends a task you no longer want worked on. Its worktree in this clone is removed (only one aimux made);
+its branch is kept, so any work on it can still be read or merged by hand. A task a session is running is refused.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			ctx, out, id := c.Context(), c.OutOrStdout(), args[0]
+			st, err := openTaskStore(env)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = st.Close() }()
+			switch err := st.Drop(ctx, id); {
+			case errors.Is(err, store.ErrNotFound):
+				return fmt.Errorf("no task %s; see: aimux tasks", id)
+			case errors.Is(err, store.ErrStale):
+				return fmt.Errorf("%s cannot be dropped: %w", id, err)
+			case err != nil:
+				return err
+			}
+			kept := "its branch task/" + id + " is kept"
+			if clone, _, err := cloneAndRepo(ctx, env, env.Cwd); err == nil {
+				_, root := controller.TaskPaths(env.Home, clone)
+				m := &worktree.Manager{Root: root, Clone: clone}
+				// Remove, never a forced one: a worktree holding changes of yours (ignored files too) stays.
+				switch err := m.Remove(ctx, id); {
+				case err == nil:
+					kept = "its worktree is removed; " + kept
+				case errors.Is(err, worktree.ErrDirty):
+					kept = "its worktree is kept, since it holds changes (" + filepath.Join(root, id) + "); " + kept
+				case !errors.Is(err, worktree.ErrNotFound):
+					kept = "its worktree could not be removed (" + err.Error() + "); " + kept
+				}
+			}
+			if jsonOutput {
+				return json.NewEncoder(out).Encode(map[string]string{"id": id, "status": "dropped", "note": kept})
+			}
+			_, err = fmt.Fprintf(out, "%s is dropped: %s\n", id, kept)
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the result as JSON")
+	return cmd
 }

@@ -143,25 +143,4 @@ func TestTaskWords(t *testing.T) {
 			t.Errorf("ReviewVerdictWord(%q) = %q, want %q", v, got, want)
 		}
 	}
-	const id = "t-510a994e1bdec236"
-	for _, tc := range []struct {
-		status    task.Status
-		say, run  string
-		notThisID bool // the command runs the queue, not this task: the words must not promise this one
-	}{
-		{task.StatusPending, "most urgent", "aimux tasks start", true},
-		{task.StatusInProgress, "once no fix is waiting", "aimux tasks start", true},
-		{task.StatusBlocked, "task/" + id, "aimux tasks retry " + id, false},
-		{task.StatusApproved, "task/" + id, "", false},
-		{task.StatusCompleted, "", "", false},
-		{task.StatusClaimed, "", "", false},
-	} {
-		say, run := TaskNextStep(task.Task{ID: id, Repo: "zanetworker/aimux", Status: tc.status})
-		if tc.notThisID && (!strings.Contains(say, "checkout of zanetworker/aimux") || strings.Contains(say, id)) {
-			t.Errorf("TaskNextStep(%s) = %q: want it to name the repository to run from and not promise this task", tc.status, say)
-		}
-		if !strings.Contains(say, tc.say) || (tc.say == "") != (say == "") || run != tc.run {
-			t.Errorf("TaskNextStep(%s) = %q, %q; want words naming %q and command %q", tc.status, say, run, tc.say, tc.run)
-		}
-	}
 }

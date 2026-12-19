@@ -366,3 +366,39 @@ func TestOpen_AStoreAtSchema3GainsTheFixHead(t *testing.T) {
 		t.Fatalf("EndFix on a migrated store: %v", err)
 	}
 }
+
+// A store at schema 5 gains where an attempt says why it ended as it did, and keeps what it held.
+func TestOpen_AStoreAtSchema5GainsTheEndDetail(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range append(slices.Clone(migrations[:5]), `PRAGMA user_version = 5`) {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	tk, _ := s.Add(ctx, bug(1))
+	_, a, err := s.ClaimNext(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EndAttemptWith(ctx, a.ID, a.Generation, EndBlocked, "the worktree has changes no attempt made (notes.txt)"); err != nil {
+		t.Fatalf("EndAttemptWith on a migrated store: %v", err)
+	}
+	h, err := s.History(ctx, tk.ID)
+	if err != nil || len(h) != 1 || h[0].Detail != "the worktree has changes no attempt made (notes.txt)" || h[0].EndReason != EndBlocked {
+		t.Fatalf("History = %+v, %v", h, err)
+	}
+}

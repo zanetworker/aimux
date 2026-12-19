@@ -1138,6 +1138,11 @@ func TestRunNext_AReviewOfABranchThatLostTheReadyFixIsBlocked(t *testing.T) {
 	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "no longer holds its ready fix") || g.status(t, tk.ID) != task.StatusBlocked {
 		t.Fatalf("RunNext = %s, %q, %v; want blocked, never an approval of main", res.Reason, res.Detail, err)
 	}
+	// Why it was blocked is kept, for the task screen to say later.
+	h, err := g.store.History(context.Background(), tk.ID)
+	if err != nil || len(h) == 0 || h[len(h)-1].Detail != res.Detail {
+		t.Errorf("the last attempt's detail = %+v, %v; want %q", h, err, res.Detail)
+	}
 }
 
 func TestRunNext_ReworkMustHoldWhatWasLastReviewed(t *testing.T) {

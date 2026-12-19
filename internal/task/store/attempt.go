@@ -212,15 +212,21 @@ func (s *Store) claimIn(ctx context.Context, tx *sql.Tx, taskID string, step Ste
 // refused (ErrStale) unless the attempt is still active and generation is its own, so a runner whose claim
 // lapsed cannot end its successor's work.
 func (s *Store) EndAttempt(ctx context.Context, attemptID string, generation int, reason EndReason) error {
-	return s.endAttempt(ctx, attemptID, generation, reason, "")
+	return s.endAttempt(ctx, attemptID, generation, reason, "", "")
+}
+
+// EndAttemptWith is EndAttempt with detail: why the attempt ended as it did, in words, kept so the task screen
+// can say it later (the runner prints it once, when it happens).
+func (s *Store) EndAttemptWith(ctx context.Context, attemptID string, generation int, reason EndReason, detail string) error {
+	return s.endAttempt(ctx, attemptID, generation, reason, "", detail)
 }
 
 // EndFix ends a fix attempt whose branch is ready at commit head: the commit a review of it must see.
 func (s *Store) EndFix(ctx context.Context, attemptID string, generation int, head string) error {
-	return s.endAttempt(ctx, attemptID, generation, EndBranchReady, head)
+	return s.endAttempt(ctx, attemptID, generation, EndBranchReady, head, "")
 }
 
-func (s *Store) endAttempt(ctx context.Context, attemptID string, generation int, reason EndReason, head string) error {
+func (s *Store) endAttempt(ctx context.Context, attemptID string, generation int, reason EndReason, head, detail string) error {
 	if !reason.valid() {
 		return fmt.Errorf("%w: end reason %q", ErrInvalid, reason)
 	}
@@ -242,7 +248,7 @@ func (s *Store) endAttempt(ctx context.Context, attemptID string, generation int
 	if ended != 0 || gen != generation {
 		return fmt.Errorf("%w: attempt %s", ErrStale, attemptID)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE attempt SET ended_at = ?, end_reason = ?, head = ? WHERE id = ?`, now.UnixNano(), string(reason), head, attemptID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE attempt SET ended_at = ?, end_reason = ?, head = ?, detail = ? WHERE id = ?`, now.UnixNano(), string(reason), head, detail, attemptID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE task SET status = ? WHERE id = ? AND status = ?`,
