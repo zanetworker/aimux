@@ -62,7 +62,7 @@ func EditCandidates(file string) Candidates {
 	c.FreeEntries = slices.DeleteFunc(slices.Clone(entries), func(entry string) bool { return slices.Contains(used, entry) })
 	c.SetRoles = slices.Sorted(maps.Keys(proxy.Roles))
 	if on {
-		c.Entries, c.Roles = entries, []string{RoleSubagent}
+		c.Entries, c.Roles = entries, slices.Clone(Roles)
 	}
 	return c
 }

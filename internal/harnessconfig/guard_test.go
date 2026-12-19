@@ -212,9 +212,11 @@ func TestHeadless_ClaudeRunsOnePromptAndExits(t *testing.T) {
 	if !ok {
 		t.Fatal("claude-code does not implement Headless")
 	}
-	got := hl.HeadlessArgs()
-	if !slices.Equal(got, []string{"-p"}) {
-		t.Fatalf("HeadlessArgs = %v", got)
+	if got := hl.HeadlessArgs(""); !slices.Equal(got, []string{"-p"}) {
+		t.Fatalf("HeadlessArgs() = %v", got)
+	}
+	if got := hl.HeadlessArgs("vertex:claude-opus-5-5"); !slices.Equal(got, []string{"-p", "--model", "vertex:claude-opus-5-5"}) {
+		t.Fatalf("HeadlessArgs(model) = %v", got)
 	}
 }
 

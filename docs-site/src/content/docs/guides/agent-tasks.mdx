@@ -1,0 +1,96 @@
+---
+title: Handing Issues to Agents
+description: Hand a repository's issues to agents. Each one runs in its own worktree under guard rails, and you read the branch it leaves.
+---
+
+A task is an issue you hand to an agent. aimux keeps the list, gives each task a git worktree of its own, starts Claude Code there without a terminal, and commits what the session changed to the task's branch. Nothing is pushed and no pull request is opened: you read the branch and decide.
+
+This first version runs one task at a time, when you ask, on your own Mac. Reviews by a second model, merging, and running tasks in the background or in sandboxes come later.
+
+## Before the first task
+
+Task sessions run through the [model proxy](/guides/parts/), on the model you give the `implement` role. Name a model and give it the role once:
+
+```bash
+aimux engine model update vertex-opus vertex:claude-opus-5-5
+aimux engine role update implement vertex-opus
+```
+
+The `review` role is set the same way, for the reviews to come. Choose a model from another vendor than the fixer's, so the review is a second opinion:
+
+```bash
+aimux engine model update astra codex:gpt-6.3-astra
+aimux engine role update review astra
+```
+
+Because every session goes through the proxy, its calls are in the ledger and count against the engine's budget like any other session's. The `implement` model must be on the `anthropic`, `codex` or `vertex` engine: before a task is claimed, aimux checks that the running proxy answers that engine as `~/.aimux/config.yaml` describes it (for Vertex, the same project and location), so the task's code goes nowhere else. A named Messages engine is refused, since the proxy does not report where it sends. The inference proxy must be on.
+
+## Add a task
+
+In a clone of the repository:
+
+```bash
+aimux tasks create 353
+```
+
+aimux reads the issue with `gh`. The task's kind comes from one of its labels, `bug`, `ux`, `chore` or `security`, and its priority from `p0` to `p3`. With no priority label, the task is `p2`, and aimux says so. `--kind` and `--priority` win over the labels. An issue labelled `feature` is refused, because a feature starts with a design session, not an agent's fix. Pass `--kind` to hand it over anyway. A closed issue is refused, and so is an issue that is already a task.
+
+The issue's text goes with the task: the agent works without GitHub, so it reads the issue in its prompt.
+
+## See the tasks
+
+```bash
+aimux tasks          # a table
+aimux tasks --json   # the same, as JSON
+```
+
+| Status | Means |
+|---|---|
+| waiting | added, not run yet |
+| running | a session is on it now |
+| ready for review | the session changed the code, and aimux committed it to the task's branch |
+| needs you | the session changed nothing, the worktree was switched to another branch, or a credential file was staged |
+
+## Run a task
+
+```bash
+aimux tasks start
+```
+
+This takes the most urgent waiting task of the repository you are in (`p0` first, then the oldest), and runs it:
+
+1. It makes a worktree for the task beside the clone, in `<clone>-worktrees/tasks/<task>`, on the branch `task/<task>`, from the newest `main`.
+2. It starts Claude Code there with the task as its only message, on the `implement` model, and waits. `--timeout` (30 minutes by default) stops a session that runs too long.
+3. It commits what the session changed, and says how it ended:
+
+```text
+Task t-5288ea92fbb6b35c: zanetworker/aimux#353 Esc clears a hidden filter, on vertex:claude-opus-5-5
+Ready for review: commit 4a19aef40d95 on task/t-5288ea92fbb6b35c
+  Read it: git -C ~/src/aimux-worktrees/tasks/t-5288ea92fbb6b35c log -p origin/main..HEAD
+  What it spent: aimux cost --session b37c8ec1-be18-4d1a-8cb5-36f413db7379
+```
+
+A crashed session, or one past its timeout, leaves the task waiting, and the next `aimux tasks start` tries it again in the same worktree. What the failed attempt left is kept as its own commit, so the next session's work reads apart from it.
+
+## What a task session can do
+
+The session runs Claude Code under guard rails:
+
+- **Files.** It reads and edits files in its worktree only. Its shell commands run in Claude Code's sandbox and cannot read the rest of your home folder.
+- **Credentials.** Credential files in the worktree (`.env` files, key files, folders such as `.aws`) are denied to it, and never committed.
+- **Environment.** Its environment holds only what it needs. That's the basics such as `PATH` and `HOME`, and Claude Code's own login and model settings, which the commands it runs cannot see.
+- **Publishing.** It cannot push, run `gh` or reach the network beyond the model.
+- **Your setup.** It starts without your settings, hooks or MCP servers, and without the variables that turn a model alias into another model (`ANTHROPIC_DEFAULT_OPUS_MODEL` and the like), so its subagents stay on the checked engine too.
+- **Its output.** If it fails, what it printed is shown with the proxy's key hidden. Press Ctrl+C to stop a running task: the session stops and the task waits to be tried again.
+
+These limits keep a session in its lane; they are not a security boundary. Hand over only issues you trust. Two kinds of credential file stay readable: one inside the worktree under a name aimux does not recognise, and one the session creates while it runs. Running tasks in sandboxes, which closes both, comes later.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| The task list | `~/.aimux/tasks/tasks-v1.db` |
+| A task's worktree | `<clone>-worktrees/tasks/<task>`, marked as aimux's in its git folder |
+| A task's branch | `task/<task>`, in the clone, never pushed |
+
+aimux never touches a worktree it did not make, and never removes one with changes in it.

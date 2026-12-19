@@ -1,0 +1,111 @@
+package controller
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/zanetworker/aimux/internal/task"
+)
+
+func issue(labels ...string) Issue {
+	return Issue{Repo: "zanetworker/aimux", Number: 353, Title: "Esc clears a hidden filter", Body: "Open Costs, press Esc.",
+		Labels: labels, State: "OPEN"}
+}
+
+func TestTaskFromIssue_LabelsGiveKindAndPriority(t *testing.T) {
+	nt, notes, err := TaskFromIssue(issue("ux", "P1", "good first issue"), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nt.Kind != task.KindUX || nt.Priority != task.P1 || nt.Repo != "zanetworker/aimux" || nt.Issue != 353 ||
+		nt.Title != "Esc clears a hidden filter" || nt.Description != "Open Costs, press Esc." || len(notes) != 0 {
+		t.Fatalf("task = %+v, notes %v", nt, notes)
+	}
+}
+
+func TestTaskFromIssue_NoPriorityLabelIsP2AndSaysSo(t *testing.T) {
+	nt, notes, err := TaskFromIssue(issue("bug"), "", "")
+	if err != nil || nt.Priority != task.P2 {
+		t.Fatalf("priority = %s, %v; want p2", nt.Priority, err)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "p2") {
+		t.Fatalf("notes = %v; want one saying p2 was assumed", notes)
+	}
+}
+
+func TestTaskFromIssue_FlagsWinOverLabels(t *testing.T) {
+	nt, _, err := TaskFromIssue(issue("bug", "p3"), task.KindSecurity, task.P0)
+	if err != nil || nt.Kind != task.KindSecurity || nt.Priority != task.P0 {
+		t.Fatalf("task = %s %s, %v; want security p0", nt.Kind, nt.Priority, err)
+	}
+}
+
+func TestTaskFromIssue_Refusals(t *testing.T) {
+	closed := issue("bug")
+	closed.State = "CLOSED"
+	for name, tc := range map[string]struct {
+		in   Issue
+		want error
+	}{
+		"a feature needs a design session": {issue("feature"), ErrFeatureNotATask},
+		"no kind label":                    {issue("p1"), ErrNoKind},
+		"two kind labels":                  {issue("bug", "ux"), ErrNoKind},
+		"a closed issue":                   {closed, ErrIssueClosed},
+	} {
+		if _, _, err := TaskFromIssue(tc.in, "", ""); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
+		}
+	}
+	// --kind settles a feature or a missing label alike.
+	if nt, _, err := TaskFromIssue(issue("feature"), task.KindChore, ""); err != nil || nt.Kind != task.KindChore {
+		t.Errorf("a feature with --kind chore: %s, %v", nt.Kind, err)
+	}
+}
+
+func TestTaskPaths_StoreUnderHomeAndWorktreesBesideTheClone(t *testing.T) {
+	store, root := TaskPaths("/Users/x", "/Users/x/src/aimux")
+	if store != filepath.Join("/Users/x", ".aimux", "tasks") || root != "/Users/x/src/aimux-worktrees/tasks" {
+		t.Fatalf("paths = %s, %s", store, root)
+	}
+}
+
+func TestRepoFromRemote_GitHubAddressesInEveryForm(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://github.com/zanetworker/aimux.git": "zanetworker/aimux", "https://github.com/zanetworker/aimux": "zanetworker/aimux",
+		"git@github.com:zanetworker/aimux.git": "zanetworker/aimux", "ssh://git@github.com/zanetworker/aimux.git": "zanetworker/aimux",
+		"https://github.com/zanetworker/aimux/": "zanetworker/aimux",
+	} {
+		if got, err := RepoFromRemote(in); err != nil || got != want {
+			t.Errorf("RepoFromRemote(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"https://gitlab.com/a/b.git", "/srv/git/a.git", "https://github.com/onlyowner", "https://github.com/a/b/c", ""} {
+		if got, err := RepoFromRemote(in); err == nil {
+			t.Errorf("RepoFromRemote(%q) = %q; want an error: not a GitHub repository", in, got)
+		}
+	}
+}
+
+func TestRepoFromRemote_TheErrorNeverRepeatsTheAddress(t *testing.T) {
+	_, err := RepoFromRemote("https://user:tok-123@gitlab.example/a/b.git")
+	if err == nil || strings.Contains(err.Error(), "tok-123") || strings.Contains(err.Error(), "user") {
+		t.Fatalf("err = %v; an address can hold credentials and is never repeated", err)
+	}
+}
+
+func TestTaskFromIssue_OnlyAKindARunnerFixesCanBeGiven(t *testing.T) {
+	for _, k := range []task.Kind{task.KindResearch, task.KindSpike, "nonsense"} {
+		if _, _, err := TaskFromIssue(issue("bug"), k, ""); !errors.Is(err, ErrNotAFix) {
+			t.Errorf("--kind %s: err = %v, want ErrNotAFix", k, err)
+		}
+	}
+}
+
+func TestTaskFromIssue_TheMostUrgentOfSeveralPriorityLabelsWins(t *testing.T) {
+	nt, _, err := TaskFromIssue(issue("bug", "p3", "p1", "p2"), "", "")
+	if err != nil || nt.Priority != task.P1 {
+		t.Fatalf("priority = %s, %v; want p1", nt.Priority, err)
+	}
+}

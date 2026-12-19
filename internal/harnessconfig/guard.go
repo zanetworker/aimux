@@ -32,14 +32,20 @@ type Guarded interface {
 // the turn is done: how a runner starts a task's session. The prompt goes on stdin, not the command line, where
 // any process on the machine could read it.
 type Headless interface {
-	HeadlessArgs() []string
+	// HeadlessArgs runs one turn; model, when not empty, is the model the session uses.
+	HeadlessArgs(model string) []string
 	// HeadlessEnv names the environment variables the harness itself needs (its login, its model, its provider and
 	// endpoint), exactly or as a pattern with *. A runner passes these and a few basics, nothing else.
 	HeadlessEnv() []string
 }
 
-// HeadlessArgs runs the prompt on stdin in print mode: one turn, no terminal, then exit.
-func (claudeCode) HeadlessArgs() []string { return []string{"-p"} }
+// HeadlessArgs runs the prompt on stdin in print mode: one turn, no terminal, then exit, on model when named.
+func (claudeCode) HeadlessArgs(model string) []string {
+	if model == "" {
+		return []string{"-p"}
+	}
+	return []string{"-p", "--model", model}
+}
 
 // HeadlessEnv is Claude Code's own configuration, by exact name: its login (key, proxy key and URL, OAuth
 // token), its model choices and its cloud provider switches. Other ANTHROPIC_ or CLAUDE_ variables are not passed.

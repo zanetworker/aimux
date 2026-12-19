@@ -42,6 +42,7 @@ func init() {
 	rootCmd.AddCommand(newCostCmd())
 	rootCmd.AddCommand(newModelsCmd())
 	rootCmd.AddCommand(newTimelineCmd())
+	rootCmd.AddCommand(newTasksCmd())
 	rootCmd.AddCommand(newFindingsCmd())
 }
 

@@ -66,7 +66,7 @@ type PartSettings struct {
 	// Models gives names to models, so a role names an entry and a new model is one changed line. A value is a
 	// model as the harness names it (codex:gpt-6.2-sol, claude-opus-5-5, <engine>:<model>) or codex:default.
 	Models map[string]string
-	// Roles says which entry of Models a kind of work uses. The one role is RoleSubagent.
+	// Roles says which entry of Models a kind of work uses: RoleSubagent, RoleImplement, RoleReview.
 	Roles map[string]string
 	// OnLimit is what the proxy does when a plan limit comes back: empty, or OnLimitReport.
 	OnLimit string
@@ -78,13 +78,18 @@ type PartSettings struct {
 	RequestGzip *bool
 }
 
-// The one role a setting can be given, and what on_limit can say in this build.
+// The roles a setting can be given, and what on_limit can say in this build.
 const (
-	RoleSubagent  = "subagent" // the owner's own subagents that name no model
-	OnLimitReport = "report"   // write what a fallback would have done; change nothing
+	RoleSubagent  = "subagent"  // the owner's own subagents that name no model
+	RoleImplement = "implement" // a task's fix sessions
+	RoleReview    = "review"    // a task's reviews
+	OnLimitReport = "report"    // write what a fallback would have done; change nothing
 	// CodexDefault names whatever the proxy's default Codex model is at the time.
 	CodexDefault = "codex:default"
 )
+
+// Roles are the roles a setting can be given.
+var Roles = []string{RoleSubagent, RoleImplement, RoleReview}
 
 // RoleModel is the model a role stands for, through its entry in Models. ok is false for a role the file does
 // not set.
@@ -474,8 +479,8 @@ func (s *Settings) modelsAndRoles(path string, out *PartSettings, modelNodes, ro
 		case strings.HasPrefix(role, RoleSubagent+"."):
 			s.problem(field, at, "a kind of subagent names its model in its own definition (model: in its file); here there is the one role, %s, for those that name none", RoleSubagent)
 			delete(out.Roles, role)
-		case role != RoleSubagent:
-			s.problem(field, at, "the one role that can be set is %s", RoleSubagent)
+		case !slices.Contains(Roles, role):
+			s.problem(field, at, "the roles that can be set are %s, %s and %s", RoleSubagent, RoleImplement, RoleReview)
 			delete(out.Roles, role)
 		case strings.Contains(entry, ":") || (!known && modelName.MatchString(entry) && strings.ContainsAny(entry, ".0123456789")):
 			s.problem(field, at, "a role names an entry, not a model: put the model under models with a name, and write that name here")

@@ -286,3 +286,47 @@ func TestOpen_ManyFirstOpensAtOnceAllSucceed(t *testing.T) {
 		_ = s.Close()
 	}
 }
+
+func TestAdd_TheDescriptionIsKeptAndListedBack(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	nt := bug(347)
+	nt.Description = "Steps: open Costs, type a filter, press Esc.\nExpected: Esc acts on Costs."
+	added, err := s.Add(ctx, nt)
+	if err != nil || added.Description != nt.Description {
+		t.Fatalf("Add = %q, %v; want the description back", added.Description, err)
+	}
+	got, _ := s.List(ctx, Filter{})
+	if len(got) != 1 || got[0].Description != nt.Description {
+		t.Fatalf("description = %q, want %q", got[0].Description, nt.Description)
+	}
+}
+
+func TestOpen_AStoreFromBeforeDescriptionsGainsTheColumnAndKeepsItsTasks(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Roll the file back to schema 1 as an earlier aimux left it, with a task in it.
+	if _, err := s.db.Exec(`ALTER TABLE task DROP COLUMN description`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO task (id, repo, issue, title, kind, priority, priority_rank, outcome, run, status, created_at, closed_at)
+		VALUES ('t-old', 'zanetworker/aimux', 1, 'old', 'bug', 'p2', 2, '', '', 'pending', 1, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatalf("Open after the migration: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	got, _ := s.List(context.Background(), Filter{})
+	if len(got) != 1 || got[0].ID != "t-old" || got[0].Description != "" {
+		t.Fatalf("after the migration: %+v", got)
+	}
+}

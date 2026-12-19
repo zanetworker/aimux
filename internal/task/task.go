@@ -102,6 +102,8 @@ type Task struct {
 	Priority Priority // p0 to p3
 	Outcome  string   // what should be true when it is done
 	Run      string   // the batch it was added in, "" when added alone
+	// Description is the issue's text as it was when the task was added: the session cannot read GitHub.
+	Description string
 }
 
 // IsTerminal returns true if the task is in a final state.
