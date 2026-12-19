@@ -102,7 +102,7 @@ Use the Claude Code or Codex built-in history instead if you run one agent at a 
 | Start an agent in this terminal | `aimux spawn claude` (or `aimux spawn --profile coding`) |
 | Start an agent and wait for it | `aimux spawn claude --dir ./proj --wait --json` |
 | Start an agent from a profile | `aimux spawn --profile coding`, or another agent under the same profile with `aimux spawn codex --profile coding`; `aimux spawn --profile base --dry-run --json` shows what the host does not enforce |
-| Resume a past session | `aimux resume <session-id>`, or `aimux sessions` to pick one. A session started from a profile that starts clean (`base`) is refused, since a resume would load your setup; start a new one with `aimux spawn --profile base` ([Profiles](https://aimux.ai/guides/profiles/#resuming-a-session-that-started-clean)) |
+| Resume a past session | `aimux resume <session-id>`, or `aimux sessions` to pick one; it runs in the folder the session recorded, and is refused when that folder is gone. A session started from a profile that starts clean (`base`) is refused, since a resume would load your setup; start a new one with `aimux spawn --profile base` ([Profiles](https://aimux.ai/guides/profiles/#resuming-a-session-that-started-clean)) |
 | Jump to a running agent's iTerm2 pane | `aimux jump <session-id or pid>` |
 | Continue a Claude session that is not open in a terminal | `aimux chat <session-id> "next step?"` |
 | Export a trace | `aimux export <session-id>` |

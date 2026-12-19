@@ -92,4 +92,7 @@ func TestResumeCommand_RecordedFolderGone(t *testing.T) {
 	if c, err := resumeCommand(id, false); err == nil || c != nil || !strings.Contains(err.Error(), gone) {
 		t.Errorf("cmd %v, err %v; want refused, naming the folder", c, err)
 	}
+	if _, _, err := buildResumeBuilder(config.Default())(id, false); err == nil || !strings.Contains(err.Error(), gone) {
+		t.Errorf("dry run: %v; want refused like the resume itself", err)
+	}
 }

@@ -198,13 +198,9 @@ func buildResumeBuilder(cfg config.Config) func(sessionID string, danger bool) (
 		if err := explicitResumeRefusal(sessionID); err != nil {
 			return "", "", err
 		}
-		allSessions, _ := history.Discover(history.DiscoverOpts{}, "")
-		var workDir string
-		for _, s := range allSessions {
-			if s.ID == sessionID {
-				workDir = s.ResumeDir()
-				break
-			}
+		workDir, err := sessionFolder(sessionID)
+		if err != nil {
+			return "", "", err
 		}
 
 		claudeBin := "claude"
@@ -255,13 +251,9 @@ func resumeCommand(sessionID string, danger bool) (*exec.Cmd, error) {
 	if err := explicitResumeRefusal(sessionID); err != nil {
 		return nil, err
 	}
-	allSessions, _ := history.Discover(history.DiscoverOpts{}, "")
-	var workDir string
-	for _, s := range allSessions {
-		if s.ID == sessionID {
-			workDir = s.ResumeDir()
-			break
-		}
+	workDir, err := sessionFolder(sessionID)
+	if err != nil {
+		return nil, err
 	}
 
 	claudeBin := "claude"
@@ -275,14 +267,26 @@ func resumeCommand(sessionID string, danger bool) (*exec.Cmd, error) {
 	}
 
 	c := controller.ThroughHarnessWrapper(exec.Command(claudeBin, cmdArgs...), "claude", controller.ThisExecutable()) // #nosec G204
-	if workDir != "" {
-		// The session's own folder, or no resume: run anywhere else, it would not be the same session's work.
-		if info, err := os.Stat(workDir); err != nil || !info.IsDir() {
-			return nil, fmt.Errorf("cannot resume: the session's folder %s is not there", workDir)
-		}
-		c.Dir = workDir
-	}
+	c.Dir = workDir
 	return c, nil
+}
+
+// sessionFolder is the folder a resume of the session runs in: the one it recorded (history.Session.ResumeDir),
+// "" when the session is not in history. A recorded folder that is not there is the error: run anywhere else, the
+// resume would not be the same session's work. aimux resume and its dry run both ask it.
+func sessionFolder(sessionID string) (string, error) {
+	allSessions, _ := history.Discover(history.DiscoverOpts{}, "")
+	for _, s := range allSessions {
+		if s.ID != sessionID {
+			continue
+		}
+		dir := s.ResumeDir()
+		if info, err := os.Stat(dir); dir != "" && (err != nil || !info.IsDir()) {
+			return "", fmt.Errorf("cannot resume: the session's folder %s is not there", dir)
+		}
+		return dir, nil
+	}
+	return "", nil
 }
 
 // buildSpawnFn returns a function that spawns an agent via the provider's
