@@ -45,3 +45,10 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - P2 fixed: `--since all`, queued owner messages, `--limit` below 1 refused, transcript read errors, a missing `corrections` list, stable ordinals, one run at a time (`Store.Lock`), torn last line, failure types outside the list, exit 1 when every reading fails.
 - Left open (P2): a single oversized turn can exceed the digest budget; `seen.json` is read once per session rather than once per run.
 - Pre-existing P1 (not this change): the proxy key on direct Anthropic calls; board draft 348549417.
+
+## Review round 2 (pre-push, the last), fixed without a third round
+
+- P1: the key in any `/k/<key>` proxy address is redacted whatever its shape (`digest/3`).
+- P1: the proxy is proved again before each session's call (`DetectOptions.BeforeCall`). Residual: within one session's call, `claude -p` still connects to the address on its own; binding that connection to the proof would need the proxy to hand out a per-run token.
+- P3: the excerpt assertion checks the sorted error finding.
+- Left open (P2): proving the installed proxy supports `X-Aimux-Caller` (an older proxy meters these calls as ordinary ones); keys can shift when a later run finds a different set of findings for a session; queued corrections stored as attachments; automated sessions counted as read; the report is dropped on total failure; dropped failure types listed with rejections; one oversized turn can pass the digest budget; `seen.json` read once per session.

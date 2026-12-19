@@ -93,7 +93,7 @@ func TestDetect_RefusesWhatCannotBe(t *testing.T) {
 		t.Errorf("corrections %+v %+v", got[0], got[1])
 	}
 	// An excerpt that is not in the corrected turn is not kept as the agent's words.
-	if got[1].WrongResponse.Excerpt == "not in the turn at all" {
+	if got[0].WrongResponse.Excerpt == "not in the turn at all" {
 		t.Error("an excerpt the turn does not hold was kept")
 	}
 }

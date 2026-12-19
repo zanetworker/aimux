@@ -24,6 +24,9 @@ type DetectOptions struct {
 	Since       time.Duration      // only transcripts changed within this window are read
 	Limit       int                // at most this many sessions are read in one run
 	Now         func() time.Time
+	// BeforeCall, when set, runs before each session's model call; an error stops the run. The CLI proves the
+	// model proxy again here, so a listener that replaced it mid-run is sent nothing more.
+	BeforeCall func(context.Context) error
 }
 
 // DetectReport is what one run did.
@@ -81,6 +84,11 @@ func DetectCorrections(ctx context.Context, o DetectOptions) (DetectReport, erro
 	for _, c := range todo {
 		if ctx.Err() != nil {
 			return report, ctx.Err()
+		}
+		if o.BeforeCall != nil {
+			if err := o.BeforeCall(ctx); err != nil {
+				return report, err
+			}
 		}
 		found, problems, err := detectOne(ctx, o, c.path, c.id, now)
 		if err != nil {

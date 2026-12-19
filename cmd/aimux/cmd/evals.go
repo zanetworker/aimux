@@ -64,15 +64,24 @@ func newEvalsDetectCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
-			proxy, err := proveDetectProxy(cmd.Context(), home, keyring.Stored(modelproxy.KeyService).Lookup)
+			key := keyring.Stored(modelproxy.KeyService).Lookup
+			proxy, err := proveDetectProxy(cmd.Context(), home, key)
 			if err != nil {
+				return err
+			}
+			// Proved again before each session's call: a listener that took the port mid-run is sent nothing more.
+			reprove := func(ctx context.Context) error {
+				again, err := proveDetectProxy(ctx, home, key)
+				if err == nil && again != proxy {
+					err = fmt.Errorf("the model proxy moved from %s to %s during the run", proxy, again)
+				}
 				return err
 			}
 			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "detect"}
 			report, err := controller.DetectCorrections(cmd.Context(), controller.DetectOptions{
 				ProjectsDir: claudeProjectsDir(), Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
 				Model: client, ModelName: model, Types: detectFailureTypes(home),
-				IdleFor: idleFor, Since: window, Limit: limit, Now: time.Now,
+				IdleFor: idleFor, Since: window, Limit: limit, Now: time.Now, BeforeCall: reprove,
 			})
 			if err != nil {
 				return err

@@ -21,7 +21,8 @@ aimux evals corrections --since all --json
 
 `aimux evals detect` reads Claude Code sessions that have finished (untouched for `--idle`, 30 minutes by default)
 and changed within `--since` (`all` for every one), newest first and at most `--limit` of them (1 or more). For each it makes a short digest (your
-messages, the agent's replies and tool calls, clipped, with common secret shapes replaced by `[redacted]`) and asks a
+messages, the agent's replies and tool calls, clipped, with common secret shapes and the key in a model proxy
+address replaced by `[redacted]`) and asks a
 model (`--model`, Sonnet by default) where you corrected the agent. The model only names turns: what you said and
 what you had asked are copied from the transcript itself, never from the model's answer.
 
@@ -44,7 +45,8 @@ The detector's calls go through your installed model proxy as aimux's own work, 
 call: `aimux cost --by role` shows them on the `aimux` row. Before sending any transcript, the command asks the
 listener on the proxy's port to prove it holds the proxy key (without sending the key), and refuses to run when it
 cannot, when the proxy runs without its Anthropic engine, or when its ledger is off: transcripts go only to your
-proxy, and never unmetered. It runs `claude -p` with your own Claude login, the way your sessions through the proxy
+proxy, and never unmetered. The proof is asked again before each session's call, so a run stops if the proxy goes
+away midway. It runs `claude -p` with your own Claude login, the way your sessions through the proxy
 do; other routes set in your environment (an API key, Vertex, a gateway's headers) are not passed to it.
 
 ## Running it regularly

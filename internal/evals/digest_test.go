@@ -115,3 +115,11 @@ func TestDigest_ReadErrorIsReturned(t *testing.T) {
 		t.Fatalf("err %v; want the read error", err)
 	}
 }
+
+// Whatever its shape, the key in a /k/<key> proxy address is redacted (an older or hand-set key is not 64 hex).
+func TestRedact_ProxyAddressKeyOfAnyShape(t *testing.T) {
+	got := redact("ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/Short-Key_1/v1 and http://localhost:7385/k/abc")
+	if strings.Contains(got, "Short-Key_1") || strings.Contains(got, "/k/abc") || !strings.Contains(got, "/k/[redacted]/v1") {
+		t.Errorf("redact = %q", got)
+	}
+}

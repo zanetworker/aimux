@@ -165,9 +165,14 @@ var secretPatterns = []*regexp.Regexp{
 }
 
 // RedactionVersion names the list above, recorded on every correction.
-const RedactionVersion = "digest/2"
+const RedactionVersion = "digest/3"
+
+// proxyAddressKey is the key in a model proxy address (/k/<key>), whatever the key's shape: an older or hand-set
+// key need not be 64 hex digits.
+var proxyAddressKey = regexp.MustCompile(`/k/[^/\s"'?#]+`)
 
 func redact(s string) string {
+	s = proxyAddressKey.ReplaceAllString(s, "/k/[redacted]")
 	for _, p := range secretPatterns {
 		s = p.ReplaceAllString(s, "[redacted]")
 	}

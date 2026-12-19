@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,5 +167,30 @@ func TestDetectCorrections_ReviewRound(t *testing.T) {
 	opts.Model = client
 	if _, err := DetectCorrections(t.Context(), opts); err == nil || !strings.Contains(err.Error(), "another") {
 		t.Errorf("a run while another holds the store: %v; want refused", err)
+	}
+}
+
+// The proxy is proved again before each session's call: when it stops answering as the proxy mid-run, the run stops
+// and sends nothing more.
+func TestDetectCorrections_ReprovesBeforeEachSession(t *testing.T) {
+	now := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
+	projects := t.TempDir()
+	for i, name := range []string{"s1", "s2", "s3"} {
+		writeTranscript(t, projects, name, typedSession, now.Add(-time.Duration(i+1)*time.Hour))
+	}
+	client, calls := detectorScript(t)
+	checks := 0
+	opts := DetectOptions{ProjectsDir: projects, Store: evals.Store{Dir: t.TempDir()}, Model: client, ModelName: "sonnet",
+		IdleFor: 30 * time.Minute, Since: 24 * time.Hour, Limit: 5, Now: func() time.Time { return now },
+		BeforeCall: func(context.Context) error {
+			checks++
+			if checks == 2 {
+				return errors.New("not the model proxy")
+			}
+			return nil
+		}}
+	report, err := DetectCorrections(t.Context(), opts)
+	if err == nil || !strings.Contains(err.Error(), "not the model proxy") || callCount(calls) != 1 || report.Read != 1 {
+		t.Fatalf("report %+v, err %v, calls %d; want one session read, then stopped", report, err, callCount(calls))
 	}
 }
