@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,5 +173,62 @@ func TestPlanHostSpawn(t *testing.T) {
 	}
 	if got, err := Timeline(dir, id); err != nil || got.Session.Launcher != LaunchedByDashboard || got.Session.Profile != "base" {
 		t.Errorf("recorded: %+v %v", got.Session, err)
+	}
+}
+
+// A launch from a profile that leaves out the owner's setup is recorded before it starts, and not started when
+// that fails: without the line a later resume could not tell it from an ordinary session and would load the
+// owner's setup. Any other launch is left to the caller to record after it starts, as before.
+func TestRecordBeforeStart(t *testing.T) {
+	blocked := filepath.Join(t.TempDir(), "a-file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(blocked, "ledger")
+	base, _ := profile.Resolve("base", nil)
+	coding, _ := profile.Resolve("coding", nil)
+	cleanLaunch, err := HostProfileLaunch(base, "claude", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanLaunch = cleanLaunch.WithSession("3f0c2b1e-8a57-4d0e-9c1f-6b2a7d5e4c10")
+	ownerLaunch, err := HostProfileLaunch(coding, "claude", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerLaunch = ownerLaunch.WithSession("22222222-3333-4444-8555-666666666666")
+
+	// A clean launch with a ledger that cannot be written: not started, and why.
+	recorded, err := RecordBeforeStart(broken, cleanLaunch, time.Now())
+	if err == nil || recorded {
+		t.Fatalf("clean launch, broken ledger: recorded %v, err %v", recorded, err)
+	}
+	for _, want := range []string{"base", "not started", "again"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	// One that loads the owner's setup is not the caller's to stop: nothing written yet, no error.
+	if recorded, err := RecordBeforeStart(broken, ownerLaunch, time.Now()); err != nil || recorded {
+		t.Errorf("owner launch: recorded %v, err %v", recorded, err)
+	}
+	if recorded, err := RecordBeforeStart(broken, PlainHostLaunch("claude").WithSession("44444444-5555-4666-8777-888888888888"), time.Now()); err != nil || recorded {
+		t.Errorf("plain launch: recorded %v, err %v", recorded, err)
+	}
+	// No home known: the ledger folder would be relative to wherever aimux runs, where no resume would read it.
+	if recorded, err := RecordBeforeStart(filepath.Join("", ".aimux", "ledger"), cleanLaunch, time.Now()); err == nil || recorded {
+		t.Errorf("clean launch, relative ledger: recorded %v, err %v", recorded, err)
+	}
+	if recorded, err := RecordBeforeStart(filepath.Join("", ".aimux", "ledger"), ownerLaunch, time.Now()); err != nil || recorded {
+		t.Errorf("owner launch, relative ledger: recorded %v, err %v", recorded, err)
+	}
+	// A clean launch with a ledger that works: written now, so the caller does not write it again.
+	dir := filepath.Join(t.TempDir(), "ledger")
+	if recorded, err := RecordBeforeStart(dir, cleanLaunch, time.Now()); err != nil || !recorded {
+		t.Fatalf("clean launch: recorded %v, err %v", recorded, err)
+	}
+	p := &SessionProfiles{LedgerDir: dir, Resolve: func(name string) (profile.Manifest, error) { return profile.Resolve(name, nil) }}
+	if got, _ := p.CleanProfile(cleanLaunch.Session); got != "base" {
+		t.Errorf("after the record, CleanProfile = %q", got)
 	}
 }

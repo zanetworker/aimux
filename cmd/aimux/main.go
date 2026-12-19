@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/google/uuid"
 	"os"
@@ -194,13 +195,12 @@ func traceParsers(ps []provider.Provider) map[string]func(filePath string) ([]tr
 // and constructs the claude resume command string.
 func buildResumeBuilder(cfg config.Config) func(sessionID string, danger bool) (string, string, error) {
 	return func(sessionID string, danger bool) (string, string, error) {
-		allSessions, _ := history.Discover(history.DiscoverOpts{}, "")
-		var workDir string
-		for _, s := range allSessions {
-			if s.ID == sessionID {
-				workDir = s.Project
-				break
-			}
+		if err := explicitResumeRefusal(sessionID); err != nil {
+			return "", "", err
+		}
+		workDir, err := sessionFolder(sessionID)
+		if err != nil {
+			return "", "", err
 		}
 
 		claudeBin := "claude"
@@ -218,13 +218,42 @@ func buildResumeBuilder(cfg config.Config) func(sessionID string, danger bool) (
 
 // resumeSession executes the claude resume command directly.
 func resumeSession(sessionID string, danger bool) {
-	allSessions, _ := history.Discover(history.DiscoverOpts{}, "")
-	var workDir string
-	for _, s := range allSessions {
-		if s.ID == sessionID {
-			workDir = s.Project
-			break
-		}
+	c, err := resumeCommand(sessionID, danger)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	c.Stdin = os.Stdin
+	c.Stdout = os.Stdout
+	c.Stderr = os.Stderr
+
+	if err := c.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Resume failed: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// explicitResumeRefusal is why a resume of the session id given must not run: none given (aimux resume ""
+// passes cobra's one-argument check), or cmd.ResumeRefusal's reason.
+func explicitResumeRefusal(sessionID string) error {
+	if sessionID == "" {
+		return errors.New("cannot resume: no session id given")
+	}
+	if refusal := cmd.ResumeRefusal(sessionID); refusal != "" {
+		return errors.New(refusal)
+	}
+	return nil
+}
+
+// resumeCommand is the command that resumes the session, or why it must not be resumed: every CLI path that
+// runs a resume (aimux resume, the sessions picker with or without fzf) builds it here, so none skips the check.
+func resumeCommand(sessionID string, danger bool) (*exec.Cmd, error) {
+	if err := explicitResumeRefusal(sessionID); err != nil {
+		return nil, err
+	}
+	workDir, err := sessionFolder(sessionID)
+	if err != nil {
+		return nil, err
 	}
 
 	claudeBin := "claude"
@@ -238,20 +267,26 @@ func resumeSession(sessionID string, danger bool) {
 	}
 
 	c := controller.ThroughHarnessWrapper(exec.Command(claudeBin, cmdArgs...), "claude", controller.ThisExecutable()) // #nosec G204
-	if workDir != "" {
-		if info, err := os.Stat(workDir); err == nil && info.IsDir() {
-			c.Dir = workDir
+	c.Dir = workDir
+	return c, nil
+}
+
+// sessionFolder is the folder a resume of the session runs in: the one it recorded (history.Session.ResumeDir),
+// "" when the session is not in history. A recorded folder that is not there is the error: run anywhere else, the
+// resume would not be the same session's work. aimux resume and its dry run both ask it.
+func sessionFolder(sessionID string) (string, error) {
+	allSessions, _ := history.Discover(history.DiscoverOpts{}, "")
+	for _, s := range allSessions {
+		if s.ID != sessionID {
+			continue
 		}
+		dir := s.ResumeDir()
+		if info, err := os.Stat(dir); dir != "" && (err != nil || !info.IsDir()) {
+			return "", fmt.Errorf("cannot resume: the session's folder %s is not there", dir)
+		}
+		return dir, nil
 	}
-
-	c.Stdin = os.Stdin
-	c.Stdout = os.Stdout
-	c.Stderr = os.Stderr
-
-	if err := c.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Resume failed: %v\n", err)
-		os.Exit(1)
-	}
+	return "", nil
 }
 
 // buildSpawnFn returns a function that spawns an agent via the provider's
@@ -459,13 +494,22 @@ func createWebServer(port int) *web.Server {
 		if spec.Shell == "/bin/sh" {
 			spec.Shell = cfg.ResolveShell()
 		}
+		// A profile that leaves out the owner's setup is recorded before it starts, or not started: the resume
+		// check knows it by that line alone.
+		ledgerDir := filepath.Join(home, ".aimux", "ledger")
+		recordedFirst, rerr := controller.RecordBeforeStart(ledgerDir, plan, time.Now())
+		if rerr != nil {
+			return spawn.LaunchResult{}, rerr
+		}
 		result, err := controller.ExecuteLocalLaunch(spec)
 		if err != nil {
 			return spawn.LaunchResult{}, err
 		}
-		// Recorded as started by aimux, with its profile: a ledger that cannot be written never fails a launch.
-		if rerr := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), plan, time.Now()); rerr != nil {
-			debuglog.Log("launch not recorded in the ledger: %v", rerr)
+		// Any other launch is recorded as started by aimux after it starts: a ledger that cannot be written never fails it.
+		if !recordedFirst {
+			if rerr := controller.RecordLaunch(ledgerDir, plan, time.Now()); rerr != nil {
+				debuglog.Log("launch not recorded in the ledger: %v", rerr)
+			}
 		}
 		return spawn.LaunchResult{TmuxSession: result.TmuxSession}, nil
 	})

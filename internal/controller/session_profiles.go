@@ -1,7 +1,11 @@
 package controller
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/zanetworker/aimux/internal/ledger"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -123,6 +127,8 @@ type shownProfile struct {
 	launcher   string // what of aimux started it
 	// ownerDefaults: the profile, still the one the session started from, loads the owner's own setup.
 	ownerDefaults bool
+	// current: the profile still resolves to the one the session started from.
+	current bool
 }
 
 // ProfileChangedNote is what stands for a profile's meaning when the profile is no longer the one the session
@@ -227,6 +233,7 @@ func (p *SessionProfiles) load() (map[string]shownProfile, error) {
 		default:
 			s.note = ProfileNote(*m)
 			s.ownerDefaults = m.Settings.InheritUser
+			s.current = true
 		}
 		shown[id] = s
 	}
@@ -253,4 +260,98 @@ func (p *SessionProfiles) DefaultMode(sessionID, configured string) string {
 		return ""
 	}
 	return configured
+}
+
+// CleanProfile is the name of the profile a session was started from when that profile does not load the owner's
+// own setup, or has changed or gone since (the same sessions DefaultMode gives no default); "" for any other
+// session. Resuming such a session with the owner's setup would load what the profile held back, so a frontend
+// refuses it. The ledger is read now and the answer comes from that reading alone, never from the one the lists
+// show, which a background refresh may replace with an older one; one that cannot be read is the error, since
+// that is not knowing, and so is a launch record the index could not read, which may be the one naming it.
+func (p *SessionProfiles) CleanProfile(sessionID string) (string, error) {
+	s, err := p.cleanOf(sessionID)
+	return s.name, err
+}
+
+// cleanOf is CleanProfile with whether that profile is still the one the session started from. Which profile a
+// session started from comes from the launcher's own ledger file, read line by line, never from the index, which
+// passes over lines it cannot use; the index must still open, since a ledger that cannot be read is not knowing.
+func (p *SessionProfiles) cleanOf(sessionID string) (shownProfile, error) {
+	if p == nil || sessionID == "" {
+		return shownProfile{}, nil
+	}
+	launches, err := launchRecords(p.LedgerDir)
+	if err != nil {
+		return shownProfile{}, err
+	}
+	if _, err := p.load(); err != nil {
+		return shownProfile{}, err
+	}
+	l, ok := launches[sessionID]
+	if !ok || l.Profile == "" {
+		return shownProfile{}, nil // started by hand, or by aimux from no profile: the owner's own setup
+	}
+	s := shownProfile{name: l.Profile}
+	if p.Resolve != nil {
+		if m, err := p.Resolve(l.Profile); err == nil && (l.ProfileDigest == "" || m.Digest() == l.ProfileDigest) {
+			s.ownerDefaults, s.current = m.Settings.InheritUser, true
+		}
+	}
+	if s.ownerDefaults {
+		return shownProfile{}, nil
+	}
+	return s, nil
+}
+
+// launchRecords is every launch the launcher's ledger file records, by session; a session keeps the profile it
+// was first recorded with. Each line must be a whole session line of this schema with a valid session id and its
+// profile and digest both or neither: any other (torn, of another schema or kind,
+// naming no session, or the last one without its newline) may be the record of a clean launch, so the file is
+// an error rather than read around it. A ledger folder that is not absolute (no home known) is not the one
+// launches were recorded in. No file is no launches.
+func launchRecords(dir string) (map[string]ledger.Line, error) {
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("no home folder, so the ledger cannot be found (%q)", dir)
+	}
+	file := filepath.Join(dir, LaunchWriter+".jsonl")
+	data, err := os.ReadFile(file) // #nosec G304 -- the ledger's own file under the owner's home
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]ledger.Line{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	bad := func(n int) error {
+		return fmt.Errorf("line %d of %s is not a launch record this build can read, and it may record a launch from a profile that leaves out your setup", n, file)
+	}
+	text := string(data)
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		return nil, bad(strings.Count(text, "\n") + 1)
+	}
+	launches := map[string]ledger.Line{}
+	var lines uint64 // launch lines read so far
+	for n, raw := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		if raw == "" {
+			continue
+		}
+		var l ledger.Line
+		if json.Unmarshal([]byte(raw), &l) != nil || l.Schema != ledger.Schema || l.Kind != ledger.KindSession ||
+			!sessionIDRE.MatchString(l.Session) || (l.Profile == "") != (l.ProfileDigest == "") {
+			return nil, bad(n + 1)
+		}
+		// Lines are numbered from 1, one by one: a number skipped is a line lost, which may be a clean launch.
+		if lines++; l.Seq != lines {
+			return nil, bad(n + 1)
+		}
+		// A session keeps the profile it was first recorded with: a later line without one never erases it, and
+		// one naming another profile is a conflict nothing can settle.
+		if was, seen := launches[l.Session]; seen && was.Profile != "" {
+			if l.Profile != "" && (l.Profile != was.Profile || l.ProfileDigest != was.ProfileDigest) {
+				return nil, bad(n + 1)
+			}
+			continue
+		}
+		launches[l.Session] = l
+	}
+	return launches, nil
 }

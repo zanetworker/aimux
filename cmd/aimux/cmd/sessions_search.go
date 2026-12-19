@@ -107,7 +107,7 @@ func runIndexedQuery(cmd *cobra.Command, query string, q sessionsIndexQuery, dir
 
 // activeWindow: a session written to more recently than this is probably open
 // in a terminal that live discovery could not identify.
-const activeWindow = 2 * time.Minute
+const activeWindow = controller.ActiveWindow
 
 // openSessionGuarded is openSession, except that it will not resume a session
 // that looks open elsewhere: resuming it would put two processes on one
@@ -118,7 +118,11 @@ func openSessionGuarded(id, title string, modTime time.Time, danger bool, focus 
 			return jumpedMsg(id, title, where)
 		}
 	}
-	if age := time.Since(modTime); !modTime.IsZero() && age < activeWindow {
+	// Whether it may be resumed at all comes first: the hint below names aimux resume.
+	if refusal := ResumeRefusal(id); refusal != "" {
+		return refusal
+	}
+	if age, recent := controller.RecentlyWritten(modTime, time.Now()); recent {
 		if title == "" {
 			title = id
 		}
@@ -146,10 +150,21 @@ func openSession(id, title string, danger bool, focus func(string) (string, bool
 			return jumpedMsg(id, title, where)
 		}
 	}
+	if refusal := ResumeRefusal(id); refusal != "" {
+		return refusal
+	}
 	if resume != nil {
 		resume(id, danger)
 	}
 	return ""
+}
+
+// ResumeRefusal is controller.ResumeRefusal over this user's ledger and
+// profiles: why the session must not be resumed, "" when it may. Every CLI
+// path that resumes a session or copies its resume command asks it first.
+func ResumeRefusal(id string) string {
+	home, _ := os.UserHomeDir()
+	return controller.ResumeRefusal(controller.NewSessionProfiles(home, profileDir()), id)
 }
 
 type searchResultJSON struct {
@@ -538,6 +553,10 @@ func newSessionsCopyResumeCmd() *cobra.Command {
 			d, err := ix.Detail(args[0], 0)
 			if err != nil {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), header+"   │   "+err.Error())
+				return nil
+			}
+			if refusal := ResumeRefusal(d.SessionID); refusal != "" { // the clipboard keeps what it had
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), header+"   │   "+refusal)
 				return nil
 			}
 			resumeCmd := clipboard.ResumeCommand(d.SessionID, d.CWD)

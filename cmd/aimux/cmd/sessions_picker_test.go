@@ -8,7 +8,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/search"
 	"github.com/zanetworker/aimux/internal/sessions"
 )
@@ -16,6 +19,8 @@ import (
 // pickerEnv builds a projects tree + index and points the picker helpers at it.
 func pickerEnv(t *testing.T) sessions.PickerState {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir()) // the resume check reads ~/.aimux/ledger: never the owner's
+	t.Setenv("AIMUX_PROFILE_DIR", "")
 	projects := t.TempDir()
 	write := func(project, id string, lines ...string) {
 		dir := filepath.Join(projects, project)
@@ -26,9 +31,9 @@ func pickerEnv(t *testing.T) sessions.PickerState {
 			t.Fatal(err)
 		}
 	}
-	write("-Users-me-research", "43ce13d4", `{"type":"user","entrypoint":"cli","cwd":"/Users/me/research","message":{"content":"add hypotheses to Ying's deck"}}`,
+	write("-Users-me-research", "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f", `{"type":"user","entrypoint":"cli","cwd":"/Users/me/research","message":{"content":"add hypotheses to Ying's deck"}}`,
 		`{"type":"custom-title","customTitle":"yingzhao-hypotheses"}`)
-	write("-tmp", "99fe04f2", `{"type":"user","entrypoint":"sdk-cli","cwd":"/tmp/x","message":{"content":"YOU ARE A SESSION ANALYZER. deck"}}`)
+	write("-tmp", "99fe04f2-7c3d-4e4f-a05b-3c4d5e6f7081", `{"type":"user","entrypoint":"sdk-cli","cwd":"/tmp/x","message":{"content":"YOU ARE A SESSION ANALYZER. deck"}}`)
 
 	db := filepath.Join(t.TempDir(), "search.db")
 	ix, err := search.Open(db)
@@ -65,12 +70,12 @@ func runSub(t *testing.T, args ...string) string {
 
 func TestPickerRows_BrowseHidesAutomatedUntilToggled(t *testing.T) {
 	st := pickerEnv(t)
-	if err := st.SetLive([]string{"43ce13d4"}); err != nil {
+	if err := st.SetLive([]string{"43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f"}); err != nil {
 		t.Fatal(err)
 	}
 
 	out := runSub(t, "rows", "--", "")
-	if strings.Contains(out, "99fe04f2") || !strings.Contains(out, "43ce13d4\t") {
+	if strings.Contains(out, "99fe04f2-7c3d-4e4f-a05b-3c4d5e6f7081") || !strings.Contains(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f\t") {
 		t.Errorf("browse rows should list only the human session:\n%s", out)
 	}
 	if strings.Count(strings.TrimSpace(out), "\n") != 0 {
@@ -83,7 +88,7 @@ func TestPickerRows_BrowseHidesAutomatedUntilToggled(t *testing.T) {
 	if err := st.Toggle("automated"); err != nil {
 		t.Fatal(err)
 	}
-	if out := runSub(t, "rows", "--", "deck"); !strings.Contains(out, "99fe04f2") {
+	if out := runSub(t, "rows", "--", "deck"); !strings.Contains(out, "99fe04f2-7c3d-4e4f-a05b-3c4d5e6f7081") {
 		t.Errorf("after ^a, query rows should include the automated session:\n%s", out)
 	}
 }
@@ -91,7 +96,7 @@ func TestPickerRows_BrowseHidesAutomatedUntilToggled(t *testing.T) {
 func TestPickerRows_QueryRanks(t *testing.T) {
 	pickerEnv(t)
 	out := runSub(t, "rows", "--", "Ying deck")
-	if !strings.HasPrefix(out, "43ce13d4\t") {
+	if !strings.HasPrefix(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f\t") {
 		t.Errorf("query rows: %q", out)
 	}
 	if out := runSub(t, "rows", "--", "zzzz"); strings.TrimSpace(out) != "" {
@@ -101,7 +106,7 @@ func TestPickerRows_QueryRanks(t *testing.T) {
 
 func TestPickerPreview(t *testing.T) {
 	pickerEnv(t)
-	out := runSub(t, "preview", "43ce13d4", "--", "deck")
+	out := runSub(t, "preview", "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f", "--", "deck")
 	for _, want := range []string{"yingzhao-hypotheses", "/Users/me/research", "MATCH", "STARTED WITH"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("preview missing %q:\n%s", want, out)
@@ -127,7 +132,7 @@ func TestRunPickerHelper_FastPath(t *testing.T) {
 		t.Errorf("handled=%v err=%v out=%q", handled, err, out.String())
 	}
 	out.Reset()
-	if handled, _ := RunPickerHelper([]string{"sessions", "rows", "--", "Ying"}, &out); !handled || !strings.HasPrefix(out.String(), "43ce13d4\t") {
+	if handled, _ := RunPickerHelper([]string{"sessions", "rows", "--", "Ying"}, &out); !handled || !strings.HasPrefix(out.String(), "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f\t") {
 		t.Errorf("rows fast path: handled=%v out=%q", handled, out.String())
 	}
 	for _, args := range [][]string{{"agents"}, {"sessions"}, {"sessions", "index"}, {}} {
@@ -155,16 +160,16 @@ func TestPickerRows_RespectScope(t *testing.T) {
 	if err := st.SetScope("/Users/me/elsewhere"); err != nil {
 		t.Fatal(err)
 	}
-	if out := runSub(t, "rows", "--", ""); strings.Contains(out, "43ce13d4") {
+	if out := runSub(t, "rows", "--", ""); strings.Contains(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f") {
 		t.Errorf("browse ignored the --dir scope:\n%s", out)
 	}
-	if out := runSub(t, "rows", "--", "deck"); strings.Contains(out, "43ce13d4") {
+	if out := runSub(t, "rows", "--", "deck"); strings.Contains(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f") {
 		t.Errorf("query ignored the --dir scope:\n%s", out)
 	}
 	if err := st.SetScope("/Users/me/research"); err != nil {
 		t.Fatal(err)
 	}
-	if out := runSub(t, "rows", "--", "deck"); !strings.Contains(out, "43ce13d4") {
+	if out := runSub(t, "rows", "--", "deck"); !strings.Contains(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f") {
 		t.Errorf("in-scope session missing:\n%s", out)
 	}
 }
@@ -195,7 +200,7 @@ func TestPickerRows_SemanticModeFallsBackToKeywordWithoutKey(t *testing.T) {
 	if err := st.SetMode("semantic"); err != nil {
 		t.Fatal(err)
 	}
-	if out := runSub(t, "rows", "--", "Ying deck"); !strings.HasPrefix(out, "43ce13d4\t") {
+	if out := runSub(t, "rows", "--", "Ying deck"); !strings.HasPrefix(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f\t") {
 		t.Errorf("semantic rows without a key should still answer (keyword): %q", out)
 	}
 }
@@ -209,19 +214,19 @@ func TestPickerRows_LiveOnly(t *testing.T) {
 	if out := runSub(t, "rows", "--", ""); strings.TrimSpace(out) != "" {
 		t.Errorf("live-only with no live sessions should be empty:\n%s", out)
 	}
-	if err := st.SetLive([]string{"43ce13d4"}); err != nil {
+	if err := st.SetLive([]string{"43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f"}); err != nil {
 		t.Fatal(err)
 	}
-	if out := runSub(t, "rows", "--", ""); !strings.HasPrefix(out, "43ce13d4\t") {
+	if out := runSub(t, "rows", "--", ""); !strings.HasPrefix(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f\t") {
 		t.Errorf("live session missing from live-only browse:\n%s", out)
 	}
-	if out := runSub(t, "rows", "--", "deck"); !strings.HasPrefix(out, "43ce13d4\t") {
+	if out := runSub(t, "rows", "--", "deck"); !strings.HasPrefix(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f\t") {
 		t.Errorf("live session missing from live-only search:\n%s", out)
 	}
 	if err := st.SetLive([]string{"someone-else"}); err != nil {
 		t.Fatal(err)
 	}
-	if out := runSub(t, "rows", "--", "deck"); strings.Contains(out, "43ce13d4") {
+	if out := runSub(t, "rows", "--", "deck"); strings.Contains(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f") {
 		t.Errorf("non-live session shown in live-only search:\n%s", out)
 	}
 }
@@ -243,8 +248,8 @@ func TestCopyResume_CopiesCommandWithFullPath(t *testing.T) {
 	copyToClipboard = func(s string) error { copied = s; return nil }
 	defer func() { copyToClipboard = orig }()
 
-	out := runSub(t, "copy-resume", "43ce13d4")
-	want := "cd '/Users/me/research' && claude --resume '43ce13d4'"
+	out := runSub(t, "copy-resume", "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f")
+	want := "cd '/Users/me/research' && claude --resume '43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f'"
 	if copied != want {
 		t.Errorf("copied %q, want %q", copied, want)
 	}
@@ -265,7 +270,7 @@ func TestRunPickerHelper_CopyResumeIsFast(t *testing.T) {
 	copyToClipboard = func(string) error { return nil }
 	defer func() { copyToClipboard = orig }()
 	var out bytes.Buffer
-	if handled, err := RunPickerHelper([]string{"sessions", "copy-resume", "43ce13d4"}, &out); !handled || err != nil {
+	if handled, err := RunPickerHelper([]string{"sessions", "copy-resume", "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f"}, &out); !handled || err != nil {
 		t.Errorf("copy-resume should use the fast path: handled=%v err=%v", handled, err)
 	}
 }
@@ -296,7 +301,7 @@ func TestCopyResume_NoteOnItsOwnLine(t *testing.T) {
 	orig := copyToClipboard
 	copyToClipboard = func(string) error { return nil }
 	defer func() { copyToClipboard = orig }()
-	lines := strings.Split(strings.TrimSpace(runSub(t, "copy-resume", "43ce13d4")), "\n")
+	lines := strings.Split(strings.TrimSpace(runSub(t, "copy-resume", "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f")), "\n")
 	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "✓ copied: ") {
 		t.Errorf("copy note should be its own header line, got %q", lines)
 	}
@@ -324,8 +329,52 @@ func TestPickerRows_DoNotRescanPerKeystroke(t *testing.T) {
 		if out := runSub(t, "rows", "--", "zanzibar"); strings.Contains(out, "5a5a5a5a") {
 			t.Errorf("%s: rows scanned session files on a keystroke:\n%s", mode, out)
 		}
-		if out := runSub(t, "rows", "--", "deck"); !strings.HasPrefix(out, "43ce13d4\t") {
+		if out := runSub(t, "rows", "--", "deck"); !strings.HasPrefix(out, "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f\t") {
 			t.Errorf("%s: indexed session missing:\n%s", mode, out)
 		}
+	}
+}
+
+// copy-resume asks the same resume check as every other resume path: a
+// session started from a profile that leaves out the owner's setup gets no
+// resume command and the clipboard keeps what it had; a plain session's is
+// copied.
+func TestCopyResume_RefusesACleanProfileSession(t *testing.T) {
+	pickerEnv(t)
+	var copied string
+	orig := copyToClipboard
+	copyToClipboard = func(s string) error { copied = s; return nil }
+	defer func() { copyToClipboard = orig }()
+	const id = "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f"
+	ledgerDir := filepath.Join(os.Getenv("HOME"), ".aimux", "ledger")
+	base, err := profile.Resolve("base", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.RecordLaunch(ledgerDir, controller.HostLaunch{Profile: "base", Digest: base.Digest(), Harness: "claude-code", Session: id}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	out := runSub(t, "copy-resume", id)
+	if copied != "" {
+		t.Errorf("clean session: copied %q", copied)
+	}
+	if !strings.Contains(out, "aimux spawn --profile base") {
+		t.Errorf("clean session: output %q, want the refusal", out)
+	}
+}
+
+func TestCopyResume_CopiesAPlainSession(t *testing.T) {
+	pickerEnv(t)
+	var copied string
+	orig := copyToClipboard
+	copyToClipboard = func(s string) error { copied = s; return nil }
+	defer func() { copyToClipboard = orig }()
+	const id = "43ce13d4-5a1b-4c2d-8e3f-1a2b3c4d5e6f"
+	if err := controller.RecordLaunch(filepath.Join(os.Getenv("HOME"), ".aimux", "ledger"), controller.PlainHostLaunch("claude").WithSession(id), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	runSub(t, "copy-resume", id)
+	if !strings.Contains(copied, "claude --resume '"+id+"'") {
+		t.Errorf("plain session: copied %q", copied)
 	}
 }

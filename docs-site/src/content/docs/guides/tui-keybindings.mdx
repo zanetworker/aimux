@@ -98,7 +98,7 @@ A session that is open leads its title with what it is doing: **needs you** (in 
 | `a` / `v` | Cycle annotation (achieved, partial, failed, abandoned) |
 | `f` | Set failure-mode tag |
 | `N` | Add/edit note |
-| `C` | Copy the session's resume command (`cd <project> && claude --resume <id>`) to the clipboard |
+| `C` | Copy the session's resume command (`cd <folder> && claude --resume <id>`) to the clipboard. The folder is the working directory recorded in the session, else the project path rebuilt from the transcript's folder name. A session that started from a clean profile gets no command (see [Profiles](/guides/profiles/#resuming-a-session-that-started-clean)) |
 | `p` | Toggle trace preview pane |
 | `d` | Delete session (with confirmation) |
 | `D` | Cleanup mode (find duplicates/empty sessions) |
