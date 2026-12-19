@@ -279,6 +279,39 @@ type reportedUsage struct {
 		FiveMinute *int `json:"ephemeral_5m_input_tokens"`
 		OneHour    *int `json:"ephemeral_1h_input_tokens"`
 	} `json:"cache_creation"`
+	// Iterations lists each model call inside the answer; advisor calls are the ones of type advisor_message. It is
+	// decoded on its own, so a list of a shape this reader does not know costs the advisor figures only.
+	Iterations json.RawMessage `json:"iterations"`
+}
+
+type usageIteration struct {
+	Type                     string `json:"type"`
+	Model                    string `json:"model"`
+	InputTokens              int    `json:"input_tokens"`
+	CacheReadInputTokens     int    `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int    `json:"cache_creation_input_tokens"`
+	OutputTokens             int    `json:"output_tokens"`
+}
+
+// advisorOf sums the advisor calls in a list of iterations.
+func advisorOf(iterations []usageIteration) advisorUsage {
+	var a advisorUsage
+	for _, it := range iterations {
+		if it.Type != "advisor_message" {
+			continue
+		}
+		if a.Calls == 0 {
+			a.Model = it.Model
+		} else if a.Model != it.Model {
+			a.Model = ""
+		}
+		a.Calls++
+		a.InputTokens += it.InputTokens
+		a.CacheReadInputTokens += it.CacheReadInputTokens
+		a.CacheCreationInputTokens += it.CacheCreationInputTokens
+		a.OutputTokens += it.OutputTokens
+	}
+	return a
 }
 
 func (u *usageReader) record(m messageUsage) {
@@ -300,6 +333,14 @@ func (u *usageReader) record(m messageUsage) {
 		if figure.from != nil {
 			*figure.to = *figure.from
 			u.known = true // a count was read, even a zero; a usage object with none leaves it unknown
+		}
+	}
+	if raw := bytes.TrimSpace(m.Usage.Iterations); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		// Each list restates the answer's calls so far: the latest replaces the last, never adds to it. One that
+		// cannot be read leaves the last good reading, a count that is short at worst.
+		var iterations []usageIteration
+		if json.Unmarshal(raw, &iterations) == nil {
+			u.usage.advisor = advisorOf(iterations)
 		}
 	}
 	if c := m.Usage.CacheCreation; c != nil {

@@ -143,8 +143,17 @@ type Line struct {
 	// Nil when the answer did not split them (the mix is unknown); zero when every write was five-minute.
 	CacheWrite1h *int64 `json:"aimux.usage.cache_write_1h_input_tokens,omitempty"`
 	// Partial: some usage arrived and the final figures never did, so the counts are what was seen, not the whole.
-	Partial   bool `json:"aimux.usage.partial,omitempty"`
-	Estimated bool `json:"aimux.usage.estimated,omitempty"`
+	Partial bool `json:"aimux.usage.partial,omitempty"`
+	// The advisor calls the answer made (Claude Code's advisor tool: the executor consults another model inside the
+	// same request). Their tokens are not in the figures above and are priced at AdvisorModel's rates; the input is
+	// the advisor's whole prompt, cached parts included. AdvisorModel is empty when the calls named more than one.
+	AdvisorModel        string `json:"aimux.advisor.model,omitempty"`
+	AdvisorCalls        int64  `json:"aimux.advisor.calls,omitempty"`
+	AdvisorInputTokens  int64  `json:"aimux.advisor.input_tokens,omitempty"`
+	AdvisorOutputTokens int64  `json:"aimux.advisor.output_tokens,omitempty"`
+	AdvisorCacheRead    int64  `json:"aimux.advisor.cache_read_input_tokens,omitempty"`
+	AdvisorCacheWrite   int64  `json:"aimux.advisor.cache_write_input_tokens,omitempty"`
+	Estimated           bool   `json:"aimux.usage.estimated,omitempty"`
 	// UsageUnknown: the answer carried no token figures, so the zeros above are not a measurement.
 	UsageUnknown bool  `json:"aimux.usage.unknown,omitempty"`
 	TTFBMillis   int64 `json:"aimux.ttfb_ms,omitempty"` // -1: no byte was sent

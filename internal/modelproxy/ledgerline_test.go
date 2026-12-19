@@ -348,3 +348,38 @@ func TestFinishModelCall_CacheWriteLifetimeAndPartial(t *testing.T) {
 		t.Fatalf("unsplit and partial: %+v", call)
 	}
 }
+
+// Advisor calls go on the line apart from the executor's figures, with the advisor model, so they are priced at its
+// rates; the input is the advisor's whole prompt, cached parts included, as the executor's is. No advisor, no fields.
+func TestFinishModelCall_Advisor(t *testing.T) {
+	usage := Usage{InputTokens: 10, OutputTokens: 5,
+		advisor: advisorUsage{Model: "claude-fable-5-2", Calls: 2, InputTokens: 30000, CacheReadInputTokens: 31000, CacheCreationInputTokens: 200, OutputTokens: 1200}}
+	var call ledger.Line
+	finishModelCall(&call, time.Now(), 0, usage, "", 200)
+	if call.AdvisorModel != "claude-fable-5-2" || call.AdvisorCalls != 2 || call.AdvisorInputTokens != 61200 ||
+		call.AdvisorCacheRead != 31000 || call.AdvisorCacheWrite != 200 || call.AdvisorOutputTokens != 1200 {
+		t.Fatalf("advisor fields: %+v", call)
+	}
+	if call.InputTokens != 10 || call.OutputTokens != 5 {
+		t.Errorf("executor figures changed: in %d out %d", call.InputTokens, call.OutputTokens)
+	}
+	call = ledger.Line{}
+	finishModelCall(&call, time.Now(), 0, Usage{InputTokens: 10, OutputTokens: 5}, "", 200)
+	if call.AdvisorCalls != 0 || call.AdvisorModel != "" || call.AdvisorInputTokens != 0 {
+		t.Fatalf("no advisor: %+v", call)
+	}
+}
+
+// The advisor's model name is what the answer said: it goes on the line through the same check as every model name,
+// so a name the ledger would not take is left out, never written as it came.
+func TestFinishModelCall_AdvisorModelIsChecked(t *testing.T) {
+	usage := Usage{advisor: advisorUsage{Model: "claude fable\n5-2 <x>", Calls: 1, InputTokens: 10, OutputTokens: 1}}
+	var call ledger.Line
+	finishModelCall(&call, time.Now(), 0, usage, "", 200)
+	if call.AdvisorModel != ledgerModel(usage.advisor.Model) || call.AdvisorModel == usage.advisor.Model {
+		t.Fatalf("advisor model %q written as it came; want it checked (%q)", call.AdvisorModel, ledgerModel(usage.advisor.Model))
+	}
+	if call.AdvisorCalls != 1 {
+		t.Errorf("the counts stay when the name is dropped: %+v", call)
+	}
+}

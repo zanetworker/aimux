@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zanetworker/aimux/internal/cost"
 	"github.com/zanetworker/aimux/internal/ledger"
 )
 
@@ -187,5 +188,49 @@ func TestCallPrice_OneHourCountHeldToTheTotal(t *testing.T) {
 	l.CacheWrite1h = &under
 	if p := CallPrice(l); !near(p.USD, 1000*5.00/1e6) {
 		t.Errorf("negative one-hour count: %v; want all 1000 at the five-minute rate", p.USD)
+	}
+}
+
+// Advisor calls are priced at the advisor model's rates and added to the executor's price; an advisor part that
+// cannot be priced (a model without a price, or calls on more than one model) makes the price a floor, never free.
+func TestCallPrice_Advisor(t *testing.T) {
+	base := ledger.Line{ResponseModel: "claude-sonnet-5-5", InputTokens: 1000, OutputTokens: 100}
+	executor := CallPrice(base)
+	if !executor.Priced || executor.Floor {
+		t.Fatalf("executor alone: %+v", executor)
+	}
+	with := base
+	with.AdvisorModel, with.AdvisorCalls = "claude-opus-5-5", 1
+	with.AdvisorInputTokens, with.AdvisorCacheRead, with.AdvisorCacheWrite, with.AdvisorOutputTokens = 50000, 40000, 2000, 700
+	advisorOnly := cost.CalculateRequestSplit("claude-opus-5-5", 50000-40000-2000, 700, 40000, 2000, 0)
+	got := CallPrice(with)
+	if !got.Priced || math.Abs(got.USD-(executor.USD+advisorOnly)) > 1e-12 {
+		t.Fatalf("with advisor: %+v; want %v (executor %v + advisor %v)", got, executor.USD+advisorOnly, executor.USD, advisorOnly)
+	}
+	if advisorOnly <= 0 {
+		t.Fatal("the advisor's part should cost something")
+	}
+	for name, l := range map[string]ledger.Line{
+		"unpriced advisor model": func() ledger.Line { l := with; l.AdvisorModel = "some-unpriced-model"; return l }(),
+		"more than one model":    func() ledger.Line { l := with; l.AdvisorModel = ""; return l }(),
+	} {
+		p := CallPrice(l)
+		if !p.Priced || !p.Floor || math.Abs(p.USD-executor.USD) > 1e-12 {
+			t.Errorf("%s: %+v; want the executor's price as a floor", name, p)
+		}
+	}
+}
+
+// The advisor's cache writes carry no lifetime, so they are priced at the five-minute rate and the price is a floor;
+// with none, a priced advisor leaves the price exact.
+func TestCallPrice_AdvisorCacheWritesAreAFloor(t *testing.T) {
+	l := ledger.Line{ResponseModel: "claude-sonnet-5-5", InputTokens: 1000, OutputTokens: 100,
+		AdvisorModel: "claude-opus-5-5", AdvisorCalls: 1, AdvisorInputTokens: 5000, AdvisorOutputTokens: 100}
+	if p := CallPrice(l); !p.Priced || p.Floor {
+		t.Fatalf("no advisor cache writes: %+v; want exact", p)
+	}
+	l.AdvisorCacheWrite = 1
+	if p := CallPrice(l); !p.Floor {
+		t.Fatalf("one advisor cache write: %+v; want a floor", p)
 	}
 }
