@@ -51,6 +51,10 @@ func LedgerName(port int) string {
 func startModelCall(table *turns, facts CallFacts, engine, responseModel string) (call, change *ledger.Line) {
 	role := RoleOf(facts)
 	side := role != RoleMain
+	if facts.Caller != "" {
+		// Only the line's label: the turn and the side were taken from the routing role above.
+		role = RoleAimux
+	}
 	turn, from := table.nextOn(facts.Session, side, facts.StartsTurn, facts.Prompts, facts.LastFingerprint, engine)
 	if from != "" {
 		change = &ledger.Line{

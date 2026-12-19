@@ -56,7 +56,10 @@ const (
 	RoleMain       = "main"       // the session's main conversation
 	RoleSubagent   = "subagent"   // a subagent's own conversation
 	RoleBackground = "background" // a call the harness makes on the side, outside any conversation
-	RoleAimux      = "aimux"      // a call aimux makes for itself (naming, detection), counted apart from sessions
+	// RoleAimux labels the ledger line of a call aimux makes for itself (naming, detection), so its cost is counted
+	// apart. It is never what RoleOf returns: routing reads RoleOf, and a caller's name must not change where a
+	// call goes.
+	RoleAimux = "aimux"
 )
 
 // RoleOf is the role of a call, from its facts alone. A request does not say which kind of subagent sent it, so
@@ -64,8 +67,6 @@ const (
 // still its main conversation.
 func RoleOf(f CallFacts) string {
 	switch {
-	case f.Caller != "":
-		return RoleAimux
 	case f.Agent != "":
 		return RoleSubagent
 	case !f.SessionFromBody, f.SideWork:
@@ -98,6 +99,8 @@ func callFactsOfMessages(r *http.Request, request messageRequest, effort string)
 	// Through the sandbox entrance who the caller is comes from its lease, whatever the request says.
 	if lease, ok := leaseOf(r); ok {
 		facts.Session, facts.Place, facts.Sandbox, facts.Profile = lease.Session, ledger.PlaceSandbox, lease.Sandbox, lease.Profile
+		// A sandbox cannot say it is aimux: its calls are counted as the session the lease names.
+		facts.Caller = ""
 	}
 
 	facts.StartsTurn, facts.Prompts, facts.LastFingerprint, facts.ToolsReturned = requestFacts(request.Messages)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -128,6 +129,10 @@ type CLI struct {
 	BaseURL string
 }
 
+// otherRoutes are the environment variables that would give claude -p another route than the model proxy: another
+// credential, or a cloud provider instead of the base URL.
+var otherRoutes = []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY"}
+
 // callerPattern is what a caller name may be: it goes into a header, so nothing that could break one.
 var callerPattern = regexp.MustCompile(`^[a-z][a-z0-9:_-]{0,40}$`)
 
@@ -139,6 +144,12 @@ func (b *CLI) command(ctx context.Context, dir string, req Request) *exec.Cmd {
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
 	if b.BaseURL != "" {
+		// Through the model proxy claude -p signs in with its own login, as the owner's sessions do there: another
+		// route's credentials or provider switch would either go to the proxy or send the call around it.
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool {
+			name, _, _ := strings.Cut(kv, "=")
+			return slices.Contains(otherRoutes, name)
+		})
 		cmd.Env = append(cmd.Env, "ANTHROPIC_BASE_URL="+b.BaseURL)
 	}
 	if callerPattern.MatchString(req.Caller) {

@@ -1,0 +1,49 @@
+---
+title: Evals
+description: Find where you corrected your agents, so the fixes can stay fixed
+---
+
+aimux's eval engine learns from the moments you correct an agent ("no, use X", "I don't see it", "give me proof").
+It reads your finished sessions, records each correction, and, in later releases, turns them into fixes to your
+setup with a test that checks each fix keeps holding. You never label anything by hand: a detector finds the
+corrections and you review what it found.
+
+This release records the corrections. Reviewing them and turning them into fixes come next.
+
+## Recording corrections
+
+```bash
+aimux evals detect              # read finished sessions from the last 7 days, at most 20 per run
+aimux evals detect --since 24h --limit 50
+aimux evals corrections         # what was found, newest first
+aimux evals corrections --since all --json
+```
+
+`aimux evals detect` reads Claude Code sessions that have finished (untouched for `--idle`, 30 minutes by default)
+and changed within `--since`, newest first and at most `--limit` of them. For each it makes a short digest (your
+messages, the agent's replies and tool calls, clipped, with common secret shapes replaced by `[redacted]`) and asks a
+model (`--model`, Sonnet by default) where you corrected the agent. The model only names turns: what you said and
+what you had asked are copied from the transcript itself, never from the model's answer.
+
+- A session is read once, and again only when its transcript changes.
+- A session with no message you typed (an automated run) costs no model call.
+- Sessions still active, and finished ones over the limit, are left for a later run; the command says how many.
+- A session whose reading fails is read again next time.
+
+Corrections are kept in `~/.aimux/evaluations/corrections.jsonl` (yours alone: the folder is 0700, the files 0600),
+one per line, never edited. Each says the session and the turn whose answer you corrected, what you had asked, an
+excerpt of what the agent did, your words, whether it was an error or a preference, and its failure type. Failure
+types come from continuous learning's list (`~/.claude/cl-failure-clusters.json`) when it is there; a correction
+that fits none may propose a new one (`new:<name>`).
+
+## What it costs
+
+The detector's calls go through your installed model proxy as aimux's own work, so they are counted like any other
+call: `aimux cost --by role` shows them on the `aimux` row. The command refuses to run when the model proxy does not
+answer, rather than spend unmetered. It runs `claude -p` with your own Claude login, the way your sessions through
+the proxy do.
+
+## Running it regularly
+
+Nothing runs it on a schedule yet. A launchd job or cron entry that runs `aimux evals detect` once or twice a day is
+enough; continuous learning's own hook keeps running beside it until aimux's findings are trusted.

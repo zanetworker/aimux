@@ -24,6 +24,7 @@ export default defineConfig({
 						{ label: 'Tracing & Annotations', slug: 'guides/tracing' },
 						{ label: 'Cost Tracking', slug: 'guides/cost-tracking' },
 						{ label: 'Session Timeline', slug: 'guides/session-timeline' },
+						{ label: 'Evals', slug: 'guides/evals' },
 						{ label: 'Notifications', slug: 'guides/notifications' },
 						{ label: 'Plugins', slug: 'guides/plugins' },
 						{ label: 'Tasks Integration', slug: 'guides/tasks' },
