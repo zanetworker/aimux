@@ -83,7 +83,8 @@ func TestEndReview_P0OrP1SendsTheTaskBackToAFix(t *testing.T) {
 }
 
 // round runs one fix and one review with blocking findings.
-func round(t *testing.T, s *Store, blocking int) Review {
+// roundAt runs one fix and its review, the review finding P1s at the given lines of a.go.
+func roundAt(t *testing.T, s *Store, lines ...int) Review {
 	t.Helper()
 	ctx := context.Background()
 	if _, a, err := s.ClaimNext(ctx, next); err == nil {
@@ -94,8 +95,8 @@ func round(t *testing.T, s *Store, blocking int) Review {
 		t.Fatalf("review claim: %v", err)
 	}
 	var f []Finding
-	for range blocking {
-		f = append(f, Finding{Severity: "P1", File: "a.go", Line: 1, Summary: "x"})
+	for _, line := range lines {
+		f = append(f, Finding{Severity: "P1", File: "a.go", Line: line, Summary: "x"})
 	}
 	r, err := s.EndReview(ctx, a.ID, a.Generation, "head-1", f)
 	if err != nil {
@@ -104,35 +105,46 @@ func round(t *testing.T, s *Store, blocking int) Review {
 	return r
 }
 
-func TestEndReview_ThreeRoundsThenTheOwner(t *testing.T) {
+// While each review finds new P0 or P1 problems the task goes back for a fix, past three rounds, up to the
+// ceiling of ten.
+func TestEndReview_NewBlockingFindingsGoOnToTheCeiling(t *testing.T) {
 	s, _ := openTemp(t)
 	ctx := context.Background()
 	tk := readyBranch(t, s)
-	// The same number of blocking findings each round: no progress, so three rounds.
-	for i := range 3 {
-		r := round(t, s, 2)
-		if r.Round != i+1 {
-			t.Fatalf("round = %d, want %d", r.Round, i+1)
+	for i := range MaxRounds - 1 {
+		r := roundAt(t, s, 100*(i+1)) // a new place each round
+		if r.Round != i+1 || r.Stop != "" {
+			t.Fatalf("round %d = %+v; want it to go back for a fix", i+1, r)
+		}
+		if got, _ := s.List(ctx, Filter{Status: task.StatusPending}); len(got) != 1 {
+			t.Fatalf("after round %d: %+v", i+1, got)
 		}
 	}
+	r := roundAt(t, s, 100*MaxRounds)
+	if r.Round != MaxRounds || r.Stop != StopCeiling {
+		t.Fatalf("round %d = %+v; want it stopped at the ceiling", MaxRounds, r)
+	}
 	if got, _ := s.List(ctx, Filter{Status: task.StatusBlocked}); len(got) != 1 || got[0].ID != tk.ID {
-		t.Fatalf("after three rounds without progress the task should wait for the owner: %+v", got)
+		t.Fatalf("after the ceiling: %+v", got)
 	}
 }
 
-func TestEndReview_UpToFiveRoundsWhileFindingsFall(t *testing.T) {
+// A P0 or P1 the fix was asked to fix that comes back, in the same file within a few lines, is the fix stuck: more
+// rounds would not help, so the task goes to the owner. Another place in the file is progress.
+func TestEndReview_StuckWhenAFindingComesBack(t *testing.T) {
 	s, _ := openTemp(t)
 	ctx := context.Background()
 	readyBranch(t, s)
-	for _, blocking := range []int{5, 4, 3, 2} { // falling: rounds 4 and 5 are allowed
-		round(t, s, blocking)
+	roundAt(t, s, 10)
+	if r := roundAt(t, s, 200); r.Stop != "" { // elsewhere in a.go
+		t.Fatalf("a new place = %+v; want another fix", r)
 	}
-	if got, _ := s.List(ctx, Filter{Status: task.StatusPending}); len(got) != 1 {
-		t.Fatalf("after four falling rounds the task should go back for a fix: %+v", got)
+	r := roundAt(t, s, 215) // round 2's problem, a few lines on
+	if r.Stop != StopStuck {
+		t.Fatalf("a finding that came back = %+v; want stuck", r)
 	}
-	round(t, s, 1) // round 5, still blocking: the last
 	if got, _ := s.List(ctx, Filter{Status: task.StatusBlocked}); len(got) != 1 {
-		t.Fatalf("five rounds is the most: %+v", got)
+		t.Fatalf("after stuck: %+v", got)
 	}
 }
 
@@ -286,5 +298,30 @@ func TestRetry_AReviewBlockedOnAnUnknownFixerGoesBackForANewFix(t *testing.T) {
 	}
 	if got, _ := s.List(ctx, Filter{Status: task.StatusPending}); len(got) != 1 {
 		t.Fatalf("a fix of unknown provenance should be made again: %+v", got)
+	}
+}
+
+// stuck: the same file, within 20 lines either way; a finding with no line is never taken for the same one.
+func TestStuck(t *testing.T) {
+	at := func(file string, line int) []Finding {
+		return []Finding{{Severity: "P1", File: file, Line: line, Summary: "x"}}
+	}
+	for _, tc := range []struct {
+		name        string
+		before, now []Finding
+		want        bool
+	}{
+		{"20 lines on", at("a.go", 100), at("a.go", 120), true},
+		{"21 lines on", at("a.go", 100), at("a.go", 121), false},
+		{"20 lines back", at("a.go", 120), at("a.go", 100), true},
+		{"21 lines back", at("a.go", 121), at("a.go", 100), false},
+		{"another file", at("a.go", 100), at("b.go", 100), false},
+		{"no line now", at("a.go", 1), at("a.go", 0), false},
+		{"no line before", at("a.go", 0), at("a.go", 1), false},
+		{"a P2 now", at("a.go", 100), []Finding{{Severity: "P2", File: "a.go", Line: 100, Summary: "x"}}, false},
+	} {
+		if got := stuck(tc.before, tc.now); got != tc.want {
+			t.Errorf("%s: stuck = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

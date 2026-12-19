@@ -68,16 +68,16 @@ The issue
   the overview hint ending `Esc:back`.
 
 Why
-  The review rounds are used up; round 3 still has 1 P0/P1 open.
+  Stuck: a P0/P1 the last fix was asked to fix came back in round 3 (1 P0/P1 open), so more rounds would not help.
 
 Branch    task/t-510a994e1bdec236 · 3 commits on main · 3 files, +119 −13
           tip e2cabbeb772a, the commit the last review read
 Worktree  ~/src/aimux-worktrees/tasks/t-510a994e1bdec236
 
 Rounds
-  1  claude-opus-5-5 · 87dfcc9b · $0.84   gpt-6.3-astra · changes requested: 1 P1, 1 P2
-  2  claude-opus-5-5 · 880a0891 · $0.47   gpt-6.3-astra · changes requested: 1 P1, 1 P2
-  3  claude-opus-5-5 · e2cabbeb · $0.45   gpt-6.3-astra · changes requested: 1 P1, 1 P3
+  1  claude-opus-5-5 · 87dfcc9b · $0.84   gpt-6.3-astra · $0.61 · changes requested: 1 P1, 1 P2
+  2  claude-opus-5-5 · 880a0891 · $0.47   gpt-6.3-astra · $0.58 · changes requested: 1 P1, 1 P2
+  3  claude-opus-5-5 · e2cabbeb · $0.45   gpt-6.3-astra · $0.17 · changes requested: 1 P1, 1 P3
   Spent $3.12 over 6 sessions
 
 Findings of round 3
@@ -100,7 +100,7 @@ What you can do
 
 - **Why** says what the task waits for, or why it waits for you: in the runner's own words when it stopped a task (changes of yours in the worktree, a branch that lost its fix), or the findings still open when the reviews ran out.
 - **Branch** is what the change is: its commits and lines against `main`, and whether the branch is still at the commit the last review read. An approval covers that commit only: a branch that moved since, or is not in this clone, is **changed since review**, not ready to merge.
-- **Rounds** is one row per fix and its review: the fix's model, commit and cost (from the ledger), the review's model and verdict with its findings by severity. Fixes from before aimux recorded their commit say so.
+- **Rounds** is one row per fix and its review: the fix's model, commit and cost (from the ledger), the review's model, cost and verdict with its findings by severity. Fixes from before aimux recorded their commit say so.
 - **Findings** are the last round's in full, each with the command that shows its file's change; `--rounds` shows every round's.
 - **Read it** and **What you can do** are commands to copy. For an approved task the screen names the commit the review read, not the branch, which can move after you look; you merge that commit into `main` with your own git command. The `git` commands run in the clone you ran `get` from; outside a clone of the task's repository, the branch is not shown.
 
@@ -147,7 +147,14 @@ When a task's branch is ready and the `review` role is set, the next `aimux task
 | P2 | should be better | noted |
 | P3 | a nit | noted |
 
-A review with no P0 or P1 makes the task ready to merge. One with a P0 or P1 sends it back: the next fix session reads those findings in its prompt. That goes on for up to three rounds, and up to five while each review finds fewer P0 and P1 than the one before. After that the task needs you.
+A review with no P0 or P1 makes the task ready to merge. One with a P0 or P1 sends it back: the next fix session reads those findings in its prompt. That goes on while reviews keep finding P0 or P1 problems; P2 and P3 findings never keep it going. It stops, and the task needs you, when:
+
+- **stuck**: a P0 or P1 the last fix was asked to fix comes back in the next review (the same file, within 20 lines), since more rounds would not help;
+- **ceiling**: ten rounds, whatever they find. This also bounds what a task can cost: at the rounds seen so far (under $1 a fix, under $1 a review), ten rounds stay under about $15.
+
+`aimux tasks get` says which, under Why.
+
+While a session runs, `aimux tasks start` says what it is running, the model and where, with the commands to follow it (`aimux timeline <session>`) and stop it (Ctrl+C), then a line every minute, so a long session is not taken for a hang.
 
 The reviewer works in a disposable checkout of the task's branch as it is when the review starts, which aimux deletes afterwards: nothing it does reaches the task's worktree or any file of yours. Its verdict is about that commit (`aimux tasks get` shows which): if the branch moves while it reviews, the verdict does not count. Its model must be another vendor's than the model that made the fix, as recorded when the fix ran, so changing your settings later does not change who the fixer was. The branch must still hold the ready fix, or the review does not run. A fix made before aimux recorded vendors has none to compare: `aimux tasks retry` then has the fix made again, rather than reviewed by a model that might be its own vendor's. A review that writes no findings list, or a file that is not a plain one, is not taken as a verdict: the review is tried again.
 

@@ -126,7 +126,7 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 			fix := fmt.Sprintf("%s · %s · %s", model, commit, dollars(r.Fix.Cost))
 			review := dim("waiting for its review")
 			if r.Review != nil {
-				review = fmt.Sprintf("%s · %s", modelName(r.Review.Model), r.Verdict) + counts(r.Counts, o.color)
+				review = fmt.Sprintf("%s · %s · %s", modelName(r.Review.Model), dollars(r.Review.Cost), r.Verdict) + counts(r.Counts, o.color)
 			}
 			rows = append(rows, [2]string{fmt.Sprintf("%d  %s", r.N, fix), review})
 		}

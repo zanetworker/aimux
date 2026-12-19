@@ -59,7 +59,7 @@ func TestWriteTaskDetail(t *testing.T) {
 	order := []string{"System view: footer says", "zanetworker/aimux#348 · bug · p2 · needs you", "The issue", "Esc should cancel the preview",
 		"Why", "round 3 still has 1 P0/P1 open", "Branch    task/t-510a994e1bdec236 · 3 commits on main · 3 files, +119 −13",
 		"tip e2cabbeb33dd, the commit the last review read", "Worktree  /wt/t-510a994e1bdec236",
-		"Rounds", "1  claude-opus-5-5 · 87dfcc9b · $0.84", "gpt-6.3-astra · changes requested: 1 P1, 1 P3", "Spent $3.12 over 6 sessions",
+		"Rounds", "1  claude-opus-5-5 · 87dfcc9b · $0.84", "gpt-6.3-astra · $0.20 · changes requested: 1 P1, 1 P3", "Spent $3.12 over 6 sessions",
 		"Findings of round 3", "P1  internal/frontend/tui/app.go:1689", "→ git diff origin/main...task/t-510a994e1bdec236 -- ':(top,literal)internal/frontend/tui/app.go'",
 		"Every round's findings: aimux tasks get t-510a994e1bdec236 --rounds",
 		"Read it", "The whole change", "What round 3 changed", "git diff 880a0891bb11cc22..e2cabbeb33dd44ee",
@@ -211,7 +211,7 @@ func TestWriteTaskDetail_RoundsAlignWithColour(t *testing.T) {
 	plain := ansi.ReplaceAllString(b.String(), "")
 	var at []int
 	for _, line := range strings.Split(plain, "\n") {
-		if strings.Contains(line, "gpt-6.3-astra · changes") {
+		if strings.Contains(line, "changes requested") && strings.Contains(line, "gpt-6.3-astra") {
 			at = append(at, strings.Index(line, "gpt-6.3-astra"))
 		}
 	}

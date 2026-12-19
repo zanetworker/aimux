@@ -125,6 +125,8 @@ type Runner struct {
 	ReviewModel string
 	// ReviewEnv is set over Env for reviews, as Env is for every session: its model may need other credentials.
 	ReviewEnv []string
+	// OnStart, when set, is told what is about to run, once, just before its session starts.
+	OnStart func(Result)
 	// Vendor names the company behind a model. With it set, a review runs only when its model's vendor differs from
 	// the one that made the fix, as recorded on the fix's attempt.
 	Vendor func(model string) string
@@ -322,6 +324,9 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 	}
 	args := append(append(guard, starter.SessionArgs(session)...), headless.HeadlessArgs(model)...)
 
+	if r.OnStart != nil {
+		r.OnStart(res)
+	}
 	if reason, detail, started := r.run(ctx, wt, args, env, prompt); reason != "" {
 		// Only a session that started can have left anything: otherwise what is there is not an attempt's.
 		if step == store.StepFix && started {

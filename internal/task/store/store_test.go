@@ -402,3 +402,31 @@ func TestOpen_AStoreAtSchema5GainsTheEndDetail(t *testing.T) {
 		t.Fatalf("History = %+v, %v", h, err)
 	}
 }
+
+// A store at schema 6 gains why a review loop stopped, and keeps what it held.
+func TestOpen_AStoreAtSchema6GainsTheStop(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range append(slices.Clone(migrations[:6]), `PRAGMA user_version = 6`) {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	readyBranch(t, s)
+	roundAt(t, s, 1)
+	if r := roundAt(t, s, 5); r.Stop != StopStuck {
+		t.Fatalf("EndReview on a migrated store = %+v", r)
+	}
+}
