@@ -335,11 +335,11 @@ func (u *usageReader) record(m messageUsage) {
 			u.known = true // a count was read, even a zero; a usage object with none leaves it unknown
 		}
 	}
-	if len(m.Usage.Iterations) > 0 {
+	if raw := bytes.TrimSpace(m.Usage.Iterations); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 		// Each list restates the answer's calls so far: the latest replaces the last, never adds to it. One that
 		// cannot be read leaves the last good reading, a count that is short at worst.
 		var iterations []usageIteration
-		if json.Unmarshal(m.Usage.Iterations, &iterations) == nil {
+		if json.Unmarshal(raw, &iterations) == nil {
 			u.usage.advisor = advisorOf(iterations)
 		}
 	}

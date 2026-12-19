@@ -475,3 +475,15 @@ func TestUsageReader_UnexpectedIterationsKeepTheUsage(t *testing.T) {
 		}
 	}
 }
+
+// A later event whose iterations are null says nothing new: the advisor figures read before it stay.
+func TestUsageReader_NullIterationsKeepTheLastReading(t *testing.T) {
+	first := `{"type":"message_delta","usage":{"output_tokens":2,"iterations":[{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":100,"output_tokens":10}]}}`
+	later := `{"type":"message_delta","usage":{"output_tokens":5,"iterations":null}}`
+	u := newUsageReader(sseType, "")
+	feed(t, u, sseOf([2]string{"message_start", startWithSplit}, [2]string{"message_delta", first}, [2]string{"message_delta", later},
+		[2]string{"message_stop", `{"type":"message_stop"}`}), 64)
+	if _, usage, _ := u.result(); usage.advisor.Calls != 1 || usage.advisor.InputTokens != 100 {
+		t.Fatalf("advisor %+v; want the reading before the null kept", usage.advisor)
+	}
+}
