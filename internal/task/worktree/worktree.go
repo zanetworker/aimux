@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"unicode"
 )
 
@@ -102,6 +103,48 @@ func (m *Manager) Create(ctx context.Context, taskID, branch string) (Worktree, 
 		return Worktree{}, fmt.Errorf("mark worktree %s as aimux's: %w", p, err)
 	}
 	return Worktree{Path: p, Branch: branch}, nil
+}
+
+// CreateAt adds a detached worktree for id at commit, which this clone must already have: a disposable checkout
+// of exactly one commit, such as the one a review reads. Discard removes it whatever it holds.
+func (m *Manager) CreateAt(ctx context.Context, id, commit string) (Worktree, error) {
+	p, err := m.path(id)
+	if err != nil {
+		return Worktree{}, err
+	}
+	if _, err := os.Stat(p); err == nil {
+		return Worktree{}, fmt.Errorf("%w: %s", ErrExists, p)
+	}
+	if err := os.MkdirAll(m.Root, 0o700); err != nil {
+		return Worktree{}, fmt.Errorf("worktree root %s: %w", m.Root, err)
+	}
+	if _, err := m.git(ctx, m.Clone, "worktree", "add", "-q", "--detach", p, commit+"^{commit}"); err != nil {
+		return Worktree{}, err
+	}
+	// A checkout added but not marked could never be told from another and removed: take it out again.
+	unmade := func(err error) (Worktree, error) {
+		_, _ = m.git(context.WithoutCancel(ctx), m.Clone, "worktree", "remove", "--force", p)
+		return Worktree{}, err
+	}
+	admin, err := m.git(ctx, p, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return unmade(err)
+	}
+	if err := os.WriteFile(filepath.Join(admin, markerFile), []byte(id), 0o600); err != nil {
+		return unmade(fmt.Errorf("mark worktree %s as aimux's: %w", p, err))
+	}
+	return Worktree{Path: p}, nil
+}
+
+// Discard removes id's worktree whatever it holds: for disposable checkouts CreateAt made, never the owner's (a
+// worktree aimux did not make is ErrInvalid, as for Remove).
+func (m *Manager) Discard(ctx context.Context, id string) error {
+	p, err := m.owned(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = m.git(ctx, m.Clone, "worktree", "remove", "--force", p)
+	return err
 }
 
 // Remove removes taskID's worktree through git, so git forgets it too. A worktree with uncommitted or untracked
@@ -257,6 +300,11 @@ func (m *Manager) git(ctx context.Context, dir string, args ...string) (string, 
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...) // #nosec G204 -- fixed git subcommands; names checked above
 	cmd.Dir = dir
 	cmd.Env = CleanGitEnv(os.Environ())
+	if args[0] == "worktree" {
+		// Adding or removing a worktree is not cut short by Ctrl+C in the terminal: a half-made one could not be
+		// told from another. A fetch stays in the terminal's group, where it can still ask for a passphrase.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, RedactAddresses(strings.TrimSpace(string(out))))

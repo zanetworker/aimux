@@ -197,7 +197,7 @@ helper         ~/.claude/agents  (none: the role's)   codex
 
 The second table is your own subagent definitions, from `~/.claude/agents` and the project's `.claude/agents`. One that names a model in its definition (`model:` in its front matter) keeps it: Claude Code lets that win over any default, so that is where a kind of subagent that should differ says so. aimux reads those files and never edits them. Built-in subagents and those a plugin brings are not listed; the built-in Explore uses the session's model whatever the role says.
 
-There are three roles. `subagent` is for your own subagents that name no model. `implement` and `review` are the models a [task](/guides/agent-tasks/)'s fix sessions and reviews run on; `aimux tasks start` reads `implement`. The main conversation's model is chosen in the session, with `/model`. These commands change the file only: no service runs differently for a role.
+There are three roles. `subagent` is for your own subagents that name no model. `implement` and `review` are the models a [task](/guides/agent-tasks/)'s fix sessions and reviews run on; `aimux tasks start` reads both, and with no `review` role it reviews nothing. The review model must be another vendor's than the implement model. The main conversation's model is chosen in the session, with `/model`. These commands change the file only: no service runs differently for a role.
 
 The `subagent` role reaches a session through its shell (the `implement` role does not: `aimux tasks start` reads it from the file for each task). `aimux model proxy env` reads the role from the file and sets `CLAUDE_CODE_SUBAGENT_MODEL`, the variable Claude Code reads when it starts for the model its subagents use by default. So:
 

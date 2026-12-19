@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zanetworker/aimux/internal/parts"
 	"github.com/zanetworker/aimux/internal/task"
 	"github.com/zanetworker/aimux/internal/task/store"
 )
@@ -105,6 +106,24 @@ func RepoFromRemote(address string) (string, error) {
 		return "", fmt.Errorf("%w: the origin is not a github.com/<owner>/<name> address", ErrNotGitHub) // never repeated: it can hold credentials
 	}
 	return parts[0] + "/" + parts[1], nil
+}
+
+// Vendor is the company behind a model, by the type of its engine in proxy (the inference proxy's settings), so
+// an engine's name does not decide: Anthropic's models on the anthropic engine or any vertex-type engine, OpenAI's
+// on the codex engine, otherwise the engine's own name, and "" for an engine the settings do not have (unknown).
+// A review runs on another vendor than the fix.
+func Vendor(proxy parts.PartSettings, model string) string {
+	engine := parts.ModelEngine(model)
+	switch view := proxy.Engine(engine); {
+	case engine == parts.EngineAnthropic || view.Type == parts.TypeVertex:
+		return "anthropic"
+	case engine == parts.EngineCodex:
+		return "openai"
+	case !view.On:
+		return "" // an engine the settings no longer have: whose models it ran cannot be told
+	default:
+		return engine
+	}
 }
 
 // TaskPaths are where tasks are kept: the store under home, and the task worktrees in a tasks folder beside the

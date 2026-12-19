@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zanetworker/aimux/internal/parts"
 	"github.com/zanetworker/aimux/internal/task"
 )
 
@@ -110,5 +111,19 @@ func TestTaskFromIssue_TheMostUrgentOfSeveralPriorityLabelsWins(t *testing.T) {
 	nt, _, err := TaskFromIssue(issue("bug", "p3", "p1", "p2"), "", "")
 	if err != nil || nt.Priority != task.P1 {
 		t.Fatalf("priority = %s, %v; want p1", nt.Priority, err)
+	}
+}
+
+func TestVendor_TheCompanyBehindAModelByItsEngineType(t *testing.T) {
+	settings, err := parts.Parse([]byte("parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n      corp:\n        type: vertex\n        project: p\n        location: global\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := settings.Parts["inference-proxy"]
+	for model, want := range map[string]string{"claude-opus-5-5": "anthropic", "corp:claude-opus-5-5": "anthropic",
+		"codex:gpt-6.3-astra": "openai", "gone:claude-opus-5-5": ""} { // an engine the settings no longer have: unknown
+		if got := Vendor(proxy, model); got != want {
+			t.Errorf("Vendor(%s) = %s, want %s", model, got, want)
+		}
 	}
 }

@@ -382,3 +382,47 @@ func TestRedactAddresses_BlanksTheUserAndTokenOfAnyURL(t *testing.T) {
 		t.Fatalf("RedactAddresses = %q", got)
 	}
 }
+
+func TestCreateAt_ADetachedCheckoutOfOneCommitThatDiscardRemovesWhateverItHolds(t *testing.T) {
+	m, clone := manager(t)
+	ctx := context.Background()
+	head := run(t, clone, "git", "rev-parse", "origin/main")
+	wt, err := m.CreateAt(ctx, "t-1-review", head)
+	if err != nil {
+		t.Fatalf("CreateAt: %v", err)
+	}
+	if got := run(t, wt.Path, "git", "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD = %s, want %s", got, head)
+	}
+	if got := run(t, wt.Path, "git", "branch", "--show-current"); got != "" {
+		t.Fatalf("a review checkout is detached, not on %q", got)
+	}
+	// Whatever a reviewer leaves in it goes with it.
+	if err := os.WriteFile(filepath.Join(wt.Path, "app.go"), []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Discard(ctx, "t-1-review"); err != nil {
+		t.Fatalf("Discard: %v", err)
+	}
+	if _, err := os.Stat(wt.Path); !os.IsNotExist(err) {
+		t.Fatalf("the checkout is still there: %v", err)
+	}
+	if _, err := m.CreateAt(ctx, "t-2-review", "0000000000000000000000000000000000000000"); err == nil {
+		t.Fatal("CreateAt of a commit this clone does not have succeeded")
+	}
+}
+
+func TestDiscard_NeverTouchesAWorktreeAimuxDidNotMake(t *testing.T) {
+	m, clone := manager(t)
+	mine := filepath.Join(m.Root, "mine")
+	run(t, clone, "git", "worktree", "add", "-q", "-b", "mine", mine, "origin/main")
+	if err := m.Discard(context.Background(), "mine"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+	if _, err := os.Stat(filepath.Join(mine, "app.go")); err != nil {
+		t.Fatalf("the owner's worktree was touched: %v", err)
+	}
+	if err := m.Discard(context.Background(), "t-none"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
