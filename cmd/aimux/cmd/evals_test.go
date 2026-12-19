@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,20 +125,24 @@ func TestWriteCorrections_Edges(t *testing.T) {
 }
 
 // The flags are checked before anything is read or sent: a limit below 1, a window or idle time that is not one.
-func TestEvalsDetect_RefusesBadFlags(t *testing.T) {
-	for args, says := range map[string]string{
-		"--limit 0":       "--limit 0",
-		"--since soon":    "soon",
-		"--idle tomorrow": "--idle",
-		// A limit of exactly 1 is allowed: the run goes on to the next check.
-		"--limit 1 --idle tomorrow": "--idle",
+// This calls the check, never the command: a test that ran the command would, if a check broke, run a real
+// detection over the owner's sessions with the owner's proxy key.
+func TestDetectFlags(t *testing.T) {
+	for _, c := range []struct {
+		since, idle string
+		limit       int
+		says        string
+	}{
+		{"7d", "30m", 0, "--limit 0"},
+		{"soon", "30m", 5, "soon"},
+		{"7d", "tomorrow", 5, "--idle"},
 	} {
-		cmd := newEvalsCmd()
-		cmd.SetArgs(append([]string{"detect"}, strings.Fields(args)...))
-		cmd.SetOut(io.Discard)
-		cmd.SetErr(io.Discard)
-		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), says) {
-			t.Errorf("%s: %v; want refused naming %q", args, err, says)
+		if _, _, err := detectFlags(c.since, c.idle, c.limit); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%+v: %v; want refused naming %q", c, err, c.says)
 		}
+	}
+	window, idle, err := detectFlags("all", "30m", 1) // exactly 1 is allowed
+	if err != nil || window != 0 || idle != 30*time.Minute {
+		t.Errorf("all, 30m, 1: %v %v %v", window, idle, err)
 	}
 }

@@ -58,3 +58,7 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - Boundary tests added for `--since`, `--idle`, `--limit` and the corrections window, and for the list writer's edges; checked by flipping each by hand: 8 of 9 caught. The ninth (`len(todo) >= Limit`) is equivalent: at exactly the limit both forms keep the same sessions and leave none.
 - Second gate pass, `internal/evals`: tests for clip, the digest budget, excerpts, a tool error before any turn, version 0; 11 of 12 caught by hand. Equivalent survivors: `from >= 1` in the budget loop (it runs only when the digest is over budget), `end <= start` in parseFindings (one index cannot hold both braces), `st.Size() >= 0` in the torn-line check (ReadAt at -1 fails either way).
 - Found a real bug through it: a turn could be recorded as correcting its own reply; a correction must name an earlier turn.
+
+## Incident: a test ran a real detection
+
+`TestEvalsDetect_RefusesBadFlags` ran the `detect` command. When a mutation of the `--limit` check (the pre-push gate's, and a by-hand check) let `--limit 0` through, the command used the real home, proved the real proxy with the real key and ran detection with no limit over the last 7 days: 709 sessions read, 175 corrections from 50 sessions, about 100 Sonnet calls on the Claude plan (list price about $10). Fixed: the flags are checked by `detectFlags`, which the test calls directly; no test runs the command.
