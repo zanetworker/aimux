@@ -155,7 +155,7 @@ remote         API for your sessions from other devices, through tailscale serve
 resume         Resume a past session
 router         Inspect and try Auto mode's mode router: status and test
 sandbox        The OpenShell sandboxes profiles and the tool runner run in: status, setup (images and providers) and verify
-sessions       Browse and search past sessions
+sessions       Browse, search and star past sessions
 setup          Check every concern and run only the missing setup steps; on a terminal, offer to review changed tools
 claude         Start Claude Code in this terminal, with the models aimux can answer in its /model picker
 spawn          Start a new AI agent session
