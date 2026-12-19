@@ -751,7 +751,7 @@ func (l *LauncherView) updateResume(key string) tea.Cmd {
 		return func() tea.Msg {
 			return LaunchResumeMsg{
 				SessionID: s.ID,
-				Dir:       s.Project,
+				Dir:       s.ResumeDir(),
 				FilePath:  s.FilePath,
 			}
 		}

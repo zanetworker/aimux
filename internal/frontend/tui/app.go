@@ -849,7 +849,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.launcherActive = false
 		a.launcherView = nil
 		// The owner's default mode, unless the session was started from a profile that does not take it.
-		return a.resumeSession(msg.SessionID, msg.Dir, msg.FilePath, a.profiles.DefaultMode(msg.SessionID, a.cfg.DefaultMode))
+		return a.resumeUnlessHeld(msg.SessionID, msg.Dir, msg.FilePath, a.profiles.DefaultMode(msg.SessionID, a.cfg.DefaultMode), time.Time{})
 	case views.LaunchMsg:
 		a.profileCheckSeq++ // any newer launch discards a sandbox profile's pending check
 		a.launcherActive = false
@@ -975,13 +975,22 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if spec.Shell == "/bin/sh" && a.cfg.ResolveShell() != "" {
 			spec.Shell = a.cfg.ResolveShell()
 		}
+		// A profile that leaves out the owner's setup is recorded before it starts, or not started: the resume
+		// check knows it by that line alone.
+		home, homeErr := os.UserHomeDir() // none: a clean launch is refused, any other is not recorded
+		ledgerDir := filepath.Join(home, ".aimux", "ledger")
+		recordedFirst, recErr := controller.RecordBeforeStart(ledgerDir, plan, time.Now())
+		if recErr != nil {
+			a.statusHint = recErr.Error()
+			return a, nil
+		}
 		if _, err := controller.ExecuteLocalLaunch(spec); err != nil {
 			a.statusHint = fmt.Sprintf("Launch failed: %v", err)
 			return a, nil
 		}
-		// Recorded as started by aimux, with its profile: a ledger that cannot be written never fails a launch.
-		if home, err := os.UserHomeDir(); err == nil {
-			if err := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), plan, time.Now()); err != nil {
+		// Any other launch is recorded as started by aimux after it starts: a ledger that cannot be written never fails it.
+		if !recordedFirst && homeErr == nil {
+			if err := controller.RecordLaunch(ledgerDir, plan, time.Now()); err != nil {
 				debuglog.Log("launch not recorded in the ledger: %v", err)
 			}
 		}
@@ -1130,6 +1139,10 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.statusHint = "Cannot toggle: no session ID"
 			return a, nil
 		}
+		if refusal := a.resumeRefusal(ag.SessionID); refusal != "" { // before closing: a refused restart keeps the session
+			a.statusHint = refusal
+			return a, nil
+		}
 		newMode := controller.ToggleBypass(a.sessionView.PermMode())
 		a.sessionView.Close()
 		sessionFile := ""
@@ -1242,7 +1255,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !msg.ModeChosen {
 			mode = controller.ResolveMode("", a.profiles.DefaultMode(msg.SessionID, a.cfg.DefaultMode))
 		}
-		return a.resumeSession(msg.SessionID, msg.WorkingDir, msg.FilePath, mode)
+		return a.resumeUnlessHeld(msg.SessionID, msg.WorkingDir, msg.FilePath, mode, msg.LastActive)
 	case views.AnnotationMsg:
 		// Persist annotation to disk and update views
 		if a.evalStore != nil {

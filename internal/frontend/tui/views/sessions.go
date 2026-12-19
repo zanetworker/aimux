@@ -81,6 +81,7 @@ var (
 
 // SessionResumeMsg is emitted when the user wants to resume a session.
 type SessionResumeMsg struct {
+	LastActive time.Time // when the session was last written: one a moment ago is probably open elsewhere
 	SessionID  string
 	WorkingDir string
 	FilePath   string // path to the session JSONL (for trace pane)
@@ -444,8 +445,9 @@ func (v *SessionsView) Update(msg tea.Msg) tea.Cmd {
 				return func() tea.Msg {
 					return SessionResumeMsg{
 						SessionID:  s.ID,
-						WorkingDir: s.Project,
+						WorkingDir: s.ResumeDir(),
 						FilePath:   s.FilePath,
+						LastActive: s.LastActive,
 						Mode:       mode,
 						ModeChosen: chosen,
 					}

@@ -50,7 +50,7 @@ Open `http://localhost:9090` in your browser.
 | `aimux sessions --list` | List session history |
 | `aimux sessions "query" --list` | Search sessions by keyword |
 | `aimux spawn claude --dir ./proj` | Start a new agent session |
-| `aimux resume <id>` | Resume a previous session |
+| `aimux resume <id>` | Resume a previous session, in the folder it recorded (refused when that folder is gone, or when the session started from a profile that starts clean) |
 | `aimux jump <id>` | Bring a running session's iTerm2 pane to the front (session ID, unique prefix or PID) |
 | `aimux setup` | On a terminal, list the parts and offer to turn them on; then (unless Sandboxes is turned off in `~/.aimux/config.yaml`) check every concern and run only the missing setup steps (tool registry, clients, sandbox, Chrome host); on a terminal, offer to review changed tools |
 | `aimux doctor` | Read-only checks with one fix per problem; exit 1 on any failure, warnings exit 0 ([Troubleshooting](/guides/troubleshooting/)) |

@@ -579,3 +579,22 @@ func TestSpawnCmd_SandboxProfileJSONRefused(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// A profile that leaves out the owner's setup is recorded before it starts; when the ledger cannot be written
+// the session is not started and the error says why and to try again. A profile that loads the owner's setup
+// starts as before and only notes the missing record.
+func TestSpawnCmd_CleanProfileNotStartedWithoutItsRecord(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, ".aimux"), nil, 0o600); err != nil { // a file where the ledger's folder goes
+		t.Fatal(err)
+	}
+	launched, _, _, err := runSpawn(t, false, "--profile", "base", "--dir", "/tmp")
+	if launched != nil || err == nil || !strings.Contains(err.Error(), "not started") || !strings.Contains(err.Error(), "Try again") {
+		t.Errorf("clean profile, ledger unwritable: launched %v, err %v", launched != nil, err)
+	}
+	launched, _, stderr, err := runSpawn(t, false, "--profile", "coding", "--dir", "/tmp")
+	if err != nil || launched == nil || !strings.Contains(stderr, "not recorded in the ledger") {
+		t.Errorf("owner profile: launched %v, err %v, stderr %q", launched != nil, err, stderr)
+	}
+}

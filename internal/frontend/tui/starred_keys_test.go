@@ -66,9 +66,10 @@ func TestStarred_EnterResumesSelectedSession(t *testing.T) {
 	if msg == nil {
 		t.Fatal("Enter on Starred did not ask to resume a session")
 	}
-	// the same session, folder and file the sessions list would resume
-	if msg.SessionID != starredID || msg.WorkingDir != sel.Project || msg.FilePath != sel.FilePath {
-		t.Errorf("resume = %+v, want session %s in %s (%s)", *msg, starredID, sel.Project, sel.FilePath)
+	// the same session and file the sessions list would resume, in the folder recorded in the session, not the
+	// one rebuilt from the transcript's folder name (/work-proj, another folder)
+	if msg.SessionID != starredID || msg.WorkingDir != "/work/proj" || msg.FilePath != sel.FilePath {
+		t.Errorf("resume = %+v, want session %s in /work/proj (%s)", *msg, starredID, sel.FilePath)
 	}
 }
 
@@ -89,7 +90,7 @@ func TestStarred_CCopiesSelectedSessionID(t *testing.T) {
 	h.settle(h.press("B"))
 	out := fakeClipboard(t)
 	h.press("C")
-	want := "cd '" + h.app.starredView.SelectedSession().Project + "' && claude --resume '" + starredID + "'"
+	want := "cd '/work/proj' && claude --resume '" + starredID + "'" // the recorded folder
 	got, err := os.ReadFile(out) // #nosec G304 -- a file this test made
 	if err != nil {
 		t.Fatalf("C did not copy anything: %v (status %q)", err, h.app.statusHint)
@@ -177,7 +178,7 @@ func TestSessions_CCopiesSelectedSessionID(t *testing.T) {
 	h.settle(h.press("S"))
 	out := fakeClipboard(t)
 	h.press("C")
-	want := "cd '" + h.app.sessionsView.SelectedSession().Project + "' && claude --resume '" + starredID + "'"
+	want := "cd '/work/proj' && claude --resume '" + starredID + "'" // the recorded folder
 	got, err := os.ReadFile(out) // #nosec G304 -- a file this test made
 	if err != nil || string(got) != want {
 		t.Errorf("clipboard = %q (%v), want %q", got, err, want)

@@ -832,6 +832,10 @@ func (a App) copySessionID() (tea.Model, tea.Cmd) {
 		a.statusHint = "No session ID available"
 		return a, nil
 	}
+	if refusal := a.resumeRefusal(sel.SessionID); refusal != "" { // the clipboard keeps what it had
+		a.statusHint = refusal
+		return a, nil
+	}
 	cmd := clipboard.ResumeCommand(sel.SessionID, sel.WorkingDir)
 	if err := clipboard.Copy(cmd); err != nil {
 		a.statusHint = fmt.Sprintf("Copy failed: %v", err)
@@ -850,7 +854,11 @@ func (a App) copySessionIDFromSessions(list *views.SessionsView) (tea.Model, tea
 		a.statusHint = "No session ID available"
 		return a, nil
 	}
-	cmd := clipboard.ResumeCommand(sel.ID, sel.Project)
+	if refusal := a.resumeRefusal(sel.ID); refusal != "" { // the clipboard keeps what it had
+		a.statusHint = refusal
+		return a, nil
+	}
+	cmd := clipboard.ResumeCommand(sel.ID, sel.ResumeDir())
 	if err := clipboard.Copy(cmd); err != nil {
 		a.statusHint = fmt.Sprintf("Copy failed: %v", err)
 		return a, nil
@@ -893,6 +901,10 @@ func (a App) copySessionIDFromTrace() (tea.Model, tea.Cmd) {
 	}
 	if ag == nil || ag.SessionID == "" {
 		a.statusHint = "No session ID available"
+		return a, nil
+	}
+	if refusal := a.resumeRefusal(ag.SessionID); refusal != "" { // the clipboard keeps what it had
+		a.statusHint = refusal
 		return a, nil
 	}
 	cmd := clipboard.ResumeCommand(ag.SessionID, ag.WorkingDir)

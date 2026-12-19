@@ -1121,3 +1121,13 @@ func CollectTags(projectsDir string) []string {
 	sort.Strings(tags)
 	return tags
 }
+
+// ResumeDir is the folder a resume of the session starts in: the working directory recorded in it, else Project,
+// which is rebuilt from the transcript's folder name and can name the wrong folder (/work/my-app and /work/my/app
+// share one).
+func (s Session) ResumeDir() string {
+	if s.Cwd != "" {
+		return s.Cwd
+	}
+	return s.Project
+}

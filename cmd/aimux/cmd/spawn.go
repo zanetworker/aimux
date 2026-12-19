@@ -258,15 +258,25 @@ func newSpawnCmd(validProviders []string, spawnAgent spawnFn, defaultMode string
 					opts.HarnessWrapper = wrapper
 				}
 			}
+			// A profile that leaves out the owner's setup is recorded before it starts, or not started: the
+			// resume check knows it by that line alone.
+			home, herr := os.UserHomeDir() // none known: RecordBeforeStart refuses a clean launch
+			recordedFirst, rerr := controller.RecordBeforeStart(filepath.Join(home, ".aimux", "ledger"), fromProfile, time.Now())
+			if rerr != nil {
+				return rerr
+			}
 			record := func() {
+				if recordedFirst {
+					return
+				}
 				if fromProfile.Profile != "" && fromProfile.Session == "" {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "profile %s not recorded in the ledger: %s takes no session id at start\n", fromProfile.Profile, fromProfile.Harness)
 				}
 				if fromProfile.Session == "" {
 					return
 				}
-				// A ledger that cannot be written is said, never a reason to fail the launch.
-				if home, herr := os.UserHomeDir(); herr != nil {
+				// A ledger that cannot be written is said, never a reason to fail this launch (it loads the owner's setup).
+				if herr != nil {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "not recorded in the ledger: %v\n", herr)
 				} else if rerr := controller.RecordLaunch(filepath.Join(home, ".aimux", "ledger"), fromProfile, time.Now()); rerr != nil {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "not recorded in the ledger: %v\n", rerr)

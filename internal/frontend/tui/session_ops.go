@@ -244,12 +244,18 @@ func (a App) handleEnter() (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
-	// Resolve session file for the trace pane via the provider.
+	target, refusal := a.agentResumeTarget(*selected)
+	if refusal != "" {
+		a.statusHint = refusal
+		return a, nil
+	}
+	selected = &target
+
+	// Resolve session file for the trace pane via the provider, for the session that is resumed.
 	sessionFile := selected.SessionFile
 	if sessionFile == "" {
 		sessionFile = p.FindSessionFile(*selected)
 	}
-
 	cmd := controller.ThroughHarnessWrapper(p.ResumeCommand(*selected), p.Name(), controller.ThisExecutable())
 	if cmd == nil {
 		// No resume possible — fall back to trace-only view
@@ -591,6 +597,12 @@ func (a App) jumpToSession() (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
+	target, refusal := a.agentResumeTarget(*selected)
+	if refusal != "" {
+		a.statusHint = refusal
+		return a, nil
+	}
+	selected = &target
 	cmd := controller.ThroughHarnessWrapper(p.ResumeCommand(*selected), p.Name(), controller.ThisExecutable())
 	if cmd == nil {
 		a.statusHint = "Cannot resume this session"
@@ -625,8 +637,80 @@ func (a App) jumpToSession() (tea.Model, tea.Cmd) {
 // Mirrors handleEnter() but builds the command from session history instead of a running agent.
 // The mode parameter controls permission mode ("bypass", "plan", etc.); empty or "default" means no flag.
 
+// resumeUnlessHeld resumes a past session (Enter on the sessions list or
+// Starred, the launcher's resume) unless that would start a second writer on
+// its transcript, by the CLI picker's rule (controller.LiveHolder,
+// RecentlyWritten): a live process on this machine that holds it is focused
+// instead, and refused when its pane cannot be raised; one written to a moment
+// ago is refused, since it is probably open where discovery cannot see.
+func (a App) resumeUnlessHeld(sessionID, workingDir, sessionFilePath, mode string, lastActive time.Time) (tea.Model, tea.Cmd) {
+	if sessionID == "" { // a transcript named .jsonl: never claude --resume ""
+		a.statusHint = "Cannot resume: the session has no id"
+		return a, nil
+	}
+	if holder, held := controller.LiveHolder(a.instances, sessionID); held {
+		f := a.focuser
+		a.statusHint = "Already open: focusing " + holder.ShortProject() + "..."
+		return a, func() tea.Msg {
+			res, err := controller.FocusAgent(holder, f)
+			if err == nil && res.Focused {
+				return focusResultMsg{fmt.Sprintf("Already open, focused %s: %s", holder.ShortProject(), res.Where)}
+			}
+			hint := fmt.Sprintf("Session already open in pid %d; not resuming a second copy", holder.PID)
+			if res.Hint != "" {
+				hint += "; run: " + res.Hint
+			}
+			return focusResultMsg{hint}
+		}
+	}
+	// Whether it may be resumed at all comes first: the hint below names aimux resume.
+	if refusal := a.resumeRefusal(sessionID); refusal != "" {
+		a.statusHint = refusal
+		return a, nil
+	}
+	if age, recent := controller.RecentlyWritten(lastActive, time.Now()); recent {
+		a.statusHint = fmt.Sprintf("Session was active %ds ago, probably in a terminal aimux cannot focus; not resuming a second copy (if it is closed: aimux resume %s)", int(age.Seconds()), sessionID)
+		return a, nil
+	}
+	return a.resumeSession(sessionID, workingDir, sessionFilePath, mode)
+}
+
+// resumeRefusal is why the session must not be resumed, "" when it may
+// (controller.ResumeRefusal). Every path that builds a resume command asks it
+// first, before closing or opening anything: Enter on a session list, an
+// agent row or the launcher's resume, J from the trace, the permission
+// toggle's restart, and C wherever it copies a resume command.
+func (a App) resumeRefusal(sessionID string) string {
+	return controller.ResumeRefusal(a.profiles, sessionID)
+}
+
+// agentResumeTarget is the agent row as it should be resumed, or why it must not be. A Claude row whose session
+// id is not known would resume with --continue, which takes the newest session of its folder: that session is
+// checked and resumed by its id instead, so the session checked is the one started. Other harnesses keep their own
+// continuation; none of them starts from a clean profile.
+func (a App) agentResumeTarget(ag agent.Agent) (agent.Agent, string) {
+	if ag.ProviderName != "claude" {
+		// No other harness starts clean, so the ledger has nothing to say about it; its id, which reaches resume
+		// commands and annotation file names, still has to be one.
+		return ag, controller.ResumeRefusal(nil, ag.SessionID)
+	}
+	if ag.SessionID == "" {
+		id, refusal := controller.ContinueTarget(a.profiles, ag.WorkingDir, "")
+		if refusal != "" {
+			return ag, refusal
+		}
+		ag.SessionID, ag.SessionFile = id, "" // the file matched to the row may be another session's
+		return ag, ""
+	}
+	return ag, a.resumeRefusal(ag.SessionID)
+}
+
 func (a App) resumeSession(sessionID, workingDir, sessionFilePath, mode string) (tea.Model, tea.Cmd) {
 	debuglog.Log("tui: resumeSession start: id=%q dir=%q file=%q mode=%q", sessionID, workingDir, sessionFilePath, mode)
+	if refusal := a.resumeRefusal(sessionID); refusal != "" {
+		a.statusHint = refusal
+		return a, nil
+	}
 
 	claudeBin := "claude"
 	if path, err := exec.LookPath("claude"); err == nil {

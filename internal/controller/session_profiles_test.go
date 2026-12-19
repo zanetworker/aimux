@@ -146,3 +146,53 @@ func TestSessionProfiles_Apply(t *testing.T) {
 		t.Errorf("with no ledger: %+v", none[0])
 	}
 }
+
+// CleanProfile names the profile a session was started from when that profile does not load the owner's
+// setup (or changed or is gone since): resuming it with the owner's setup would undo what it held back.
+func TestSessionProfiles_CleanProfile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ledger")
+	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
+	base, _ := profile.Resolve("base", nil)
+	const clean, changed, gone = "3f0c2b1e-8a57-4d0e-9c1f-6b2a7d5e4c10", "5a5a5a5a-1111-4222-8333-444444444444", "9d1e2f3a-0b4c-4d5e-8f6a-7b8c9d0e1f2a"
+	for id, l := range map[string]HostLaunch{
+		clean:   {Profile: "base", Digest: base.Digest()},
+		changed: {Profile: "coding", Digest: "sha256:what-coding-was-then"},
+		gone:    {Profile: "deleted-since", Digest: "sha256:x"},
+	} {
+		l.Harness, l.Session = "claude-code", id
+		if err := RecordLaunch(dir, l, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain := PlainHostLaunch("claude").WithSession("22222222-3333-4444-8555-666666666666")
+	if err := RecordLaunch(dir, plain, now); err != nil {
+		t.Fatal(err)
+	}
+	coding, _ := profile.Resolve("coding", nil) // loads the owner's setup
+	const owners = "44444444-5555-4666-8777-888888888888"
+	if err := RecordLaunch(dir, HostLaunch{Profile: "coding", Digest: coding.Digest(), Harness: "claude-code", Session: owners}, now); err != nil {
+		t.Fatal(err)
+	}
+	p := &SessionProfiles{LedgerDir: dir, Resolve: func(name string) (profile.Manifest, error) { return profile.Resolve(name, nil) }}
+	for id, want := range map[string]string{owners: "", clean: "base", changed: "coding", gone: "deleted-since", plain.Session: "", "0aaaaaaa-0000-4000-8000-000000000000": "", "": ""} {
+		got, err := p.CleanProfile(id)
+		if err != nil || got != want {
+			t.Errorf("CleanProfile(%q) = %q, %v; want %q", id, got, err, want)
+		}
+	}
+	// No ledger: nothing was started from a profile.
+	if got, err := (&SessionProfiles{LedgerDir: filepath.Join(t.TempDir(), "none")}).CleanProfile(clean); got != "" || err != nil {
+		t.Errorf("no ledger: %q, %v", got, err)
+	}
+	// A ledger that cannot be read is not knowing, and says so.
+	broken := filepath.Join(t.TempDir(), "ledger")
+	if err := os.MkdirAll(filepath.Join(broken, index.Name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&SessionProfiles{LedgerDir: broken}).CleanProfile(clean); err == nil {
+		t.Error("an unreadable ledger gave no error")
+	}
+	if got, err := (*SessionProfiles)(nil).CleanProfile(clean); got != "" || err != nil {
+		t.Errorf("no reader: %q, %v", got, err)
+	}
+}

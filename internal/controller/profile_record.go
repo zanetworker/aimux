@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"syscall"
@@ -112,4 +113,23 @@ func RecordLaunch(dir string, l HostLaunch, now time.Time) error {
 		return fmt.Errorf("the line could not be written to %s", dir)
 	}
 	return nil
+}
+
+// RecordBeforeStart writes, before the session starts, the line of a launch from a profile that leaves out the
+// owner's setup, and says recorded. The resume check (ResumeRefusal) knows such a session only by that line: one
+// started without it would later be resumed with the owner's setup. So a line that cannot be written is the
+// error, and the caller does not start the session. Any other launch is not written here (recorded false, no
+// error): the caller records it after it starts, and a ledger that cannot be written never stops it.
+func RecordBeforeStart(dir string, l HostLaunch, now time.Time) (recorded bool, err error) {
+	if l.Profile == "" || l.OwnerDefaults || l.Session == "" {
+		return false, nil
+	}
+	if !filepath.IsAbs(dir) {
+		// No home known: a folder relative to wherever aimux runs, which no later resume would read.
+		return false, fmt.Errorf("not started: profile %s leaves out your setup, and its launch cannot be recorded in the ledger (no home folder: %q); without that record a later resume would load your setup", l.Profile, dir)
+	}
+	if err := RecordLaunch(dir, l, now); err != nil {
+		return false, fmt.Errorf("not started: profile %s leaves out your setup, and its launch could not be recorded in the ledger (%w); without that record a later resume would load your setup. Try again: it may succeed once the ledger is free", l.Profile, err)
+	}
+	return true, nil
 }
