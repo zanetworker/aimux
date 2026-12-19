@@ -48,16 +48,9 @@ func newEvalsDetectCmd() *cobra.Command {
 			"(~/.claude/cl-failure-clusters.json) when it is there. Exits 1 when the model proxy does not answer.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			window, err := parseWindow(since)
+			window, idleFor, err := detectFlags(since, idle, limit)
 			if err != nil {
 				return err
-			}
-			if limit < 1 {
-				return fmt.Errorf("--limit %d: read at least one session per run; the limit bounds what a run spends", limit)
-			}
-			idleFor, err := time.ParseDuration(idle)
-			if err != nil {
-				return fmt.Errorf("--idle %q: %w", idle, err)
 			}
 			cmd.SilenceUsage = true
 			home, err := os.UserHomeDir()
@@ -134,6 +127,21 @@ func parseWindow(since string) (time.Duration, error) {
 		return 0, nil
 	}
 	return now.Sub(opts.Since), nil
+}
+
+// detectFlags checks the detect command's flags before anything is read or sent: the window, the idle time and a
+// limit of at least 1.
+func detectFlags(since, idle string, limit int) (window, idleFor time.Duration, err error) {
+	if window, err = parseWindow(since); err != nil {
+		return 0, 0, err
+	}
+	if limit < 1 {
+		return 0, 0, fmt.Errorf("--limit %d: read at least one session per run; the limit bounds what a run spends", limit)
+	}
+	if idleFor, err = time.ParseDuration(idle); err != nil {
+		return 0, 0, fmt.Errorf("--idle %q: %w", idle, err)
+	}
+	return window, idleFor, nil
 }
 
 // proveDetectProxy is the installed model proxy's address once the listener there proved it is the proxy (it signs a
