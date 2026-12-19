@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/provider"
 )
 
@@ -139,7 +140,7 @@ func (v *SystemView) Scroll(lines int) { v.offset += lines }
 // Page is the open page's id (controller.PageServices and the rest); "" when the overview is shown.
 func (v *SystemView) Page() string { return v.page }
 
-// OpenPage opens the page a key names ("1" to "6"), and says whether one was opened.
+// OpenPage opens the page a key names ("1" to "7"), and says whether one was opened.
 func (v *SystemView) OpenPage(key string) bool {
 	for _, p := range v.overview().Pages {
 		if p.Key == key {
@@ -274,7 +275,7 @@ func (v *SystemView) overviewBody() string {
 	if rest := len(o.NeedsYou) - shown(o); rest > 0 {
 		b.WriteString(healthDimStyle.Render(fmt.Sprintf("    and %d more on the pages below", rest)) + "\n")
 	}
-	b.WriteString("\n" + healthTitleStyle.Render("PAGES") + healthDimStyle.Render("   1-6 or Enter opens one") + "\n")
+	b.WriteString("\n" + healthTitleStyle.Render("PAGES") + healthDimStyle.Render("   1-7 or Enter opens one") + "\n")
 	for _, p := range o.Pages {
 		lead := fmt.Sprintf("%s %-13s", p.Key, p.Name)
 		room := v.width - 6 - len(lead) - 14
@@ -368,6 +369,32 @@ func (v *SystemView) pageBody(id string) string {
 		}
 		if s.Findings.Incomplete {
 			note("The ledger has lines that could not be read, so this may be short.")
+		}
+	}
+
+	if id == controller.PageEvals {
+		section("CORRECTIONS", "aimux evals corrections")
+		switch {
+		case s.CorrectionsErr != "":
+			note("The corrections could not be read: " + s.CorrectionsErr)
+		case len(s.Corrections.Items) == 0:
+			note("No corrections recorded in the last 7 days. aimux evals detect reads your finished sessions and records where you corrected the agent.")
+		default:
+			header("%-13s %-16s %-34s %s", "WHEN", "PROJECT", "TYPE", "WHAT YOU SAID")
+			for _, c := range s.Corrections.Items {
+				kind := "(preference)"
+				if c.Kind == evals.KindError {
+					kind = "-"
+					if c.FailureType != nil {
+						kind = *c.FailureType
+					}
+				}
+				fmt.Fprintf(&b, "  %-13s %-16s %-34s %s\n", c.CapturedAt.Local().Format("Jan 02 15:04"), clipRunes(dash(c.Project), 16),
+					clipRunes(kind, 34), clipRunes(c.Said.Text, 90))
+			}
+		}
+		if s.Corrections.Unreadable > 0 {
+			note(fmt.Sprintf("%d lines of the corrections file could not be read.", s.Corrections.Unreadable))
 		}
 	}
 
@@ -683,4 +710,16 @@ func plainSnapshot(s controller.SystemSnapshot) controller.SystemSnapshot {
 	}
 	s.Findings.Findings = found
 	return s
+}
+
+// clipRunes keeps at most n characters of s, never splitting one, and marks a cut with an ellipsis.
+func clipRunes(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) <= n {
+		return string(r)
+	}
+	if n < 1 {
+		return ""
+	}
+	return string(r[:n-1]) + "…"
 }

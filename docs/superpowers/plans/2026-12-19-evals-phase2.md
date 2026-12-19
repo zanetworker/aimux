@@ -62,3 +62,8 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 ## Incident: a test ran a real detection
 
 `TestEvalsDetect_RefusesBadFlags` ran the `detect` command. When a mutation of the `--limit` check (the pre-push gate's, and a by-hand check) let `--limit 0` through, the command used the real home, proved the real proxy with the real key and ran detection with no limit over the last 7 days: 709 sessions read, 175 corrections from 50 sessions, about 100 Sonnet calls on the Claude plan (list price about $10). Fixed: the flags are checked by `detectFlags`, which the test calls directly; no test runs the command.
+## PR B: corrections on the System screens
+
+- Page 7 (Evals) on the TUI System view and the dashboard's System tab, over `controller.Corrections`; `GET /api/evals/corrections?since=` (handler and smoke tests).
+- Verified in a browser against this branch's binary with a temporary home and two seeded corrections: the overview line, key 7, the table.
+- Caught while checking: the Go `Said` field is serialized as `correction`, so the dashboard reads `correction.text`.

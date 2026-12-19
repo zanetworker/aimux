@@ -79,6 +79,11 @@ type SystemSnapshot struct {
 
 	Services StatusOverview
 
+	// Corrections are those detection recorded in the last week, newest first (the Evals page); CorrectionsErr says
+	// why they could not be read.
+	Corrections    CorrectionList
+	CorrectionsErr string
+
 	Doctor    ProxyReport
 	DoctorErr string
 

@@ -42,8 +42,8 @@ func TestScreen_EveryViewFooterNamesItsOwnKeys(t *testing.T) {
 		{"starred", func(h *harness) { h.settle(h.press("B")) }, "j/k:nav  Enter:resume  C:copy-cmd  *:unpin  s:sort  p:preview  Esc:back"},
 		{"health", func(h *harness) { h.settle(h.command("health")) }, "Esc:back  :health to refresh"},
 		{"plugin", openOnePlugin, "j/k:scroll  d/u:page  r:refresh  Esc:back"},
-		{"system overview", openSystem, "j/k:move  Enter:open  a:act  1-6:page  r:refresh  Esc:back"},
-		{"system page", func(h *harness) { openSystem(h); h.press("1") }, "j/k:scroll  d/u:page  1-6:page  r:refresh  Esc:overview"},
+		{"system overview", openSystem, "j/k:move  Enter:open  a:act  1-7:page  r:refresh  Esc:back"},
+		{"system page", func(h *harness) { openSystem(h); h.press("1") }, "j/k:scroll  d/u:page  1-7:page  r:refresh  Esc:overview"},
 		{"profiles", func(h *harness) { h.settle(h.press("R")) }, "j/k:move  r:refresh  Esc:back"},
 		{"waterfall", func(h *harness) { h.settle(h.press("w")) }, "j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back"},
 	} {

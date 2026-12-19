@@ -146,3 +146,29 @@ func TestDetectFlags(t *testing.T) {
 		t.Errorf("all, 30m, 1: %v %v %v", window, idle, err)
 	}
 }
+
+// The System screens read the last week's corrections beside everything else.
+func TestSystemReader_Corrections(t *testing.T) {
+	home := t.TempDir()
+	store := evals.Store{Dir: evals.DefaultStoreDir(home)}
+	if _, err := store.AppendCorrections([]evals.Correction{someCorrection("s1", time.Now().Add(-time.Hour)),
+		someCorrection("s2", time.Now().Add(-30*24*time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	snap := SystemReader(home, "test", "")(t.Context())
+	if snap.CorrectionsErr != "" || len(snap.Corrections.Items) != 1 || snap.Corrections.Items[0].SessionID != "s1" {
+		t.Fatalf("corrections %+v, err %q; want the one from the last week", snap.Corrections, snap.CorrectionsErr)
+	}
+}
+
+// The dashboard's corrections come from the same store the CLI reads, through the same controller function.
+func TestCorrectionsReader(t *testing.T) {
+	home := t.TempDir()
+	if _, err := (evals.Store{Dir: evals.DefaultStoreDir(home)}).AppendCorrections([]evals.Correction{someCorrection("s1", time.Now().Add(-time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := CorrectionsReader(home)(t.Context(), 24*time.Hour)
+	if err != nil || len(got.Items) != 1 || got.Items[0].SessionID != "s1" {
+		t.Fatalf("got %+v, err %v", got, err)
+	}
+}

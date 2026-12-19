@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"github.com/zanetworker/aimux/internal/evals"
 	"strings"
 	"time"
 )
@@ -14,12 +15,13 @@ const (
 	PageEngines  = "engines"  // engines, roles and what each subagent runs on
 	PageCalls    = "calls"    // model calls by role
 	PageMachine  = "machine"  // the harnesses installed and the sandboxes
+	PageEvals    = "evals"    // the corrections detection recorded
 )
 
 // OverviewPage is one page of the System screen, as its overview line says it.
 type OverviewPage struct {
 	ID     string `json:"id"`
-	Key    string `json:"key"`  // "1" to "6": the key that opens it
+	Key    string `json:"key"`  // "1" to "7": the key that opens it
 	Name   string `json:"name"` // what the page is called
 	Line   string `json:"line"` // what it says, in one line
 	Level  string `json:"level"`
@@ -267,11 +269,39 @@ func SystemOverview(s SystemSnapshot) Overview {
 		{ID: PageEngines, Name: "Engines", Line: enginesLine, Level: enginesLevel, Window: "now"},
 		{ID: PageCalls, Name: "Model calls", Line: callsLine, Level: callsLevel, Window: window(s.At, s.MeterSince, "last 24h")},
 		{ID: PageMachine, Name: "Machine", Line: machineLine, Level: machineLevel, Window: "now"},
+		evalsPage(s),
 	}
 	for i := range o.Pages {
 		o.Pages[i].Key = fmt.Sprintf("%d", i+1)
 	}
 	return o
+}
+
+// evalsPage is the overview's line for the corrections detection recorded in the last week.
+func evalsPage(s SystemSnapshot) OverviewPage {
+	p := OverviewPage{ID: PageEvals, Name: "Evals", Window: "last 7 days", Level: FindingOK}
+	items := s.Corrections.Items
+	switch {
+	case s.CorrectionsErr != "":
+		p.Line, p.Level = "corrections could not be read: "+s.CorrectionsErr, FindingWarn
+	case len(items) == 0:
+		p.Line = "No corrections recorded (aimux evals detect reads finished sessions)"
+	default:
+		noun := "corrections"
+		if len(items) == 1 {
+			noun = "correction"
+		}
+		newest := items[0]
+		what := "preference"
+		if newest.Kind == evals.KindError {
+			what = "error"
+			if newest.FailureType != nil {
+				what = *newest.FailureType
+			}
+		}
+		p.Line, p.Level = fmt.Sprintf("%d %s · newest: %s, %s", len(items), noun, newest.Project, what), FindingNote
+	}
+	return p
 }
 
 // worse is the more serious of two levels.

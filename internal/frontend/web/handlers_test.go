@@ -1526,7 +1526,8 @@ func TestHandleSystemOverview(t *testing.T) {
 	}
 	needs, _ := doc["needs_you"].([]any)
 	pages, _ := doc["pages"].([]any)
-	if len(needs) != 1 || len(pages) != 6 || !strings.Contains(body, `"page":"services"`) || !strings.Contains(body, "aimux upgrade collector") {
+	// Seven pages: Evals is the seventh.
+	if len(needs) != 1 || len(pages) != 7 || !strings.Contains(body, `"page":"services"`) || !strings.Contains(body, "aimux upgrade collector") {
 		t.Errorf("needs you %d, pages %d: %s", len(needs), len(pages), body)
 	}
 }

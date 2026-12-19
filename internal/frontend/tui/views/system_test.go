@@ -3,6 +3,7 @@ package views
 import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/provider"
 )
 
@@ -129,10 +131,18 @@ func TestSystemView_Scrolls(t *testing.T) {
 	if got := strings.Split(v.View(), "\n"); got[0] != all[3] {
 		t.Errorf("after three lines down: %q, want %q", got[0], all[3])
 	}
+	// The overview scrolls only as far as the selected line (moving the selection reaches the rest): scrolling far
+	// never runs past the end, and selecting the last page brings the bottom into view.
 	v.Scroll(10_000)
-	if got := strings.Split(strings.TrimRight(v.View(), "\n"), "\n"); got[len(got)-1] != all[len(all)-1] {
-		t.Errorf("at the bottom: last line %q, want %q", got[len(got)-1], all[len(all)-1])
+	if got := strings.Split(strings.TrimRight(v.View(), "\n"), "\n"); len(got) != 10 || !slices.Contains(all, got[len(got)-1]) {
+		t.Errorf("scrolled far: %d lines, last %q", len(got), got[len(got)-1])
 	}
+	v.Move(100)
+	if got := strings.Split(strings.TrimRight(v.View(), "\n"), "\n"); got[len(got)-1] != all[len(all)-1] &&
+		!strings.Contains(got[len(got)-1], "7 Evals") {
+		t.Errorf("the last page selected: last line %q, want the bottom %q", got[len(got)-1], all[len(all)-1])
+	}
+	v.Move(-100)
 	v.Scroll(-10_000)
 	if got := strings.Split(v.View(), "\n"); got[0] != all[0] {
 		t.Errorf("back at the top: %q", got[0])
@@ -261,7 +271,7 @@ func TestSystemView_FindingsFirstAndHealthFoldedIn(t *testing.T) {
 // opened on an overview.
 func everyPage(v *SystemView) string {
 	var b strings.Builder
-	for _, key := range []string{"1", "2", "3", "4", "5", "6"} {
+	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7"} {
 		v.OpenPage(key)
 		b.WriteString(v.View() + "\n")
 	}
@@ -345,7 +355,7 @@ func TestSystemView_SelectAndOpen(t *testing.T) {
 	}
 	// Past the items are the pages; moving far stops at the last one.
 	v.Move(100)
-	if session := v.Open(); session != "" || v.Page() != controller.PageMachine {
+	if session := v.Open(); session != "" || v.Page() != controller.PageEvals {
 		t.Errorf("enter on the last page line: %q, page %q", session, v.Page())
 	}
 }
@@ -391,7 +401,7 @@ func TestSystemView_SelectionStaysVisibleAndValid(t *testing.T) {
 	v.SetNow(func() time.Time { return now })
 	v.SetSnapshot(systemSnapshot(now))
 	v.Move(100)
-	if out := v.View(); !strings.Contains(out, "❯ 6 Machine") {
+	if out := v.View(); !strings.Contains(out, "❯ 7 Evals") {
 		t.Errorf("the selected last page is off a 10-line screen:\n%s", out)
 	}
 	quiet := systemSnapshot(now)
@@ -530,5 +540,38 @@ func TestSystemView_ShowsBudgets(t *testing.T) {
 	v.SetSnapshot(snap)
 	if out := everyPage(v); !strings.Contains(out, "a budget needs a limit") {
 		t.Errorf("a broken budget is not said:\n%s", out)
+	}
+}
+
+// Page 7 lists the corrections detection recorded: when, which project, which type, and what the owner said; with none,
+// it says how to find some.
+func TestSystemView_ShowsCorrections(t *testing.T) {
+	now := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
+	snap := systemSnapshot(now)
+	turn, ft := "3", "invisible_output"
+	snap.Corrections = controller.CorrectionList{Items: []evals.Correction{
+		{SessionID: "s1", TurnID: &turn, Project: "research", Kind: evals.KindError, FailureType: &ft, CapturedAt: now.Add(-time.Hour),
+			Said: evals.Said{Form: evals.FormWritten, Text: "I don't see the ten sessions as short phase timelines"}},
+		{SessionID: "s2", TurnID: &turn, Project: "blog", Kind: evals.KindPreference, CapturedAt: now.Add(-2 * time.Hour),
+			Said: evals.Said{Form: evals.FormWritten, Text: "use paper diagrams"}},
+	}}
+	v := NewSystemView()
+	v.SetSize(160, 200)
+	v.SetNow(func() time.Time { return now })
+	v.SetSnapshot(snap)
+	if !v.OpenPage("7") || v.Page() != controller.PageEvals {
+		t.Fatalf("key 7 opened %q", v.Page())
+	}
+	out := v.View()
+	for _, want := range []string{"CORRECTIONS", "aimux evals corrections", "WHEN", "PROJECT", "TYPE", "WHAT YOU SAID",
+		"research", "invisible_output", "I don't see the ten sessions", "blog", "(preference)", "use paper diagrams"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("page 7 lacks %q:\n%s", want, out)
+		}
+	}
+	snap.Corrections = controller.CorrectionList{}
+	v.SetSnapshot(snap)
+	if out := v.View(); !strings.Contains(out, "aimux evals detect") {
+		t.Errorf("no corrections, no hint:\n%s", out)
 	}
 }

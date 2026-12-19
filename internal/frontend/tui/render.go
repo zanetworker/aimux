@@ -324,8 +324,8 @@ const (
 	starredKeysHint        = "j/k:nav  Enter:resume  C:copy-cmd  *:unpin  s:sort  p:preview  Esc:back"
 	healthKeysHint         = "Esc:back  :health to refresh"
 	pluginKeysHint         = "j/k:scroll  d/u:page  r:refresh  Esc:back"
-	systemOverviewKeysHint = "j/k:move  Enter:open  a:act  1-6:page  r:refresh  Esc:back"
-	systemPageKeysHint     = "j/k:scroll  d/u:page  1-6:page  r:refresh  Esc:overview"
+	systemOverviewKeysHint = "j/k:move  Enter:open  a:act  1-7:page  r:refresh  Esc:back"
+	systemPageKeysHint     = "j/k:scroll  d/u:page  1-7:page  r:refresh  Esc:overview"
 	profilesKeysHint       = "j/k:move  r:refresh  Esc:back"
 	waterfallKeysHint      = "j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back"
 )

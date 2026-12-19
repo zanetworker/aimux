@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   actionFor, activityText, ago, applyBody, budgetLevel, buildNumber, engineWords, isCommand, meterNotes, noFindings, pageForKey, shortTokens, toolNotes, toolTime, verdictLine,
   type ActionInfo, type ActionPreview, type DoctorDoc, type EnginesDoc, type FindingsDoc, type MeterDoc, type OverviewDoc, type ServicesDoc, type SubagentDoc, type ToolDoc,
+  correctionType, type CorrectionList,
 } from './system';
 
 // The System page. It opens on an overview that fits one screen (GET /api/system/overview, the same
@@ -417,6 +418,32 @@ function Machine() {
   );
 }
 
+// Evals is the corrections detection recorded in the last 7 days: aimux evals corrections.
+function Evals() {
+  const list = useJSON<CorrectionList>('/api/evals/corrections?since=7d', 60_000);
+  const items = list.data?.items ?? [];
+  return (
+    <Section title="Corrections" command="aimux evals corrections" error={list.error}>
+      {list.data && items.length === 0 && (
+        <Note>No corrections recorded in the last 7 days. <Fix>aimux evals detect</Fix> reads your finished sessions and records where you corrected the agent.</Note>
+      )}
+      {items.length > 0 && (
+        <Table head={['When', 'Project', 'Type', 'What you said']}>
+          {items.map(c => (
+            <tr key={c.session_id + c.captured_at + (c.correction.text ?? "")} style={row}>
+              <td style={{ ...cell, ...mono, whiteSpace: 'nowrap' }}>{ago(c.captured_at, Date.now())}</td>
+              <td style={cell}>{c.project || '-'}</td>
+              <td style={{ ...cell, ...mono }}>{correctionType(c)}</td>
+              <td style={{ ...cell, color: 'var(--fg-2)' }}>{c.correction.text ?? "-"}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {(list.data?.unreadable ?? 0) > 0 && <Note>{list.data?.unreadable} lines of the corrections file could not be read.</Note>}
+    </Section>
+  );
+}
+
 const pages: Record<string, () => ReactNode> = {
   findings: () => <><Findings /><Tools /></>,
   services: () => <Services />,
@@ -424,6 +451,7 @@ const pages: Record<string, () => ReactNode> = {
   engines: () => <Engines />,
   calls: () => <Spend />,
   machine: () => <Machine />,
+  evals: () => <Evals />,
 };
 
 const chip: CSSProperties = {

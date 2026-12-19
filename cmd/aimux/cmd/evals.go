@@ -259,3 +259,11 @@ func writeCorrections(w io.Writer, list controller.CorrectionList, asJSON bool) 
 	_, err := io.WriteString(w, b.String())
 	return err
 }
+
+// CorrectionsReader is the dashboard's reader of the corrections detection recorded under home, within a window
+// (0 is every one): the list aimux evals corrections prints.
+func CorrectionsReader(home string) func(context.Context, time.Duration) (controller.CorrectionList, error) {
+	return func(_ context.Context, window time.Duration) (controller.CorrectionList, error) {
+		return controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, time.Now())
+	}
+}
