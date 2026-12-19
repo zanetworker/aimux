@@ -1,6 +1,7 @@
 package evals
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -81,5 +82,36 @@ func TestRenderDigest(t *testing.T) {
 	if !strings.Contains(small, "## turn 1") || !strings.Contains(small, "## turn 3") || strings.Contains(small, "## turn 2") ||
 		!strings.Contains(small, "turns left out") {
 		t.Errorf("over budget, want turn 1, a gap note and the latest turn:\n%s", small)
+	}
+}
+
+// Fine-grained GitHub tokens and the model proxy's key (64 hex digits, also inside a /k/<key> address) are redacted;
+// a commit hash (40 hex digits) is left as it is, since it identifies work and opens nothing.
+func TestRedact_MoreShapes(t *testing.T) {
+	pat := "github" + "_pat_" + strings.Repeat("Ab1_", 20)
+	proxyKey := strings.Repeat("0a1b2c3d", 8)
+	commit := strings.Repeat("abcd1234", 5)
+	got := redact("token " + pat + " url http://127.0.0.1:7385/k/" + proxyKey + "/v1 commit " + commit)
+	if strings.Contains(got, pat) || strings.Contains(got, proxyKey) || !strings.Contains(got, commit) {
+		t.Errorf("redact = %q", got)
+	}
+}
+
+// A message the owner queued while the agent worked is his own words too.
+func TestDigest_QueuedIsTheOwners(t *testing.T) {
+	turns, err := DigestTurnsErr(strings.NewReader(`{"type":"user","promptSource":"queued","message":{"content":"stop, that is the wrong file"}}`))
+	if err != nil || len(turns) != 1 || !turns[0].Owner {
+		t.Fatalf("queued: %+v, %v", turns, err)
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("disk went away") }
+
+// A transcript that cannot be read to its end is an error, so the session is not marked read on half of it.
+func TestDigest_ReadErrorIsReturned(t *testing.T) {
+	if _, err := DigestTurnsErr(failingReader{}); err == nil || !strings.Contains(err.Error(), "disk went away") {
+		t.Fatalf("err %v; want the read error", err)
 	}
 }

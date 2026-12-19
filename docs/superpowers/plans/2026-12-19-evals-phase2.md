@@ -36,3 +36,12 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - PR 1's review (two P1s fixed): the caller labels the ledger line only and never changes the role routing reads; pointed at the proxy, `claude -p` drops other routes' credentials and provider switches; a sandbox cannot name itself aimux. PR 1 is merged into PR 2's branch so the base URL lands with its first user. Left for its own fix (pre-existing, recorded on the owner's board): the API-key path may send the proxy's key to Anthropic directly.
 - PR 2: digest, detector (`detect/1`), store, failure types from continuous learning, `controller.DetectCorrections` and `Corrections`, `aimux evals detect|corrections`, a guide page. Run on 3 real finished sessions: 25 s, 5 corrections, 4 of them real by the owner's words (one was a follow-up question taken for a preference), no refused findings. A correction's time is now when it was said (the first run stamped the detection time).
 - Next: the corrections on the System screens of the TUI and the dashboard (a seventh page), then the "found by continuous learning, missed by aimux" line.
+
+## Review round 1 (pre-push), fixed
+
+- P1: detection proves the proxy (signed nonce, Anthropic engine on, ledger on) before any transcript is sent (`proveDetectProxy`, `detectProxyCheck`).
+- P1: through the proxy, the environment's `ANTHROPIC_CUSTOM_HEADERS` are not passed on; only `X-Aimux-Caller`.
+- P1: redaction covers fine-grained GitHub tokens and the 64-hex proxy key (`digest/2`); commit hashes are kept.
+- P2 fixed: `--since all`, queued owner messages, `--limit` below 1 refused, transcript read errors, a missing `corrections` list, stable ordinals, one run at a time (`Store.Lock`), torn last line, failure types outside the list, exit 1 when every reading fails.
+- Left open (P2): a single oversized turn can exceed the digest budget; `seen.json` is read once per session rather than once per run.
+- Pre-existing P1 (not this change): the proxy key on direct Anthropic calls; board draft 348549417.

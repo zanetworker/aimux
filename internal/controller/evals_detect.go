@@ -42,6 +42,11 @@ type DetectReport struct {
 // session is marked read only when its reading succeeded, so a failure is retried by the next run.
 func DetectCorrections(ctx context.Context, o DetectOptions) (DetectReport, error) {
 	report := DetectReport{Problems: []string{}, Failures: []string{}}
+	unlock, err := o.Store.Lock()
+	if err != nil {
+		return report, err
+	}
+	defer unlock()
 	now := o.Now()
 	paths, err := filepath.Glob(filepath.Join(o.ProjectsDir, "*", "*.jsonl"))
 	if err != nil {
@@ -55,7 +60,7 @@ func DetectCorrections(ctx context.Context, o DetectOptions) (DetectReport, erro
 	var todo []candidate
 	for _, p := range paths {
 		st, err := os.Stat(p)
-		if err != nil || now.Sub(st.ModTime()) > o.Since {
+		if err != nil || (o.Since > 0 && now.Sub(st.ModTime()) > o.Since) { // 0: every session
 			continue
 		}
 		if now.Sub(st.ModTime()) < o.IdleFor {
@@ -96,6 +101,9 @@ func DetectCorrections(ctx context.Context, o DetectOptions) (DetectReport, erro
 			report.Problems = append(report.Problems, c.id+": "+p)
 		}
 	}
+	if len(todo) > 0 && report.Read == 0 {
+		return report, fmt.Errorf("no session could be read (%d failed); the first: %s", len(report.Failures), report.Failures[0])
+	}
 	return report, nil
 }
 
@@ -104,8 +112,11 @@ func detectOne(ctx context.Context, o DetectOptions, path, id string, now time.T
 	if err != nil {
 		return nil, nil, err
 	}
-	turns := evals.DigestTurns(f)
+	turns, err := evals.DigestTurnsErr(f)
 	_ = f.Close()
+	if err != nil {
+		return nil, nil, err
+	}
 	project := ""
 	if cwd, err := history.SessionCwd(path); err == nil && cwd != "" {
 		project = filepath.Base(cwd)

@@ -1,11 +1,13 @@
 package evals
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +61,9 @@ func Detect(ctx context.Context, m Model, model string, s Session, turns []Turn,
 	if err != nil {
 		return nil, nil, fmt.Errorf("detect session %s: %w", s.ID, err)
 	}
+	for i := range found {
+		found[i].n = i + 1
+	}
 	byN := map[int]Turn{}
 	for _, t := range turns {
 		byN[t.N] = t
@@ -66,22 +71,32 @@ func Detect(ctx context.Context, m Model, model string, s Session, turns []Turn,
 	var out []Correction
 	var problems []string
 	ordinals := map[int]int{}
-	for i, f := range found {
+	// A fixed order, so a second reading of the session gives each correction the same ordinal (and case key)
+	// whatever order the model lists them in.
+	slices.SortStableFunc(found, func(a, b finding) int {
+		return cmp.Or(cmp.Compare(a.CorrectedTurn, b.CorrectedTurn), cmp.Compare(a.Turn, b.Turn), cmp.Compare(a.Kind, b.Kind),
+			cmp.Compare(deref(a.FailureType), deref(b.FailureType)), cmp.Compare(a.WrongExcerpt, b.WrongExcerpt))
+	})
+	for _, f := range found {
 		said, ok := byN[f.Turn]
 		wrong, okWrong := byN[f.CorrectedTurn]
 		switch {
 		case !ok || !okWrong:
-			problems = append(problems, fmt.Sprintf("finding %d: turn %d or %d is not in the session", i+1, f.Turn, f.CorrectedTurn))
+			problems = append(problems, fmt.Sprintf("finding %d: turn %d or %d is not in the session", f.n, f.Turn, f.CorrectedTurn))
 			continue
 		case !said.Owner:
-			problems = append(problems, fmt.Sprintf("finding %d: turn %d is not the owner's words", i+1, f.Turn))
+			problems = append(problems, fmt.Sprintf("finding %d: turn %d is not the owner's words", f.n, f.Turn))
 			continue
 		case f.CorrectedTurn > f.Turn:
-			problems = append(problems, fmt.Sprintf("finding %d: turn %d cannot correct the later turn %d", i+1, f.Turn, f.CorrectedTurn))
+			problems = append(problems, fmt.Sprintf("finding %d: turn %d cannot correct the later turn %d", f.n, f.Turn, f.CorrectedTurn))
 			continue
 		case f.Kind != KindError && f.Kind != KindPreference:
-			problems = append(problems, fmt.Sprintf("finding %d: kind %q", i+1, f.Kind))
+			problems = append(problems, fmt.Sprintf("finding %d: kind %q", f.n, f.Kind))
 			continue
+		}
+		ft, dropped := failureType(f.FailureType, types)
+		if dropped != "" {
+			problems = append(problems, fmt.Sprintf("finding %d: failure type %q is not in the list; kept without one", f.n, dropped))
 		}
 		turnID := strconv.Itoa(wrong.N)
 		ordinal := ordinals[wrong.N]
@@ -95,11 +110,11 @@ func Detect(ctx context.Context, m Model, model string, s Session, turns []Turn,
 			WrongResponse: Excerpt{Excerpt: excerptOf(wrong, f.WrongExcerpt), TurnID: turnID},
 			Said:          Said{Form: FormWritten, Text: said.User},
 			Kind:          f.Kind,
-			FailureType:   failureType(f.FailureType),
+			FailureType:   ft,
 			Redaction:     Redaction{ListVersion: RedactionVersion, Applied: true},
 		}
 		if err := c.Validate(); err != nil {
-			problems = append(problems, fmt.Sprintf("finding %d: %v", i+1, strings.ReplaceAll(err.Error(), "\n", "; ")))
+			problems = append(problems, fmt.Sprintf("finding %d: %v", f.n, strings.ReplaceAll(err.Error(), "\n", "; ")))
 			ordinals[wrong.N]--
 			continue
 		}
@@ -114,6 +129,7 @@ type finding struct {
 	Kind          string  `json:"kind"`
 	FailureType   *string `json:"failure_type"`
 	WrongExcerpt  string  `json:"wrong_excerpt"`
+	n             int     // its place in the model's list, from 1, for problems
 }
 
 // parseFindings reads the model's answer: the JSON object in it, which may come wrapped in a code fence or prose.
@@ -123,24 +139,31 @@ func parseFindings(text string) ([]finding, error) {
 		return nil, errors.New("no JSON object in the detector's answer")
 	}
 	var answer struct {
-		Corrections []finding `json:"corrections"`
+		Corrections *[]finding `json:"corrections"`
 	}
 	if err := json.Unmarshal([]byte(text[start:end+1]), &answer); err != nil {
 		return nil, fmt.Errorf("the detector's answer is not the expected JSON: %w", err)
 	}
-	return answer.Corrections, nil
+	if answer.Corrections == nil {
+		return nil, errors.New("the detector's answer has no corrections list (an empty one means none found)")
+	}
+	return *answer.Corrections, nil
 }
 
-// failureType keeps a type id or a proposed "new:" type of the right shape, and drops anything else.
-func failureType(t *string) *string {
+// failureType keeps a type from the list, or a proposed "new:" type of the right shape; anything else is dropped and
+// returned as the second value, so the caller can say so.
+func failureType(t *string, types FailureTypes) (*string, string) {
 	if t == nil {
-		return nil
+		return nil, ""
 	}
-	id, _ := strings.CutPrefix(*t, "new:")
+	id, proposed := strings.CutPrefix(*t, "new:")
 	if !typePattern.MatchString(id) {
-		return nil
+		return nil, *t
 	}
-	return t
+	if !proposed && !slices.ContainsFunc(types.Types, func(k FailureType) bool { return k.ID == id }) {
+		return nil, *t
+	}
+	return t, ""
 }
 
 // excerptOf is the model's excerpt when the corrected turn holds it, else the turn's first reply: the agent's
@@ -165,4 +188,11 @@ func saidAt(t Turn, now time.Time) time.Time {
 		return now
 	}
 	return t.At
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

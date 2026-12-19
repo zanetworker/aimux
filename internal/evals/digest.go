@@ -35,6 +35,13 @@ type Turn struct {
 // DigestTurns reads a Claude Code transcript into its turns: the main conversation only (no meta entries, no
 // subagent's), text clipped and secrets replaced. A line that is not a transcript entry is skipped.
 func DigestTurns(r io.Reader) []Turn {
+	turns, _ := DigestTurnsErr(r)
+	return turns
+}
+
+// DigestTurnsErr is DigestTurns that also says when the transcript could not be read to its end, so a caller does
+// not record a session as read on half of it.
+func DigestTurnsErr(r io.Reader) ([]Turn, error) {
 	var turns []Turn
 	tools := map[string]string{} // tool_use id to its name, for the errors of its result
 	scanner := bufio.NewScanner(r)
@@ -74,7 +81,7 @@ func DigestTurns(r io.Reader) []Turn {
 					text += b.Text
 				}
 			}
-			turns = append(turns, Turn{N: len(turns) + 1, Owner: e.PromptSource == "typed", At: e.Timestamp, User: clip(text, userLimit)})
+			turns = append(turns, Turn{N: len(turns) + 1, Owner: e.PromptSource == "typed" || e.PromptSource == "queued", At: e.Timestamp, User: clip(text, userLimit)})
 		case "assistant":
 			if len(turns) == 0 {
 				continue
@@ -93,7 +100,10 @@ func DigestTurns(r io.Reader) []Turn {
 			}
 		}
 	}
-	return turns
+	if err := scanner.Err(); err != nil {
+		return turns, fmt.Errorf("read the transcript: %w", err)
+	}
+	return turns, nil
 }
 
 type block struct {
@@ -145,6 +155,9 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{20,}`),
 	regexp.MustCompile(`sk-[A-Za-z0-9_-]{32,}`),
 	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{30,}`),
+	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
+	// The model proxy's key: 64 hex digits (also inside its /k/<key> address). A 40-digit commit hash is left.
+	regexp.MustCompile(`\b[0-9a-f]{64}\b`),
 	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
 	regexp.MustCompile(`xox[abpr]-[A-Za-z0-9-]{20,}`),
 	regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]{20,}`),
@@ -152,7 +165,7 @@ var secretPatterns = []*regexp.Regexp{
 }
 
 // RedactionVersion names the list above, recorded on every correction.
-const RedactionVersion = "digest/1"
+const RedactionVersion = "digest/2"
 
 func redact(s string) string {
 	for _, p := range secretPatterns {

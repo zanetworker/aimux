@@ -276,7 +276,8 @@ func TestCLIBackend_ThroughTheProxyWithItsCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "http://127.0.0.1:7385|X-Other: 1;X-Aimux-Caller: detect"; got.Text != want {
+	// Through the proxy, the environment's own headers (a gateway's, perhaps) are not sent there: only the caller.
+	if want := "http://127.0.0.1:7385|X-Aimux-Caller: detect"; got.Text != want {
 		t.Fatalf("claude saw %q, want %q", got.Text, want)
 	}
 	// Without a BaseURL the environment's own route is kept, and the caller still says who it is.

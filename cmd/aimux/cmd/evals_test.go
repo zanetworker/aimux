@@ -11,6 +11,7 @@ import (
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/evals"
+	"github.com/zanetworker/aimux/internal/modelproxy"
 )
 
 func someCorrection(session string, at time.Time) evals.Correction {
@@ -55,13 +56,9 @@ func TestWriteCorrections(t *testing.T) {
 	}
 }
 
-// The detector reaches the model through the installed proxy, and sorts by continuous learning's failure types when
-// that file is there (none otherwise).
+// The detector sorts by continuous learning's failure types when that file is there (none otherwise).
 func TestEvalsSetup(t *testing.T) {
 	home := t.TempDir()
-	if got := detectProxyURL(home); got != "http://127.0.0.1:7385" {
-		t.Errorf("no job file: %q, want the stable port", got)
-	}
 	if types := detectFailureTypes(home); len(types.Types) != 0 || types.Schema != evals.FailureTypesSchema {
 		t.Errorf("no file: %+v", types)
 	}
@@ -74,5 +71,31 @@ func TestEvalsSetup(t *testing.T) {
 	}
 	if types := detectFailureTypes(home); len(types.Types) != 1 || types.Version != 3 {
 		t.Errorf("with the file: %+v", types)
+	}
+}
+
+// Detection sends transcripts only to a listener that proves it is the model proxy (it signs the nonce with the
+// proxy key), serves Claude models (its Anthropic engine is on) and writes its ledger, so every call is metered.
+func TestDetectProxyCheck(t *testing.T) {
+	const secret, nonce, port = "a-proxy-key", "a-nonce", 7385
+	ok := modelproxy.Liveness{Service: modelproxy.LivenessService, Proof: modelproxy.LivenessProof(secret, nonce, port), Engines: []string{"codex", "anthropic"}}
+	if err := detectProxyCheck(ok, secret, nonce, port); err != nil {
+		t.Fatalf("the proxy: %v", err)
+	}
+	for name, c := range map[string]struct {
+		change func(*modelproxy.Liveness)
+		says   string
+	}{
+		"another program":   {func(l *modelproxy.Liveness) { l.Service = "something" }, "not the model proxy"},
+		"a wrong signature": {func(l *modelproxy.Liveness) { l.Proof = "forged" }, "not the model proxy"},
+		"no Anthropic":      {func(l *modelproxy.Liveness) { l.Engines = []string{"codex"} }, "Anthropic engine"},
+		"ledger off":        {func(l *modelproxy.Liveness) { l.LedgerOff = true }, "ledger"},
+	} {
+		live := ok
+		live.Engines = append([]string(nil), ok.Engines...)
+		c.change(&live)
+		if err := detectProxyCheck(live, secret, nonce, port); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v; want refused (%s)", name, err, c.says)
+		}
 	}
 }

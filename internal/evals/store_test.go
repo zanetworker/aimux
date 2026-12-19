@@ -3,6 +3,7 @@ package evals
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,4 +54,36 @@ func TestStore_Seen(t *testing.T) {
 	if !(Store{Dir: s.Dir}).Seen("s1", 100, at) {
 		t.Error("the mark did not persist")
 	}
+}
+
+// A file whose last line has no line break (a crash mid-write) gets one before new corrections, so a new line is
+// never glued to a torn one; two runs at once are refused.
+func TestStore_ReviewRound(t *testing.T) {
+	s := Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir, "corrections.jsonl"), []byte(`{"schema":"correction/v1","torn`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if added, err := s.AppendCorrections([]Correction{validCorrection()}); err != nil || added != 1 {
+		t.Fatalf("added %d, %v", added, err)
+	}
+	got, problems, _ := s.Corrections()
+	if len(got) != 1 || len(problems) != 1 {
+		t.Fatalf("after a torn line: %d corrections, problems %q; want the new one read and the torn one reported", len(got), problems)
+	}
+	unlock, err := s.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Lock(); err == nil || !strings.Contains(err.Error(), "another") {
+		t.Errorf("a second lock: %v; want refused", err)
+	}
+	unlock()
+	again, err := s.Lock()
+	if err != nil {
+		t.Fatalf("after unlock: %v", err)
+	}
+	again()
 }

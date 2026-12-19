@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/zanetworker/aimux/internal/keyring"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +52,9 @@ func newEvalsDetectCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if limit < 1 {
+				return fmt.Errorf("--limit %d: read at least one session per run; the limit bounds what a run spends", limit)
+			}
 			idleFor, err := time.ParseDuration(idle)
 			if err != nil {
 				return fmt.Errorf("--idle %q: %w", idle, err)
@@ -58,11 +64,9 @@ func newEvalsDetectCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
-			proxy := detectProxyURL(home)
-			if conn, err := net.DialTimeout("tcp", strings.TrimPrefix(proxy, "http://"), 2*time.Second); err != nil {
-				return fmt.Errorf("the model proxy at %s does not answer, so detection would not be metered: start it (aimux status) and run again", proxy)
-			} else {
-				_ = conn.Close()
+			proxy, err := proveDetectProxy(cmd.Context(), home, keyring.Stored(modelproxy.KeyService).Lookup)
+			if err != nil {
+				return err
 			}
 			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "detect"}
 			report, err := controller.DetectCorrections(cmd.Context(), controller.DetectOptions{
@@ -79,7 +83,7 @@ func newEvalsDetectCmd() *cobra.Command {
 	cmd.Flags().StringVar(&since, "since", "7d", "Read sessions changed within this window: a duration such as 24h or 7d, or all")
 	cmd.Flags().StringVar(&idle, "idle", "30m", "A session untouched this long counts as finished")
 	cmd.Flags().StringVar(&model, "model", "sonnet", "The model that reads the sessions")
-	cmd.Flags().IntVar(&limit, "limit", 20, "Read at most this many sessions in one run; the rest wait for the next")
+	cmd.Flags().IntVar(&limit, "limit", 20, "Read at most this many sessions in one run (1 or more); the rest wait for the next")
 	return cmd
 }
 
@@ -123,11 +127,42 @@ func parseWindow(since string) (time.Duration, error) {
 	return now.Sub(opts.Since), nil
 }
 
-// detectProxyURL is the installed model proxy, at the port its launchd job names, else the stable port.
-func detectProxyURL(home string) string {
+// proveDetectProxy is the installed model proxy's address once the listener there proved it is the proxy (it signs a
+// fresh nonce with the proxy key, which is never sent), serves Claude models and writes its ledger. Transcripts go
+// nowhere else, and never unmetered.
+func proveDetectProxy(ctx context.Context, home string, key func(context.Context) (string, error)) (string, error) {
 	service := parts.MustService("model-proxy")
 	port := parts.InstalledProxyPort(filepath.Join(home, "Library", "LaunchAgents", service.Label+".plist"), modelproxy.StablePort)
-	return fmt.Sprintf("http://127.0.0.1:%d", port)
+	secret, err := key(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read the model proxy key (detection sends transcripts only to the proven proxy): %w", err)
+	}
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	nonce := rand.Text()
+	live, err := challengeModelLiveness(probe, fmt.Sprintf("127.0.0.1:%d", port), nonce)
+	if err != nil {
+		return "", fmt.Errorf("the model proxy on port %d does not answer, so detection would not be metered: start it (aimux status) and run again", port)
+	}
+	if err := detectProxyCheck(live, secret, nonce, port); err != nil {
+		return "", fmt.Errorf("port %d: %w", port, err)
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", port), nil
+}
+
+// detectProxyCheck says whether a listener's answer to the challenge is the model proxy, able to answer Claude
+// models, with its ledger on.
+func detectProxyCheck(live modelproxy.Liveness, secret, nonce string, port int) error {
+	switch err := modelproxy.CheckSessionProxy(live, secret, nonce, port); {
+	case errors.Is(err, modelproxy.ErrNoAnthropicEngine):
+		return errors.New("the model proxy runs without its Anthropic engine, so the detector's Claude model cannot be answered there")
+	case err != nil:
+		return errors.New("what answers is not the model proxy (an older build, or another program); transcripts are not sent there")
+	}
+	if live.LedgerOff {
+		return errors.New("the model proxy's ledger is off, so detection would not be metered; see aimux model proxy doctor")
+	}
+	return nil
 }
 
 // detectFailureTypes is continuous learning's failure-type list when it is there and readable, else none.

@@ -135,3 +135,35 @@ func TestCorrections(t *testing.T) {
 		t.Errorf("no window: %d, want every correction", len(all.Items))
 	}
 }
+
+// A window of 0 (--since all) reads every finished session, however old; a run in which every reading failed is an
+// error, not a quiet success; two runs at once are refused.
+func TestDetectCorrections_ReviewRound(t *testing.T) {
+	now := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
+	projects := t.TempDir()
+	writeTranscript(t, projects, "old", typedSession, now.Add(-400*24*time.Hour))
+	client, calls := detectorScript(t)
+	store := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	opts := DetectOptions{ProjectsDir: projects, Store: store, Model: client, ModelName: "sonnet",
+		IdleFor: 30 * time.Minute, Since: 0, Limit: 5, Now: func() time.Time { return now }}
+	if report, err := DetectCorrections(t.Context(), opts); err != nil || report.Read != 1 || callCount(calls) != 1 {
+		t.Fatalf("since all: %+v, %v, calls %d; want the old session read", report, err, callCount(calls))
+	}
+
+	writeTranscript(t, projects, "new", typedSession, now.Add(-time.Hour))
+	broken := &llm.Client{Primary: &llm.CLI{Bin: filepath.Join(t.TempDir(), "missing"), Timeout: time.Second}, Label: "detect", Record: func(cost.Usage) error { return nil }}
+	opts.Model = broken
+	if report, err := DetectCorrections(t.Context(), opts); err == nil || len(report.Failures) != 1 {
+		t.Errorf("every reading failed: %+v, err %v; want an error", report, err)
+	}
+
+	unlock, err := store.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	opts.Model = client
+	if _, err := DetectCorrections(t.Context(), opts); err == nil || !strings.Contains(err.Error(), "another") {
+		t.Errorf("a run while another holds the store: %v; want refused", err)
+	}
+}

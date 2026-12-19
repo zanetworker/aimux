@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -58,6 +59,20 @@ func (s Store) AppendCorrections(cs []Correction) (int, error) {
 		return 0, fmt.Errorf("open corrections: %w", err)
 	}
 	defer func() { _ = f.Close() }()
+	// A crash mid-write can leave a last line without its line break: start on a new line so a new correction is
+	// never glued to the torn one.
+	if st, err := f.Stat(); err == nil && st.Size() > 0 {
+		last := make([]byte, 1)
+		if r, err := os.Open(s.correctionsPath()); err == nil {
+			_, rerr := r.ReadAt(last, st.Size()-1)
+			_ = r.Close()
+			if rerr == nil && last[0] != '\n' {
+				if _, err := f.Write([]byte{'\n'}); err != nil {
+					return 0, fmt.Errorf("end the torn last line: %w", err)
+				}
+			}
+		}
+	}
 	added := 0
 	for _, c := range cs {
 		if seen[c.CaseKey] {
@@ -120,4 +135,30 @@ func (s Store) readSeen() map[string]string {
 
 func mark(size int64, modified time.Time) string {
 	return strconv.FormatInt(size, 10) + "@" + strconv.FormatInt(modified.UnixNano(), 10)
+}
+
+// ErrBusy says another detection run holds the store.
+var ErrBusy = errors.New("another detection run is using the corrections store; try again when it ends")
+
+// Lock takes the store for one detection run, so two runs never read the same session or write the same file at
+// once. The returned function lets it go; the lock also ends with the process.
+func (s Store) Lock() (func(), error) {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create %s: %w", s.Dir, err)
+	}
+	f, err := os.OpenFile(filepath.Join(s.Dir, "detect.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open the detection lock: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { // #nosec G115 -- a file descriptor
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrBusy
+		}
+		return nil, fmt.Errorf("take the detection lock: %w", err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // #nosec G115 -- a file descriptor
+		_ = f.Close()
+	}, nil
 }

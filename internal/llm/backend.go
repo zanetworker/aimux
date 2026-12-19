@@ -153,13 +153,16 @@ func (b *CLI) command(ctx context.Context, dir string, req Request) *exec.Cmd {
 		cmd.Env = append(cmd.Env, "ANTHROPIC_BASE_URL="+b.BaseURL)
 	}
 	if callerPattern.MatchString(req.Caller) {
-		// Claude Code reads extra headers from ANTHROPIC_CUSTOM_HEADERS, one "Name: value" per line; the
-		// environment's own are kept.
+		// Claude Code reads extra headers from ANTHROPIC_CUSTOM_HEADERS, one "Name: value" per line. On the
+		// environment's own route its headers are kept; through the model proxy they are not sent there (they may be
+		// another gateway's credentials), only the caller.
 		headers := "X-Aimux-Caller: " + req.Caller
-		if own := os.Getenv("ANTHROPIC_CUSTOM_HEADERS"); own != "" {
+		if own := os.Getenv("ANTHROPIC_CUSTOM_HEADERS"); own != "" && b.BaseURL == "" {
 			headers = own + "\n" + headers
 		}
 		cmd.Env = append(cmd.Env, "ANTHROPIC_CUSTOM_HEADERS="+headers)
+	} else if b.BaseURL != "" {
+		cmd.Env = append(cmd.Env, "ANTHROPIC_CUSTOM_HEADERS=")
 	}
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	ownProcessGroup(cmd)

@@ -20,28 +20,32 @@ aimux evals corrections --since all --json
 ```
 
 `aimux evals detect` reads Claude Code sessions that have finished (untouched for `--idle`, 30 minutes by default)
-and changed within `--since`, newest first and at most `--limit` of them. For each it makes a short digest (your
+and changed within `--since` (`all` for every one), newest first and at most `--limit` of them (1 or more). For each it makes a short digest (your
 messages, the agent's replies and tool calls, clipped, with common secret shapes replaced by `[redacted]`) and asks a
 model (`--model`, Sonnet by default) where you corrected the agent. The model only names turns: what you said and
 what you had asked are copied from the transcript itself, never from the model's answer.
 
 - A session is read once, and again only when its transcript changes.
-- A session with no message you typed (an automated run) costs no model call.
+- A session with no message you typed or queued (an automated run) costs no model call.
 - Sessions still active, and finished ones over the limit, are left for a later run; the command says how many.
-- A session whose reading fails is read again next time.
+- A session whose reading fails is read again next time; when every reading of a run fails, the command exits 1.
+- One run at a time: a second `aimux evals detect` started while one runs is refused.
 
 Corrections are kept in `~/.aimux/evaluations/corrections.jsonl` (yours alone: the folder is 0700, the files 0600),
 one per line, never edited. Each says the session and the turn whose answer you corrected, what you had asked, an
 excerpt of what the agent did, your words, whether it was an error or a preference, and its failure type. Failure
 types come from continuous learning's list (`~/.claude/cl-failure-clusters.json`) when it is there; a correction
-that fits none may propose a new one (`new:<name>`).
+that fits none may propose a new one (`new:<name>`); a type the model names that is in neither form is dropped, and
+the command says so.
 
 ## What it costs
 
 The detector's calls go through your installed model proxy as aimux's own work, so they are counted like any other
-call: `aimux cost --by role` shows them on the `aimux` row. The command refuses to run when the model proxy does not
-answer, rather than spend unmetered. It runs `claude -p` with your own Claude login, the way your sessions through
-the proxy do.
+call: `aimux cost --by role` shows them on the `aimux` row. Before sending any transcript, the command asks the
+listener on the proxy's port to prove it holds the proxy key (without sending the key), and refuses to run when it
+cannot, when the proxy runs without its Anthropic engine, or when its ledger is off: transcripts go only to your
+proxy, and never unmetered. It runs `claude -p` with your own Claude login, the way your sessions through the proxy
+do; other routes set in your environment (an API key, Vertex, a gateway's headers) are not passed to it.
 
 ## Running it regularly
 
