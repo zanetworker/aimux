@@ -67,3 +67,9 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - Page 7 (Evals) on the TUI System view and the dashboard's System tab, over `controller.Corrections`; `GET /api/evals/corrections?since=` (handler and smoke tests).
 - Verified in a browser against this branch's binary with a temporary home and two seeded corrections: the overview line, key 7, the table.
 - Caught while checking: the Go `Said` field is serialized as `correction`, so the dashboard reads `correction.text`.
+
+## PR B review round 1, fixed
+
+- P1: correction text, project and failure type are made plain before the TUI draws them (escape sequences cannot reach the terminal).
+- P2: the overview warns when correction lines cannot be read (none read is not "none recorded"); both readers refuse an unknown home instead of reading the working folder's `.aimux`; dashboard rows keyed by case key, ages from the fetch time.
+- Left open (P2/P3): the corrections read does not observe the System reader's deadline; on terminals under about 90 columns the WHAT YOU SAID column is cut; the smoke test does not configure a corrections reader.

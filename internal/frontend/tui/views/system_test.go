@@ -160,17 +160,20 @@ func TestSystemView_ControlCharactersAreNotWritten(t *testing.T) {
 	snap.Services.Services[0].Reason = "odd\x1b[0m\r\nreason"
 	snap.EnginesErr = ""
 	snap.Meter.Rows[0].Key = "ma\x1bin"
+	ft := "ty\x1b[2Jpe"
+	snap.Corrections = controller.CorrectionList{Items: []evals.Correction{{SessionID: "s", Project: "pro\x1b]0;x\aject", Kind: evals.KindError,
+		FailureType: &ft, CapturedAt: now, Said: evals.Said{Text: "said \x1b[31mthis\x07"}}}}
 	v := NewSystemView()
 	v.SetSize(140, 200)
 	v.SetNow(func() time.Time { return now })
 	v.SetSnapshot(snap)
-	out := everyPage(v)
+	out := v.View() + everyPage(v) // the overview names the newest correction's project and type
 	for _, bad := range []string{"\x1b", "\a", "\r"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("%q reached the screen:\n%q", bad, out)
 		}
 	}
-	for _, want := range []string{"out", "gpt", "failed", "reason"} {
+	for _, want := range []string{"out", "gpt", "failed", "reason", "this", "ject", "pe"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the text around a control character was lost: no %q", want)
 		}

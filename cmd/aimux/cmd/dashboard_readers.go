@@ -10,7 +10,6 @@ import (
 
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
-	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/keyring"
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/parts"
@@ -90,7 +89,7 @@ func SystemReader(home, version, cwd string) func(context.Context) controller.Sy
 		snap := controller.SystemSnapshot{At: time.Now()}
 		var reads sync.WaitGroup
 		reads.Go(func() {
-			list, err := controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, systemFindingsWindow, snap.At)
+			list, err := readCorrections(home, systemFindingsWindow, snap.At)
 			snap.Corrections = list
 			if err != nil {
 				snap.CorrectionsErr = err.Error()

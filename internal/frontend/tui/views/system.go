@@ -709,6 +709,18 @@ func plainSnapshot(s controller.SystemSnapshot) controller.SystemSnapshot {
 		found[i] = f
 	}
 	s.Findings.Findings = found
+	s.CorrectionsErr = plain(s.CorrectionsErr)
+	corrections := make([]evals.Correction, len(s.Corrections.Items))
+	for i, c := range s.Corrections.Items {
+		// Copied, so the reader's list is not changed; only what the page and the overview show is made plain.
+		c.Project, c.Said.Text = plain(c.Project), plain(c.Said.Text)
+		if c.FailureType != nil {
+			ft := plain(*c.FailureType)
+			c.FailureType = &ft
+		}
+		corrections[i] = c
+	}
+	s.Corrections.Items = corrections
 	return s
 }
 

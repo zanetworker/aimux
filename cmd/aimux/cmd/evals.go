@@ -264,6 +264,15 @@ func writeCorrections(w io.Writer, list controller.CorrectionList, asJSON bool) 
 // (0 is every one): the list aimux evals corrections prints.
 func CorrectionsReader(home string) func(context.Context, time.Duration) (controller.CorrectionList, error) {
 	return func(_ context.Context, window time.Duration) (controller.CorrectionList, error) {
-		return controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, time.Now())
+		return readCorrections(home, window, time.Now())
 	}
+}
+
+// readCorrections is the owner's corrections within a window; with no known home it reads nothing, never a
+// relative .aimux in the working folder.
+func readCorrections(home string, window time.Duration, now time.Time) (controller.CorrectionList, error) {
+	if home == "" {
+		return controller.CorrectionList{Items: []evals.Correction{}}, errors.New("the home folder is not known, so the corrections cannot be found")
+	}
+	return controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, now)
 }

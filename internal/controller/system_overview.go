@@ -301,6 +301,19 @@ func evalsPage(s SystemSnapshot) OverviewPage {
 		}
 		p.Line, p.Level = fmt.Sprintf("%d %s · newest: %s, %s", len(items), noun, newest.Project, what), FindingNote
 	}
+	if n := s.Corrections.Unreadable; n > 0 && s.CorrectionsErr == "" {
+		lines := "lines"
+		if n == 1 {
+			lines = "line"
+		}
+		unread := fmt.Sprintf("%d %s could not be read (aimux evals corrections)", n, lines)
+		if len(items) == 0 {
+			p.Line = unread
+		} else {
+			p.Line += " · " + unread
+		}
+		p.Level = FindingWarn
+	}
 	return p
 }
 

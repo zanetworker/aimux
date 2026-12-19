@@ -172,3 +172,18 @@ func TestCorrectionsReader(t *testing.T) {
 		t.Fatalf("got %+v, err %v", got, err)
 	}
 }
+
+// With no known home, nothing is read from a relative .aimux in the working folder.
+func TestCorrectionsReaders_NoHome(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	if _, err := (evals.Store{Dir: evals.DefaultStoreDir("")}).AppendCorrections([]evals.Correction{someCorrection("local", time.Now())}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := CorrectionsReader("")(t.Context(), 0); err == nil || len(got.Items) != 0 {
+		t.Errorf("dashboard reader with no home: %+v, %v; want an error and nothing read", got, err)
+	}
+	if snap := SystemReader("", "test", "")(t.Context()); snap.CorrectionsErr == "" || len(snap.Corrections.Items) != 0 {
+		t.Errorf("System reader with no home: %+v, %q", snap.Corrections, snap.CorrectionsErr)
+	}
+}

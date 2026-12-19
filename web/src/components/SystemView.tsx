@@ -430,8 +430,8 @@ function Evals() {
       {items.length > 0 && (
         <Table head={['When', 'Project', 'Type', 'What you said']}>
           {items.map(c => (
-            <tr key={c.session_id + c.captured_at + (c.correction.text ?? "")} style={row}>
-              <td style={{ ...cell, ...mono, whiteSpace: 'nowrap' }}>{ago(c.captured_at, Date.now())}</td>
+            <tr key={c.case_key} style={row}>
+              <td style={{ ...cell, ...mono, whiteSpace: 'nowrap' }}>{ago(c.captured_at, list.at)}</td>
               <td style={cell}>{c.project || '-'}</td>
               <td style={{ ...cell, ...mono }}>{correctionType(c)}</td>
               <td style={{ ...cell, color: 'var(--fg-2)' }}>{c.correction.text ?? "-"}</td>

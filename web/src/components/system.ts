@@ -241,7 +241,7 @@ export function tabFromHash(hash: string, fallback: string): string {
 
 // A correction as GET /api/evals/corrections gives it: the fields the Evals page shows.
 export interface Correction {
-  session_id: string; project?: string; captured_at: string; kind: string; failure_type?: string | null;
+  case_key: string; session_id: string; project?: string; captured_at: string; kind: string; failure_type?: string | null;
   correction: { text?: string }; // what you said (Go's Said field)
 }
 export interface CorrectionList { items: Correction[]; unreadable: number; }

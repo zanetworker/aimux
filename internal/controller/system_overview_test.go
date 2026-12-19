@@ -341,3 +341,20 @@ func TestSystemOverview_EvalsPage(t *testing.T) {
 		t.Errorf("unreadable: %+v", p)
 	}
 }
+
+// Lines of the corrections file that could not be read are said, with a warning: none read is not "none recorded",
+// and a count beside unreadable lines is a floor.
+func TestSystemOverview_EvalsPage_Unreadable(t *testing.T) {
+	page := func(list CorrectionList) OverviewPage {
+		o := SystemOverview(SystemSnapshot{Corrections: list})
+		return o.Pages[slices.IndexFunc(o.Pages, func(p OverviewPage) bool { return p.ID == PageEvals })]
+	}
+	if p := page(CorrectionList{Unreadable: 2}); p.Level != FindingWarn || !strings.Contains(p.Line, "2 lines could not be read") || strings.Contains(p.Line, "No corrections") {
+		t.Errorf("none readable: %+v", p)
+	}
+	turn := "1"
+	one := evals.Correction{SessionID: "s", TurnID: &turn, Project: "aimux", Kind: evals.KindPreference}
+	if p := page(CorrectionList{Items: []evals.Correction{one}, Unreadable: 1}); p.Level != FindingWarn || !strings.Contains(p.Line, "1 correction") || !strings.Contains(p.Line, "1 line could not be read") {
+		t.Errorf("some readable: %+v", p)
+	}
+}
