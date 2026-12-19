@@ -46,6 +46,9 @@ type CallFacts struct {
 	StartsTurn      bool
 	Prompts         int
 	LastFingerprint uint64
+	// Caller is the aimux feature that made the call for itself (naming, detection), from the X-Aimux-Caller
+	// header; empty for every other call.
+	Caller string
 }
 
 // The role of a call: which kind of work it is.
@@ -53,6 +56,10 @@ const (
 	RoleMain       = "main"       // the session's main conversation
 	RoleSubagent   = "subagent"   // a subagent's own conversation
 	RoleBackground = "background" // a call the harness makes on the side, outside any conversation
+	// RoleAimux labels the ledger line of a call aimux makes for itself (naming, detection), so its cost is counted
+	// apart. It is never what RoleOf returns: routing reads RoleOf, and a caller's name must not change where a
+	// call goes.
+	RoleAimux = "aimux"
 )
 
 // RoleOf is the role of a call, from its facts alone. A request does not say which kind of subagent sent it, so
@@ -78,6 +85,7 @@ func callFactsOfMessages(r *http.Request, request messageRequest, effort string)
 		Session:         cmp.Or(fromBody, ledgerID(r.Header.Get(sessionHeader))),
 		SessionFromBody: fromBody != "",
 		Agent:           ledgerID(r.Header.Get(agentHeader)),
+		Caller:          ledgerID(r.Header.Get(callerHeader)),
 		AgentParent:     ledgerID(r.Header.Get(parentAgentHeader)),
 		Model:           ledgerModel(request.Model),
 		Effort:          ledgerID(effort),
@@ -91,6 +99,8 @@ func callFactsOfMessages(r *http.Request, request messageRequest, effort string)
 	// Through the sandbox entrance who the caller is comes from its lease, whatever the request says.
 	if lease, ok := leaseOf(r); ok {
 		facts.Session, facts.Place, facts.Sandbox, facts.Profile = lease.Session, ledger.PlaceSandbox, lease.Sandbox, lease.Profile
+		// A sandbox cannot say it is aimux: its calls are counted as the session the lease names.
+		facts.Caller = ""
 	}
 
 	facts.StartsTurn, facts.Prompts, facts.LastFingerprint, facts.ToolsReturned = requestFacts(request.Messages)

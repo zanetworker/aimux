@@ -14,6 +14,8 @@ import (
 const (
 	sessionHeader = "X-Claude-Code-Session-Id"
 	agentHeader   = "X-Claude-Code-Agent-Id"
+	// callerHeader names the aimux feature that made a call for itself (internal/llm sets it).
+	callerHeader = "X-Aimux-Caller"
 )
 
 // WithLedger makes the handler write one model_call line per request that reached the engine. earlier holds lines
@@ -49,6 +51,10 @@ func LedgerName(port int) string {
 func startModelCall(table *turns, facts CallFacts, engine, responseModel string) (call, change *ledger.Line) {
 	role := RoleOf(facts)
 	side := role != RoleMain
+	if facts.Caller != "" {
+		// Only the line's label: the turn and the side were taken from the routing role above.
+		role = RoleAimux
+	}
 	turn, from := table.nextOn(facts.Session, side, facts.StartsTurn, facts.Prompts, facts.LastFingerprint, engine)
 	if from != "" {
 		change = &ledger.Line{
@@ -57,7 +63,7 @@ func startModelCall(table *turns, facts CallFacts, engine, responseModel string)
 		}
 	}
 	return &ledger.Line{
-		Kind: ledger.KindModelCall, Session: facts.Session, Role: role, Side: side, Agent: agentOf(facts),
+		Kind: ledger.KindModelCall, Session: facts.Session, Role: role, Side: side, Agent: agentOf(facts), Caller: facts.Caller,
 		Turn: turn, Call: "mc_" + rand.Text(), Harness: facts.Harness, Learned: ledger.LearnedSeen,
 		RequestModel: facts.Model, ResponseModel: responseModel, Engine: engine, Effort: facts.Effort,
 	}, change

@@ -1,0 +1,60 @@
+# Evals phase 2: detection (plan and work log)
+
+<!-- no-images: a plan and a log; the stages are a list -->
+
+Approved direction (owner, 2026-12-19): `docs/superpowers/specs/2026-12-19-evals-reconcile.md`. aimux is the main
+detector from the first day; continuous learning's hook keeps running silently beside it. The owner sees the
+corrections in all three frontends from this phase on. The owner asked for this to be worked through overnight;
+this file is the record if the working session goes stale.
+
+## What gets built, in order
+
+1. **aimux's own model calls are metered** (PR 1). A call aimux makes for itself (naming now, detection next) goes
+   through the installed model proxy and says so in a header, `X-Aimux-Caller: <feature>`. The proxy records it on
+   the ledger line (`aimux.caller`) with the role `aimux`, so `aimux cost --by role` shows what the eval engine costs.
+2. **The digest** (PR 2). A finished Claude Code transcript becomes a list of turns: the owner's message, the agent's
+   replies and tool calls, clipped, with secrets redacted by the existing rules where they exist. A turn's id is its
+   number by the turn identity rule (`docs/superpowers/specs/2026-11-25-turn-identity.md`): the count of user prompts
+   in the main conversation up to it.
+3. **The detector** (PR 2). A versioned prompt (`detect/1`) asks a model, through the proxy as `detect`, where the
+   owner corrected the agent; the answer becomes `evals.Correction` records (phase 1) with `case_key` from session,
+   turn and ordinal, appended to `~/.aimux/evaluations/corrections.jsonl`, once per case key. A state file says which
+   sessions were read, so a session is read again only when it changed.
+4. **The corrections, everywhere** (PR 3). `controller.Corrections` reads the file; `aimux evals corrections` and
+   `aimux evals detect` on the CLI, an Evals view in the TUI, an Evals section on the dashboard, an API endpoint with
+   a smoke test, docs.
+5. **What continuous learning found and aimux did not** (later in this phase): a line in the same places.
+
+Not in this phase: installing a schedule (the owner decides; `aimux evals detect` is the command a job would run),
+the review queue (phase 3), Codex transcripts in the digest (after Claude Code's works).
+
+## Work log
+
+- 2026-12-19: plan written; PR 1 started.
+- PR 1: the proxy reads `X-Aimux-Caller` into the call's facts, role `aimux`, `aimux.caller` on the line; `internal/llm`'s `claude -p` path goes to a set `BaseURL` (the proxy) and adds the header from the client's label. The API-key path is left direct: whether the Anthropic engine accepts a request carrying neither the proxy key nor a Claude Code login was not checked, so the detector uses `claude -p` through the proxy, as continuous learning's detector already does.
+- Local full suite, PR 1: two failures outside this change, `TestClaudeDiscover_SnapshotFactsInsteadOfPs` (fails on plain main as well: a real pid 4000 on the machine reaches the test) and `TestWorkWrapperInSandboxImage` (Podman could not mount container storage). Left for CI, which runs elsewhere.
+- PR 1's review (two P1s fixed): the caller labels the ledger line only and never changes the role routing reads; pointed at the proxy, `claude -p` drops other routes' credentials and provider switches; a sandbox cannot name itself aimux. PR 1 is merged into PR 2's branch so the base URL lands with its first user. Left for its own fix (pre-existing, recorded on the owner's board): the API-key path may send the proxy's key to Anthropic directly.
+- PR 2: digest, detector (`detect/1`), store, failure types from continuous learning, `controller.DetectCorrections` and `Corrections`, `aimux evals detect|corrections`, a guide page. Run on 3 real finished sessions: 25 s, 5 corrections, 4 of them real by the owner's words (one was a follow-up question taken for a preference), no refused findings. A correction's time is now when it was said (the first run stamped the detection time).
+- Next: the corrections on the System screens of the TUI and the dashboard (a seventh page), then the "found by continuous learning, missed by aimux" line.
+
+## Review round 1 (pre-push), fixed
+
+- P1: detection proves the proxy (signed nonce, Anthropic engine on, ledger on) before any transcript is sent (`proveDetectProxy`, `detectProxyCheck`).
+- P1: through the proxy, the environment's `ANTHROPIC_CUSTOM_HEADERS` are not passed on; only `X-Aimux-Caller`.
+- P1: redaction covers fine-grained GitHub tokens and the 64-hex proxy key (`digest/2`); commit hashes are kept.
+- P2 fixed: `--since all`, queued owner messages, `--limit` below 1 refused, transcript read errors, a missing `corrections` list, stable ordinals, one run at a time (`Store.Lock`), torn last line, failure types outside the list, exit 1 when every reading fails.
+- Left open (P2): a single oversized turn can exceed the digest budget; `seen.json` is read once per session rather than once per run.
+- Pre-existing P1 (not this change): the proxy key on direct Anthropic calls; board draft 348549417.
+
+## Review round 2 (pre-push, the last), fixed without a third round
+
+- P1: the key in any `/k/<key>` proxy address is redacted whatever its shape (`digest/3`).
+- P1: the proxy is proved again before each session's call (`DetectOptions.BeforeCall`). Residual: within one session's call, `claude -p` still connects to the address on its own; binding that connection to the proof would need the proxy to hand out a per-run token.
+- P3: the excerpt assertion checks the sorted error finding.
+- Left open (P2): proving the installed proxy supports `X-Aimux-Caller` (an older proxy meters these calls as ordinary ones); keys can shift when a later run finds a different set of findings for a session; queued corrections stored as attachments; automated sessions counted as read; the report is dropped on total failure; dropped failure types listed with rejections; one oversized turn can pass the digest budget; `seen.json` read once per session.
+
+## Mutation gate
+
+- Boundary tests added for `--since`, `--idle`, `--limit` and the corrections window, and for the list writer's edges; checked by flipping each by hand: 8 of 9 caught. The ninth (`len(todo) >= Limit`) is equivalent: at exactly the limit both forms keep the same sessions and leave none.
+- Second gate pass, `internal/evals`: tests for clip, the digest budget, excerpts, a tool error before any turn, version 0; 11 of 12 caught by hand. Equivalent survivors: `from >= 1` in the budget loop (it runs only when the digest is over budget), `end <= start` in parseFindings (one index cannot hold both braces), `st.Size() >= 0` in the torn-line check (ReadAt at -1 fails either way).
+- Found a real bug through it: a turn could be recorded as correcting its own reply; a correction must name an earlier turn.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/zanetworker/aimux/internal/cost"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -248,5 +249,83 @@ func TestCLI_TempFolderPrefix(t *testing.T) {
 	}
 	if !strings.HasPrefix(reply.Text, "aimux-llm-") {
 		t.Errorf("folder = %q, want aimux-llm-*", reply.Text)
+	}
+}
+
+// envClaude writes a script standing in for claude that answers with the base URL and custom headers it was
+// started with, line breaks shown as ';'.
+func envClaude(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '{\"type\":\"result\",\"is_error\":false,\"result\":\"%s|%s\"}' \"$ANTHROPIC_BASE_URL\" \"$(printf '%s' \"$ANTHROPIC_CUSTOM_HEADERS\" | tr '\\n' ';')\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- an executable test script
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// A call aimux makes for itself goes through the model proxy when BaseURL is set, and names its feature in the
+// X-Aimux-Caller header, so the ledger counts it apart. Headers the environment already set are kept.
+func TestCLIBackend_ThroughTheProxyWithItsCaller(t *testing.T) {
+	bin := envClaude(t)
+	t.Setenv("ANTHROPIC_BASE_URL", "http://somewhere-else:1")
+	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Other: 1")
+
+	b := &CLI{Bin: bin, Timeout: cliTestTimeout, BaseURL: "http://127.0.0.1:7385"}
+	got, err := b.Complete(t.Context(), Request{Model: "sonnet", Prompt: "p", Caller: "detect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Through the proxy, the environment's own headers (a gateway's, perhaps) are not sent there: only the caller.
+	if want := "http://127.0.0.1:7385|X-Aimux-Caller: detect"; got.Text != want {
+		t.Fatalf("claude saw %q, want %q", got.Text, want)
+	}
+	// Without a BaseURL the environment's own route is kept, and the caller still says who it is.
+	b.BaseURL = ""
+	if got, _ := b.Complete(t.Context(), Request{Model: "sonnet", Prompt: "p", Caller: "naming"}); got.Text != "http://somewhere-else:1|X-Other: 1;X-Aimux-Caller: naming" {
+		t.Errorf("no BaseURL: claude saw %q", got.Text)
+	}
+	// No caller, no header added.
+	if got, _ := b.Complete(t.Context(), Request{Model: "sonnet", Prompt: "p"}); got.Text != "http://somewhere-else:1|X-Other: 1" {
+		t.Errorf("no caller: claude saw %q", got.Text)
+	}
+	// A caller that is not a plain name is never written into a header.
+	if got, _ := b.Complete(t.Context(), Request{Model: "sonnet", Prompt: "p", Caller: "bad\r\nX-Evil: 1"}); strings.Contains(got.Text, "Evil") {
+		t.Errorf("a caller with a line break reached the headers: %q", got.Text)
+	}
+}
+
+// The client names its own label as the caller of every call it makes.
+// Pointed at the model proxy, claude -p carries no other route's credentials or provider switch there: it signs in
+// with its own login, as the owner's sessions through the proxy do. Without a BaseURL the environment is left as is.
+func TestCLIBackend_ThroughTheProxyDropsOtherRoutes(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '{\"type\":\"result\",\"is_error\":false,\"result\":\"%s\"}' " +
+		"\"${ANTHROPIC_AUTH_TOKEN:+token}${ANTHROPIC_API_KEY:+apikey}${CLAUDE_CODE_USE_VERTEX:+vertex}${CLAUDE_CODE_USE_BEDROCK:+bedrock}${CLAUDE_CODE_USE_FOUNDRY:+foundry}\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- an executable test script
+		t.Fatal(err)
+	}
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "a-gateway-token")
+	t.Setenv("ANTHROPIC_API_KEY", "an-api-credential")
+	t.Setenv("CLAUDE_CODE_USE_VERTEX", "1")
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+	t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "1")
+	b := &CLI{Bin: bin, Timeout: cliTestTimeout, BaseURL: "http://127.0.0.1:7385"}
+	if got, err := b.Complete(t.Context(), Request{Model: "sonnet", Prompt: "p"}); err != nil || got.Text != "" {
+		t.Fatalf("through the proxy, claude still saw %q (err %v)", got.Text, err)
+	}
+	b.BaseURL = ""
+	if got, _ := b.Complete(t.Context(), Request{Model: "sonnet", Prompt: "p"}); got.Text != "tokenapikeyvertexbedrockfoundry" {
+		t.Errorf("without a BaseURL the environment changed: %q", got.Text)
+	}
+}
+
+func TestClient_NamesItsLabelAsCaller(t *testing.T) {
+	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "")
+	c := &Client{Primary: &CLI{Bin: envClaude(t), Timeout: cliTestTimeout, BaseURL: "http://127.0.0.1:7385"}, Label: "detect",
+		Record: func(u cost.Usage) error { return cost.AppendUsage(filepath.Join(t.TempDir(), "usage.jsonl"), u) }}
+	got, err := c.Complete(t.Context(), Request{Model: "sonnet", Prompt: "p"})
+	if err != nil || got.Text != "http://127.0.0.1:7385|X-Aimux-Caller: detect" {
+		t.Fatalf("claude saw %q, err %v; want the proxy and the caller detect", got.Text, err)
 	}
 }

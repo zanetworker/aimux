@@ -1,6 +1,7 @@
 package modelproxy
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"reflect"
@@ -89,5 +90,57 @@ func TestStartModelCall_TheSameFromAnyFront(t *testing.T) {
 	line, change := startModelCall(a, sub, "codex", "codex:gpt-6.2-sol")
 	if line.Role != RoleSubagent || !line.Side || line.Agent != "a3000b5e" || change != nil {
 		t.Fatalf("subagent line = %+v, change = %+v", line, change)
+	}
+}
+
+// A call aimux makes for itself says so in a header; the caller is checked like every id and recorded on the line,
+// with the role aimux, so its cost is counted apart from the owner's sessions.
+func TestCallFacts_AimuxCaller(t *testing.T) {
+	read := func(caller string) CallFacts {
+		body := map[string]any{"model": "claude-sonnet-5-5", "messages": []map[string]any{{"role": "user", "content": "x"}}}
+		raw, _ := json.Marshal(body)
+		var request messageRequest
+		if err := json.Unmarshal(raw, &request); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(""))
+		if caller != "" {
+			r.Header.Set(callerHeader, caller)
+		}
+		return callFactsOfMessages(r, request, "")
+	}
+	// The caller never changes the role routing reads.
+	if f := read("detect"); f.Caller != "detect" || RoleOf(f) != RoleBackground {
+		t.Fatalf("caller detect: %+v, role %s", f, RoleOf(f))
+	}
+	if f := read("has a space"); f.Caller != "" {
+		t.Errorf("a caller that is not an id was kept: %+v", f)
+	}
+	if f := read(""); f.Caller != "" {
+		t.Errorf("no header, a caller: %+v", f)
+	}
+	line, _ := startModelCall(&turns{}, CallFacts{Session: "s1", SessionFromBody: true, Caller: "detect", StartsTurn: true, Prompts: 1}, "anthropic", "")
+	if line.Role != RoleAimux || line.Caller != "detect" {
+		t.Fatalf("ledger line role %q caller %q; want aimux, detect", line.Role, line.Caller)
+	}
+}
+
+// Only the ledger line is labelled aimux; a main conversation that names a caller is still routed and numbered as
+// main. A request through the sandbox entrance cannot name itself aimux.
+func TestAimuxCaller_LabelsTheLineOnly(t *testing.T) {
+	main := CallFacts{Session: "s1", SessionFromBody: true, Caller: "detect", StartsTurn: true, Prompts: 1}
+	if RoleOf(main) != RoleMain {
+		t.Fatalf("routing role %s; want main", RoleOf(main))
+	}
+	line, _ := startModelCall(&turns{}, main, "anthropic", "")
+	if line.Role != RoleAimux || line.Side || line.Turn != "1" {
+		t.Fatalf("line role %q side %v turn %q; want aimux, not side, turn 1", line.Role, line.Side, line.Turn)
+	}
+	r := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(""))
+	r.Header.Set(callerHeader, "detect")
+	r = r.WithContext(context.WithValue(r.Context(), leaseKey{}, Lease{Session: "s9", Sandbox: "box", Profile: "research"}))
+	var request messageRequest
+	if f := callFactsOfMessages(r, request, ""); f.Caller != "" || f.Session != "s9" {
+		t.Fatalf("a sandbox named itself aimux: %+v", f)
 	}
 }

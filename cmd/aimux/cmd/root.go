@@ -47,6 +47,7 @@ func init() {
 	rootCmd.AddCommand(newTimelineCmd())
 	rootCmd.AddCommand(newTasksCmd())
 	rootCmd.AddCommand(newFindingsCmd())
+	rootCmd.AddCommand(newEvalsCmd())
 }
 
 func Execute(version string) {

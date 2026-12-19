@@ -1,0 +1,145 @@
+package cmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/evals"
+	"github.com/zanetworker/aimux/internal/modelproxy"
+)
+
+func someCorrection(session string, at time.Time) evals.Correction {
+	turn := "3"
+	ft := "invisible_output"
+	return evals.Correction{Schema: evals.CorrectionSchema, CaseKey: evals.CaseKey(session, turn, 0), SessionID: session, TurnID: &turn,
+		Harness: "claude-code", Project: "research", CapturedAt: at, Detector: evals.Detector{Model: "sonnet", PromptVersion: "detect/1"},
+		Request: "show me", Said: evals.Said{Form: evals.FormWritten, Text: "I don't see the ten sessions as short phase timelines at all"},
+		Kind: evals.KindError, FailureType: &ft}
+}
+
+// The table says when, which project, which type, and what the owner said; preferences say so, and the words are cut
+// to fit a line. JSON is the controller's list as it is.
+func TestWriteCorrections(t *testing.T) {
+	at := time.Date(2026, 12, 19, 14, 10, 0, 0, time.Local)
+	pref := someCorrection("s2", at.Add(-time.Hour))
+	pref.Kind, pref.FailureType, pref.Said.Text = evals.KindPreference, nil, "use paper diagrams"
+	list := controller.CorrectionList{Items: []evals.Correction{someCorrection("s1", at), pref}, Unreadable: 1}
+	var out bytes.Buffer
+	if err := writeCorrections(&out, list, false); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	for _, want := range []string{"WHEN", "PROJECT", "TYPE", "WHAT YOU SAID", "Dec 19 14:10", "research", "invisible_output",
+		"(preference)", "use paper diagrams", "1 line of the file could not be read"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output lacks %q:\n%s", want, s)
+		}
+	}
+	var buf bytes.Buffer
+	if err := writeCorrections(&buf, list, true); err != nil {
+		t.Fatal(err)
+	}
+	var back controller.CorrectionList
+	if err := json.Unmarshal(buf.Bytes(), &back); err != nil || len(back.Items) != 2 || back.Unreadable != 1 {
+		t.Fatalf("json %s: %v", buf.String(), err)
+	}
+	var empty bytes.Buffer
+	_ = writeCorrections(&empty, controller.CorrectionList{}, false)
+	if !strings.Contains(empty.String(), "No corrections") {
+		t.Errorf("empty: %q", empty.String())
+	}
+}
+
+// The detector sorts by continuous learning's failure types when that file is there (none otherwise).
+func TestEvalsSetup(t *testing.T) {
+	home := t.TempDir()
+	if types := detectFailureTypes(home); len(types.Types) != 0 || types.Schema != evals.FailureTypesSchema {
+		t.Errorf("no file: %+v", types)
+	}
+	p := filepath.Join(home, ".claude", "cl-failure-clusters.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"version":3,"clusters":[{"name":"verify_before_concluding","description":"d"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if types := detectFailureTypes(home); len(types.Types) != 1 || types.Version != 3 {
+		t.Errorf("with the file: %+v", types)
+	}
+}
+
+// Detection sends transcripts only to a listener that proves it is the model proxy (it signs the nonce with the
+// proxy key), serves Claude models (its Anthropic engine is on) and writes its ledger, so every call is metered.
+func TestDetectProxyCheck(t *testing.T) {
+	const secret, nonce, port = "a-proxy-key", "a-nonce", 7385
+	ok := modelproxy.Liveness{Service: modelproxy.LivenessService, Proof: modelproxy.LivenessProof(secret, nonce, port), Engines: []string{"codex", "anthropic"}}
+	if err := detectProxyCheck(ok, secret, nonce, port); err != nil {
+		t.Fatalf("the proxy: %v", err)
+	}
+	for name, c := range map[string]struct {
+		change func(*modelproxy.Liveness)
+		says   string
+	}{
+		"another program":   {func(l *modelproxy.Liveness) { l.Service = "something" }, "not the model proxy"},
+		"a wrong signature": {func(l *modelproxy.Liveness) { l.Proof = "forged" }, "not the model proxy"},
+		"no Anthropic":      {func(l *modelproxy.Liveness) { l.Engines = []string{"codex"} }, "Anthropic engine"},
+		"ledger off":        {func(l *modelproxy.Liveness) { l.LedgerOff = true }, "ledger"},
+	} {
+		live := ok
+		live.Engines = append([]string(nil), ok.Engines...)
+		c.change(&live)
+		if err := detectProxyCheck(live, secret, nonce, port); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v; want refused (%s)", name, err, c.says)
+		}
+	}
+}
+
+// The list's edges: no table with no corrections, no unreadable line when every line read, words of exactly 70
+// characters kept whole and of 71 cut to 70 with an ellipsis.
+func TestWriteCorrections_Edges(t *testing.T) {
+	var empty strings.Builder
+	if err := writeCorrections(&empty, controller.CorrectionList{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(empty.String(), "WHEN") || strings.Contains(empty.String(), "could not be read") {
+		t.Errorf("empty list:\n%s", empty.String())
+	}
+	exact, long := strings.Repeat("a", 70), strings.Repeat("b", 71)
+	c1, c2 := someCorrection("s1", time.Now()), someCorrection("s2", time.Now())
+	c1.Said.Text, c2.Said.Text = exact, long
+	var b strings.Builder
+	if err := writeCorrections(&b, controller.CorrectionList{Items: []evals.Correction{c1, c2}}, false); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	if !strings.Contains(out, exact+"\n") || strings.Contains(out, long) || !strings.Contains(out, strings.Repeat("b", 69)+"…") ||
+		strings.Contains(out, "could not be read") {
+		t.Errorf("edges:\n%s", out)
+	}
+}
+
+// The flags are checked before anything is read or sent: a limit below 1, a window or idle time that is not one.
+func TestEvalsDetect_RefusesBadFlags(t *testing.T) {
+	for args, says := range map[string]string{
+		"--limit 0":       "--limit 0",
+		"--since soon":    "soon",
+		"--idle tomorrow": "--idle",
+		// A limit of exactly 1 is allowed: the run goes on to the next check.
+		"--limit 1 --idle tomorrow": "--idle",
+	} {
+		cmd := newEvalsCmd()
+		cmd.SetArgs(append([]string{"detect"}, strings.Fields(args)...))
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v; want refused naming %q", args, err, says)
+		}
+	}
+}

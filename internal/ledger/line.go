@@ -103,9 +103,11 @@ type Line struct {
 	Action string `json:"aimux.action,omitempty"`
 	// Role is the kind of work a model call was: "main" (the session's main conversation), "subagent" or
 	// "background". A line written before roles were recorded has none.
-	Role  string `json:"aimux.role,omitempty"`
-	Side  bool   `json:"aimux.side,omitempty"`  // off the session's main conversation: a subagent or background call
-	Agent string `json:"aimux.agent,omitempty"` // the subagent's id, as the harness names it; AgentRoot for the main conversation
+	Role string `json:"aimux.role,omitempty"`
+	// Caller is the aimux feature that made a call for itself ("naming", "detect"), when Role is "aimux".
+	Caller string `json:"aimux.caller,omitempty"`
+	Side   bool   `json:"aimux.side,omitempty"`  // off the session's main conversation: a subagent or background call
+	Agent  string `json:"aimux.agent,omitempty"` // the subagent's id, as the harness names it; AgentRoot for the main conversation
 	// An agent line: the agent that started this one, and its kind ("general-purpose", "code-reviewer").
 	AgentParent string `json:"aimux.agent_parent,omitempty"`
 	AgentType   string `json:"aimux.agent_type,omitempty"`

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -122,7 +124,17 @@ func (b *API) Complete(ctx context.Context, req Request) (Reply, error) {
 type CLI struct {
 	Bin     string
 	Timeout time.Duration
+	// BaseURL, when set, is where claude -p sends its requests: the installed model proxy, so aimux's own calls are
+	// metered there. Empty keeps the environment's own route.
+	BaseURL string
 }
+
+// otherRoutes are the environment variables that would give claude -p another route than the model proxy: another
+// credential, or a cloud provider instead of the base URL.
+var otherRoutes = []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY"}
+
+// callerPattern is what a caller name may be: it goes into a header, so nothing that could break one.
+var callerPattern = regexp.MustCompile(`^[a-z][a-z0-9:_-]{0,40}$`)
 
 func (b *CLI) command(ctx context.Context, dir string, req Request) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, b.Bin, "-p", "--safe-mode", "--model", req.Model, "--output-format", "json", // #nosec G204 -- fixed binary, flags built here
@@ -130,6 +142,28 @@ func (b *CLI) command(ctx context.Context, dir string, req Request) *exec.Cmd {
 		"--settings", `{"disableAllHooks":true}`, "--disable-slash-commands",
 		"--system-prompt", req.System)
 	cmd.Dir = dir
+	cmd.Env = os.Environ()
+	if b.BaseURL != "" {
+		// Through the model proxy claude -p signs in with its own login, as the owner's sessions do there: another
+		// route's credentials or provider switch would either go to the proxy or send the call around it.
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool {
+			name, _, _ := strings.Cut(kv, "=")
+			return slices.Contains(otherRoutes, name)
+		})
+		cmd.Env = append(cmd.Env, "ANTHROPIC_BASE_URL="+b.BaseURL)
+	}
+	if callerPattern.MatchString(req.Caller) {
+		// Claude Code reads extra headers from ANTHROPIC_CUSTOM_HEADERS, one "Name: value" per line. On the
+		// environment's own route its headers are kept; through the model proxy they are not sent there (they may be
+		// another gateway's credentials), only the caller.
+		headers := "X-Aimux-Caller: " + req.Caller
+		if own := os.Getenv("ANTHROPIC_CUSTOM_HEADERS"); own != "" && b.BaseURL == "" {
+			headers = own + "\n" + headers
+		}
+		cmd.Env = append(cmd.Env, "ANTHROPIC_CUSTOM_HEADERS="+headers)
+	} else if b.BaseURL != "" {
+		cmd.Env = append(cmd.Env, "ANTHROPIC_CUSTOM_HEADERS=")
+	}
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	ownProcessGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second

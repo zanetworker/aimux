@@ -1,0 +1,253 @@
+package cmd
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/zanetworker/aimux/internal/keyring"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/evals"
+	"github.com/zanetworker/aimux/internal/llm"
+	"github.com/zanetworker/aimux/internal/modelproxy"
+	"github.com/zanetworker/aimux/internal/parts"
+)
+
+func newEvalsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "evals",
+		Short: "Find where you corrected your agents, and turn it into fixes that stay fixed",
+		Long: "The eval engine (docs/superpowers/specs/2026-12-19-evals-reconcile.md). detect reads your finished\n" +
+			"sessions and records where you corrected the agent; corrections lists them. Files are kept in\n" +
+			"~/.aimux/evaluations (yours alone).",
+	}
+	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd())
+	return cmd
+}
+
+func newEvalsDetectCmd() *cobra.Command {
+	var since, idle, model string
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "detect",
+		Short: "Read finished sessions and record where you corrected the agent",
+		Long: "Read Claude Code sessions that finished (idle for --idle) and changed within --since, newest first and\n" +
+			"at most --limit of them, and record where you corrected the agent in ~/.aimux/evaluations/corrections.jsonl.\n" +
+			"A session is read once until it changes; one with no message you typed costs no model call. The model\n" +
+			"is asked through the installed model proxy as aimux's own call (role aimux, caller detect), so\n" +
+			"aimux cost --by role shows what detection costs. Failure types come from continuous learning's list\n" +
+			"(~/.claude/cl-failure-clusters.json) when it is there. Exits 1 when the model proxy does not answer.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			window, err := parseWindow(since)
+			if err != nil {
+				return err
+			}
+			if limit < 1 {
+				return fmt.Errorf("--limit %d: read at least one session per run; the limit bounds what a run spends", limit)
+			}
+			idleFor, err := time.ParseDuration(idle)
+			if err != nil {
+				return fmt.Errorf("--idle %q: %w", idle, err)
+			}
+			cmd.SilenceUsage = true
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			key := keyring.Stored(modelproxy.KeyService).Lookup
+			proxy, err := proveDetectProxy(cmd.Context(), home, key)
+			if err != nil {
+				return err
+			}
+			// Proved again before each session's call: a listener that took the port mid-run is sent nothing more.
+			reprove := func(ctx context.Context) error {
+				again, err := proveDetectProxy(ctx, home, key)
+				if err == nil && again != proxy {
+					err = fmt.Errorf("the model proxy moved from %s to %s during the run", proxy, again)
+				}
+				return err
+			}
+			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "detect"}
+			report, err := controller.DetectCorrections(cmd.Context(), controller.DetectOptions{
+				ProjectsDir: claudeProjectsDir(), Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
+				Model: client, ModelName: model, Types: detectFailureTypes(home),
+				IdleFor: idleFor, Since: window, Limit: limit, Now: time.Now, BeforeCall: reprove,
+			})
+			if err != nil {
+				return err
+			}
+			return writeDetectReport(cmd.OutOrStdout(), report, jsonOutput)
+		},
+	}
+	cmd.Flags().StringVar(&since, "since", "7d", "Read sessions changed within this window: a duration such as 24h or 7d, or all")
+	cmd.Flags().StringVar(&idle, "idle", "30m", "A session untouched this long counts as finished")
+	cmd.Flags().StringVar(&model, "model", "sonnet", "The model that reads the sessions")
+	cmd.Flags().IntVar(&limit, "limit", 20, "Read at most this many sessions in one run (1 or more); the rest wait for the next")
+	return cmd
+}
+
+func newEvalsCorrectionsCmd() *cobra.Command {
+	var since string
+	cmd := &cobra.Command{
+		Use:   "corrections",
+		Short: "List the corrections detection recorded, newest first",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			window, err := parseWindow(since)
+			if err != nil {
+				return err
+			}
+			cmd.SilenceUsage = true
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			list, err := controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, time.Now())
+			if err != nil {
+				return err
+			}
+			return writeCorrections(cmd.OutOrStdout(), list, jsonOutput)
+		},
+	}
+	cmd.Flags().StringVar(&since, "since", "7d", "Show corrections recorded within this window: a duration such as 24h or 7d, or all")
+	return cmd
+}
+
+// parseWindow reads --since as aimux cost does: a duration such as 24h or 7d, or all (a window of 0).
+func parseWindow(since string) (time.Duration, error) {
+	now := time.Now()
+	opts, err := costOptions(since, "", "", now)
+	if err != nil {
+		return 0, err
+	}
+	if opts.Since.IsZero() {
+		return 0, nil
+	}
+	return now.Sub(opts.Since), nil
+}
+
+// proveDetectProxy is the installed model proxy's address once the listener there proved it is the proxy (it signs a
+// fresh nonce with the proxy key, which is never sent), serves Claude models and writes its ledger. Transcripts go
+// nowhere else, and never unmetered.
+func proveDetectProxy(ctx context.Context, home string, key func(context.Context) (string, error)) (string, error) {
+	service := parts.MustService("model-proxy")
+	port := parts.InstalledProxyPort(filepath.Join(home, "Library", "LaunchAgents", service.Label+".plist"), modelproxy.StablePort)
+	secret, err := key(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read the model proxy key (detection sends transcripts only to the proven proxy): %w", err)
+	}
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	nonce := rand.Text()
+	live, err := challengeModelLiveness(probe, fmt.Sprintf("127.0.0.1:%d", port), nonce)
+	if err != nil {
+		return "", fmt.Errorf("the model proxy on port %d does not answer, so detection would not be metered: start it (aimux status) and run again", port)
+	}
+	if err := detectProxyCheck(live, secret, nonce, port); err != nil {
+		return "", fmt.Errorf("port %d: %w", port, err)
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", port), nil
+}
+
+// detectProxyCheck says whether a listener's answer to the challenge is the model proxy, able to answer Claude
+// models, with its ledger on.
+func detectProxyCheck(live modelproxy.Liveness, secret, nonce string, port int) error {
+	switch err := modelproxy.CheckSessionProxy(live, secret, nonce, port); {
+	case errors.Is(err, modelproxy.ErrNoAnthropicEngine):
+		return errors.New("the model proxy runs without its Anthropic engine, so the detector's Claude model cannot be answered there")
+	case err != nil:
+		return errors.New("what answers is not the model proxy (an older build, or another program); transcripts are not sent there")
+	}
+	if live.LedgerOff {
+		return errors.New("the model proxy's ledger is off, so detection would not be metered; see aimux model proxy doctor")
+	}
+	return nil
+}
+
+// detectFailureTypes is continuous learning's failure-type list when it is there and readable, else none.
+func detectFailureTypes(home string) evals.FailureTypes {
+	data, err := os.ReadFile(filepath.Join(home, ".claude", "cl-failure-clusters.json")) // #nosec G304 -- a fixed file in the owner's home
+	if err == nil {
+		if types, err := evals.FailureTypesFromCL(data); err == nil {
+			return types
+		}
+	}
+	return evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1}
+}
+
+func writeDetectReport(w io.Writer, r controller.DetectReport, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Read %d sessions: %d corrections found, %d new.\n", r.Read, r.Found, r.Added)
+	if r.Waiting > 0 {
+		fmt.Fprintf(&b, "%d sessions are still active; they are read once idle.\n", r.Waiting)
+	}
+	if r.Left > 0 {
+		fmt.Fprintf(&b, "%d finished sessions are left for the next run (--limit).\n", r.Left)
+	}
+	for _, f := range r.Failures {
+		fmt.Fprintf(&b, "failed, read again next time: %s\n", f)
+	}
+	if len(r.Problems) > 0 {
+		fmt.Fprintf(&b, "%d findings were not corrections and were dropped (--json lists them).\n", len(r.Problems))
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeCorrections(w io.Writer, list controller.CorrectionList, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(list)
+	}
+	var b strings.Builder
+	if len(list.Items) == 0 {
+		b.WriteString("No corrections recorded in this window. aimux evals detect reads finished sessions.\n")
+	}
+	if len(list.Items) > 0 {
+		tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		// The table goes into a buffer: a write can fail only at Flush, whose error is returned.
+		_, _ = fmt.Fprintln(tw, "WHEN\tPROJECT\tTYPE\tWHAT YOU SAID")
+		for _, c := range list.Items {
+			kind := "(preference)"
+			if c.Kind == evals.KindError {
+				kind = "-"
+				if c.FailureType != nil {
+					kind = *c.FailureType
+				}
+			}
+			said := []rune(c.Said.Text)
+			if len(said) > 70 {
+				said = append(said[:69], '…')
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.CapturedAt.Local().Format("Jan 02 15:04"), c.Project, kind, string(said))
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if list.Unreadable > 0 {
+		noun := "lines"
+		if list.Unreadable == 1 {
+			noun = "line"
+		}
+		fmt.Fprintf(&b, "%d %s of the file could not be read as a correction.\n", list.Unreadable, noun)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
