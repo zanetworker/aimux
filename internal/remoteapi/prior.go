@@ -2,9 +2,11 @@ package remoteapi
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/profilerun"
 )
 
@@ -51,6 +53,16 @@ func (a *API) keepsContext(prof string) bool {
 // answer cut to maxEarlierAnswerRunes); otherwise it is nil.
 func (a *API) pagePrior(ctx context.Context, client, prof string, req newSessionRequest) ([]string, []profilerun.Exchange) {
 	if req.URL == "" || a.Session == nil || a.ProfileSessions == nil {
+		return nil, nil
+	}
+	// A turn that can reach the web gets no earlier question from another
+	// mode: any of them may hold something asked where private sources were
+	// in reach (a Page turn's stored question can carry the Workspace
+	// questions it was given), and research-with-work's outbound check is
+	// the only path from private context to the web. Unknown reach (the
+	// profiles cannot be read, or the turn's own is gone) counts as web.
+	all, perr := a.Profiles()
+	if dest, ok := all[prof]; perr != nil || !ok || reachesWeb(dest) {
 		return nil, nil
 	}
 	var turns []pageTurn
@@ -146,4 +158,15 @@ func (a *API) sessionEarlier(ctx context.Context, session string) []profilerun.E
 		return nil
 	}
 	return exchanges(d.Turns)
+}
+
+// reachesWeb reports whether a profile's turns can reach the web on their
+// own: egress allowed by default or web in its allow list. A run profile
+// (research-with-work) does not: its web stage only gets queries that pass
+// the outbound check.
+func reachesWeb(m profile.Manifest) bool {
+	if m.Runs == "run" {
+		return false
+	}
+	return m.Network.Default == "allow" || slices.Contains(m.Network.Allow, "web")
 }
