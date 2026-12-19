@@ -459,3 +459,19 @@ func TestUsageReader_AdvisorIterations(t *testing.T) {
 		t.Fatalf("two advisor models: %+v; want no model, 2 calls, 200 in", usage.advisor)
 	}
 }
+
+// An iterations list of a shape the reader does not know costs the advisor figures only, never the session
+// model's own usage around it.
+func TestUsageReader_UnexpectedIterationsKeepTheUsage(t *testing.T) {
+	for name, iterations := range map[string]string{
+		"not a list":       `"iterations":{"type":"advisor_message"}`,
+		"wrong count type": `"iterations":[{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":"many"}]`,
+	} {
+		u := newUsageReader(jsonType, "")
+		feed(t, u, []byte(`{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":15,"output_tokens":5,`+iterations+`}}`), 1<<20)
+		_, usage, known := u.result()
+		if !known || usage.InputTokens != 15 || usage.OutputTokens != 5 || usage.advisor != (advisorUsage{}) {
+			t.Errorf("%s: known %v, %+v; want the top-level usage kept and no advisor", name, known, usage)
+		}
+	}
+}

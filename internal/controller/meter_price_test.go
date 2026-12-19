@@ -220,3 +220,17 @@ func TestCallPrice_Advisor(t *testing.T) {
 		}
 	}
 }
+
+// The advisor's cache writes carry no lifetime, so they are priced at the five-minute rate and the price is a floor;
+// with none, a priced advisor leaves the price exact.
+func TestCallPrice_AdvisorCacheWritesAreAFloor(t *testing.T) {
+	l := ledger.Line{ResponseModel: "claude-sonnet-5-5", InputTokens: 1000, OutputTokens: 100,
+		AdvisorModel: "claude-opus-5-5", AdvisorCalls: 1, AdvisorInputTokens: 5000, AdvisorOutputTokens: 100}
+	if p := CallPrice(l); !p.Priced || p.Floor {
+		t.Fatalf("no advisor cache writes: %+v; want exact", p)
+	}
+	l.AdvisorCacheWrite = 1
+	if p := CallPrice(l); !p.Floor {
+		t.Fatalf("one advisor cache write: %+v; want a floor", p)
+	}
+}

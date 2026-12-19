@@ -115,7 +115,7 @@ func finishModelCall(call *ledger.Line, started time.Time, firstByte time.Durati
 	}
 	call.Partial = usage.partial
 	if a := usage.advisor; a.Calls > 0 {
-		call.AdvisorModel, call.AdvisorCalls = a.Model, int64(a.Calls)
+		call.AdvisorModel, call.AdvisorCalls = ledgerModel(a.Model), int64(a.Calls)
 		call.AdvisorInputTokens = int64(a.InputTokens) + int64(a.CacheReadInputTokens) + int64(a.CacheCreationInputTokens)
 		call.AdvisorCacheRead, call.AdvisorCacheWrite = int64(a.CacheReadInputTokens), int64(a.CacheCreationInputTokens)
 		call.AdvisorOutputTokens = int64(a.OutputTokens)

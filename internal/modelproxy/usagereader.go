@@ -279,8 +279,9 @@ type reportedUsage struct {
 		FiveMinute *int `json:"ephemeral_5m_input_tokens"`
 		OneHour    *int `json:"ephemeral_1h_input_tokens"`
 	} `json:"cache_creation"`
-	// Iterations lists each model call inside the answer; advisor calls are the ones of type advisor_message.
-	Iterations *[]usageIteration `json:"iterations"`
+	// Iterations lists each model call inside the answer; advisor calls are the ones of type advisor_message. It is
+	// decoded on its own, so a list of a shape this reader does not know costs the advisor figures only.
+	Iterations json.RawMessage `json:"iterations"`
 }
 
 type usageIteration struct {
@@ -334,9 +335,13 @@ func (u *usageReader) record(m messageUsage) {
 			u.known = true // a count was read, even a zero; a usage object with none leaves it unknown
 		}
 	}
-	if m.Usage.Iterations != nil {
-		// Each list restates the answer's calls so far: the latest replaces the last, never adds to it.
-		u.usage.advisor = advisorOf(*m.Usage.Iterations)
+	if len(m.Usage.Iterations) > 0 {
+		// Each list restates the answer's calls so far: the latest replaces the last, never adds to it. One that
+		// cannot be read leaves the last good reading, a count that is short at worst.
+		var iterations []usageIteration
+		if json.Unmarshal(m.Usage.Iterations, &iterations) == nil {
+			u.usage.advisor = advisorOf(iterations)
+		}
 	}
 	if c := m.Usage.CacheCreation; c != nil {
 		if c.FiveMinute != nil {

@@ -369,3 +369,17 @@ func TestFinishModelCall_Advisor(t *testing.T) {
 		t.Fatalf("no advisor: %+v", call)
 	}
 }
+
+// The advisor's model name is what the answer said: it goes on the line through the same check as every model name,
+// so a name the ledger would not take is left out, never written as it came.
+func TestFinishModelCall_AdvisorModelIsChecked(t *testing.T) {
+	usage := Usage{advisor: advisorUsage{Model: "claude fable\n5-2 <x>", Calls: 1, InputTokens: 10, OutputTokens: 1}}
+	var call ledger.Line
+	finishModelCall(&call, time.Now(), 0, usage, "", 200)
+	if call.AdvisorModel != ledgerModel(usage.advisor.Model) || call.AdvisorModel == usage.advisor.Model {
+		t.Fatalf("advisor model %q written as it came; want it checked (%q)", call.AdvisorModel, ledgerModel(usage.advisor.Model))
+	}
+	if call.AdvisorCalls != 1 {
+		t.Errorf("the counts stay when the name is dropped: %+v", call)
+	}
+}
