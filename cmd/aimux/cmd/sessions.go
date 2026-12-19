@@ -27,7 +27,7 @@ func newSessionsCmd(discover sessionsDiscoverFn, picker sessionsPickerFn, resume
 
 	cmd := &cobra.Command{
 		Use:   "sessions [query]",
-		Short: "Browse and search past sessions",
+		Short: "Browse, search and star past sessions",
 		Long:  "List, search, and resume past AI agent sessions. Scopes to the current directory by default; use --all for all projects.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

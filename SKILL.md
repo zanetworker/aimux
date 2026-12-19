@@ -122,9 +122,11 @@ In the Session tab, click "Review Diffs" to see changes alongside the live termi
 ## Handing an issue to an agent
 
 1. `aimux tasks create 353`, in a clone of the repository. The kind and priority come from the issue's labels; `--kind` and `--priority` win.
-2. `aimux tasks start --json` runs the most urgent waiting task once and returns `reason` (`branch_ready`, `blocked`, `crashed`, `deadline`), `commit`, `worktree`, `branch` and `session`; `{"reason": "no_task"}` when nothing waits
-3. `aimux tasks --json` lists every task with its `status` (`waiting`, `running`, `ready for review`, `needs you`)
-4. Read the branch: `git -C <worktree> log -p origin/main..HEAD`. Nothing is pushed.
+2. `aimux tasks start --json` runs the most urgent waiting task once and returns `reason` (`branch_ready`, `blocked`, `crashed`, `deadline`), `commit`, `worktree`, `branch` and `session`; `{"reason": "no_task"}` when no fix waits and no ready fix waits for a review
+3. `aimux tasks --json` lists every task with its `status` (`waiting`, `running`, `ready for review`, `ready to merge`, `needs you`)
+4. With the `review` role set, the next `aimux tasks start --json` reviews a ready branch: `reason` is `reviewed` and `review` holds `round`, `model`, `verdict` (`approve` or `changes`), the reviewed `commit` and `findings`. `aimux tasks get <task> --json` lists every review.
+5. A task whose `status` is `needs you` waits for the owner; once dealt with, `aimux tasks retry <task>` puts it back in its queue.
+6. Read the branch: `git -C <worktree> log -p origin/main..HEAD`. Nothing is pushed.
 
 ## Workflow: spawn and wait
 

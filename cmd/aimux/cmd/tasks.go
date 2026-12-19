@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -88,17 +87,15 @@ func newTasksCmdWith(env tasksEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tasks",
 		Short: "Hand issues to agents: add them as tasks, run them, see where each stands",
-		Long: "Tasks are issues handed to agents. aimux tasks lists them; aimux tasks create <issue> takes one of this\n" +
-			"repository's issues; aimux tasks start runs the most urgent waiting one in a worktree of its own, on the\n" +
-			"model of the implement role, through the model proxy. Nothing is pushed: you read the branch.",
-		Args: cobra.NoArgs,
+		Long:  tasksHelp,
+		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return tasksList(c.Context(), env, jsonOutput, c.OutOrStdout())
 		},
 	}
 	// The shared flag: with --json an error is written as JSON too (Execute reads it).
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the tasks as JSON")
-	cmd.AddCommand(newTasksCreateCmd(env), newTasksStartCmd(env))
+	cmd.AddCommand(newTasksCreateCmd(env), newTasksStartCmd(env), newTasksGetCmd(env), newTasksRetryCmd(env))
 	return cmd
 }
 
@@ -133,23 +130,6 @@ func cloneAndRepo(ctx context.Context, env tasksEnv, dir string) (clone, repo st
 	return clone, repo, nil
 }
 
-// statusWord is how a task's status reads in the list.
-func statusWord(s task.Status) string {
-	switch s {
-	case task.StatusPending:
-		return "waiting"
-	case task.StatusClaimed:
-		return "running"
-	case task.StatusInProgress:
-		return "ready for review"
-	case task.StatusBlocked:
-		return "needs you"
-	case task.StatusCompleted:
-		return "done"
-	}
-	return string(s)
-}
-
 func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) error {
 	st, err := openTaskStore(env)
 	if err != nil {
@@ -164,7 +144,7 @@ func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) er
 		rows := make([]map[string]any, 0, len(all))
 		for _, t := range all {
 			rows = append(rows, map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt,
-				"kind": t.Kind, "priority": t.Priority, "status": statusWord(t.Status)})
+				"kind": t.Kind, "priority": t.Priority, "status": controller.TaskStatusWord(t.Status)})
 		}
 		return json.NewEncoder(out).Encode(rows)
 	}
@@ -172,12 +152,7 @@ func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) er
 		_, err := fmt.Fprintln(out, "No tasks yet. Add one of this repository's issues with: aimux tasks create <issue>")
 		return err
 	}
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tKIND\tPRI\tSTATUS\tISSUE\tTITLE")
-	for _, t := range all {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s#%d\t%s\n", t.ID, t.Kind, t.Priority, statusWord(t.Status), t.Repo, t.Issue, t.Prompt)
-	}
-	return w.Flush()
+	return writeTaskList(out, all, termWidth(out), statusColor(out))
 }
 
 func newTasksCreateCmd(env tasksEnv) *cobra.Command {
@@ -266,10 +241,8 @@ func newTasksStartCmd(env tasksEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start",
 		Short: "Run the most urgent waiting task of this repository once, and say how it ended",
-		Long: "Takes the most urgent waiting fix of this repository, gives it a worktree beside the clone, and starts\n" +
-			"Claude Code headless in it under guard rails, on the model of the implement role, through the model\n" +
-			"proxy. When the session ends, aimux commits its changes to the task's branch. Nothing is pushed.",
-		Args: cobra.NoArgs,
+		Long:  tasksStartHelp,
+		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return tasksStart(c.Context(), env, timeout, jsonOutput, c.OutOrStdout())
 		},
@@ -298,18 +271,23 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	if proxy.Enabled != nil && !*proxy.Enabled {
 		return fmt.Errorf("the inference proxy is turned off in %s, and task sessions run through it; turn it on with: aimux enable inference-proxy", config)
 	}
-	model, ok := proxy.RoleModel(parts.RoleImplement)
-	if model == parts.CodexDefault {
-		model = "codex:" + modelproxy.DefaultCodexModel
-	}
+	model, ok := roleModel(proxy, parts.RoleImplement)
 	if !ok {
 		return fmt.Errorf("no model is set for task fixes yet. Name one and give it the implement role, for example:\n" +
 			"  aimux engine model update vertex-opus vertex:claude-opus-5-5\n  aimux engine role update implement vertex-opus")
 	}
-	// A named Messages engine's upstream is not something the running proxy reports, so it cannot be checked to be
-	// the one the settings name before the task's code is sent there.
-	if engine := parts.ModelEngine(model); engine != parts.EngineAnthropic && proxy.Engine(engine).Type == parts.TypeMessages {
-		return fmt.Errorf("tasks run on the anthropic, codex or vertex engines, whose destination aimux can check; %s is a messages engine. Give the implement role a model on another engine", engine)
+	if err := checkTaskEngine(proxy, parts.RoleImplement, model); err != nil {
+		return err
+	}
+	reviewModel, reviewing := roleModel(proxy, parts.RoleReview)
+	if reviewing {
+		if err := checkTaskEngine(proxy, parts.RoleReview, reviewModel); err != nil {
+			return err
+		}
+		// A review is a second opinion: from another company's model than the fix it reviews.
+		if controller.Vendor(proxy, reviewModel) == controller.Vendor(proxy, model) {
+			return fmt.Errorf("the review role (%s) must be another vendor's model than the implement role (%s), so a review is a second opinion", reviewModel, model)
+		}
 	}
 	clone, repo, err := cloneAndRepo(ctx, env, env.Cwd)
 	if err != nil {
@@ -320,6 +298,16 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 		return err
 	}
 	sessionEnv := append(slices.Clone(session.Env), modelAliasVars...) // names alone: removed
+	var reviewEnv, hidden []string
+	hidden = session.Hidden
+	if reviewing {
+		review, err := env.ProxyEnv(ctx, proxy, reviewModel)
+		if err != nil {
+			return err
+		}
+		reviewEnv = append(slices.Clone(review.Env), modelAliasVars...)
+		hidden = append(hidden, review.Hidden...)
+	}
 	host, _ := harnessconfig.HostFor("claude-code")
 	st, err := openTaskStore(env)
 	if err != nil {
@@ -328,7 +316,8 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	defer func() { _ = st.Close() }()
 	_, root := controller.TaskPaths(env.Home, clone)
 	r := &runner.Runner{Store: st, Repo: repo, Worktrees: &worktree.Manager{Root: root, Clone: clone}, Host: host,
-		Binary: env.Claude, Timeout: timeout, PassEnv: env.PassEnv, Model: model, Env: sessionEnv, Hidden: session.Hidden}
+		Binary: env.Claude, Timeout: timeout, PassEnv: env.PassEnv, Model: model, Env: sessionEnv, Hidden: hidden, ReviewModel: reviewModel, ReviewEnv: reviewEnv,
+		Vendor: func(m string) string { return controller.Vendor(proxy, m) }}
 	res, err := r.RunNext(ctx)
 	if errors.Is(err, runner.ErrNoTask) {
 		if asJSON {
@@ -342,16 +331,32 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	err = errors.Join(err, failedEnding(res.Reason, err))
 	if asJSON {
 		return errors.Join(json.NewEncoder(out).Encode(map[string]any{"task": res.Task.ID, "issue": res.Task.Issue, "title": res.Task.Prompt,
-			"model": model, "session": res.Attempt.Session, "reason": res.Reason, "commit": res.Commit, "worktree": res.Worktree.Path, "branch": res.Worktree.Branch,
-			"detail": res.Detail}), err)
+			"model": res.Attempt.Model, "session": res.Attempt.Session, "reason": res.Reason, "commit": res.Commit, "worktree": res.Worktree.Path, "branch": res.Worktree.Branch,
+			"detail": res.Detail, "review": reviewJSON(res.Review)}), err)
 	}
-	_, _ = fmt.Fprintf(out, "Task %s: %s#%d %s, on %s\n", res.Task.ID, repo, res.Task.Issue, res.Task.Prompt, model)
+	step := "fix"
+	if res.Attempt.Step == store.StepReview {
+		step = "review"
+	}
+	_, _ = fmt.Fprintf(out, "Task %s: %s#%d %s, %s on %s\n", res.Task.ID, repo, res.Task.Issue, res.Task.Prompt, step, res.Attempt.Model)
 	defer func() {
 		if res.Attempt.Session != "" {
 			_, _ = fmt.Fprintf(out, "  What it spent: aimux cost --session %s\n", res.Attempt.Session)
 		}
 	}()
 	switch res.Reason {
+	case store.EndReviewed:
+		_ = writeRound(out, *res.Review, termWidth(out), statusColor(out)) // the lines after it report the same failure
+		switch res.Review.Verdict {
+		case store.VerdictApprove:
+			_, _ = fmt.Fprintf(out, "Ready to merge: read it with git -C %s log -p origin/main..HEAD\n", res.Worktree.Path)
+		default:
+			if statusOf(ctx, st, res.Task.ID) == task.StatusBlocked {
+				_, _ = fmt.Fprintf(out, "Needs you: the review rounds are used up with findings still open. Read the branch, then: aimux tasks retry %s\n", res.Task.ID)
+			} else {
+				_, _ = fmt.Fprintln(out, "Back to a fix: the next aimux tasks start answers these findings")
+			}
+		}
 	case store.EndBranchReady:
 		_, _ = fmt.Fprintf(out, "Ready for review: commit %s on %s\n  Read it: git -C %s log -p origin/main..HEAD\n", short(res.Commit), res.Worktree.Branch, res.Worktree.Path)
 	case "":
@@ -445,4 +450,121 @@ func taskProxyCheck(live modelproxy.Liveness, proxy parts.PartSettings, model, k
 		return fmt.Errorf("the model proxy on port %d does not answer the %s engine as ~/.aimux/config.yaml describes it, so %s cannot be used; make it match with: aimux setup --apply", port, engine, model)
 	}
 	return nil
+}
+
+// roleModel is the model role names in the proxy's settings, codex:default resolved to the proxy's default.
+func roleModel(proxy parts.PartSettings, role string) (string, bool) {
+	model, ok := proxy.RoleModel(role)
+	if model == parts.CodexDefault {
+		model = "codex:" + modelproxy.DefaultCodexModel
+	}
+	return model, ok
+}
+
+// checkTaskEngine refuses a model on a named Messages engine: its upstream is not something the running proxy
+// reports, so it cannot be checked to be the one the settings name before a task's code is sent there.
+func checkTaskEngine(proxy parts.PartSettings, role, model string) error {
+	if engine := parts.ModelEngine(model); engine != parts.EngineAnthropic && proxy.Engine(engine).Type == parts.TypeMessages {
+		return fmt.Errorf("tasks run on the anthropic, codex or vertex engines, whose destination aimux can check; %s is a messages engine. Give the %s role a model on another engine", engine, role)
+	}
+	return nil
+}
+
+func reviewJSON(r *store.Review) any {
+	if r == nil {
+		return nil
+	}
+	return map[string]any{"round": r.Round, "model": r.Model, "verdict": r.Verdict, "commit": r.Head, "findings": r.Findings}
+}
+
+func newTasksGetCmd(env tasksEnv) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "get <task>",
+		Short: "Show a task and its reviews",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			return tasksGet(c.Context(), env, args[0], jsonOutput, c.OutOrStdout())
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the task and its reviews as JSON")
+	return cmd
+}
+
+func tasksGet(ctx context.Context, env tasksEnv, id string, asJSON bool, out io.Writer) error {
+	st, err := openTaskStore(env)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+	all, err := st.List(ctx, store.Filter{})
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(all, func(t task.Task) bool { return t.ID == id })
+	if i < 0 {
+		return fmt.Errorf("no task %s; see: aimux tasks", id)
+	}
+	t := all[i]
+	reviews, err := st.Reviews(ctx, id)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		rs := []any{}
+		for k := range reviews {
+			rs = append(rs, reviewJSON(&reviews[k]))
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt,
+			"kind": t.Kind, "priority": t.Priority, "status": controller.TaskStatusWord(t.Status), "reviews": rs})
+	}
+	return writeTaskDetail(out, t, reviews, termWidth(out), statusColor(out))
+}
+
+const tasksHelp = `Tasks are issues handed to agents. aimux tasks lists them; aimux tasks create <issue> takes one of this
+repository's issues; aimux tasks start runs the next step of the most urgent one: a fix in a worktree of its own
+on the implement role's model, or, with the review role set, a review of a ready fix by another vendor's model;
+aimux tasks get <task> shows its reviews. Everything goes through the model proxy. Nothing is pushed: you read
+the branch.`
+
+const tasksStartHelp = `Runs the next step of this repository's most urgent task, under guard rails, through the model proxy:
+- a waiting fix: Claude Code on the implement role's model, in the task's worktree beside the clone. When the
+  session ends, aimux commits its changes to the task's branch.
+- otherwise, with the review role set, a ready fix's review: Claude Code on the review role's model (another
+  vendor's than the fix's), in a disposable checkout of the fix's commit. Its P0 or P1 findings send the task
+  back for a fix; whatever it changes is thrown away.
+Nothing is pushed.`
+
+// statusOf is a task's status now, "" when it cannot be read.
+func statusOf(ctx context.Context, st *store.Store, id string) task.Status {
+	all, _ := st.List(context.WithoutCancel(ctx), store.Filter{})
+	i := slices.IndexFunc(all, func(t task.Task) bool { return t.ID == id })
+	if i < 0 {
+		return ""
+	}
+	return all[i].Status
+}
+
+func newTasksRetryCmd(env tasksEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "retry <task>",
+		Short: "Put a task that needs you back in its queue",
+		Long: `Once you have dealt with why a task needs you (changes of yours in its worktree, a branch that moved, reviews
+that kept finding problems), retry puts it back where it left off: a fix waits for a fix, a review for a review.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			st, err := openTaskStore(env)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = st.Close() }()
+			switch err := st.Retry(c.Context(), args[0]); {
+			case errors.Is(err, store.ErrNotFound):
+				return fmt.Errorf("no task %s; see: aimux tasks", args[0])
+			case err != nil:
+				return err
+			}
+			_, err = fmt.Fprintf(c.OutOrStdout(), "%s is %s again; run it with: aimux tasks start\n", args[0], controller.TaskStatusWord(statusOf(c.Context(), st, args[0])))
+			return err
+		},
+	}
 }

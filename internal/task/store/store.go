@@ -88,6 +88,14 @@ var migrations = []string{
 		generation INTEGER NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, end_reason TEXT NOT NULL);
 	 CREATE UNIQUE INDEX attempt_active ON attempt(task) WHERE ended_at = 0;`,
 	`ALTER TABLE task ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE attempt ADD COLUMN model TEXT NOT NULL DEFAULT '';
+	 CREATE TABLE review (
+		attempt TEXT PRIMARY KEY, task TEXT NOT NULL, round INTEGER NOT NULL, model TEXT NOT NULL,
+		verdict TEXT NOT NULL, findings TEXT NOT NULL, blocking INTEGER NOT NULL, at INTEGER NOT NULL);
+	 CREATE INDEX review_task ON review(task, round);`,
+	`ALTER TABLE attempt ADD COLUMN head TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE attempt ADD COLUMN vendor TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE review ADD COLUMN head TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens the store in dir, creating the folder and the file (owner-only) when there is none, and applies

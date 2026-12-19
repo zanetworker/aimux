@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zanetworker/aimux/internal/parts"
 	"github.com/zanetworker/aimux/internal/task"
 	"github.com/zanetworker/aimux/internal/task/store"
 )
@@ -107,8 +108,74 @@ func RepoFromRemote(address string) (string, error) {
 	return parts[0] + "/" + parts[1], nil
 }
 
+// Vendor is the company behind a model, by the type of its engine in proxy (the inference proxy's settings), so
+// an engine's name does not decide: Anthropic's models on the anthropic engine or any vertex-type engine, OpenAI's
+// on the codex engine, otherwise the engine's own name, and "" for an engine the settings do not have (unknown).
+// A review runs on another vendor than the fix.
+func Vendor(proxy parts.PartSettings, model string) string {
+	engine := parts.ModelEngine(model)
+	switch view := proxy.Engine(engine); {
+	case engine == parts.EngineAnthropic || view.Type == parts.TypeVertex:
+		return "anthropic"
+	case engine == parts.EngineCodex:
+		return "openai"
+	case !view.On:
+		return "" // an engine the settings no longer have: whose models it ran cannot be told
+	default:
+		return engine
+	}
+}
+
 // TaskPaths are where tasks are kept: the store under home, and the task worktrees in a tasks folder beside the
 // clone's other worktrees (<clone>-worktrees/tasks), where aimux's marker tells them from the owner's.
 func TaskPaths(home, clone string) (storeDir, worktreeRoot string) {
 	return filepath.Join(home, ".aimux", "tasks"), filepath.Join(filepath.Dir(clone), filepath.Base(clone)+"-worktrees", "tasks")
+}
+
+// TaskStatusWord is how a task's status reads, in every frontend.
+func TaskStatusWord(s task.Status) string {
+	switch s {
+	case task.StatusPending:
+		return "waiting"
+	case task.StatusClaimed:
+		return "running"
+	case task.StatusInProgress:
+		return "ready for review"
+	case task.StatusBlocked:
+		return "needs you"
+	case task.StatusApproved:
+		return "ready to merge"
+	case task.StatusCompleted:
+		return "done"
+	}
+	return string(s)
+}
+
+// ReviewVerdictWord is how a review's verdict reads: approve is approved, changes is changes requested.
+func ReviewVerdictWord(verdict string) string {
+	switch verdict {
+	case "approve":
+		return "approved"
+	case "changes":
+		return "changes requested"
+	}
+	return verdict
+}
+
+// TaskNextStep is what the owner does next with a task: a line saying it, and the command to run, "" when there
+// is none. Both empty for a task that is done or running. aimux tasks start takes no task: in the checkout it runs
+// in, it runs the most urgent waiting fix, and a review only when no fix is waiting, so the words for a waiting
+// task name its repository and never promise this one.
+func TaskNextStep(t task.Task) (say, run string) {
+	switch t.Status {
+	case task.StatusPending:
+		return "Waiting for a fix. Run from a checkout of " + t.Repo + ", aimux tasks start runs the most urgent waiting fix there, which may be another task's:", "aimux tasks start"
+	case task.StatusInProgress:
+		return "Ready for review. Run from a checkout of " + t.Repo + ", aimux tasks start reviews the most urgent ready fix there once no fix is waiting (the review role must be set):", "aimux tasks start"
+	case task.StatusBlocked:
+		return "Needs you: read its branch task/" + t.ID + ", then put it back in its queue:", "aimux tasks retry " + t.ID
+	case task.StatusApproved:
+		return "Ready to merge: the branch task/" + t.ID + " passed review.", ""
+	}
+	return "", ""
 }

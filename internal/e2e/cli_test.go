@@ -218,6 +218,22 @@ func TestUnknownCommand(t *testing.T) {
 	}
 }
 
+// A top-level word that only names a nested command points at that command.
+func TestUnknownCommandSuggestsNested(t *testing.T) {
+	var stderr bytes.Buffer
+	cmd := exec.Command(binaryPath, "star")
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err == nil {
+		t.Fatal("expected non-zero exit code for unknown command")
+	}
+	got := stderr.String()
+	for _, want := range []string{`Error: unknown command "star" for "aimux"`, "Did you mean: aimux sessions star  (Toggle star on a session)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stderr missing %q:\n%s", want, got)
+		}
+	}
+}
+
 // A dry-run upgrade in a home with no services lists both as not installed, changes nothing and exits 0.
 func TestUpgradeDryRunJSON(t *testing.T) {
 	home := t.TempDir()
@@ -482,6 +498,14 @@ func TestTasks(t *testing.T) {
 	var e map[string]any
 	if err == nil || json.Unmarshal([]byte(strings.TrimSpace(out)), &e) != nil || !strings.Contains(fmt.Sprint(e["error"]), "implement") {
 		t.Fatalf("tasks start --json with no role = %v\n%s; want a JSON error", err, out)
+	}
+	// tasks retry of an unknown task says so.
+	if out, err := run("tasks", "retry", "t-nope"); err == nil || !strings.Contains(out, "no task") {
+		t.Fatalf("tasks retry t-nope = %v\n%s", err, out)
+	}
+	// tasks get: an unknown task is an error, as JSON with --json.
+	if out, err := run("tasks", "get", "t-nope", "--json"); err == nil || !strings.Contains(out, `"error"`) || !strings.Contains(out, "no task") {
+		t.Fatalf("tasks get t-nope --json = %v\n%s", err, out)
 	}
 	if out, err := run("tasks", "create", "x"); err == nil || !strings.Contains(out, "number") {
 		t.Fatalf("tasks create x = %v\n%s", err, out)

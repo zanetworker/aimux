@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zanetworker/aimux/internal/parts"
 	"github.com/zanetworker/aimux/internal/task"
 )
 
@@ -110,5 +111,57 @@ func TestTaskFromIssue_TheMostUrgentOfSeveralPriorityLabelsWins(t *testing.T) {
 	nt, _, err := TaskFromIssue(issue("bug", "p3", "p1", "p2"), "", "")
 	if err != nil || nt.Priority != task.P1 {
 		t.Fatalf("priority = %s, %v; want p1", nt.Priority, err)
+	}
+}
+
+func TestVendor_TheCompanyBehindAModelByItsEngineType(t *testing.T) {
+	settings, err := parts.Parse([]byte("parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n      corp:\n        type: vertex\n        project: p\n        location: global\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := settings.Parts["inference-proxy"]
+	for model, want := range map[string]string{"claude-opus-5-5": "anthropic", "corp:claude-opus-5-5": "anthropic",
+		"codex:gpt-6.3-astra": "openai", "gone:claude-opus-5-5": ""} { // an engine the settings no longer have: unknown
+		if got := Vendor(proxy, model); got != want {
+			t.Errorf("Vendor(%s) = %s, want %s", model, got, want)
+		}
+	}
+}
+
+// The words a task's status, a review's verdict and the next step read as, the same in every frontend.
+func TestTaskWords(t *testing.T) {
+	for s, want := range map[task.Status]string{
+		task.StatusPending: "waiting", task.StatusClaimed: "running", task.StatusInProgress: "ready for review",
+		task.StatusBlocked: "needs you", task.StatusApproved: "ready to merge", task.StatusCompleted: "done", "odd": "odd",
+	} {
+		if got := TaskStatusWord(s); got != want {
+			t.Errorf("TaskStatusWord(%q) = %q, want %q", s, got, want)
+		}
+	}
+	for v, want := range map[string]string{"approve": "approved", "changes": "changes requested", "": ""} {
+		if got := ReviewVerdictWord(v); got != want {
+			t.Errorf("ReviewVerdictWord(%q) = %q, want %q", v, got, want)
+		}
+	}
+	const id = "t-510a994e1bdec236"
+	for _, tc := range []struct {
+		status    task.Status
+		say, run  string
+		notThisID bool // the command runs the queue, not this task: the words must not promise this one
+	}{
+		{task.StatusPending, "most urgent", "aimux tasks start", true},
+		{task.StatusInProgress, "once no fix is waiting", "aimux tasks start", true},
+		{task.StatusBlocked, "task/" + id, "aimux tasks retry " + id, false},
+		{task.StatusApproved, "task/" + id, "", false},
+		{task.StatusCompleted, "", "", false},
+		{task.StatusClaimed, "", "", false},
+	} {
+		say, run := TaskNextStep(task.Task{ID: id, Repo: "zanetworker/aimux", Status: tc.status})
+		if tc.notThisID && (!strings.Contains(say, "checkout of zanetworker/aimux") || strings.Contains(say, id)) {
+			t.Errorf("TaskNextStep(%s) = %q: want it to name the repository to run from and not promise this task", tc.status, say)
+		}
+		if !strings.Contains(say, tc.say) || (tc.say == "") != (say == "") || run != tc.run {
+			t.Errorf("TaskNextStep(%s) = %q, %q; want words naming %q and command %q", tc.status, say, run, tc.say, tc.run)
+		}
 	}
 }

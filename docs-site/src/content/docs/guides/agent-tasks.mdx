@@ -5,7 +5,7 @@ description: Hand a repository's issues to agents. Each one runs in its own work
 
 A task is an issue you hand to an agent. aimux keeps the list, gives each task a git worktree of its own, starts Claude Code there without a terminal, and commits what the session changed to the task's branch. Nothing is pushed and no pull request is opened: you read the branch and decide.
 
-This first version runs one task at a time, when you ask, on your own Mac. Reviews by a second model, merging, and running tasks in the background or in sandboxes come later.
+This first version runs one step at a time, when you ask, on your own Mac: a fix, or a review of a fix by a second model. Merging, and running tasks in the background or in sandboxes, come later.
 
 ## Before the first task
 
@@ -16,7 +16,7 @@ aimux engine model update vertex-opus vertex:claude-opus-5-5
 aimux engine role update implement vertex-opus
 ```
 
-The `review` role is set the same way, for the reviews to come. Choose a model from another vendor than the fixer's, so the review is a second opinion:
+The `review` role is set the same way. With it set, every fix is reviewed. Its model must be from another vendor than the fixer's, so the review is a second opinion: `aimux tasks start` refuses Anthropic for both, whether through the `anthropic` or the `vertex` engine.
 
 ```bash
 aimux engine model update astra codex:gpt-6.3-astra
@@ -49,7 +49,8 @@ aimux tasks --json   # the same, as JSON
 | waiting | added, not run yet |
 | running | a session is on it now |
 | ready for review | the session changed the code, and aimux committed it to the task's branch |
-| needs you | the session changed nothing, the worktree was switched to another branch, or a credential file was staged |
+| ready to merge | a review found nothing blocking |
+| needs you | the session changed nothing, the worktree was switched to another branch, a credential file was staged, reviews kept finding blocking problems, the branch moved after the fix that was reviewed, or there are changes of yours in the task's worktree when a fix goes back to it. Deal with it, then `aimux tasks retry <task>` |
 
 ## Run a task
 
@@ -70,7 +71,48 @@ Ready for review: commit 4a19aef40d95 on task/t-5288ea92fbb6b35c
   What it spent: aimux cost --session b37c8ec1-be18-4d1a-8cb5-36f413db7379
 ```
 
-A crashed session, or one past its timeout, leaves the task waiting, and the next `aimux tasks start` tries it again in the same worktree. The command then exits 1, so a script can tell. What the failed attempt left is kept as its own commit, so the next session's work reads apart from it.
+A crashed session, or one past its timeout, leaves the task waiting, and the next `aimux tasks start` tries it again in the same worktree. What the failed session changed is committed at once, as its own commit, so the next session's work reads apart from it. The command then exits 1, so a script can tell.
+
+Before a fix runs, its worktree must hold no changes but credential files: anything else is yours, and the task waits for you rather than commit it. A fix that goes back after a review must also start from the branch that holds the reviewed fix.
+
+## Reviews
+
+When a task's branch is ready and the `review` role is set, the next `aimux tasks start` reviews it. The reviewer reads the change with `git diff origin/main...HEAD`, and writes its findings, each tagged P0 to P3:
+
+| Severity | Means | Effect |
+|---|---|---|
+| P0 | breaks something or loses data | back to a fix |
+| P1 | what the task asks for is wrong or missing, or the change is untested | back to a fix |
+| P2 | should be better | noted |
+| P3 | a nit | noted |
+
+A review with no P0 or P1 makes the task ready to merge. One with a P0 or P1 sends it back: the next fix session reads those findings in its prompt. That goes on for up to three rounds, and up to five while each review finds fewer P0 and P1 than the one before. After that the task needs you.
+
+The reviewer works in a disposable checkout of the task's branch as it is when the review starts, which aimux deletes afterwards: nothing it does reaches the task's worktree or any file of yours. Its verdict is about that commit (`aimux tasks get` shows which): if the branch moves while it reviews, the verdict does not count. Its model must be another vendor's than the model that made the fix, as recorded when the fix ran, so changing your settings later does not change who the fixer was. The branch must still hold the ready fix, or the review does not run. A fix made before aimux recorded vendors has none to compare: `aimux tasks retry` then has the fix made again, rather than reviewed by a model that might be its own vendor's. A review that writes no findings list, or a file that is not a plain one, is not taken as a verdict: the review is tried again.
+
+```bash
+aimux tasks get t-5288ea92fbb6b35c     # the task and each review: round, model, verdict, findings
+aimux tasks retry t-5288ea92fbb6b35c   # after it needs you: back in its queue
+```
+
+```text
+Esc clears a hidden filter
+zanetworker/aimux#353 · bug · p2 · ready to merge
+
+Round 1 · codex:gpt-6.3-astra · changes requested · commit 4be0c2d91a7f
+  P1  internal/frontend/tui/app.go:412
+      Esc still clears the filter when the Costs view is open
+
+Round 2 · codex:gpt-6.3-astra · approved · commit 9adaa42b88db
+  P3  internal/frontend/tui/app_test.go:88
+      the test name could say which view
+
+Ready to merge: the branch task/t-5288ea92fbb6b35c passed review.
+```
+
+On a terminal, long findings wrap to its width, P0 and P1 show in red, and a task that needs you shows its status in yellow. The last lines say what to do next, with the command on a line of its own; `aimux tasks start` takes no task: in the checkout you run it from, it runs the most urgent waiting fix, and a review only when no fix is waiting, so the last lines name the repository to run it from. Piped output is plain and unwrapped. `aimux tasks` fits each task on one line, cutting the title at a word to the terminal's width; on a narrow terminal it leaves out kind and priority first.
+
+Every review records the model that made it, so you can later compare how reviewers differ.
 
 ## What a task session can do
 
@@ -93,4 +135,4 @@ These limits keep a session in its lane; they are not a security boundary. Hand 
 | A task's worktree | `<clone>-worktrees/tasks/<task>`, marked as aimux's in its git folder |
 | A task's branch | `task/<task>`, in the clone, never pushed |
 
-aimux never touches a worktree it did not make, and never removes one with changes in it.
+aimux never touches a worktree it did not make, and never removes a task's worktree with changes in it. A review's checkout is the exception: aimux made it for that review alone, and deletes it with whatever the reviewer left.
