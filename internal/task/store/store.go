@@ -46,6 +46,8 @@ type NewTask struct {
 	Priority task.Priority
 	Outcome  string
 	Run      string
+	// Description is what the work is, such as the issue's text; the session reads it in its prompt.
+	Description string
 }
 
 // Filter narrows List; zero fields match everything.
@@ -85,6 +87,7 @@ var migrations = []string{
 		id TEXT PRIMARY KEY, task TEXT NOT NULL, step TEXT NOT NULL, session TEXT NOT NULL,
 		generation INTEGER NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, end_reason TEXT NOT NULL);
 	 CREATE UNIQUE INDEX attempt_active ON attempt(task) WHERE ended_at = 0;`,
+	`ALTER TABLE task ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
 }
 
 // Open opens the store in dir, creating the folder and the file (owner-only) when there is none, and applies
@@ -199,9 +202,9 @@ func (s *Store) Add(ctx context.Context, nt NewTask) (task.Task, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx, `INSERT INTO task (id, repo, issue, title, kind, priority, priority_rank, outcome, run,
-		status, created_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+		status, created_at, closed_at, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
 		id, nt.Repo, nt.Issue, nt.Title, string(nt.Kind), string(nt.Priority), nt.Priority.Rank(), nt.Outcome, nt.Run,
-		string(task.StatusPending), now.UnixNano())
+		string(task.StatusPending), now.UnixNano(), nt.Description)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return task.Task{}, fmt.Errorf("%w: %s#%d", ErrAlreadyListed, nt.Repo, nt.Issue)
@@ -215,7 +218,7 @@ func (s *Store) Add(ctx context.Context, nt NewTask) (task.Task, error) {
 		return task.Task{}, err
 	}
 	return task.Task{ID: id, Status: task.StatusPending, Prompt: nt.Title, CreatedAt: now, Location: task.LocationAimux,
-		Repo: nt.Repo, Issue: nt.Issue, Kind: nt.Kind, Priority: nt.Priority, Outcome: nt.Outcome, Run: nt.Run}, nil
+		Repo: nt.Repo, Issue: nt.Issue, Kind: nt.Kind, Priority: nt.Priority, Outcome: nt.Outcome, Run: nt.Run, Description: nt.Description}, nil
 }
 
 func addEvent(ctx context.Context, tx *sql.Tx, id string, at time.Time, kind, data string) error {
@@ -253,14 +256,14 @@ func (s *Store) List(ctx context.Context, f Filter) ([]task.Task, error) {
 }
 
 // taskColumns are the columns scanTask reads, in its order.
-const taskColumns = `id, repo, issue, title, kind, priority, outcome, run, status, created_at`
+const taskColumns = `id, repo, issue, title, kind, priority, outcome, run, status, created_at, description`
 
 // scanTask reads one row of taskColumns.
 func scanTask(row interface{ Scan(...any) error }) (task.Task, error) {
 	var t task.Task
 	var kind, priority, status string
 	var created int64
-	if err := row.Scan(&t.ID, &t.Repo, &t.Issue, &t.Prompt, &kind, &priority, &t.Outcome, &t.Run, &status, &created); err != nil {
+	if err := row.Scan(&t.ID, &t.Repo, &t.Issue, &t.Prompt, &kind, &priority, &t.Outcome, &t.Run, &status, &created, &t.Description); err != nil {
 		return task.Task{}, err
 	}
 	t.Kind, t.Priority, t.Status, t.Location = task.Kind(kind), task.Priority(priority), task.Status(status), task.LocationAimux

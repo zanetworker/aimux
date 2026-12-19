@@ -31,6 +31,7 @@ orphan) sleep 30 & echo $! > "$FAKE_ARGS.child" ;;
 hangchild) sleep 30 & echo $! > "$FAKE_ARGS.child"; wait ;;
 breakgit) rm .git; printf 'x\n' > app.go ;;
 revert) printf 'package app\n' > app.go ;;
+leakcrash) echo "cannot reach ${FAKE_LEAK:-$ANTHROPIC_BASE_URL}" >&2; exit 3 ;;
 crash) echo "boom" >&2; exit 3 ;;
 hang) sleep 30 ;;
 stubborn) trap '' TERM; sleep 30 ;;
@@ -690,5 +691,124 @@ func TestRunNext_InheritedPathspecAndShallowSettingsDoNotBreakTheCommit(t *testi
 	t.Setenv("GIT_SHALLOW_FILE", filepath.Join(t.TempDir(), "shallow"))
 	if res, err := g.r.RunNext(context.Background()); err != nil || res.Reason != store.EndBranchReady {
 		t.Fatalf("RunNext = %s, %v (%s); want branch_ready", res.Reason, err, res.Detail)
+	}
+}
+
+func TestRunNext_TheModelAndTheExplicitEnvironmentReachTheSession(t *testing.T) {
+	g := newRig(t, "edit")
+	g.r.Model = "vertex:claude-opus-5-5"
+	g.r.Env = []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/the-proxy", "ANTHROPIC_API_KEY"} // no =: removed
+	t.Setenv("ANTHROPIC_BASE_URL", "https://somewhere-else.example")
+	t.Setenv("ANTHROPIC_API_KEY", "stale-key")
+	g.add(t, 1, task.P2)
+	if _, err := g.r.RunNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(g.args)
+	if !strings.Contains(string(raw), "--model\x00vertex:claude-opus-5-5") {
+		t.Errorf("the model is not passed: %q", raw)
+	}
+	env, _ := os.ReadFile(g.args + ".env")
+	if !strings.Contains(string(env), "ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/the-proxy") || strings.Contains(string(env), "somewhere-else") {
+		t.Errorf("the explicit environment did not win over the inherited one:\n%s", env)
+	}
+	if strings.Contains(string(env), "ANTHROPIC_API_KEY") {
+		t.Error("a name without = in Env should remove that variable")
+	}
+	if !strings.Contains(settingsOf(t, g), `"name":"ANTHROPIC_BASE_URL"`) {
+		t.Error("the proxy address, which holds its key, is not denied to the session's commands")
+	}
+}
+
+func TestPrompt_CarriesTheDescriptionCutToItsLimit(t *testing.T) {
+	short := Prompt(task.Task{Prompt: "Esc clears a hidden filter", Kind: task.KindBug, Priority: task.P2, Description: "Open Costs, press Esc."})
+	if !strings.Contains(short, "Description:\nOpen Costs, press Esc.") {
+		t.Fatalf("prompt lacks the description:\n%s", short)
+	}
+	long := Prompt(task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2, Description: strings.Repeat("é", descriptionLimit+50)})
+	if !strings.Contains(long, "[cut at 20000 characters]") || strings.Count(long, "é") != descriptionLimit {
+		t.Fatalf("a long description is not cut at %d characters (%d kept)", descriptionLimit, strings.Count(long, "é"))
+	}
+	if none := Prompt(task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2}); strings.Contains(none, "Description:") {
+		t.Fatalf("an empty description is shown:\n%s", none)
+	}
+}
+
+func TestRunNext_AFailedSessionsOutputNeverShowsTheExplicitEnvironmentsValues(t *testing.T) {
+	g := newRig(t, "leakcrash")
+	g.r.Env = []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/secret-proxy-key"}
+	g.add(t, 1, task.P2)
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndCrashed {
+		t.Fatalf("RunNext = %s, %v", res.Reason, err)
+	}
+	if strings.Contains(res.Detail, "secret-proxy-key") || !strings.Contains(res.Detail, "cannot reach [ANTHROPIC_BASE_URL]") {
+		t.Fatalf("detail = %q; want the address named, not shown", res.Detail)
+	}
+}
+
+func TestRunNext_AnInterruptedRunStopsTheSessionAndFreesTheTask(t *testing.T) {
+	g := newRig(t, "hangchild")
+	tk := g.add(t, 1, task.P2)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Cancel once the session has started its child, however long claiming and the worktree took.
+	go func() {
+		for range 600 {
+			if _, err := os.Stat(g.args + ".child"); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		cancel()
+	}()
+	res, err := g.r.RunNext(ctx)
+	if err != nil || res.Reason != store.EndCrashed || g.status(t, tk.ID) != task.StatusPending {
+		t.Fatalf("RunNext = %s, %v, status %s; want crashed and the task waiting again", res.Reason, err, g.status(t, tk.ID))
+	}
+	if !childGone(t, g.args+".child") {
+		t.Fatal("the session's child outlived the interrupted run")
+	}
+}
+
+func TestRunNext_AnEscapedValueIsHiddenInItsDecodedFormToo(t *testing.T) {
+	g := newRig(t, "leakcrash")
+	g.r.Env = []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/se%2Fcret-key"}
+	t.Setenv("FAKE_LEAK", "http://127.0.0.1:7385/k/se/cret-key") // the harness printed it decoded
+	g.add(t, 1, task.P2)
+	res, _ := g.r.RunNext(context.Background())
+	if strings.Contains(res.Detail, "cret-key") {
+		t.Fatalf("detail = %q; the decoded key shows", res.Detail)
+	}
+}
+
+func TestPrompt_ADescriptionOfExactlyTheLimitIsNotCut(t *testing.T) {
+	got := Prompt(task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2, Description: strings.Repeat("a", descriptionLimit)})
+	if strings.Contains(got, "[cut at") || strings.Count(got, "a") < descriptionLimit {
+		t.Fatalf("a description of exactly %d characters was cut", descriptionLimit)
+	}
+}
+
+func TestRunNext_AHiddenValueIsHiddenWhereverItAppears(t *testing.T) {
+	g := newRig(t, "leakcrash")
+	g.r.Hidden = []string{"proxy-key-1234"}
+	t.Setenv("FAKE_LEAK", "POST /k/proxy-key-1234/v1/messages") // a path, not the whole address
+	g.add(t, 1, task.P2)
+	res, _ := g.r.RunNext(context.Background())
+	if strings.Contains(res.Detail, "proxy-key-1234") || !strings.Contains(res.Detail, "/k/[hidden]/v1/messages") {
+		t.Fatalf("detail = %q", res.Detail)
+	}
+}
+
+func TestTail_DropsAPartialFirstLineWhenItCuts(t *testing.T) {
+	cut := &tail{max: 16}
+	_, _ = cut.Write([]byte("0123456789-proxy-key\nlast line\n"))
+	if got := cut.String(); got != "last line\n" {
+		t.Fatalf("tail = %q; a line cut at its start could hold part of a hidden value", got)
+	}
+	whole := &tail{max: 64}
+	_, _ = whole.Write([]byte("one\ntwo\n"))
+	if got := whole.String(); got != "one\ntwo\n" {
+		t.Fatalf("an uncut tail = %q", got)
 	}
 }

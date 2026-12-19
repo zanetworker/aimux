@@ -454,3 +454,36 @@ func TestModelsJSON(t *testing.T) {
 		t.Errorf("unexpected report: %s", out)
 	}
 }
+
+// The tasks command is registered, lists an empty store as [] from a fresh home, and refuses a start with no
+// implement role by saying how to set one.
+func TestTasks(t *testing.T) {
+	home := t.TempDir()
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command(binaryPath, args...)
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		cmd.Dir = home
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	out, err := run("tasks", "--json")
+	if err != nil {
+		t.Fatalf("tasks --json failed: %v\n%s", err, out)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal([]byte(out), &list); err != nil || len(list) != 0 {
+		t.Fatalf("tasks --json on a fresh home = %q (%v), want []", out, err)
+	}
+	if out, err := run("tasks", "start"); err == nil || !strings.Contains(out, "aimux engine role update implement") {
+		t.Fatalf("tasks start with no role = %v\n%s", err, out)
+	}
+	// With --json an error is JSON as well, as every command's is.
+	out, err = run("tasks", "start", "--json")
+	var e map[string]any
+	if err == nil || json.Unmarshal([]byte(strings.TrimSpace(out)), &e) != nil || !strings.Contains(fmt.Sprint(e["error"]), "implement") {
+		t.Fatalf("tasks start --json with no role = %v\n%s; want a JSON error", err, out)
+	}
+	if out, err := run("tasks", "create", "x"); err == nil || !strings.Contains(out, "number") {
+		t.Fatalf("tasks create x = %v\n%s", err, out)
+	}
+}

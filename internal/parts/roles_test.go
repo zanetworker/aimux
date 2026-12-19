@@ -64,7 +64,7 @@ func TestValidate_ModelsRolesAndOnLimitProblems(t *testing.T) {
 	}{
 		"main is not a role to set":            {head + "    models:\n      a: codex:gpt-6.2-sol\n    roles:\n      main: a\n", "parts.inference-proxy.roles.main", "chosen in the session"},
 		"a kind of subagent is not set here":   {head + "    models:\n      a: codex:gpt-6.2-sol\n    roles:\n      subagent.review: a\n", "parts.inference-proxy.roles.subagent.review", "its own definition"},
-		"a role nobody knows":                  {head + "    models:\n      a: codex:gpt-6.2-sol\n    roles:\n      planner: a\n", "parts.inference-proxy.roles.planner", "subagent"},
+		"a role nobody knows":                  {head + "    models:\n      a: codex:gpt-6.2-sol\n    roles:\n      planner: a\n", "parts.inference-proxy.roles.planner", "implement"},
 		"a role naming no entry":               {head + "    models:\n      a: codex:gpt-6.2-sol\n    roles:\n      subagent: fast\n", "parts.inference-proxy.roles.subagent", "fast"},
 		"a role naming a model directly":       {head + "    roles:\n      subagent: codex:gpt-6.2-sol\n", "parts.inference-proxy.roles.subagent", "under models"},
 		"an entry on an engine that is not on": {head + "    models:\n      a: lab:deepseek-v4\n", "parts.inference-proxy.models.a", "lab"},
@@ -200,5 +200,32 @@ func TestOnLimit_ReachesTheJob(t *testing.T) {
 	kept, _ := WantedArgs(service, wanted, bare.Parts["inference-proxy"])
 	if !slices.Equal(kept, wanted) {
 		t.Errorf("left out, the job changed: %q", kept)
+	}
+}
+
+// A task's fix and its review each run on a role of their own, set like the subagent role.
+func TestTaskRoles_ImplementAndReview(t *testing.T) {
+	file := writeConfig(t, "parts:\n  inference-proxy:\n    enabled: true\n    engines:\n      anthropic: {}\n")
+	if err := SetModel(file, "opus", "claude-opus-5-5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetModel(file, "astra", "codex:gpt-6.3-astra"); err != nil {
+		t.Fatal(err)
+	}
+	for role, entry := range map[string]string{RoleImplement: "opus", RoleReview: "astra"} {
+		if err := SetRole(file, role, entry); err != nil {
+			t.Fatalf("SetRole(%s): %v", role, err)
+		}
+	}
+	s, err := Load(file)
+	if err != nil || len(s.Validate()) != 0 {
+		t.Fatalf("%v %v", err, s.Validate())
+	}
+	p := s.Parts["inference-proxy"]
+	if m, ok := p.RoleModel(RoleImplement); !ok || m != "claude-opus-5-5" {
+		t.Errorf("implement = %q, %v", m, ok)
+	}
+	if m, ok := p.RoleModel(RoleReview); !ok || m != "codex:gpt-6.3-astra" {
+		t.Errorf("review = %q, %v", m, ok)
 	}
 }

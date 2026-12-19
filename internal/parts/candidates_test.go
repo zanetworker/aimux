@@ -29,7 +29,7 @@ func TestEditCandidates(t *testing.T) {
 		Remove:      []string{"spare"},     // anthropic is built in; enmaas is still named
 		Entries:     []string{"deep", "fast", "wide"},
 		FreeEntries: []string{"deep", "wide"}, // fast is what the subagent role uses
-		Roles:       []string{RoleSubagent},
+		Roles:       Roles,                    // Tab offers every role that can be set
 		SetRoles:    []string{RoleSubagent},
 	}
 	for name, pair := range map[string][2][]string{
@@ -53,7 +53,7 @@ func TestEditCandidates(t *testing.T) {
 
 	// No file yet: Anthropic, which is built in, can be switched on, and a role can be named; nothing else.
 	none := candidatesOf(t, "")
-	if len(none.Disable)+len(none.Remove)+len(none.Entries)+len(none.FreeEntries)+len(none.SetRoles) != 0 || !slices.Equal(none.Enable, []string{EngineAnthropic}) || !slices.Equal(none.Roles, []string{RoleSubagent}) {
+	if len(none.Disable)+len(none.Remove)+len(none.Entries)+len(none.FreeEntries)+len(none.SetRoles) != 0 || !slices.Equal(none.Enable, []string{EngineAnthropic}) || !slices.Equal(none.Roles, Roles) {
 		t.Errorf("no file: %+v", none)
 	}
 

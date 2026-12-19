@@ -211,7 +211,8 @@ func CleanGitEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "GIT_CONFIG") {
+		// GIT_TRACE* and GIT_CURL_VERBOSE print remote addresses, tokens included.
+		if strings.HasPrefix(name, "GIT_CONFIG") || strings.HasPrefix(name, "GIT_TRACE") || name == "GIT_CURL_VERBOSE" {
 			continue
 		}
 		switch name {
@@ -224,6 +225,18 @@ func CleanGitEnv(env []string) []string {
 		out = append(out, kv)
 	}
 	return out
+}
+
+// userInfo is the user and password part of a URL: what a remote's address may carry as its credential.
+var userInfo = regexp.MustCompile(`://[^/@\s'"]+@`)
+
+// query is a URL's query string, which may carry a token (?access_token=...).
+var query = regexp.MustCompile(`(://[^\s'"?]*)\?[^\s'"]*`)
+
+// RedactAddresses blanks the user, password and query string of every URL in s, so git's output can be shown and
+// kept.
+func RedactAddresses(s string) string {
+	return query.ReplaceAllString(userInfo.ReplaceAllString(s, "://[redacted]@"), "$1?[redacted]")
 }
 
 // markerFile, in a worktree's git admin folder, holds the id of the task Create made the worktree for.
@@ -246,7 +259,7 @@ func (m *Manager) git(ctx context.Context, dir string, args ...string) (string, 
 	cmd.Env = CleanGitEnv(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, RedactAddresses(strings.TrimSpace(string(out))))
 	}
 	return strings.TrimSpace(string(out)), nil
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -116,6 +117,14 @@ type Runner struct {
 	// PassEnv names variables beyond the basics and the harness's own that sessions get, such as GOPATH (an entry
 	// ending in _ is a prefix). Everything else in the runner's environment is withheld.
 	PassEnv []string
+	// Model is the model sessions use, such as an entry of the implement role; empty is the harness's default.
+	Model string
+	// Env are NAME=value pairs sessions get whatever the runner's own environment says, such as the model proxy's
+	// address: they win over an inherited variable of the same name. A NAME with no = removes that variable.
+	Env []string
+	// Hidden are values never shown in what an attempt reports, in any encoding, such as the model proxy's key.
+	// Env's values are hidden too.
+	Hidden []string
 }
 
 // Result is how one attempt went.
@@ -181,7 +190,7 @@ func (r *Runner) RunNext(ctx context.Context) (Result, error) {
 	if _, err := commit(ctx, wt, "Work left by an earlier attempt of "+res.Task.ID, deny); err != nil {
 		return fail(err)
 	}
-	env := sessionEnv(os.Environ(), append(slices.Clone(r.PassEnv), headless.HeadlessEnv()...))
+	env := withEnv(sessionEnv(os.Environ(), append(slices.Clone(r.PassEnv), headless.HeadlessEnv()...)), r.Env)
 	g := r.Guard
 	g.Worktree = wt
 	g.DenyFiles = deny
@@ -204,10 +213,10 @@ func (r *Runner) RunNext(ctx context.Context) (Result, error) {
 	if err != nil {
 		return fail(err)
 	}
-	args := append(append(guard, starter.SessionArgs(session)...), headless.HeadlessArgs()...)
+	args := append(append(guard, starter.SessionArgs(session)...), headless.HeadlessArgs(r.Model)...)
 
 	if reason, detail := r.run(ctx, wt, args, env, Prompt(res.Task)); reason != "" {
-		return res, end(reason, detail)
+		return res, end(reason, r.hide(detail))
 	}
 	if off, err := offBranch(ctx, wt, branchOf(res.Task.ID)); err != nil || off != "" {
 		if err != nil {
@@ -305,6 +314,44 @@ func sessionEnv(env, keep []string) []string {
 	return worktree.CleanGitEnv(env) // whatever keep allows, never git redirects or configuration
 }
 
+// hide replaces every Hidden value in s with [hidden] and every value of Env with its variable's name, each as
+// written, escaped and unescaped: Env may hold credentials, such as the model proxy's address with its key, and
+// what a session prints on failure is shown to the owner and kept.
+func (r *Runner) hide(s string) string {
+	replace := func(value, with string) {
+		if value == "" {
+			return
+		}
+		s = strings.ReplaceAll(s, value, with)
+		s = strings.ReplaceAll(s, url.PathEscape(value), with)
+		if unescaped, err := url.PathUnescape(value); err == nil {
+			s = strings.ReplaceAll(s, unescaped, with)
+		}
+	}
+	// Hidden values first, so a key is hidden even where the address around it is not printed whole.
+	for _, v := range r.Hidden {
+		replace(v, "[hidden]")
+	}
+	for _, kv := range r.Env {
+		name, value, _ := strings.Cut(kv, "=")
+		replace(value, "["+name+"]")
+	}
+	return s
+}
+
+// withEnv is env with every NAME=value of set in place of the variable of that name, and without every
+// variable set names with no =.
+func withEnv(env, set []string) []string {
+	for _, kv := range set {
+		name, _, assign := strings.Cut(kv, "=")
+		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
+		if assign {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
 // denied is every path the session may not read and the runner never commits: the caller's DenyFiles (a
 // relative one is relative to the worktree) and the credential files and folders in the worktree at dir.
 func (r *Runner) denied(dir string) ([]string, error) {
@@ -322,6 +369,9 @@ func (r *Runner) denied(dir string) ([]string, error) {
 	return append(deny, found...), nil
 }
 
+// descriptionLimit is how much of a task's description its prompt carries, in characters.
+const descriptionLimit = 20000
+
 // Prompt is the task as its session's first and only message.
 func Prompt(t task.Task) string {
 	var b strings.Builder
@@ -332,6 +382,13 @@ func Prompt(t task.Task) string {
 	fmt.Fprintf(&b, "Kind: %s, priority %s\n", t.Kind, t.Priority)
 	if t.Outcome != "" {
 		fmt.Fprintf(&b, "Done when: %s\n", t.Outcome)
+	}
+	if t.Description != "" {
+		desc := []rune(t.Description)
+		fmt.Fprintf(&b, "Description:\n%s\n", string(desc[:min(len(desc), descriptionLimit)]))
+		if len(desc) > descriptionLimit {
+			fmt.Fprintf(&b, "[cut at %d characters]\n", descriptionLimit)
+		}
 	}
 	b.WriteString("\nMake the change in this folder and add or update tests that show it works. " +
 		"Do not commit, push or open a pull request: aimux records your changes when you stop.")
@@ -407,7 +464,7 @@ func gitIn(ctx context.Context, dir, stdin string, args ...string) (string, erro
 	cmd.Env = worktree.CleanGitEnv(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, worktree.RedactAddresses(strings.TrimSpace(string(out))))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -416,12 +473,23 @@ func gitIn(ctx context.Context, dir, stdin string, args ...string) (string, erro
 type tail struct {
 	max int
 	buf []byte
+	cut bool // something was dropped from the start
 }
 
 func (t *tail) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
-	t.buf = t.buf[max(0, len(t.buf)-t.max):]
+	drop := max(0, len(t.buf)-t.max)
+	t.cut = t.cut || drop > 0
+	t.buf = t.buf[drop:]
 	return len(p), nil
 }
 
-func (t *tail) String() string { return string(t.buf) }
+// String is what was kept, less a first line the cut began inside of: part of a hidden value there could not be
+// recognised, and so could not be hidden.
+func (t *tail) String() string {
+	if !t.cut {
+		return string(t.buf)
+	}
+	_, rest, _ := strings.Cut(string(t.buf), "\n")
+	return rest
+}

@@ -228,12 +228,10 @@ func newEngineCmdWith(env frontEnv) *cobra.Command {
 			completeEdit(env.Home, first(func(c parts.Candidates) []string { return c.Entries })),
 			completeEdit(env.Home, first(func(c parts.Candidates) []string { return c.FreeEntries }))),
 		newEngineNamesCmd(env, "role", "Say which model a kind of work uses",
-			"The one role is subagent: your own subagents that name no model. The main conversation's model is\n"+
-				"chosen in the session, and a kind of subagent that should differ names its model in its own definition,\n"+
-				"which wins over the role. A role is given an entry of aimux engine model, not a model.",
+			roleHelp,
 			"update <role> <entry>", "Give a role an entry of models",
 			func(file string, a []string) error { return parts.SetRole(file, a[0], a[1]) },
-			"delete <role>", "Take a role out, so that work uses the session's model again",
+			"delete <role>", "Take a role out: subagents use the session's model again, and tasks cannot start without implement",
 			func(file string, a []string) error { return parts.ClearRole(file, a[0]) },
 			completeEdit(env.Home, func(c parts.Candidates, position int) []string {
 				return [][]string{c.Roles, c.Entries, nil}[min(position, 2)]
@@ -535,3 +533,9 @@ func writeRoles(out io.Writer, r engineRoles) {
 	_, _ = fmt.Fprintln(out, "RUNS ON holds for a session started from a shell set by aimux model proxy env; one already running keeps what it started with.")
 	_, _ = fmt.Fprintln(out, "Built-in subagents (Explore and the like) and those a plugin brings are not listed; Explore uses the session's model whatever the role says.")
 }
+
+// roleHelp is what aimux engine role --help says the roles are.
+const roleHelp = `The roles are subagent (your own subagents that name no model), implement (a task's fix sessions) and
+review (a task's reviews). The main conversation's model is chosen in the session, and a kind of subagent
+that should differ names its model in its own definition, which wins over the role. A role is given an
+entry of aimux engine model, not a model.`

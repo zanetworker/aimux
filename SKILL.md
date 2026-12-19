@@ -119,6 +119,13 @@ In the Session tab, click "Review Diffs" to see changes alongside the live termi
 3. `aimux agents --json` (monitor both)
 4. `aimux sessions --list --json --dir ./frontend` (check results)
 
+## Handing an issue to an agent
+
+1. `aimux tasks create 353`, in a clone of the repository. The kind and priority come from the issue's labels; `--kind` and `--priority` win.
+2. `aimux tasks start --json` runs the most urgent waiting task once and returns `reason` (`branch_ready`, `blocked`, `crashed`, `deadline`), `commit`, `worktree`, `branch` and `session`; `{"reason": "no_task"}` when nothing waits
+3. `aimux tasks --json` lists every task with its `status` (`waiting`, `running`, `ready for review`, `needs you`)
+4. Read the branch: `git -C <worktree> log -p origin/main..HEAD`. Nothing is pushed.
+
 ## Workflow: spawn and wait
 
 1. `aimux spawn claude --dir ./project --wait --json`
@@ -134,7 +141,7 @@ aimux spawn gpt
 # Error: invalid provider "gpt" (must be one of: claude, codex)
 ```
 
-Exit codes: 0=success, 1=error, 2=usage, 3=not-found, 4=config. `aimux chat`, `aimux jump`, `aimux remote serve`, `aimux mcp proxy`, `aimux browser`, `aimux cost`, `aimux timeline`, `aimux findings`, `aimux profile`, `aimux tools`, `aimux servers`, `aimux sandbox`, `aimux router`, `aimux setup`, `aimux engine`, `aimux enable`, `aimux disable` and `aimux doctor` return 1 for every failure, including missing arguments, an unknown session and a bad setting. Status commands exit 0 and report problems on stderr, except that `aimux mcp proxy status` reports its findings on stdout (exit 0 when the proxy is stopped) and exits 1 when the proxy takes the connection but gives no valid status (with `--json` too: plain text on stderr, no JSON on stdout); `aimux doctor` exits 1 only when a check fails; `aimux status` prints its findings on stdout, as text or with `--json`, and exits 1 when a service needs attention, 0 otherwise.
+Exit codes: 0=success, 1=error, 2=usage, 3=not-found, 4=config. `aimux chat`, `aimux jump`, `aimux remote serve`, `aimux mcp proxy`, `aimux browser`, `aimux cost`, `aimux timeline`, `aimux findings`, `aimux profile`, `aimux tools`, `aimux servers`, `aimux sandbox`, `aimux router`, `aimux setup`, `aimux engine`, `aimux enable`, `aimux disable`, `aimux tasks` and `aimux doctor` return 1 for every failure, including missing arguments, an unknown session and a bad setting. Status commands exit 0 and report problems on stderr, except that `aimux mcp proxy status` reports its findings on stdout (exit 0 when the proxy is stopped) and exits 1 when the proxy takes the connection but gives no valid status (with `--json` too: plain text on stderr, no JSON on stdout); `aimux doctor` exits 1 only when a check fails; `aimux status` prints its findings on stdout, as text or with `--json`, and exits 1 when a service needs attention, 0 otherwise.
 
 With `--json`, errors go to stderr as structured JSON (except `aimux chat`, whose `--json` covers the event stream; its errors stay plain text):
 

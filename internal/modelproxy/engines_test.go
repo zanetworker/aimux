@@ -732,3 +732,13 @@ func TestHandler_AHelloNeverPassesARedirectBack(t *testing.T) {
 		t.Fatalf("HTTP %d, Location %q", res.Code, res.Header().Get("Location"))
 	}
 }
+
+func TestSessionBaseURL_IsTheAddressSessionEnvExports(t *testing.T) {
+	got := SessionBaseURL(7385, "k/ey")
+	if got != "http://127.0.0.1:7385/k/k%2Fey" {
+		t.Fatalf("SessionBaseURL = %q", got)
+	}
+	if lines := SessionEnv(7385, "k/ey"); lines[0] != "export ANTHROPIC_BASE_URL='"+got+"'" {
+		t.Fatalf("SessionEnv exports %q, not SessionBaseURL's %q", lines[0], got)
+	}
+}

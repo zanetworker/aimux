@@ -54,7 +54,7 @@ func TestCompletion_NamesFromTheConfigFile(t *testing.T) {
 		{[]string{"model", "update"}, nil, []string{"deep", "fast"}}, // an entry to give another model
 		{[]string{"model", "update"}, []string{"fast"}, nil},         // the model is typed, never offered
 		{[]string{"model", "delete"}, nil, []string{"deep"}},         // fast is used by a role, and would be refused
-		{[]string{"role", "update"}, nil, []string{"subagent"}},
+		{[]string{"role", "update"}, nil, []string{"implement", "review", "subagent"}}, // every role, whatever the file sets
 		{[]string{"role", "update"}, []string{"subagent"}, []string{"deep", "fast"}},
 		{[]string{"role", "delete"}, nil, []string{"subagent"}}, // the role that is set
 	} {
@@ -72,7 +72,7 @@ func TestCompletion_NamesFromTheConfigFile(t *testing.T) {
 	if got := completions(t, newEngineCmdWith(empty), []string{"enable"}); !slices.Equal(got, []string{"anthropic"}) {
 		t.Errorf("no config file, and Anthropic can be switched on: %v", got)
 	}
-	if got := completions(t, newEngineCmdWith(empty), []string{"role", "update"}); !slices.Equal(got, []string{"subagent"}) {
+	if got := completions(t, newEngineCmdWith(empty), []string{"role", "update"}); !slices.Equal(got, []string{"implement", "review", "subagent"}) {
 		t.Errorf("the role names do not depend on the file: %v", got)
 	}
 	if err := os.WriteFile(filepath.Join(home, ".aimux", "config.yaml"), []byte("parts: [\n"), 0o600); err != nil {
