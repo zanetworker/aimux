@@ -147,6 +147,8 @@ func TaskStatusWord(s task.Status) string {
 		return "ready to merge"
 	case task.StatusCompleted:
 		return "done"
+	case task.StatusDead:
+		return "dropped"
 	}
 	return string(s)
 }
@@ -160,22 +162,4 @@ func ReviewVerdictWord(verdict string) string {
 		return "changes requested"
 	}
 	return verdict
-}
-
-// TaskNextStep is what the owner does next with a task: a line saying it, and the command to run, "" when there
-// is none. Both empty for a task that is done or running. aimux tasks start takes no task: in the checkout it runs
-// in, it runs the most urgent waiting fix, and a review only when no fix is waiting, so the words for a waiting
-// task name its repository and never promise this one.
-func TaskNextStep(t task.Task) (say, run string) {
-	switch t.Status {
-	case task.StatusPending:
-		return "Waiting for a fix. Run from a checkout of " + t.Repo + ", aimux tasks start runs the most urgent waiting fix there, which may be another task's:", "aimux tasks start"
-	case task.StatusInProgress:
-		return "Ready for review. Run from a checkout of " + t.Repo + ", aimux tasks start reviews the most urgent ready fix there once no fix is waiting (the review role must be set):", "aimux tasks start"
-	case task.StatusBlocked:
-		return "Needs you: read its branch task/" + t.ID + ", then put it back in its queue:", "aimux tasks retry " + t.ID
-	case task.StatusApproved:
-		return "Ready to merge: the branch task/" + t.ID + " passed review.", ""
-	}
-	return "", ""
 }

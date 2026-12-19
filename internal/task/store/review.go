@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/task"
 )
@@ -178,13 +179,19 @@ func (s *Store) Reviews(ctx context.Context, taskID string) ([]Review, error) {
 	return out, rows.Err()
 }
 
-// AttemptRecord is a fix that left a ready branch: the commit it left, and its model and vendor.
+// AttemptRecord is one attempt as the store keeps it: its step, model and vendor, its session, the commit a fix
+// left, and how it ended. LastReadyFix fills the fields up to Head.
 type AttemptRecord struct {
 	ID         string
 	Generation int
 	Model      string
 	Vendor     string
 	Head       string
+	Step       Step
+	Session    string
+	EndReason  EndReason // "" while it runs
+	Detail     string    // why it ended as it did, in words, when the runner said
+	Started    time.Time
 }
 
 // LastReadyFix is the task's latest fix that left a ready branch; the zero AttemptRecord when none has.

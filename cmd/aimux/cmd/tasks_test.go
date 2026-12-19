@@ -542,7 +542,8 @@ func TestTasksStart_AReadyBranchIsReviewedAndShown(t *testing.T) {
 	}
 	id, _ := res["task"].(string)
 	got, err := runTasks(t, env, "get", id)
-	if err != nil || !strings.Contains(got, "Round 1") || !strings.Contains(got, "codex:gpt-6.3-astra") || !strings.Contains(got, "P3  app.go:1\n      a nit") {
+	if err != nil || !strings.Contains(got, "gpt-6.3-astra · approved: 1 P3") || !strings.Contains(got, "Findings of round 1") ||
+		!strings.Contains(got, "P3  app.go:1\n      a nit") || !strings.Contains(got, "ready to merge") || !strings.Contains(got, "Merge this reviewed commit into main yourself") {
 		t.Fatalf("get = %q, %v", got, err)
 	}
 	asJSON, err := runTasks(t, env, "get", id, "--json")
@@ -661,5 +662,107 @@ func TestStatusOf_FoundAndUnknown(t *testing.T) {
 	}
 	if got := statusOf(context.Background(), st, "t-nope"); got != "" {
 		t.Errorf("statusOf(unknown) = %q, want empty", got)
+	}
+}
+
+// drop ends a task: listed as dropped, never run again, its worktree removed and its branch kept; a second drop
+// is refused.
+func TestTasksDrop(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	t.Setenv("FAKE_ISSUE", `{"number":32,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "32"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	out, err := runTasks(t, env, "start", "--json") // a fix: the task gets a worktree and a branch
+	var res map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil {
+		t.Fatalf("start = %s, %v", out, err)
+	}
+	id, _ := res["task"].(string)
+	_, root := controller.TaskPaths(env.Home, env.Cwd)
+	if _, err := os.Stat(filepath.Join(root, id)); err != nil {
+		t.Fatalf("no worktree before the drop: %v", err)
+	}
+	out, err = runTasks(t, env, "drop", id)
+	if err != nil || !strings.Contains(out, "dropped") || !strings.Contains(out, "worktree is removed") {
+		t.Fatalf("drop = %s, %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, id)); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+	if branch := tasksGit(t, env.Cwd, "branch", "--list", "task/"+id); !strings.Contains(branch, "task/"+id) {
+		t.Errorf("the branch is gone: %q", branch)
+	}
+	if list, _ := runTasks(t, env, "--json"); !strings.Contains(list, `"status":"dropped"`) {
+		t.Errorf("list = %s", list)
+	}
+	if out, err := runTasks(t, env, "drop", id); err == nil {
+		t.Errorf("dropped twice: %s", out)
+	}
+	if out, err := runTasks(t, env, "drop", "t-nope"); err == nil || !strings.Contains(out, "no task") {
+		t.Errorf("unknown task: %s, %v", out, err)
+	}
+}
+
+// A worktree holding changes of the owner's is never deleted by drop: the task is dropped, the worktree kept, and
+// the output says so.
+func TestTasksDrop_KeepsAWorktreeWithChanges(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	t.Setenv("FAKE_ISSUE", `{"number":34,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "34"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	out, err := runTasks(t, env, "start", "--json")
+	var res map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil {
+		t.Fatalf("start = %s, %v", out, err)
+	}
+	id, _ := res["task"].(string)
+	_, root := controller.TaskPaths(env.Home, env.Cwd)
+	mine := filepath.Join(root, id, "notes.txt")
+	if err := os.WriteFile(mine, []byte("the owner's notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runTasks(t, env, "drop", id)
+	if err != nil || !strings.Contains(out, "dropped") || !strings.Contains(out, "worktree is kept") {
+		t.Fatalf("drop = %s, %v", out, err)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Errorf("the owner's file is gone: %v", err)
+	}
+}
+
+// An approved task whose branch is not where the review read it (here: gone from this clone) is not ready to
+// merge: get and the list say so, and retry asks for another review.
+func TestTasksRetry_AnApprovalThatNoLongerCoversTheBranch(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tk, err := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 33, Title: "t", Kind: task.KindBug, Priority: task.P2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fix, _ := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "f", Model: "m", Vendor: "anthropic"})
+	_ = st.EndFix(ctx, fix.ID, fix.Generation, "abc123")
+	_, rev, _ := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "r", Model: "codex:x", Vendor: "openai", Step: store.StepReview})
+	if _, err := st.EndReview(ctx, rev.ID, rev.Generation, "abc123", nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if out, _ := runTasks(t, env, "get", tk.ID); !strings.Contains(out, "changed since review") || !strings.Contains(out, "not in this clone") {
+		t.Errorf("get = %s", out)
+	}
+	if asJSON, _ := runTasks(t, env, "get", tk.ID, "--json"); !strings.Contains(asJSON, `"stats_known":false`) {
+		t.Errorf("get --json = %s; want the branch's change marked unknown", asJSON)
+	}
+	if list, _ := runTasks(t, env, "--json"); !strings.Contains(list, `"status":"changed since review"`) {
+		t.Errorf("list = %s", list)
+	}
+	out, err := runTasks(t, env, "retry", tk.ID, "--json")
+	if err != nil || !strings.Contains(out, `"status":"ready for review"`) {
+		t.Errorf("retry = %s, %v; want it back for a review, as JSON", out, err)
 	}
 }

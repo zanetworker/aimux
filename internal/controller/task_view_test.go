@@ -1,0 +1,313 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/diff"
+	"github.com/zanetworker/aimux/internal/task"
+	"github.com/zanetworker/aimux/internal/task/store"
+	"github.com/zanetworker/aimux/internal/task/worktree"
+)
+
+const viewID = "t-510a994e1bdec236"
+
+// The shape of the owner's #348: three rounds, each fix answered by a review that asked for changes, then blocked.
+func roundsFixture() (task.Task, []store.AttemptRecord, []store.Review) {
+	t := task.Task{ID: viewID, Repo: "zanetworker/aimux", Issue: 348, Kind: task.KindBug, Priority: task.P2,
+		Status: task.StatusBlocked, Prompt: "System view: footer says Esc:back while an action preview is open",
+		Description: "The footer says Esc:back while an action preview is open.\n\nEsc should cancel the preview."}
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	var h []store.AttemptRecord
+	var reviews []store.Review
+	heads := []string{"87dfcc9b2a1c55aa", "880a0891bb11cc22", "e2cabbeb33dd44ee"}
+	for i, head := range heads {
+		fix := store.AttemptRecord{ID: "fix-" + head[:4], Generation: 2*i + 1, Model: "vertex:claude-opus-5-5", Head: head,
+			Step: store.StepFix, Session: "fix-session-" + head[:4], EndReason: store.EndBranchReady, Started: at}
+		rev := store.AttemptRecord{ID: "rev-" + head[:4], Generation: 2*i + 2, Model: "codex:gpt-6.3-astra",
+			Step: store.StepReview, Session: "rev-session-" + head[:4], EndReason: store.EndReviewed, Started: at}
+		h = append(h, fix, rev)
+		reviews = append(reviews, store.Review{Attempt: rev.ID, Head: head, TaskID: viewID, Round: i + 1, Model: rev.Model,
+			Verdict: store.VerdictChanges, Findings: []store.Finding{
+				{Severity: "P1", File: "internal/frontend/tui/app.go", Line: 1689 + i, Summary: "Esc changes on a page"},
+				{Severity: "P3", File: "internal/frontend/tui/render.go", Line: 337, Summary: "a label splits"},
+			}})
+	}
+	return t, h, reviews
+}
+
+func TestTaskView_ABlockedTaskSaysWhyAndHowToAct(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	branch := TaskBranch{Name: "task/" + viewID, Worktree: "/wt/" + viewID, Exists: true, Tip: "e2cabbeb33dd44ee",
+		Stat: diff.RangeStat{Commits: 3, Files: 3, Insertions: 119, Deletions: 13}}
+	prices := map[string]Price{"fix-session-87df": {USD: 0.84, Priced: true}, "rev-session-87df": {USD: 0.10, Priced: true}}
+	v := TaskView(tk, h, reviews, branch, prices)
+
+	if v.Status != "needs you" || !strings.Contains(v.Why, "round 3") || !strings.Contains(v.Why, "1 P0/P1") {
+		t.Errorf("status %q, why %q", v.Status, v.Why)
+	}
+	if len(v.Rounds) != 3 || v.Rounds[0].Fix.Commit != "87dfcc9b2a1c55aa" || v.Rounds[0].Fix.Cost.USD != 0.84 ||
+		v.Rounds[2].Review == nil || v.Rounds[2].Verdict != "changes requested" || v.Rounds[2].Counts != [4]int{0, 1, 0, 1} {
+		t.Errorf("rounds = %+v", v.Rounds)
+	}
+	if v.Sessions != 6 || v.Spent.USD < 0.939 || v.Spent.USD > 0.941 {
+		t.Errorf("spent %+v over %d sessions; want $0.94 over 6", v.Spent, v.Sessions)
+	}
+	if v.OpenRound != 3 || len(v.Open) != 2 || v.Open[0].Line != 1691 || v.Open[0].Show != "git diff origin/main...task/"+viewID+" -- ':(top,literal)internal/frontend/tui/app.go'" {
+		t.Errorf("open findings = round %d, %+v", v.OpenRound, v.Open)
+	}
+	want := map[string]string{
+		"The whole change":     "git diff origin/main...task/" + viewID, // run in the clone, where the branch is
+		"What round 3 changed": "git diff 880a0891bb11cc22..e2cabbeb33dd44ee",
+		"The last fix":         "aimux timeline fix-session-e2ca",
+		"The last review":      "aimux timeline rev-session-e2ca",
+	}
+	for label, command := range want {
+		if got := commandOf(v.Read, label); got != command {
+			t.Errorf("read %q = %q, want %q", label, got, command)
+		}
+	}
+	if commandOf(v.Actions, "Put it back in its queue") != "aimux tasks retry "+viewID || commandOf(v.Actions, "Drop it") != "aimux tasks drop "+viewID {
+		t.Errorf("actions = %+v", v.Actions)
+	}
+}
+
+// A runner that blocked a task said why; the screen says it again.
+func TestTaskView_BlockedWithTheRunnersWords(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	h = append(h, store.AttemptRecord{ID: "fix-4", Generation: 7, Step: store.StepFix, EndReason: store.EndBlocked,
+		Detail: "the worktree has changes no attempt made (notes.txt)"})
+	v := TaskView(tk, h, reviews, TaskBranch{Exists: true}, nil)
+	if !strings.Contains(v.Why, "notes.txt") {
+		t.Errorf("why = %q, want the runner's words", v.Why)
+	}
+}
+
+// An approval covers the commit it reviewed: a branch that moved since is no longer ready to merge, and one that
+// is gone cannot be merged.
+func TestTaskView_ApprovalIsBoundToTheReviewedCommit(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	tk.Status = task.StatusApproved
+	reviews[2].Verdict, reviews[2].Findings = store.VerdictApprove, nil
+
+	v := TaskView(tk, h, reviews, TaskBranch{Name: "task/" + viewID, Exists: true, Tip: "e2cabbeb33dd44ee"}, nil)
+	// The screen names the commit the review read (the branch may move after it); merging stays the owner's own
+	// git command, which no copied line can run in the wrong checkout or over an ignored file.
+	if v.Status != "ready to merge" || v.Moved || commandOf(v.Actions, "Merge this reviewed commit into main yourself") != "e2cabbeb33dd44ee" {
+		t.Errorf("tip reviewed: status %q, moved %v, actions %+v", v.Status, v.Moved, v.Actions)
+	}
+	v = TaskView(tk, h, reviews, TaskBranch{Name: "task/" + viewID, Exists: true, Tip: "ffff0000aaaa"}, nil)
+	if v.Status != "changed since review" || !v.Moved || !strings.Contains(v.Why, "ffff0000aaaa") ||
+		commandOf(v.Actions, "Have it reviewed again") != "aimux tasks retry "+viewID || commandOf(v.Actions, "Merge this reviewed commit into main yourself") != "" {
+		t.Errorf("tip moved: status %q, why %q, actions %+v", v.Status, v.Why, v.Actions)
+	}
+	v = TaskView(tk, h, reviews, TaskBranch{Name: "task/" + viewID}, nil)
+	if v.Status != "changed since review" || !strings.Contains(v.Why, "not in this clone") || commandOf(v.Actions, "Merge this reviewed commit into main yourself") != "" {
+		t.Errorf("branch gone: status %q, why %q", v.Status, v.Why)
+	}
+}
+
+// Each status says what it waits for, with the command that moves it on.
+func TestTaskView_EachStatus(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	for _, tc := range []struct {
+		status        task.Status
+		history       []store.AttemptRecord
+		reviews       []store.Review
+		why, action   string
+		statusWord    string
+		pendingReview bool
+	}{
+		{task.StatusPending, nil, nil, "first fix", "aimux tasks start", "waiting", false},
+		{task.StatusPending, h, reviews, "round 3's findings", "aimux tasks start", "waiting", false},
+		{task.StatusInProgress, h[:5], reviews[:2], "review of commit e2cabbeb33dd", "aimux tasks start", "ready for review", true},
+		{task.StatusClaimed, h[:1], nil, "working on it", "", "running", false},
+		{task.StatusDead, h, reviews, "Dropped", "", "dropped", false},
+		{task.StatusCompleted, h, reviews, "Done", "", "done", false},
+	} {
+		tk.Status = tc.status
+		v := TaskView(tk, tc.history, tc.reviews, TaskBranch{Exists: true}, nil)
+		if !strings.Contains(v.Why, tc.why) || v.Status != tc.statusWord {
+			t.Errorf("%s: status %q, why %q; want %q, naming %q", tc.status, v.Status, v.Why, tc.statusWord, tc.why)
+		}
+		if got := len(v.Actions) > 0 && v.Actions[0].Command == tc.action; tc.action != "" && !got {
+			t.Errorf("%s: actions %+v, want first %q", tc.status, v.Actions, tc.action)
+		}
+		if tc.action == "" && commandOf(v.Actions, "Drop it") != "" {
+			t.Errorf("%s: offers drop: %+v", tc.status, v.Actions)
+		}
+		if tc.pendingReview && (len(v.Rounds) != 3 || v.Rounds[2].Review != nil) {
+			t.Errorf("%s: want a third round waiting for its review: %+v", tc.status, v.Rounds)
+		}
+	}
+}
+
+func commandOf(cmds []TaskCommand, label string) string {
+	for _, c := range cmds {
+		if c.Label == label {
+			return c.Command
+		}
+	}
+	return ""
+}
+
+// ReadTaskDetail gathers the screen's inputs: the task and its history from the store, its branch from the clone
+// (tip, what it changes against origin/main, its worktree), each session's spend from the ledger.
+func TestReadTaskDetail(t *testing.T) {
+	ctx := context.Background()
+	clone := t.TempDir()
+	gitT := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...) // #nosec G204 -- fixed test commands
+		cmd.Dir = clone
+		cmd.Env = worktree.CleanGitEnv(os.Environ()) // never the repository a caller's GIT_DIR names
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitT("init", "-q", "-b", "main")
+	gitT("config", "user.email", "t@example.com")
+	gitT("config", "user.name", "t")
+	if err := os.WriteFile(filepath.Join(clone, "a.go"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitT("add", ".")
+	gitT("commit", "-qm", "base")
+	gitT("update-ref", "refs/remotes/origin/main", "HEAD")
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	tk, err := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 348, Title: "footer", Kind: task.KindBug, Priority: task.P2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitT("checkout", "-q", "-b", "task/"+tk.ID)
+	if err := os.WriteFile(filepath.Join(clone, "a.go"), []byte("one\ntwo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitT("commit", "-qam", "fix")
+	tip := gitT("rev-parse", "HEAD")
+	gitT("checkout", "-q", "main")
+	_, a, err := st.ClaimNext(ctx, store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}, Session: "fix-session", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EndFix(ctx, a.ID, a.Generation, tip); err != nil {
+		t.Fatal(err)
+	}
+	worktrees := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(worktrees, tk.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	v, err := ReadTaskDetail(ctx, st, tk.ID, clone, worktrees, filepath.Join(t.TempDir(), "ledger"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Branch.Exists || v.Branch.Tip != tip || v.Branch.Stat != (diff.RangeStat{Commits: 1, Files: 1, Insertions: 1}) ||
+		v.Branch.Worktree != filepath.Join(worktrees, tk.ID) || len(v.Rounds) != 1 || v.Rounds[0].Fix.Commit != tip || v.Status != "ready for review" {
+		t.Errorf("detail = %+v", v)
+	}
+	// Outside a clone of the task's repository: no branch, but the rest.
+	v, err = ReadTaskDetail(ctx, st, tk.ID, "", worktrees, "")
+	if err != nil || v.Branch.Exists || v.Branch.Worktree != "" || len(v.Rounds) != 1 {
+		t.Errorf("no clone: %+v, %v", v, err)
+	}
+	if _, err := ReadTaskDetail(ctx, st, "t-nope", clone, worktrees, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown task: %v, want ErrNotFound", err)
+	}
+}
+
+// A fix from before attempts recorded their commit still has its round: its model and cost, no commit.
+func TestTaskView_FixesWithNoRecordedCommit(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	h[0].Head, h[2].Head = "", "" // rounds 1 and 2
+	v := TaskView(tk, h, reviews, TaskBranch{Exists: true}, map[string]Price{"fix-session-87df": {USD: 0.84, Priced: true}})
+	if len(v.Rounds) != 3 || v.Rounds[0].Fix.Model != "vertex:claude-opus-5-5" || v.Rounds[0].Fix.Commit != "" ||
+		v.Rounds[0].Fix.Cost.USD != 0.84 || v.Rounds[2].Fix.Commit != "e2cabbeb33dd44ee" {
+		t.Errorf("rounds = %+v", v.Rounds)
+	}
+	if commandOf(v.Read, "What round 3 changed") != "" {
+		t.Errorf("a round change with no commit before it: %+v", v.Read)
+	}
+}
+
+// A finding's file comes from the reviewer's output: the command that shows it quotes it for the shell, and a
+// finding with no file gets no command.
+func TestTaskView_FindingCommandsQuoteTheFile(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	reviews[2].Findings = []store.Finding{{Severity: "P1", File: "a b; rm -rf ~", Line: 1, Summary: "x"}, {Severity: "P2", Summary: "no file"}}
+	v := TaskView(tk, h, reviews, TaskBranch{Exists: true}, nil)
+	if got := v.Open[0].Show; got != "git diff origin/main...task/"+viewID+" -- ':(top,literal)a b; rm -rf ~'" {
+		t.Errorf("show = %q", got)
+	}
+	reviews[2].Findings[0].File = "a\x1b[2Jb" // a name the screen would have to change: no command for it
+	if got := TaskView(tk, h, reviews, TaskBranch{Exists: true}, nil).Open[0].Show; got != "" {
+		t.Errorf("a file name with control characters: %q, want no command", got)
+	}
+	reviews[2].Findings[0].File = "-x"
+	if got := TaskView(tk, h, reviews, TaskBranch{Exists: true}, nil).Open[0].Show; !strings.HasSuffix(got, "-- ':(top,literal)-x'") {
+		t.Errorf("a path that reads as a flag: %q", got)
+	}
+	if v.Open[1].Show != "" {
+		t.Errorf("a finding with no file: %q", v.Open[1].Show)
+	}
+}
+
+// ApprovalCurrent says whether an approved task's branch is still at the commit its review read, without
+// building the screen: what the list needs for each approved task.
+func TestApprovalCurrent(t *testing.T) {
+	ctx := context.Background()
+	clone := t.TempDir()
+	run := func(args ...string) string {
+		cmd := exec.Command("git", args...) // #nosec G204 -- fixed test commands
+		cmd.Dir, cmd.Env = clone, worktree.CleanGitEnv(os.Environ())
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q", "-b", "main")
+	run("config", "user.email", "t@example.com")
+	run("config", "user.name", "t")
+	run("commit", "-q", "--allow-empty", "-m", "base")
+	st, err := store.Open(filepath.Join(t.TempDir(), "tasks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	tk, _ := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 1, Title: "t", Kind: task.KindBug, Priority: task.P2})
+	run("branch", "task/"+tk.ID)
+	tip := run("rev-parse", "task/"+tk.ID)
+	n := store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "s", Model: "m"}
+	_, a, _ := st.ClaimNext(ctx, n)
+	_ = st.EndFix(ctx, a.ID, a.Generation, tip)
+	n.Step = store.StepReview
+	_, r, _ := st.ClaimNext(ctx, n)
+	if _, err := st.EndReview(ctx, r.ID, r.Generation, tip, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ApprovalCurrent(ctx, st, tk.ID, clone); err != nil || !ok {
+		t.Errorf("at the reviewed commit: %v, %v", ok, err)
+	}
+	run("commit", "-q", "--allow-empty", "-m", "on main")
+	run("branch", "-f", "task/"+tk.ID, "HEAD")
+	if ok, _ := ApprovalCurrent(ctx, st, tk.ID, clone); ok {
+		t.Error("a moved branch counted as current")
+	}
+	if ok, _ := ApprovalCurrent(ctx, st, tk.ID, ""); ok {
+		t.Error("no clone counted as current")
+	}
+}
