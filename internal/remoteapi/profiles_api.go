@@ -744,7 +744,7 @@ var openToConfined = map[string]bool{
 	// a step-up, which the handler checks.
 	"GET /v1/tools/{set}/diff": true, "POST /v1/tools/approve": true,
 	"GET /v1/sessions": true, "POST /v1/sessions": true,
-	"POST /v1/route": true,
+	"POST /v1/route": true, "POST /v1/route/label": true,
 }
 
 // ownSessionRoutes are the session routes a confined client may use on

@@ -50,6 +50,8 @@ const (
 	ActionOpenOnMac = "open_on_mac"
 	// ActionRoute: a question routed to a mode (POST /v1/route).
 	ActionRoute = "route"
+	// ActionRouteLabel: a thumbs up or down on a routed answer (POST /v1/route/label).
+	ActionRouteLabel = "route_label"
 )
 
 // AuditEntry is one audit line. Device is the device's name; Session is the

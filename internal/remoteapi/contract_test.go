@@ -622,7 +622,7 @@ func TestContract(t *testing.T) {
 	// TestContract_Tools.
 	var missing []string
 	for path, item := range c.doc.Paths.Map() {
-		if strings.HasPrefix(path, "/v1/auth/") || strings.HasPrefix(path, "/v1/profiles") || path == "/v1/route" || strings.HasPrefix(path, "/v1/tools") {
+		if strings.HasPrefix(path, "/v1/auth/") || strings.HasPrefix(path, "/v1/profiles") || strings.HasPrefix(path, "/v1/route") || strings.HasPrefix(path, "/v1/tools") {
 			continue
 		}
 		for method, op := range item.Operations() {
