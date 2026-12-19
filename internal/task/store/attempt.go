@@ -59,6 +59,22 @@ const (
 	EndBudget       EndReason = "budget"
 )
 
+// afterEnd is where an attempt's end leaves its task. A finished step moves it on, so no runner takes it as a
+// fix again. An agent's block or release, or a lapsed login, waits for the owner. A crash, a deadline or a spent
+// budget lets the same step be tried again: a fix goes back to the fix queue, any later step waits for itself.
+func afterEnd(step Step, reason EndReason) task.Status {
+	switch reason {
+	case EndBranchReady, EndReviewed, EndChecked:
+		return task.StatusInProgress
+	case EndBlocked, EndReleased, EndLoginExpired:
+		return task.StatusBlocked
+	}
+	if step == StepFix {
+		return task.StatusPending
+	}
+	return task.StatusInProgress
+}
+
 func (r EndReason) valid() bool {
 	switch r {
 	case EndBranchReady, EndReviewed, EndChecked, EndBlocked, EndReleased, EndCrashed, EndLoginExpired, EndDeadline, EndBudget:
@@ -84,12 +100,6 @@ func (s *Store) Claim(ctx context.Context, taskID string, step Step, session str
 	if !step.valid() {
 		return Attempt{}, fmt.Errorf("%w: step %q is not fix, review, check or arbitrate", ErrInvalid, step)
 	}
-	id, err := newID()
-	if err != nil {
-		return Attempt{}, err
-	}
-	id = "a" + id[1:]
-	now := s.now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Attempt{}, err
@@ -105,6 +115,57 @@ func (s *Store) Claim(ctx context.Context, taskID string, step Step, session str
 	if t := (task.Task{Status: task.Status(status)}); t.IsTerminal() {
 		return Attempt{}, fmt.Errorf("%w: task %s is %s", ErrStale, taskID, status)
 	}
+	return s.claimIn(ctx, tx, taskID, step, session)
+}
+
+// Next is what ClaimNext may take: a waiting fix of Repo (whatever its case) whose kind is one of Kinds.
+type Next struct {
+	Repo    string
+	Kinds   []task.Kind
+	Session string
+}
+
+// ClaimNext takes the most urgent waiting task n allows and starts its fix, in one write transaction, so two
+// runners never take the same task and none takes a task another has moved on. ErrNotFound when none waits.
+func (s *Store) ClaimNext(ctx context.Context, n Next) (task.Task, Attempt, error) {
+	if len(n.Kinds) == 0 {
+		return task.Task{}, Attempt{}, fmt.Errorf("%w: no task kinds to take", ErrInvalid)
+	}
+	tx, err := s.db.BeginTx(ctx, nil) // _txlock=immediate: the write lock is held from the selection on
+	if err != nil {
+		return task.Task{}, Attempt{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := `SELECT ` + taskColumns + ` FROM task WHERE status = ? AND repo = ? COLLATE NOCASE AND kind IN (` +
+		strings.TrimSuffix(strings.Repeat("?,", len(n.Kinds)), ",") + `) ORDER BY priority_rank, created_at, id LIMIT 1`
+	args := []any{string(task.StatusPending), n.Repo}
+	for _, k := range n.Kinds {
+		args = append(args, string(k))
+	}
+	// The whole task is read before the claim commits: nothing can fail after it, leaving a claim no one ends.
+	t, err := scanTask(tx.QueryRowContext(ctx, q, args...))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return task.Task{}, Attempt{}, fmt.Errorf("%w: no waiting task for %s", ErrNotFound, n.Repo)
+	case err != nil:
+		return task.Task{}, Attempt{}, err
+	}
+	a, err := s.claimIn(ctx, tx, t.ID, StepFix, n.Session)
+	if err != nil {
+		return task.Task{}, Attempt{}, err
+	}
+	t.Status = task.StatusClaimed
+	return t, a, nil
+}
+
+// claimIn starts an attempt on taskID inside tx and commits it.
+func (s *Store) claimIn(ctx context.Context, tx *sql.Tx, taskID string, step Step, session string) (Attempt, error) {
+	id, err := newID()
+	if err != nil {
+		return Attempt{}, err
+	}
+	id = "a" + id[1:]
+	now := s.now().UTC()
 	var generation int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) + 1 FROM attempt WHERE task = ?`, taskID).Scan(&generation); err != nil {
 		return Attempt{}, err
@@ -132,7 +193,7 @@ func (s *Store) Claim(ctx context.Context, taskID string, step Step, session str
 	return Attempt{ID: id, TaskID: taskID, Step: step, Session: session, Generation: generation}, nil
 }
 
-// EndAttempt ends an active attempt for reason and puts its task back to waiting for its next step. It is
+// EndAttempt ends an active attempt for reason and moves its task to the status afterEnd gives its step and reason. It is
 // refused (ErrStale) unless the attempt is still active and generation is its own, so a runner whose claim
 // lapsed cannot end its successor's work.
 func (s *Store) EndAttempt(ctx context.Context, attemptID string, generation int, reason EndReason) error {
@@ -145,10 +206,10 @@ func (s *Store) EndAttempt(ctx context.Context, attemptID string, generation int
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var taskID string
+	var taskID, step string
 	var gen int
 	var ended int64
-	switch err := tx.QueryRowContext(ctx, `SELECT task, generation, ended_at FROM attempt WHERE id = ?`, attemptID).Scan(&taskID, &gen, &ended); {
+	switch err := tx.QueryRowContext(ctx, `SELECT task, step, generation, ended_at FROM attempt WHERE id = ?`, attemptID).Scan(&taskID, &step, &gen, &ended); {
 	case errors.Is(err, sql.ErrNoRows):
 		return fmt.Errorf("%w: attempt %s", ErrNotFound, attemptID)
 	case err != nil:
@@ -161,7 +222,7 @@ func (s *Store) EndAttempt(ctx context.Context, attemptID string, generation int
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE task SET status = ? WHERE id = ? AND status = ?`,
-		string(task.StatusPending), taskID, string(task.StatusClaimed)); err != nil {
+		string(afterEnd(Step(step), reason)), taskID, string(task.StatusClaimed)); err != nil {
 		return err
 	}
 	if err := addEvent(ctx, tx, taskID, now, EventAttemptEnded, string(reason)); err != nil {

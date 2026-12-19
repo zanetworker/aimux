@@ -323,3 +323,46 @@ func TestManager_RefusesControlCharactersInPaths(t *testing.T) {
 		t.Fatalf("Create with a newline in the root: err = %v, want ErrInvalid", err)
 	}
 }
+
+func TestOpen_ReturnsAimuxsWorktreeForATask(t *testing.T) {
+	m, clone := manager(t)
+	ctx := context.Background()
+	made, _ := m.Create(ctx, "t-1", "task/t-1")
+	got, err := m.Open(ctx, "t-1")
+	if err != nil || got != made {
+		t.Fatalf("Open = %+v, %v; want %+v", got, err, made)
+	}
+	if _, err := m.Open(ctx, "t-2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Open of a task with none: err = %v, want ErrNotFound", err)
+	}
+	run(t, clone, "git", "worktree", "add", "-q", "-b", "mine", filepath.Join(m.Root, "mine"), "origin/main")
+	if _, err := m.Open(ctx, "mine"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Open of the owner's worktree: err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestCreate_RepositoryHooksDoNotRun(t *testing.T) {
+	m, clone := manager(t)
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	hook := filepath.Join(clone, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil { // #nosec G306 -- a test hook
+		t.Fatal(err)
+	}
+	if _, err := m.Create(context.Background(), "t-1", "task/1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("post-checkout ran when aimux made the worktree")
+	}
+}
+
+func TestCleanGitEnv_DropsRepositoryAndConfigurationOverrides(t *testing.T) {
+	in := []string{"HOME=/h", "GIT_DIR=/x", "GIT_INDEX_FILE=/i", "GIT_CONFIG_PARAMETERS='http.extraHeader=Authorization: x'",
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer t", "GIT_CONFIG_GLOBAL=/g",
+		"GIT_LITERAL_PATHSPECS=1", "GIT_GLOB_PATHSPECS=1", "GIT_ICASE_PATHSPECS=1", "GIT_SHALLOW_FILE=/s", "GIT_AUTHOR_NAME=Owner", "PATH=/bin"}
+	got := CleanGitEnv(in)
+	want := []string{"HOME=/h", "GIT_AUTHOR_NAME=Owner", "PATH=/bin"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("CleanGitEnv = %v, want %v", got, want)
+	}
+}

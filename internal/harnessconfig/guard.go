@@ -3,6 +3,7 @@ package harnessconfig
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -14,6 +15,9 @@ type Guard struct {
 	Hosts     []string // network hosts shell commands may reach (the model, package registries)
 	DenyFiles []string // credential files and folders neither tools nor commands may read (~ allowed)
 	DenyEnv   []string // environment variables commands may not see
+	// SettingsFile, when set, receives the settings (owner-only) and the arguments name it, so a long list of
+	// denied paths cannot outgrow the command line.
+	SettingsFile string
 }
 
 // Guarded is a Host that can start an unattended task session limited by a Guard. A harness that is not
@@ -22,6 +26,36 @@ type Guarded interface {
 	// GuardArgs returns the arguments that start the harness under g. They limit the session; they are not a
 	// security boundary (a sandbox is), which is why unattended work also needs trusted input.
 	GuardArgs(g Guard) ([]string, error)
+}
+
+// Headless is a Host that can run one prompt, read from its standard input, without a terminal and exit when
+// the turn is done: how a runner starts a task's session. The prompt goes on stdin, not the command line, where
+// any process on the machine could read it.
+type Headless interface {
+	HeadlessArgs() []string
+	// HeadlessEnv names the environment variables the harness itself needs (its login, its model, its provider and
+	// endpoint), exactly or as a pattern with *. A runner passes these and a few basics, nothing else.
+	HeadlessEnv() []string
+}
+
+// HeadlessArgs runs the prompt on stdin in print mode: one turn, no terminal, then exit.
+func (claudeCode) HeadlessArgs() []string { return []string{"-p"} }
+
+// HeadlessEnv is Claude Code's own configuration, by exact name: its login (key, proxy key and URL, OAuth
+// token), its model choices and its cloud provider switches. Other ANTHROPIC_ or CLAUDE_ variables are not passed.
+func (claudeCode) HeadlessEnv() []string {
+	return []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
+		"ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_VERTEX_PROJECT_ID", "CLOUD_ML_REGION", "CLAUDE_CODE_OAUTH_TOKEN",
+		"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY",
+		"ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
+		"ANTHROPIC_FOUNDRY_API_KEY", "CLAUDE_CODE_SKIP_VERTEX_AUTH", "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SUBAGENT_MODEL",
+		"CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+		// Every provider switch and endpoint, by pattern, so a provider added later is not dropped and
+		// the session never falls back to another provider than the one the owner chose.
+		"CLAUDE_CODE_USE_*", "ANTHROPIC_*_BASE_URL",
+		// Provider keys one by one: a pattern would also pass ANTHROPIC_ADMIN_API_KEY, which no session needs.
+		"ANTHROPIC_AWS_API_KEY"}
 }
 
 // patternChars are read as wildcards in a permission rule path.
@@ -94,9 +128,20 @@ func (claudeCode) GuardArgs(g Guard) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	setting := string(doc)
+	if g.SettingsFile != "" {
+		if err := os.WriteFile(g.SettingsFile, doc, 0o600); err != nil {
+			return nil, fmt.Errorf("guard: settings file: %w", err)
+		}
+		// WriteFile sets the mode only when it creates the file: an existing one is made owner-only too.
+		if err := os.Chmod(g.SettingsFile, 0o600); err != nil {
+			return nil, fmt.Errorf("guard: settings file: %w", err)
+		}
+		setting = g.SettingsFile
+	}
 	// A clean start too: none of the owner's settings, hooks or MCP servers, which would otherwise run in every
 	// agent turn (his Stop hooks, his push gates) and widen what the session can reach.
-	return append(claudeCode{}.CleanArgs(), "--permission-mode", "dontAsk", "--settings", string(doc)), nil
+	return append(claudeCode{}.CleanArgs(), "--permission-mode", "dontAsk", "--settings", setting), nil
 }
 
 func nonNil(s []string) []string {

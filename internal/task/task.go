@@ -12,6 +12,7 @@ const (
 	StatusPending    Status = "pending"
 	StatusClaimed    Status = "claimed"
 	StatusInProgress Status = "in_progress"
+	StatusBlocked    Status = "blocked" // waits for the owner: an agent was blocked or gave the task back
 	StatusCompleted  Status = "completed"
 	StatusFailed     Status = "failed"
 	StatusDead       Status = "dead"

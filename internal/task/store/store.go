@@ -225,7 +225,7 @@ func addEvent(ctx context.Context, tx *sql.Tx, id string, at time.Time, kind, da
 
 // List returns the tasks matching f, highest priority first, then oldest first.
 func (s *Store) List(ctx context.Context, f Filter) ([]task.Task, error) {
-	q := `SELECT id, repo, issue, title, kind, priority, outcome, run, status, created_at FROM task WHERE 1=1`
+	q := `SELECT ` + taskColumns + ` FROM task WHERE 1=1`
 	var args []any
 	if f.Status != "" {
 		q += ` AND status = ?`
@@ -243,17 +243,29 @@ func (s *Store) List(ctx context.Context, f Filter) ([]task.Task, error) {
 	defer func() { _ = rows.Close() }()
 	var out []task.Task
 	for rows.Next() {
-		var t task.Task
-		var kind, priority, status string
-		var created int64
-		if err := rows.Scan(&t.ID, &t.Repo, &t.Issue, &t.Prompt, &kind, &priority, &t.Outcome, &t.Run, &status, &created); err != nil {
+		t, err := scanTask(rows)
+		if err != nil {
 			return nil, err
 		}
-		t.Kind, t.Priority, t.Status, t.Location = task.Kind(kind), task.Priority(priority), task.Status(status), task.LocationAimux
-		t.CreatedAt = time.Unix(0, created).UTC()
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// taskColumns are the columns scanTask reads, in its order.
+const taskColumns = `id, repo, issue, title, kind, priority, outcome, run, status, created_at`
+
+// scanTask reads one row of taskColumns.
+func scanTask(row interface{ Scan(...any) error }) (task.Task, error) {
+	var t task.Task
+	var kind, priority, status string
+	var created int64
+	if err := row.Scan(&t.ID, &t.Repo, &t.Issue, &t.Prompt, &kind, &priority, &t.Outcome, &t.Run, &status, &created); err != nil {
+		return task.Task{}, err
+	}
+	t.Kind, t.Priority, t.Status, t.Location = task.Kind(kind), task.Priority(priority), task.Status(status), task.LocationAimux
+	t.CreatedAt = time.Unix(0, created).UTC()
+	return t, nil
 }
 
 // Events returns a task's history, oldest first.

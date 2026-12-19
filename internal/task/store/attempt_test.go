@@ -90,7 +90,7 @@ func TestClaim_UnknownOrFinishedTaskIsRefused(t *testing.T) {
 	}
 }
 
-func TestEndAttempt_FreesTheTaskAndTheNextGenerationFollows(t *testing.T) {
+func TestEndAttempt_MovesTheTaskOnAndTheNextGenerationFollows(t *testing.T) {
 	s, _ := openTemp(t)
 	ctx := context.Background()
 	tk, _ := s.Add(ctx, bug(347))
@@ -98,9 +98,10 @@ func TestEndAttempt_FreesTheTaskAndTheNextGenerationFollows(t *testing.T) {
 	if err := s.EndAttempt(ctx, a.ID, a.Generation, EndBranchReady); err != nil {
 		t.Fatalf("EndAttempt: %v", err)
 	}
-	pending, _ := s.List(ctx, Filter{Status: task.StatusPending})
-	if len(pending) != 1 {
-		t.Fatalf("pending after end = %+v; want the task back", pending)
+	// A ready branch moves the task on to its next step rather than back to the fix queue.
+	moved, _ := s.List(ctx, Filter{Status: task.StatusInProgress})
+	if len(moved) != 1 {
+		t.Fatalf("in progress after a ready branch = %+v; want the task", moved)
 	}
 	b, err := s.Claim(ctx, tk.ID, StepReview, "session-2")
 	if err != nil || b.Generation != 2 {
@@ -160,5 +161,151 @@ func TestClaimAndEnd_StoreErrorsAreReturnedNotHidden(t *testing.T) {
 	}
 	if _, err := s.Claim(ctx, tk.ID, StepFix, "session-2"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Fatalf("Claim on a broken store: err = %v, want the store's own error", err)
+	}
+}
+
+func TestEndAttempt_TheReasonDecidesWhereTheTaskGoes(t *testing.T) {
+	for reason, want := range map[EndReason]task.Status{
+		EndBranchReady:  task.StatusInProgress, // on to review; no runner takes it as a fix again
+		EndReviewed:     task.StatusInProgress,
+		EndChecked:      task.StatusInProgress,
+		EndBlocked:      task.StatusBlocked, // waits for the owner
+		EndReleased:     task.StatusBlocked,
+		EndCrashed:      task.StatusPending, // tried again
+		EndLoginExpired: task.StatusBlocked, // waits for the owner to sign in again
+		EndDeadline:     task.StatusPending,
+		EndBudget:       task.StatusPending,
+	} {
+		s, _ := openTemp(t)
+		ctx := context.Background()
+		tk, _ := s.Add(ctx, bug(347))
+		a, err := s.Claim(ctx, tk.ID, StepFix, "session-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.EndAttempt(ctx, a.ID, a.Generation, reason); err != nil {
+			t.Fatalf("%s: %v", reason, err)
+		}
+		got, _ := s.List(ctx, Filter{})
+		if got[0].Status != want {
+			t.Errorf("after %s the task is %s, want %s", reason, got[0].Status, want)
+		}
+	}
+}
+
+func TestStatusBlocked_IsNeitherActiveNorFinished(t *testing.T) {
+	tk := task.Task{Status: task.StatusBlocked}
+	if tk.IsActive() || tk.IsTerminal() {
+		t.Fatalf("blocked: active %v, terminal %v; want neither", tk.IsActive(), tk.IsTerminal())
+	}
+}
+
+func TestEndAttempt_ACrashedReviewWaitsForAReviewNotAFix(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	tk, _ := s.Add(ctx, bug(347))
+	fix, _ := s.Claim(ctx, tk.ID, StepFix, "s1")
+	_ = s.EndAttempt(ctx, fix.ID, fix.Generation, EndBranchReady)
+	review, err := s.Claim(ctx, tk.ID, StepReview, "s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EndAttempt(ctx, review.ID, review.Generation, EndCrashed); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.List(ctx, Filter{Status: task.StatusPending}); len(got) != 0 {
+		t.Fatalf("a crashed review put the task in the fix queue: %+v", got)
+	}
+	if got, _ := s.List(ctx, Filter{Status: task.StatusInProgress}); len(got) != 1 {
+		t.Fatalf("in progress = %+v; want the task, waiting for its review again", got)
+	}
+}
+
+func TestClaimNext_TakesTheMostUrgentFixOfOneRepoAndKind(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	other := bug(1)
+	other.Repo, other.Priority = "someone/else", task.P0
+	if _, err := s.Add(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	spike := bug(2)
+	spike.Kind, spike.Priority = task.KindSpike, task.P0
+	if _, err := s.Add(ctx, spike); err != nil {
+		t.Fatal(err)
+	}
+	low, _ := s.Add(ctx, bug(3))
+	urgent := bug(4)
+	urgent.Priority = task.P1
+	want, _ := s.Add(ctx, urgent)
+
+	next := Next{Repo: "ZaNetworker/AIMUX", Kinds: []task.Kind{task.KindBug, task.KindChore}, Session: "s1"}
+	got, a, err := s.ClaimNext(ctx, next)
+	if err != nil {
+		t.Fatalf("ClaimNext: %v", err)
+	}
+	if got.ID != want.ID || a.TaskID != want.ID || a.Step != StepFix || a.Session != "s1" || a.Generation != 1 {
+		t.Fatalf("claimed %s (%+v); want %s, a fix", got.ID, a, want.ID)
+	}
+	if got.Prompt != want.Prompt || got.Issue != 4 || got.Priority != task.P1 || got.Status != task.StatusClaimed || got.Repo != "zanetworker/aimux" {
+		t.Fatalf("claimed task = %+v; want the whole task, now claimed", got)
+	}
+	if got, _, _ := s.ClaimNext(ctx, next); got.ID != low.ID {
+		t.Fatalf("second ClaimNext = %s, want %s", got.ID, low.ID)
+	}
+	if _, _, err := s.ClaimNext(ctx, next); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("nothing left: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestClaimNext_TwoRunnersNeverTakeTheSameTask(t *testing.T) {
+	s, dir := openTemp(t)
+	ctx := context.Background()
+	if _, err := s.Add(ctx, bug(347)); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s2.Close() }()
+	next := Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}}
+	results := make(chan error, 2)
+	for _, st := range []*Store{s, s2} {
+		go func() {
+			_, _, err := st.ClaimNext(ctx, next)
+			results <- err
+		}()
+	}
+	won := 0
+	for range 2 {
+		err := <-results
+		switch {
+		case err == nil:
+			won++
+		case !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrClaimed):
+			t.Fatalf("loser err = %v", err)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d runners took the task, want 1", won)
+	}
+}
+
+func TestClaimNext_RefusesAnEmptyListOfKinds(t *testing.T) {
+	s, _ := openTemp(t)
+	if _, _, err := s.ClaimNext(context.Background(), Next{Repo: "zanetworker/aimux"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestClaimNext_AStoreErrorIsReturnedNotTakenForNoTask(t *testing.T) {
+	s, _ := openTemp(t)
+	if _, err := s.db.Exec(`ALTER TABLE task RENAME TO task_gone`); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := s.ClaimNext(context.Background(), Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}})
+	if err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v; want the store's own error", err)
 	}
 }
