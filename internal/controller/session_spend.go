@@ -132,7 +132,8 @@ func (s *SessionSpend) load() (spendReading, error) {
 	defer func() { _ = ix.Close() }()
 	rows, err := ix.DB().Query(`SELECT m.session, coalesce(s.sandbox, ''), coalesce(s.first_at, 0), m.engine, m.request_model,
 		m.response_model, m.input_tokens, m.cached_tokens, m.cache_write_tokens, m.cache_write_1h_tokens, m.output_tokens,
-		m.partial, m.usage_unknown, m.outcome FROM model_calls m LEFT JOIN sessions s ON s.id = m.session WHERE m.session != ''`)
+		m.partial, m.usage_unknown, m.outcome, m.advisor_model, m.advisor_calls, m.advisor_input_tokens, m.advisor_cached_tokens,
+		m.advisor_cache_write_tokens, m.advisor_output_tokens FROM model_calls m LEFT JOIN sessions s ON s.id = m.session WHERE m.session != ''`)
 	if err != nil {
 		return r, err
 	}
@@ -147,7 +148,8 @@ func (s *SessionSpend) load() (spendReading, error) {
 		var oneHour sql.NullInt64
 		var b box
 		if err := rows.Scan(&l.Session, &b.name, &b.started, &l.Engine, &l.RequestModel, &l.ResponseModel, &l.InputTokens,
-			&l.CacheRead, &l.CacheWrite, &oneHour, &l.OutputTokens, &l.Partial, &l.UsageUnknown, &l.Outcome); err != nil {
+			&l.CacheRead, &l.CacheWrite, &oneHour, &l.OutputTokens, &l.Partial, &l.UsageUnknown, &l.Outcome, &l.AdvisorModel,
+			&l.AdvisorCalls, &l.AdvisorInputTokens, &l.AdvisorCacheRead, &l.AdvisorCacheWrite, &l.AdvisorOutputTokens); err != nil {
 			return r, err
 		}
 		if b.name != "" {

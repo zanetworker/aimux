@@ -36,6 +36,20 @@ type Usage struct {
 	cacheWrite1h    int
 	// partial: some usage arrived and the final figures never did (a stream cut before its message_delta).
 	partial bool
+	// advisor is what the answer's advisor calls used (Claude Code's advisor tool): reported apart from the
+	// executor's figures above, in usage.iterations, and priced at the advisor model's rates.
+	advisor advisorUsage
+}
+
+// advisorUsage sums the advisor calls of one answer. Model is the advisor model, empty when the calls named more
+// than one (they cannot be priced as one) or none.
+type advisorUsage struct {
+	Model                    string
+	Calls                    int
+	InputTokens              int
+	CacheReadInputTokens     int
+	CacheCreationInputTokens int
+	OutputTokens             int
 }
 
 type Event struct {

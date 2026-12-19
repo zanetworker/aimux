@@ -279,6 +279,38 @@ type reportedUsage struct {
 		FiveMinute *int `json:"ephemeral_5m_input_tokens"`
 		OneHour    *int `json:"ephemeral_1h_input_tokens"`
 	} `json:"cache_creation"`
+	// Iterations lists each model call inside the answer; advisor calls are the ones of type advisor_message.
+	Iterations *[]usageIteration `json:"iterations"`
+}
+
+type usageIteration struct {
+	Type                     string `json:"type"`
+	Model                    string `json:"model"`
+	InputTokens              int    `json:"input_tokens"`
+	CacheReadInputTokens     int    `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int    `json:"cache_creation_input_tokens"`
+	OutputTokens             int    `json:"output_tokens"`
+}
+
+// advisorOf sums the advisor calls in a list of iterations.
+func advisorOf(iterations []usageIteration) advisorUsage {
+	var a advisorUsage
+	for _, it := range iterations {
+		if it.Type != "advisor_message" {
+			continue
+		}
+		if a.Calls == 0 {
+			a.Model = it.Model
+		} else if a.Model != it.Model {
+			a.Model = ""
+		}
+		a.Calls++
+		a.InputTokens += it.InputTokens
+		a.CacheReadInputTokens += it.CacheReadInputTokens
+		a.CacheCreationInputTokens += it.CacheCreationInputTokens
+		a.OutputTokens += it.OutputTokens
+	}
+	return a
 }
 
 func (u *usageReader) record(m messageUsage) {
@@ -301,6 +333,10 @@ func (u *usageReader) record(m messageUsage) {
 			*figure.to = *figure.from
 			u.known = true // a count was read, even a zero; a usage object with none leaves it unknown
 		}
+	}
+	if m.Usage.Iterations != nil {
+		// Each list restates the answer's calls so far: the latest replaces the last, never adds to it.
+		u.usage.advisor = advisorOf(*m.Usage.Iterations)
 	}
 	if c := m.Usage.CacheCreation; c != nil {
 		if c.FiveMinute != nil {

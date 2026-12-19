@@ -43,9 +43,22 @@ func CallPrice(l ledger.Line) Price {
 	if l.CacheWrite1h != nil {
 		write1h = min(max(*l.CacheWrite1h, 0), l.CacheWrite)
 	}
-	return Price{
+	p := Price{
 		USD:    cost.CalculateRequestSplit(model, ordinary, l.OutputTokens, l.CacheRead, l.CacheWrite-write1h, write1h),
 		Priced: true,
 		Floor:  l.CacheWrite > 0 && l.CacheWrite1h == nil,
 	}
+	// Advisor calls are reported apart and priced at the advisor model's rates. A part that cannot be priced (no
+	// price for the model, or calls on more than one model) leaves the price a floor rather than calling it free.
+	// The advisor's cache writes carry no lifetime split, so they are priced at the five-minute rate.
+	if l.AdvisorCalls > 0 {
+		if cost.Priced(l.AdvisorModel) {
+			ordinary := max(l.AdvisorInputTokens-l.AdvisorCacheRead-l.AdvisorCacheWrite, 0)
+			p.USD += cost.CalculateRequestSplit(l.AdvisorModel, ordinary, l.AdvisorOutputTokens, l.AdvisorCacheRead, l.AdvisorCacheWrite, 0)
+			p.Floor = p.Floor || l.AdvisorCacheWrite > 0
+		} else {
+			p.Floor = true
+		}
+	}
+	return p
 }

@@ -98,7 +98,8 @@ func addBudgetSpend(ledgerDir string, budgets map[string]parts.Budget, byEngine 
 		engines = append(engines, engine)
 	}
 	rows, err := ix.DB().Query(`SELECT engine, at, request_model, response_model, input_tokens, cached_tokens, cache_write_tokens,
-		cache_write_1h_tokens, output_tokens, partial, usage_unknown, outcome FROM model_calls
+		cache_write_1h_tokens, output_tokens, partial, usage_unknown, outcome, advisor_model, advisor_calls, advisor_input_tokens,
+		advisor_cached_tokens, advisor_cache_write_tokens, advisor_output_tokens FROM model_calls
 		WHERE engine IN (?`+strings.Repeat(",?", len(engines)-1)+`)`, engines...)
 	if err != nil {
 		return err
@@ -114,7 +115,8 @@ func addBudgetSpend(ledgerDir string, budgets map[string]parts.Budget, byEngine 
 		var at int64
 		var oneHour sql.NullInt64
 		if err := rows.Scan(&l.Engine, &at, &l.RequestModel, &l.ResponseModel, &l.InputTokens, &l.CacheRead, &l.CacheWrite,
-			&oneHour, &l.OutputTokens, &l.Partial, &l.UsageUnknown, &l.Outcome); err != nil {
+			&oneHour, &l.OutputTokens, &l.Partial, &l.UsageUnknown, &l.Outcome, &l.AdvisorModel, &l.AdvisorCalls, &l.AdvisorInputTokens,
+			&l.AdvisorCacheRead, &l.AdvisorCacheWrite, &l.AdvisorOutputTokens); err != nil {
 			return err
 		}
 		st := byEngine[l.Engine]
@@ -127,7 +129,8 @@ func addBudgetSpend(ledgerDir string, budgets map[string]parts.Budget, byEngine 
 		}
 		st.Calls++
 		if st.Unit == BudgetTokens {
-			st.Spent += float64(l.InputTokens + l.OutputTokens)
+			// The advisor runs on the same engine, so its tokens count against the same budget.
+			st.Spent += float64(l.InputTokens + l.OutputTokens + l.AdvisorInputTokens + l.AdvisorOutputTokens)
 			st.Floor = st.Floor || l.Partial || (l.UsageUnknown && l.Outcome == ledger.OutcomeOK)
 			continue
 		}

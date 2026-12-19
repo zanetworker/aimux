@@ -406,3 +406,56 @@ func TestUsageReader_FinalNeedsTheOutputCountAndSplitsAreNotNegative(t *testing.
 		t.Fatalf("negative part: %+v; want no split", usage)
 	}
 }
+
+// An answer that consulted the advisor reports the advisor's tokens in usage.iterations, entries of type
+// advisor_message naming their model; the top-level usage is the executor's alone. Each message_delta restates the
+// whole list, so the last one read is the count, never a sum across deltas.
+func TestUsageReader_AdvisorIterations(t *testing.T) {
+	iterations := `"iterations":[` +
+		`{"type":"message","input_tokens":10,"output_tokens":2},` +
+		`{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":30000,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":700},` +
+		`{"type":"message","input_tokens":5,"output_tokens":3},` +
+		`{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":31000,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0,"output_tokens":500}]`
+	firstDelta := `{"type":"message_delta","usage":{"output_tokens":2,"iterations":[{"type":"message","input_tokens":10,"output_tokens":2},{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":30000,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":700}]}}`
+	lastDelta := `{"type":"message_delta","usage":{"output_tokens":5,` + iterations + `}}`
+	want := advisorUsage{Model: "claude-fable-5-2", Calls: 2, InputTokens: 61000, CacheReadInputTokens: 31000, CacheCreationInputTokens: 200, OutputTokens: 1200}
+
+	u := newUsageReader(sseType, "")
+	feed(t, u, sseOf([2]string{"message_start", startWithSplit}, [2]string{"message_delta", firstDelta}, [2]string{"message_delta", lastDelta},
+		[2]string{"message_stop", `{"type":"message_stop"}`}), 41)
+	_, usage, known := u.result()
+	if !known || usage.advisor != want {
+		t.Fatalf("stream: known %v, advisor %+v; want %+v", known, usage.advisor, want)
+	}
+	if usage.OutputTokens != 5 {
+		t.Errorf("the executor's own figures must stay the top level's: output %d, want 5", usage.OutputTokens)
+	}
+
+	u = newUsageReader(jsonType, "")
+	feed(t, u, []byte(`{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":15,"output_tokens":5,`+iterations+`}}`), 1<<20)
+	if _, usage, _ := u.result(); usage.advisor != want {
+		t.Fatalf("JSON answer: advisor %+v; want %+v", usage.advisor, want)
+	}
+
+	// No advisor call: nothing for the advisor, with or without an iterations list.
+	for name, body := range map[string]string{
+		"no iterations":   `{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":15,"output_tokens":5}}`,
+		"executor only":   `{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":15,"output_tokens":5,"iterations":[{"type":"message","input_tokens":15,"output_tokens":5}]}}`,
+		"unknown entries": `{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":15,"output_tokens":5,"iterations":[{"type":"something_new","input_tokens":9}]}}`,
+	} {
+		u = newUsageReader(jsonType, "")
+		feed(t, u, []byte(body), 1<<20)
+		if _, usage, _ := u.result(); usage.advisor != (advisorUsage{}) {
+			t.Errorf("%s: advisor %+v; want none", name, usage.advisor)
+		}
+	}
+
+	// Advisor calls on two models in one answer cannot be priced as one: the model is left empty, the counts kept.
+	u = newUsageReader(jsonType, "")
+	feed(t, u, []byte(`{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":15,"output_tokens":5,"iterations":[`+
+		`{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":100,"output_tokens":10},`+
+		`{"type":"advisor_message","model":"claude-opus-5-5","input_tokens":100,"output_tokens":10}]}}`), 1<<20)
+	if _, usage, _ := u.result(); usage.advisor.Model != "" || usage.advisor.Calls != 2 || usage.advisor.InputTokens != 200 {
+		t.Fatalf("two advisor models: %+v; want no model, 2 calls, 200 in", usage.advisor)
+	}
+}
