@@ -158,3 +158,78 @@ func TestReadLines(t *testing.T) {
 		t.Fatalf("problems %q; want lines 2, 4 and 5", problems)
 	}
 }
+
+// Review round 1: the rules a contract needs that the first version let through.
+func TestContracts_ReviewRound1(t *testing.T) {
+	// A restore undoes a decision on its own case only: naming another case's decision changes nothing.
+	a, b := CaseKey("s", "t1", 0), CaseKey("s", "t2", 0)
+	got := Excluded([]Exclusion{
+		{Schema: ExclusionSchema, DecisionID: "d1", CaseKey: a, At: at},
+		{Schema: ExclusionSchema, DecisionID: "d2", CaseKey: b, At: at, Restores: ptr("d1")},
+	})
+	if !got[a] {
+		t.Error("a restore on another case undid this case's exclusion")
+	}
+	// A tip answers no case, so it can never be verified or regressed by one.
+	tip := Fix{Schema: FixSchema, FixID: "t1", Kind: KindTip, Target: Target{Type: "knowledge", Path: "k.md"}, Text: "x", At: at, By: "me"}
+	for _, s := range []string{StatusVerified, StatusRegressed} {
+		tip.Status = s
+		if err := tip.Validate(); err == nil || !strings.Contains(err.Error(), "status") {
+			t.Errorf("tip %s: %v; want refused", s, err)
+		}
+	}
+	// Version 1 is the first version.
+	if err := (FailureTypes{Schema: FailureTypesSchema, Version: 1}).Validate(); err != nil {
+		t.Errorf("version 1: %v", err)
+	}
+}
+
+func TestCorrection_ReviewRound1(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*Correction)
+		says   string
+	}{
+		"empty turn id":            {func(c *Correction) { c.TurnID = ptr(""); c.CaseKey = CaseKey("s1", "", 0) }, "turn_id"},
+		"newline in session id":    {func(c *Correction) { c.SessionID = "s1\nx"; c.CaseKey = CaseKey("s1\nx", "turn-7", 0) }, "session_id"},
+		"newline in turn id":       {func(c *Correction) { c.TurnID = ptr("t\n1"); c.CaseKey = CaseKey("s1", "t\n1", 0) }, "turn_id"},
+		"no request":               {func(c *Correction) { c.Request = "" }, "request"},
+		"no detector model":        {func(c *Correction) { c.Detector.Model = "" }, "detector"},
+		"no detector prompt":       {func(c *Correction) { c.Detector.PromptVersion = "" }, "detector"},
+		"legacy key is not its id": {func(c *Correction) { c.TurnID = nil; c.LegacyKey = ptr(CaseKey("o", "t", 0)) }, "legacy_key"},
+	} {
+		corr := validCorrection()
+		c.change(&corr)
+		if err := corr.Validate(); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v; want an error naming %s", name, err, c.says)
+		}
+	}
+}
+
+// A line over the size limit is reported and skipped; the lines after it are still read.
+func TestReadLines_OversizedLineIsSkipped(t *testing.T) {
+	key := CaseKey("s", "t", 0)
+	line := func(id string) string {
+		return `{"schema":"exclusion/v1","decision_id":"` + id + `","case_key":"` + key + `","at":"2026-12-19T12:00:00Z"}`
+	}
+	huge := `{"schema":"exclusion/v1","reason":"` + strings.Repeat("x", maxLine) + `"}`
+	got, problems := ReadLines[Exclusion](strings.NewReader(line("d1") + "\n" + huge + "\n" + line("d3") + "\n"))
+	if len(got) != 2 || got[1].DecisionID != "d3" {
+		t.Fatalf("records %+v; want d1 and d3", got)
+	}
+	if len(problems) != 1 || !strings.HasPrefix(problems[0], "line 2:") || !strings.Contains(problems[0], "longer than") {
+		t.Fatalf("problems %q", problems)
+	}
+	// A line exactly at the limit is read.
+	exact := line("d4")
+	exact = exact[:len(exact)-1] + `,"reason":"` + strings.Repeat("y", maxLine-len(exact)-12) + `"}`
+	if len(exact) != maxLine {
+		t.Fatalf("test line is %d bytes, want %d", len(exact), maxLine)
+	}
+	if got, problems := ReadLines[Exclusion](strings.NewReader(exact)); len(got) != 1 || len(problems) != 0 {
+		t.Fatalf("a line at the limit: %d records, problems %q", len(got), problems)
+	}
+	// A last line with no newline is read too.
+	if got, _ := ReadLines[Exclusion](strings.NewReader(line("d5"))); len(got) != 1 {
+		t.Fatal("a last line with no newline was lost")
+	}
+}

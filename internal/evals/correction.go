@@ -88,8 +88,20 @@ func (c Correction) Validate() error {
 	if c.Schema != CorrectionSchema {
 		bad("schema %q, want %q", c.Schema, CorrectionSchema)
 	}
-	if c.SessionID == "" {
+	switch {
+	case c.SessionID == "":
 		bad("session_id is empty")
+	case strings.ContainsAny(c.SessionID, "\r\n"):
+		bad("session_id holds a line break, which would make keys ambiguous")
+	}
+	if c.TurnID != nil && (*c.TurnID == "" || strings.ContainsAny(*c.TurnID, "\r\n")) {
+		bad("turn_id %q is empty or holds a line break", *c.TurnID)
+	}
+	if strings.TrimSpace(c.Request) == "" {
+		bad("request is empty")
+	}
+	if c.Detector.Model == "" || c.Detector.PromptVersion == "" {
+		bad("detector names no model or no prompt_version")
 	}
 	if c.Ordinal < 0 {
 		bad("ordinal %d is negative", c.Ordinal)

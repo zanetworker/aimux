@@ -55,7 +55,10 @@ func Excluded(decisions []Exclusion) map[string]bool {
 	inForce := map[string]string{} // decision id to case key
 	for _, d := range decisions {
 		if d.Restores != nil {
-			delete(inForce, *d.Restores)
+			// A restore undoes a decision on its own case only.
+			if inForce[*d.Restores] == d.CaseKey {
+				delete(inForce, *d.Restores)
+			}
 			continue
 		}
 		inForce[d.DecisionID] = d.CaseKey
@@ -136,6 +139,9 @@ func (f Fix) Validate() error {
 	case KindTip:
 		if f.CaseKey != nil {
 			bad("a tip has a case_key; tips answer no case")
+		}
+		if f.Status == StatusVerified || f.Status == StatusRegressed {
+			bad("status %q needs a case, and a tip has none", f.Status)
 		}
 	default:
 		bad("kind %q, want %q or %q", f.Kind, KindFix, KindTip)
@@ -229,30 +235,65 @@ type record interface {
 	Validate() error
 }
 
-// ReadLines reads a JSON Lines contract: every valid record in order, and one problem per line that is torn, of
-// another schema or breaks the contract, each starting "line N:". Blank lines are skipped. A problem never stops the
-// reading: one bad line costs that line only.
+// maxLine is the longest line ReadLines reads, in bytes; a longer one is reported and skipped.
+const maxLine = 1 << 20
+
+// ReadLines reads a JSON Lines contract: every valid record in order, and one problem per line that is torn, too
+// long, of another schema or breaks the contract, each starting "line N:". Blank lines are skipped. A problem never
+// stops the reading: one bad line costs that line only.
 func ReadLines[T record](r io.Reader) (records []T, problems []string) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	for n := 1; scanner.Scan(); n++ {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	br := bufio.NewReader(r)
+	for n := 1; ; n++ {
+		raw, tooLong, err := readLine(br)
+		if err != nil && err != io.EOF {
+			problems = append(problems, fmt.Sprintf("line %d: reading stopped: %v", n, err))
+			break
 		}
-		var rec T
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			problems = append(problems, fmt.Sprintf("line %d: not a record: %v", n, err))
-			continue
+		if tooLong {
+			problems = append(problems, fmt.Sprintf("line %d: longer than %d bytes, skipped", n, maxLine))
+		} else if line := strings.TrimSpace(string(raw)); line != "" {
+			if rec, problem := decode[T](line); problem != "" {
+				problems = append(problems, fmt.Sprintf("line %d: %s", n, problem))
+			} else {
+				records = append(records, rec)
+			}
 		}
-		if err := rec.Validate(); err != nil {
-			problems = append(problems, fmt.Sprintf("line %d: %v", n, strings.ReplaceAll(err.Error(), "\n", "; ")))
-			continue
+		if err == io.EOF {
+			break
 		}
-		records = append(records, rec)
-	}
-	if err := scanner.Err(); err != nil {
-		problems = append(problems, fmt.Sprintf("reading stopped: %v", err))
 	}
 	return records, problems
+}
+
+// readLine reads one line without its line break, keeping at most maxLine bytes: a longer line is read to its end and
+// reported as too long, never kept. err is io.EOF at the end of the input, with the last line, if any, in line.
+func readLine(br *bufio.Reader) (line []byte, tooLong bool, err error) {
+	for {
+		frag, err := br.ReadSlice('\n')
+		if !tooLong {
+			line = append(line, frag...)
+			if len(line) > maxLine+2 { // room for "\r\n"
+				tooLong, line = true, nil
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		line = []byte(strings.TrimRight(string(line), "\r\n"))
+		if len(line) > maxLine {
+			tooLong, line = true, nil
+		}
+		return line, tooLong, err
+	}
+}
+
+// decode reads one record and checks it, returning a problem instead when the line is not one.
+func decode[T record](line string) (rec T, problem string) {
+	if err := json.Unmarshal([]byte(line), &rec); err != nil {
+		return rec, fmt.Sprintf("not a record: %v", err)
+	}
+	if err := rec.Validate(); err != nil {
+		return rec, strings.ReplaceAll(err.Error(), "\n", "; ")
+	}
+	return rec, ""
 }
