@@ -233,3 +233,17 @@ func TestReadLines_OversizedLineIsSkipped(t *testing.T) {
 		t.Fatal("a last line with no newline was lost")
 	}
 }
+
+// A line exactly at the limit that ends in "\r\n" is still read: the line break does not count.
+func TestReadLines_LimitWithCRLF(t *testing.T) {
+	key := CaseKey("s", "t", 0)
+	line := `{"schema":"exclusion/v1","decision_id":"d1","case_key":"` + key + `","at":"2026-12-19T12:00:00Z"}`
+	line = line[:len(line)-1] + `,"reason":"` + strings.Repeat("y", maxLine-len(line)-12) + `"}`
+	if len(line) != maxLine {
+		t.Fatalf("test line is %d bytes, want %d", len(line), maxLine)
+	}
+	got, problems := ReadLines[Exclusion](strings.NewReader(line + "\r\n" + line + "\r\n"))
+	if len(got) != 2 || len(problems) != 0 {
+		t.Fatalf("%d records, problems %q; want both lines read", len(got), problems)
+	}
+}
