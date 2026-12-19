@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,47 @@ func TestDetectProxyCheck(t *testing.T) {
 		c.change(&live)
 		if err := detectProxyCheck(live, secret, nonce, port); err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v; want refused (%s)", name, err, c.says)
+		}
+	}
+}
+
+// The list's edges: no table with no corrections, no unreadable line when every line read, words of exactly 70
+// characters kept whole and of 71 cut to 70 with an ellipsis.
+func TestWriteCorrections_Edges(t *testing.T) {
+	var empty strings.Builder
+	if err := writeCorrections(&empty, controller.CorrectionList{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(empty.String(), "WHEN") || strings.Contains(empty.String(), "could not be read") {
+		t.Errorf("empty list:\n%s", empty.String())
+	}
+	exact, long := strings.Repeat("a", 70), strings.Repeat("b", 71)
+	c1, c2 := someCorrection("s1", time.Now()), someCorrection("s2", time.Now())
+	c1.Said.Text, c2.Said.Text = exact, long
+	var b strings.Builder
+	if err := writeCorrections(&b, controller.CorrectionList{Items: []evals.Correction{c1, c2}}, false); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	if !strings.Contains(out, exact+"\n") || strings.Contains(out, long) || !strings.Contains(out, strings.Repeat("b", 69)+"…") ||
+		strings.Contains(out, "could not be read") {
+		t.Errorf("edges:\n%s", out)
+	}
+}
+
+// The flags are checked before anything is read or sent: a limit below 1, a window or idle time that is not one.
+func TestEvalsDetect_RefusesBadFlags(t *testing.T) {
+	for args, says := range map[string]string{
+		"--limit 0":       "--limit 0",
+		"--since soon":    "soon",
+		"--idle tomorrow": "--idle",
+	} {
+		cmd := newEvalsCmd()
+		cmd.SetArgs(append([]string{"detect"}, strings.Fields(args)...))
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v; want refused naming %q", args, err, says)
 		}
 	}
 }

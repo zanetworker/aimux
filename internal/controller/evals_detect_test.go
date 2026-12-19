@@ -194,3 +194,38 @@ func TestDetectCorrections_ReprovesBeforeEachSession(t *testing.T) {
 		t.Fatalf("report %+v, err %v, calls %d; want one session read, then stopped", report, err, callCount(calls))
 	}
 }
+
+// The edges are inclusive where a person would expect: a transcript exactly --since old is read, one exactly --idle
+// old has finished, exactly --limit sessions leave none for later, and a correction exactly at the window's edge is
+// listed.
+func TestDetectCorrections_Edges(t *testing.T) {
+	now := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
+	projects := t.TempDir()
+	writeTranscript(t, projects, "at-since", typedSession, now.Add(-24*time.Hour))
+	writeTranscript(t, projects, "at-idle", typedSession, now.Add(-30*time.Minute))
+	client, calls := detectorScript(t)
+	store := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	opts := DetectOptions{ProjectsDir: projects, Store: store, Model: client, ModelName: "sonnet",
+		IdleFor: 30 * time.Minute, Since: 24 * time.Hour, Limit: 2, Now: func() time.Time { return now }}
+	report, err := DetectCorrections(t.Context(), opts)
+	if err != nil || report.Read != 2 || report.Waiting != 0 || report.Left != 0 || callCount(calls) != 2 {
+		t.Fatalf("report %+v, err %v, calls %d; want both read, none waiting or left", report, err, callCount(calls))
+	}
+	// A limit of 0 from a caller other than the CLI means no limit, not "read nothing".
+	writeTranscript(t, projects, "third", typedSession+"\n", now.Add(-time.Hour))
+	opts.Limit = 0
+	if report, err := DetectCorrections(t.Context(), opts); err != nil || report.Read != 1 || report.Left != 0 {
+		t.Errorf("limit 0: %+v, %v; want the new session read", report, err)
+	}
+	edgeStore := evals.Store{Dir: t.TempDir()}
+	turn := "1"
+	edge := evals.Correction{Schema: evals.CorrectionSchema, CaseKey: evals.CaseKey("edge", turn, 0), SessionID: "edge", TurnID: &turn,
+		Harness: "claude-code", Project: "aimux", CapturedAt: now.Add(-7 * 24 * time.Hour), Detector: evals.Detector{Model: "sonnet", PromptVersion: "detect/1"},
+		Request: "r", Said: evals.Said{Form: evals.FormWritten, Text: "no"}, Kind: evals.KindError}
+	if _, err := edgeStore.AppendCorrections([]evals.Correction{edge}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Corrections(edgeStore, 7*24*time.Hour, now); err != nil || len(got.Items) != 1 {
+		t.Errorf("a correction exactly 7 days old in a 7-day window: %+v, %v; want it listed", got, err)
+	}
+}

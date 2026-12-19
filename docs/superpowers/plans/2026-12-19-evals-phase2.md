@@ -52,3 +52,7 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - P1: the proxy is proved again before each session's call (`DetectOptions.BeforeCall`). Residual: within one session's call, `claude -p` still connects to the address on its own; binding that connection to the proof would need the proxy to hand out a per-run token.
 - P3: the excerpt assertion checks the sorted error finding.
 - Left open (P2): proving the installed proxy supports `X-Aimux-Caller` (an older proxy meters these calls as ordinary ones); keys can shift when a later run finds a different set of findings for a session; queued corrections stored as attachments; automated sessions counted as read; the report is dropped on total failure; dropped failure types listed with rejections; one oversized turn can pass the digest budget; `seen.json` read once per session.
+
+## Mutation gate
+
+- Boundary tests added for `--since`, `--idle`, `--limit` and the corrections window, and for the list writer's edges; checked by flipping each by hand: 8 of 9 caught. The ninth (`len(todo) >= Limit`) is equivalent: at exactly the limit both forms keep the same sessions and leave none.
