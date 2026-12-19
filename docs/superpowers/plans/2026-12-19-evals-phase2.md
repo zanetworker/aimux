@@ -1,0 +1,35 @@
+# Evals phase 2: detection (plan and work log)
+
+<!-- no-images: a plan and a log; the stages are a list -->
+
+Approved direction (owner, 2026-12-19): `docs/superpowers/specs/2026-12-19-evals-reconcile.md`. aimux is the main
+detector from the first day; continuous learning's hook keeps running silently beside it. The owner sees the
+corrections in all three frontends from this phase on. The owner asked for this to be worked through overnight;
+this file is the record if the working session goes stale.
+
+## What gets built, in order
+
+1. **aimux's own model calls are metered** (PR 1). A call aimux makes for itself (naming now, detection next) goes
+   through the installed model proxy and says so in a header, `X-Aimux-Caller: <feature>`. The proxy records it on
+   the ledger line (`aimux.caller`) with the role `aimux`, so `aimux cost --by role` shows what the eval engine costs.
+2. **The digest** (PR 2). A finished Claude Code transcript becomes a list of turns: the owner's message, the agent's
+   replies and tool calls, clipped, with secrets redacted by the existing rules where they exist. A turn's id is its
+   number by the turn identity rule (`docs/superpowers/specs/2026-11-25-turn-identity.md`): the count of user prompts
+   in the main conversation up to it.
+3. **The detector** (PR 2). A versioned prompt (`detect/1`) asks a model, through the proxy as `detect`, where the
+   owner corrected the agent; the answer becomes `evals.Correction` records (phase 1) with `case_key` from session,
+   turn and ordinal, appended to `~/.aimux/evaluations/corrections.jsonl`, once per case key. A state file says which
+   sessions were read, so a session is read again only when it changed.
+4. **The corrections, everywhere** (PR 3). `controller.Corrections` reads the file; `aimux evals corrections` and
+   `aimux evals detect` on the CLI, an Evals view in the TUI, an Evals section on the dashboard, an API endpoint with
+   a smoke test, docs.
+5. **What continuous learning found and aimux did not** (later in this phase): a line in the same places.
+
+Not in this phase: installing a schedule (the owner decides; `aimux evals detect` is the command a job would run),
+the review queue (phase 3), Codex transcripts in the digest (after Claude Code's works).
+
+## Work log
+
+- 2026-12-19: plan written; PR 1 started.
+- PR 1: the proxy reads `X-Aimux-Caller` into the call's facts, role `aimux`, `aimux.caller` on the line; `internal/llm`'s `claude -p` path goes to a set `BaseURL` (the proxy) and adds the header from the client's label. The API-key path is left direct: whether the Anthropic engine accepts a request carrying neither the proxy key nor a Claude Code login was not checked, so the detector uses `claude -p` through the proxy, as continuous learning's detector already does.
+- Local full suite, PR 1: two failures outside this change, `TestClaudeDiscover_SnapshotFactsInsteadOfPs` (fails on plain main as well: a real pid 4000 on the machine reaches the test) and `TestWorkWrapperInSandboxImage` (Podman could not mount container storage). Left for CI, which runs elsewhere.

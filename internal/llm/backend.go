@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -122,7 +123,13 @@ func (b *API) Complete(ctx context.Context, req Request) (Reply, error) {
 type CLI struct {
 	Bin     string
 	Timeout time.Duration
+	// BaseURL, when set, is where claude -p sends its requests: the installed model proxy, so aimux's own calls are
+	// metered there. Empty keeps the environment's own route.
+	BaseURL string
 }
+
+// callerPattern is what a caller name may be: it goes into a header, so nothing that could break one.
+var callerPattern = regexp.MustCompile(`^[a-z][a-z0-9:_-]{0,40}$`)
 
 func (b *CLI) command(ctx context.Context, dir string, req Request) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, b.Bin, "-p", "--safe-mode", "--model", req.Model, "--output-format", "json", // #nosec G204 -- fixed binary, flags built here
@@ -130,6 +137,19 @@ func (b *CLI) command(ctx context.Context, dir string, req Request) *exec.Cmd {
 		"--settings", `{"disableAllHooks":true}`, "--disable-slash-commands",
 		"--system-prompt", req.System)
 	cmd.Dir = dir
+	cmd.Env = os.Environ()
+	if b.BaseURL != "" {
+		cmd.Env = append(cmd.Env, "ANTHROPIC_BASE_URL="+b.BaseURL)
+	}
+	if callerPattern.MatchString(req.Caller) {
+		// Claude Code reads extra headers from ANTHROPIC_CUSTOM_HEADERS, one "Name: value" per line; the
+		// environment's own are kept.
+		headers := "X-Aimux-Caller: " + req.Caller
+		if own := os.Getenv("ANTHROPIC_CUSTOM_HEADERS"); own != "" {
+			headers = own + "\n" + headers
+		}
+		cmd.Env = append(cmd.Env, "ANTHROPIC_CUSTOM_HEADERS="+headers)
+	}
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	ownProcessGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second

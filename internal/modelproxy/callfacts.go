@@ -46,6 +46,9 @@ type CallFacts struct {
 	StartsTurn      bool
 	Prompts         int
 	LastFingerprint uint64
+	// Caller is the aimux feature that made the call for itself (naming, detection), from the X-Aimux-Caller
+	// header; empty for every other call.
+	Caller string
 }
 
 // The role of a call: which kind of work it is.
@@ -53,6 +56,7 @@ const (
 	RoleMain       = "main"       // the session's main conversation
 	RoleSubagent   = "subagent"   // a subagent's own conversation
 	RoleBackground = "background" // a call the harness makes on the side, outside any conversation
+	RoleAimux      = "aimux"      // a call aimux makes for itself (naming, detection), counted apart from sessions
 )
 
 // RoleOf is the role of a call, from its facts alone. A request does not say which kind of subagent sent it, so
@@ -60,6 +64,8 @@ const (
 // still its main conversation.
 func RoleOf(f CallFacts) string {
 	switch {
+	case f.Caller != "":
+		return RoleAimux
 	case f.Agent != "":
 		return RoleSubagent
 	case !f.SessionFromBody, f.SideWork:
@@ -78,6 +84,7 @@ func callFactsOfMessages(r *http.Request, request messageRequest, effort string)
 		Session:         cmp.Or(fromBody, ledgerID(r.Header.Get(sessionHeader))),
 		SessionFromBody: fromBody != "",
 		Agent:           ledgerID(r.Header.Get(agentHeader)),
+		Caller:          ledgerID(r.Header.Get(callerHeader)),
 		AgentParent:     ledgerID(r.Header.Get(parentAgentHeader)),
 		Model:           ledgerModel(request.Model),
 		Effort:          ledgerID(effort),

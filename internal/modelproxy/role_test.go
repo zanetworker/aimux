@@ -19,6 +19,8 @@ func TestRoleOf(t *testing.T) {
 		"a subagent whose body names no session":          {CallFacts{Session: "s1", Agent: "a3000b5e"}, RoleSubagent},
 		"no session in the body and no agent: background": {CallFacts{Session: "s1"}, RoleBackground},
 		"nothing known at all: background":                {CallFacts{}, RoleBackground},
+		"aimux's own call, by its caller":                 {CallFacts{Session: "s1", SessionFromBody: true, Caller: "detect"}, RoleAimux},
+		"aimux's caller wins over an agent id":            {CallFacts{Session: "s1", Agent: "a3000b5e", Caller: "naming"}, RoleAimux},
 	} {
 		if got := RoleOf(tc.facts); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
@@ -89,5 +91,36 @@ func TestStartModelCall_TheSameFromAnyFront(t *testing.T) {
 	line, change := startModelCall(a, sub, "codex", "codex:gpt-6.2-sol")
 	if line.Role != RoleSubagent || !line.Side || line.Agent != "a3000b5e" || change != nil {
 		t.Fatalf("subagent line = %+v, change = %+v", line, change)
+	}
+}
+
+// A call aimux makes for itself says so in a header; the caller is checked like every id and recorded on the line,
+// with the role aimux, so its cost is counted apart from the owner's sessions.
+func TestCallFacts_AimuxCaller(t *testing.T) {
+	read := func(caller string) CallFacts {
+		body := map[string]any{"model": "claude-sonnet-5-5", "messages": []map[string]any{{"role": "user", "content": "x"}}}
+		raw, _ := json.Marshal(body)
+		var request messageRequest
+		if err := json.Unmarshal(raw, &request); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(""))
+		if caller != "" {
+			r.Header.Set(callerHeader, caller)
+		}
+		return callFactsOfMessages(r, request, "")
+	}
+	if f := read("detect"); f.Caller != "detect" || RoleOf(f) != RoleAimux {
+		t.Fatalf("caller detect: %+v, role %s", f, RoleOf(f))
+	}
+	if f := read("has a space"); f.Caller != "" || RoleOf(f) == RoleAimux {
+		t.Errorf("a caller that is not an id was kept: %+v", f)
+	}
+	if f := read(""); f.Caller != "" {
+		t.Errorf("no header, a caller: %+v", f)
+	}
+	line, _ := startModelCall(&turns{}, CallFacts{Session: "s1", SessionFromBody: true, Caller: "detect", StartsTurn: true, Prompts: 1}, "anthropic", "")
+	if line.Role != RoleAimux || line.Caller != "detect" {
+		t.Fatalf("ledger line role %q caller %q; want aimux, detect", line.Role, line.Caller)
 	}
 }

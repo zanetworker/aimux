@@ -65,6 +65,9 @@ type Request struct {
 	System    string
 	Prompt    string
 	MaxTokens int
+	// Caller names the aimux feature making the call ("naming", "detect"); the model proxy records it so aimux's
+	// own calls are counted apart from the owner's sessions. Client fills it from its Label.
+	Caller string
 }
 
 // Reply is a model's answer with the tokens it cost.
@@ -121,6 +124,9 @@ type Client struct {
 // Complete makes the call and records its usage. A failed call records
 // nothing; a failed record is logged, not returned.
 func (c *Client) Complete(ctx context.Context, req Request) (Reply, error) {
+	if req.Caller == "" {
+		req.Caller = c.Label
+	}
 	if c.Primary == nil {
 		return Reply{}, ErrNoBackend
 	}
