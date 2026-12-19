@@ -56,3 +56,5 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 ## Mutation gate
 
 - Boundary tests added for `--since`, `--idle`, `--limit` and the corrections window, and for the list writer's edges; checked by flipping each by hand: 8 of 9 caught. The ninth (`len(todo) >= Limit`) is equivalent: at exactly the limit both forms keep the same sessions and leave none.
+- Second gate pass, `internal/evals`: tests for clip, the digest budget, excerpts, a tool error before any turn, version 0; 11 of 12 caught by hand. Equivalent survivors: `from >= 1` in the budget loop (it runs only when the digest is over budget), `end <= start` in parseFindings (one index cannot hold both braces), `st.Size() >= 0` in the torn-line check (ReadAt at -1 fails either way).
+- Found a real bug through it: a turn could be recorded as correcting its own reply; a correction must name an earlier turn.

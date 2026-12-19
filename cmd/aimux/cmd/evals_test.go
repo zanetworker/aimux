@@ -131,6 +131,8 @@ func TestEvalsDetect_RefusesBadFlags(t *testing.T) {
 		"--limit 0":       "--limit 0",
 		"--since soon":    "soon",
 		"--idle tomorrow": "--idle",
+		// A limit of exactly 1 is allowed: the run goes on to the next check.
+		"--limit 1 --idle tomorrow": "--idle",
 	} {
 		cmd := newEvalsCmd()
 		cmd.SetArgs(append([]string{"detect"}, strings.Fields(args)...))

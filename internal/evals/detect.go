@@ -87,8 +87,8 @@ func Detect(ctx context.Context, m Model, model string, s Session, turns []Turn,
 		case !said.Owner:
 			problems = append(problems, fmt.Sprintf("finding %d: turn %d is not the owner's words", f.n, f.Turn))
 			continue
-		case f.CorrectedTurn > f.Turn:
-			problems = append(problems, fmt.Sprintf("finding %d: turn %d cannot correct the later turn %d", f.n, f.Turn, f.CorrectedTurn))
+		case f.CorrectedTurn >= f.Turn:
+			problems = append(problems, fmt.Sprintf("finding %d: turn %d can only correct an earlier turn, not %d", f.n, f.Turn, f.CorrectedTurn))
 			continue
 		case f.Kind != KindError && f.Kind != KindPreference:
 			problems = append(problems, fmt.Sprintf("finding %d: kind %q", f.n, f.Kind))
