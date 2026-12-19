@@ -92,6 +92,9 @@ func tasksRig(t *testing.T, config string) tasksEnv {
 
 func runTasks(t *testing.T, env tasksEnv, args ...string) (string, error) {
 	t.Helper()
+	// --json sets the package's shared flag; put it back so no later test inherits it.
+	was := jsonOutput
+	t.Cleanup(func() { jsonOutput = was })
 	cmd := newTasksCmdWith(env)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -374,7 +377,10 @@ func TestTasksStart_ModelAliasesNeverReachTheSession(t *testing.T) {
 	if out, err := runTasks(t, env, "start"); err != nil {
 		t.Fatalf("start: %v\n%s", err, out)
 	}
-	got, _ := os.ReadFile(envFile) // #nosec G304 -- the test's own temp file
+	got, err := os.ReadFile(envFile) // #nosec G304 -- the test's own temp file
+	if err != nil || !strings.Contains(string(got), "FAKE_ENV=") {
+		t.Fatalf("the session's environment was not recorded (%v); the check below would prove nothing", err)
+	}
 	for _, name := range []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"} {
 		if strings.Contains(string(got), name+"=") {
 			t.Errorf("%s reached the session", name) // names only: the environment may hold credentials
