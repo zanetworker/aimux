@@ -75,13 +75,16 @@ func TestRepoFromRemote_GitHubAddressesInEveryForm(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://github.com/zanetworker/aimux.git": "zanetworker/aimux", "https://github.com/zanetworker/aimux": "zanetworker/aimux",
 		"git@github.com:zanetworker/aimux.git": "zanetworker/aimux", "ssh://git@github.com/zanetworker/aimux.git": "zanetworker/aimux",
-		"https://github.com/zanetworker/aimux/": "zanetworker/aimux",
+		"https://github.com/zanetworker/aimux/":             "zanetworker/aimux",
+		"https://user:tok@github.com/zanetworker/aimux.git": "zanetworker/aimux", "ssh://git@github.com:22/zanetworker/aimux.git": "zanetworker/aimux",
 	} {
 		if got, err := RepoFromRemote(in); err != nil || got != want {
 			t.Errorf("RepoFromRemote(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"https://gitlab.com/a/b.git", "/srv/git/a.git", "https://github.com/onlyowner", "https://github.com/a/b/c", ""} {
+	for _, in := range []string{"https://gitlab.com/a/b.git", "/srv/git/a.git", "https://github.com/onlyowner", "https://github.com/a/b/c", "",
+		"https://github.com.evil.example/a/b.git", "git@gitlab.com:a/b.git", "file:///github.com/a/b.git",
+		"https://github.com:443/a/b.git?access_token=t", "https://github.com/a/b.git#frag"} { // a query or fragment can carry a token
 		if got, err := RepoFromRemote(in); err == nil {
 			t.Errorf("RepoFromRemote(%q) = %q; want an error: not a GitHub repository", in, got)
 		}

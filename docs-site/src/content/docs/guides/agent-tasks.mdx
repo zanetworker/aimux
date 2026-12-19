@@ -70,7 +70,7 @@ Ready for review: commit 4a19aef40d95 on task/t-5288ea92fbb6b35c
   What it spent: aimux cost --session b37c8ec1-be18-4d1a-8cb5-36f413db7379
 ```
 
-A crashed session, or one past its timeout, leaves the task waiting, and the next `aimux tasks start` tries it again in the same worktree. What the failed attempt left is kept as its own commit, so the next session's work reads apart from it.
+A crashed session, or one past its timeout, leaves the task waiting, and the next `aimux tasks start` tries it again in the same worktree. The command then exits 1, so a script can tell. What the failed attempt left is kept as its own commit, so the next session's work reads apart from it.
 
 ## What a task session can do
 

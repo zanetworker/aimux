@@ -366,3 +366,19 @@ func TestCleanGitEnv_DropsRepositoryAndConfigurationOverrides(t *testing.T) {
 		t.Fatalf("CleanGitEnv = %v, want %v", got, want)
 	}
 }
+
+func TestCleanGitEnv_DropsTracingThatPrintsAddresses(t *testing.T) {
+	got := CleanGitEnv([]string{"GIT_TRACE=1", "GIT_TRACE_CURL=1", "GIT_TRACE_PACKET=/tmp/x", "GIT_CURL_VERBOSE=1", "PATH=/bin"})
+	if strings.Join(got, "|") != "PATH=/bin" {
+		t.Fatalf("CleanGitEnv = %v; tracing prints remote addresses, tokens included", got)
+	}
+}
+
+func TestRedactAddresses_BlanksTheUserAndTokenOfAnyURL(t *testing.T) {
+	in := "fatal: unable to access 'https://user:tok-123@github.com/a/b.git/': 403; also http://x:y@h/p and https://github.com/plain and https://h/r.git?access_token=q-456 done"
+	got := RedactAddresses(in)
+	if strings.Contains(got, "tok-123") || strings.Contains(got, "x:y@") || strings.Contains(got, "q-456") || !strings.Contains(got, "https://h/r.git?[redacted] done") || !strings.Contains(got, "https://[redacted]@github.com/a/b.git") ||
+		!strings.Contains(got, "https://github.com/plain") {
+		t.Fatalf("RedactAddresses = %q", got)
+	}
+}

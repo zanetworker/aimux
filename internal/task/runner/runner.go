@@ -464,7 +464,7 @@ func gitIn(ctx context.Context, dir, stdin string, args ...string) (string, erro
 	cmd.Env = worktree.CleanGitEnv(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, worktree.RedactAddresses(strings.TrimSpace(string(out))))
 	}
 	return strings.TrimSpace(string(out)), nil
 }

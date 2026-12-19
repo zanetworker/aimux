@@ -15,6 +15,7 @@ import (
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/modelproxy"
 	"github.com/zanetworker/aimux/internal/parts"
+	"github.com/zanetworker/aimux/internal/task/store"
 	"github.com/zanetworker/aimux/internal/task/worktree"
 )
 
@@ -412,6 +413,11 @@ func TestProxySessionEnv_AgainstAProxyThatAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("anthropic model: %v", err)
 	}
+	for _, unused := range []string{"ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"} {
+		if !slices.Contains(s.Env, unused) {
+			t.Errorf("%s is not removed: a provider key the session does not use", unused)
+		}
+	}
 	if !slices.Contains(s.Env, "ANTHROPIC_BASE_URL="+modelproxy.SessionBaseURL(port, envTestKey)) || !slices.Contains(s.Env, "ANTHROPIC_API_KEY") ||
 		!slices.Equal(s.Hidden, []string{envTestKey}) {
 		t.Fatalf("anthropic session = %+v", s)
@@ -463,5 +469,35 @@ func TestTasksStart_ABlockedEndingNamesTheWorktree(t *testing.T) {
 func TestInstalledProxyPort_TheStablePortWithoutAJob(t *testing.T) {
 	if got := installedProxyPort(t.TempDir()); got != modelproxy.StablePort {
 		t.Fatalf("port = %d, want %d", got, modelproxy.StablePort)
+	}
+}
+
+func TestTasksStart_ACrashedSessionExitsWithAnError(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	crash := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(crash, []byte("#!/bin/sh\ncat > /dev/null\necho boom >&2\nexit 3\n"), 0o700); err != nil { // #nosec G306 -- an executable test script
+		t.Fatal(err)
+	}
+	env.Claude = crash
+	t.Setenv("FAKE_ISSUE", `{"number":13,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "13"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	out, err := runTasks(t, env, "start")
+	if err == nil || !strings.Contains(out, "Ended: crashed") {
+		t.Fatalf("start = %q, %v; want the ending shown and an error, so the exit code says it failed", out, err)
+	}
+}
+
+func TestFailedEnding(t *testing.T) {
+	if err := failedEnding(store.EndBranchReady, nil); err != nil {
+		t.Errorf("a ready branch is not a failure: %v", err)
+	}
+	if err := failedEnding(store.EndCrashed, nil); err == nil || !strings.Contains(err.Error(), "waits to be tried again") {
+		t.Errorf("crashed, recorded: %v", err)
+	}
+	err := failedEnding(store.EndDeadline, errors.New("store gone"))
+	if err == nil || !strings.Contains(err.Error(), "ended deadline") || strings.Contains(err.Error(), "waits") {
+		t.Errorf("deadline, not recorded: %v; must not promise a retry", err)
 	}
 }

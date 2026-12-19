@@ -337,6 +337,9 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 		_, err := fmt.Fprintf(out, "No task is waiting for %s. Add one with: aimux tasks create <issue>\n", repo)
 		return err
 	}
+	// A crashed or timed-out session is a failure for whoever runs the command, though the task is safe and waits
+	// to be tried again: the exit code says so, after the result is shown.
+	err = errors.Join(err, failedEnding(res.Reason, err))
 	if asJSON {
 		return errors.Join(json.NewEncoder(out).Encode(map[string]any{"task": res.Task.ID, "issue": res.Task.Issue, "title": res.Task.Prompt,
 			"model": model, "session": res.Attempt.Session, "reason": res.Reason, "commit": res.Commit, "worktree": res.Worktree.Path, "branch": res.Worktree.Branch,
@@ -359,6 +362,20 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 		}
 	}
 	return err
+}
+
+// failedEnding is the error a crashed or timed-out session makes the command return, nil for any other ending.
+// It says the task waits to be tried again only when recorded is nil: when ending the attempt failed, the task
+// may still be claimed.
+func failedEnding(reason store.EndReason, recorded error) error {
+	if reason != store.EndCrashed && reason != store.EndDeadline {
+		return nil
+	}
+	ended := fmt.Errorf("the task's session ended %s", strings.ReplaceAll(string(reason), "_", " "))
+	if recorded != nil {
+		return ended
+	}
+	return fmt.Errorf("%w; it waits to be tried again", ended)
 }
 
 func short(commit string) string { return commit[:min(len(commit), 12)] }
@@ -405,6 +422,9 @@ func proxySessionEnv(port func() int, key func(context.Context) (string, error))
 		} else {
 			env = append(env, "ANTHROPIC_API_KEY")
 		}
+		// Keys for providers the session does not use: the harness would hold them for nothing.
+		// And custom headers, which could carry another gateway's credential through the proxy.
+		env = append(env, "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_CUSTOM_HEADERS")
 		return proxySession{Env: append(env, modelproxy.OtherProviderVars...), Hidden: []string{proxyKey}}, nil
 	}
 }

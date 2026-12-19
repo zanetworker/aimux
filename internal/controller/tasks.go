@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -88,11 +89,16 @@ func TaskFromIssue(is Issue, kind task.Kind, priority task.Priority) (store.NewT
 // (https, scp-like ssh, ssh://); ErrNotGitHub for any other address.
 func RepoFromRemote(address string) (string, error) {
 	rest, ok := "", false
-	for _, prefix := range []string{"https://github.com/", "http://github.com/", "git@github.com:", "ssh://git@github.com/"} {
-		if after, found := strings.CutPrefix(address, prefix); found {
-			rest, ok = after, true
-			break
+	if strings.Contains(address, "://") {
+		// A URL, perhaps with a user, a token or a port: its host decides.
+		u, err := url.Parse(address)
+		// No query or fragment: git prints the whole address when a fetch fails, and they can carry a token.
+		if err == nil && u.Hostname() == "github.com" && slices.Contains([]string{"https", "http", "ssh", "git"}, u.Scheme) &&
+			u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" {
+			rest, ok = strings.TrimPrefix(u.Path, "/"), true
 		}
+	} else {
+		rest, ok = strings.CutPrefix(address, "git@github.com:") // the scp-like form
 	}
 	parts := strings.Split(strings.TrimSuffix(strings.TrimSuffix(rest, "/"), ".git"), "/")
 	if !ok || len(parts) != 2 || parts[0] == "" || parts[1] == "" {
