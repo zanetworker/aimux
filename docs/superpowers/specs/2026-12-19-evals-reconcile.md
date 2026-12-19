@@ -2,7 +2,7 @@
 
 <!-- no-images: the eval design's 11-stage figure is the picture; this file reconciles text -->
 
-Status: draft for the owner's approval. Phase 0 of the eval design's build plan: one eval section that the main
+Status: approved by the owner on 2026-12-19. Phase 0 of the eval design's build plan: one eval section that the main
 design and the eval design agree on, with the open decisions settled.
 
 The two documents:
@@ -41,16 +41,25 @@ disagreed, this file says which way it went.
 | What gets compared | the owner's models (Fable, Opus, GPT) in his harness (lines 597 to 603, 654) | phase 6: RHOAI models with OpenClaw on OpenShift | Two tracks (decision 2): the catalog's comparison is A's phase 6 on the owner's own cases; RHOAI and OpenClaw is B |
 | Where evals start | the roadmap said "starting from stage 6a's labelled sets" | from the owner's corrections | Corrections. 6a's labels say what kind of work a task was, not whether it went wrong; they may later tag cases by kind. The roadmap line is fixed |
 
-## The eval design's open decisions (recommended answers, for approval)
+## The eval design's open decisions, answered (owner, 2026-12-19)
 
-1. **Detect during the move:** go straight to aimux in shadow mode beside the CL hook (phase 2 as planned), rather
-   than first making the CL hook write `corrections.jsonl`. Shadow mode covers Codex sessions; the CL hook does not.
-2. **Share the failure-type list with EvalHub and Harbor as task tags:** yes, so track B's results come back per
-   failure type.
-3. **`session-to-evals`:** split by job. aimux detects and reviews; `session-to-evals` keeps its extract and labels
-   for people without aimux, and its export is the one compiler of cases into Harbor tasks and EvalHub rubrics.
-4. **When to send the design to the main programme's session:** now; this file is that reconciliation.
-5. **Sunday runs on OpenShift:** no. Sunday stays local; comparisons on OpenShift run on demand (track B).
+1. **Detect: aimux is the main detector from the first day.** The owner reviews aimux's findings from the start. The
+   continuous-learning `SessionEnd` hook (`learnings.py enqueue` in `~/.claude/settings.json`) keeps running
+   silently as a backstop, and a weekly line names the corrections it found that aimux missed. When that line shows
+   no misses for a couple of weeks, the hook is removed. This replaces the eval design's shadow phase (phase 2), in
+   which CL stayed authoritative first. It needs archive retention (prerequisite 4), so a transcript can be read
+   again when the detector improves.
+2. **Failure types travel with every exported case**, as tags in whatever framework track B uses, so track B's
+   results come back per failure type. The list starts as CL's 21 types.
+3. **`session-to-evals` is the export layer.** aimux finds corrections, takes the owner's review, applies fixes and
+   replays cases; `session-to-evals` turns approved cases into the formats of the eval frameworks track B uses, and
+   keeps its extract and labels for people without aimux.
+4. **The main programme gets the design now**, through this file.
+5. **The weekly run stays local**; comparisons on other models and clusters run on demand (track B).
+
+**Track B's frameworks are not chosen.** The eval design names Harbor, EvalHub and MLflow; Inspect AI and others are
+candidates too. Track B starts with a survey of the current tools and picks on evidence; nothing in track A depends on
+the choice, since the cases are kept in aimux's own contracts and exported per framework.
 
 ## What the eval design needs from the main programme, as of 2026-12-19
 
@@ -63,9 +72,9 @@ disagreed, this file says which way it went.
 | 5 | aimux's own model calls (Detect, Cluster) in the ledger with their cost | missing | `internal/llm` records calls in `~/.aimux/data/usage.jsonl`, not the ledger |
 | 6 | A scheduled run | missing | no scheduler in aimux (roadmap 8a); CL's Sunday job is a launchd job outside aimux |
 
-Phase 1 (contracts) needs only 1. Phase 2 (detect in shadow) needs 2 (Claude Code's part is enough to start; Codex
-follows), 4 and 5. The Sunday run (phase 5) needs 6, or keeps calling an aimux command from the existing launchd job.
-Exports (phase 4) need 3.
+Phase 1 (contracts) needs only 1. Detection (phase 2) needs 2 (Claude Code's part is enough to start; Codex follows),
+4 and 5. With aimux the main detector from the first day (decision 1), archive retention (4) comes right after phase 1. The
+weekly run (phase 5) needs 6, or keeps calling an aimux command from the existing launchd job. Exports (phase 4) need 3.
 
 ## The owner's experience
 
