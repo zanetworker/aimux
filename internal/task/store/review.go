@@ -42,32 +42,44 @@ type Review struct {
 	Model    string
 	Verdict  Verdict
 	Findings []Finding
+	Stop     Stop // why the loop stopped at this review with P0 or P1 findings still open; "" when it went on
 }
 
-// Review rounds go on only while P0 or P1 findings remain: up to minRounds, and up to maxRounds while each review
-// finds fewer than the one before.
+// Stop is why the review loop stopped although P0 or P1 findings remained.
+type Stop string
+
 const (
-	minRounds = 3
-	maxRounds = 5
+	StopStuck   Stop = "stuck"   // a P0 or P1 the fix was asked to fix came back
+	StopCeiling Stop = "ceiling" // MaxRounds reviews
 )
 
-// anotherRound says whether a fix may follow reviews whose blocking counts were blocking, oldest first.
-func anotherRound(blocking []int) bool {
-	n := len(blocking)
-	if n < minRounds {
-		return true
+// MaxRounds is the most review rounds a task gets, whatever they find.
+const MaxRounds = 10
+
+// stuckLines is how near, in the same file, a finding must be to one the round before to count as the same.
+const stuckLines = 20
+
+// stuck says whether a blocking finding of now is one of before's, the round the fix answered: the same file,
+// within stuckLines lines.
+func stuck(before, now []Finding) bool {
+	for _, n := range now {
+		for _, b := range before {
+			// A finding with no line (0) cannot be placed, so it is never taken for the same one.
+			if n.blocking() && b.blocking() && n.File != "" && n.File == b.File && n.Line > 0 && b.Line > 0 && abs(n.Line-b.Line) <= stuckLines {
+				return true
+			}
+		}
 	}
-	falling := true
-	for i := 1; i < n; i++ {
-		falling = falling && blocking[i] < blocking[i-1]
-	}
-	return falling && n < maxRounds
+	return false
 }
 
-// EndReview ends an active review attempt with its findings and moves the task on: nothing blocking approves
-// it (it waits for the owner); a P0 or P1 sends it back for a fix while rounds remain, and to the owner when
-// none do. It is refused for a finding outside P0 to P3 or without a summary (ErrInvalid), an attempt that is
-// not a review (ErrInvalid), and an attempt no longer active or of another generation (ErrStale).
+func abs(n int) int { return max(n, -n) }
+
+// EndReview ends an active review attempt with its findings and moves the task on: nothing blocking approves it
+// (it waits for the owner); a P0 or P1 sends it back for a fix, unless the loop stops, and the task goes to the
+// owner with why (Review.Stop): stuck (a blocking finding of the round before came back) or the ceiling of
+// MaxRounds rounds. It is refused for a finding outside P0 to P3 or without a summary (ErrInvalid), an attempt
+// that is not a review (ErrInvalid), and an attempt no longer active or of another generation (ErrStale).
 func (s *Store) EndReview(ctx context.Context, attemptID string, generation int, head string, findings []Finding) (Review, error) {
 	blocking := 0
 	for _, f := range findings {
@@ -105,23 +117,27 @@ func (s *Store) EndReview(ctx context.Context, attemptID string, generation int,
 	if Step(step) != StepReview {
 		return Review{}, fmt.Errorf("%w: attempt %s is a %s, not a review", ErrInvalid, attemptID, step)
 	}
-	counts, err := blockingCounts(ctx, tx, r.TaskID)
+	rounds, before, err := lastFindings(ctx, tx, r.TaskID)
 	if err != nil {
 		return Review{}, err
 	}
-	counts = append(counts, blocking)
-	r.Round = len(counts)
+	r.Round = rounds + 1
 	next := task.StatusApproved
 	r.Verdict = VerdictApprove
-	switch {
-	case blocking == 0:
-	case anotherRound(counts):
+	if blocking > 0 {
 		r.Verdict, next = VerdictChanges, task.StatusPending
-	default:
-		r.Verdict, next = VerdictChanges, task.StatusBlocked
+		switch {
+		case stuck(before, findings):
+			r.Stop = StopStuck
+		case r.Round >= MaxRounds:
+			r.Stop = StopCeiling
+		}
+		if r.Stop != "" {
+			next = task.StatusBlocked
+		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO review (attempt, task, round, model, verdict, findings, blocking, at, head) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		attemptID, r.TaskID, r.Round, r.Model, string(r.Verdict), string(data), blocking, now.UnixNano(), head); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO review (attempt, task, round, model, verdict, findings, blocking, at, head, stop) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		attemptID, r.TaskID, r.Round, r.Model, string(r.Verdict), string(data), blocking, now.UnixNano(), head, string(r.Stop)); err != nil {
 		return Review{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE attempt SET ended_at = ?, end_reason = ? WHERE id = ?`, now.UnixNano(), string(EndReviewed), attemptID); err != nil {
@@ -139,26 +155,22 @@ func (s *Store) EndReview(ctx context.Context, attemptID string, generation int,
 	return r, tx.Commit()
 }
 
-func blockingCounts(ctx context.Context, tx *sql.Tx, taskID string) ([]int, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT blocking FROM review WHERE task = ? ORDER BY round`, taskID)
-	if err != nil {
-		return nil, err
+func lastFindings(ctx context.Context, tx *sql.Tx, taskID string) (rounds int, last []Finding, err error) {
+	var data sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(*), (SELECT findings FROM review WHERE task = ? ORDER BY round DESC LIMIT 1)
+		FROM review WHERE task = ?`, taskID, taskID).Scan(&rounds, &data)
+	if err != nil || !data.Valid {
+		return rounds, nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	var out []int
-	for rows.Next() {
-		var n int
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		out = append(out, n)
+	if err := json.Unmarshal([]byte(data.String), &last); err != nil {
+		return rounds, nil, fmt.Errorf("the last review's findings: %w", err)
 	}
-	return out, rows.Err()
+	return rounds, last, nil
 }
 
 // Reviews returns a task's reviews, first round first.
 func (s *Store) Reviews(ctx context.Context, taskID string) ([]Review, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT attempt, round, model, verdict, findings, head FROM review WHERE task = ? ORDER BY round`, taskID)
+	rows, err := s.db.QueryContext(ctx, `SELECT attempt, round, model, verdict, findings, head, stop FROM review WHERE task = ? ORDER BY round`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -166,11 +178,11 @@ func (s *Store) Reviews(ctx context.Context, taskID string) ([]Review, error) {
 	var out []Review
 	for rows.Next() {
 		r := Review{TaskID: taskID}
-		var verdict, findings string
-		if err := rows.Scan(&r.Attempt, &r.Round, &r.Model, &verdict, &findings, &r.Head); err != nil {
+		var verdict, findings, stop string
+		if err := rows.Scan(&r.Attempt, &r.Round, &r.Model, &verdict, &findings, &r.Head, &stop); err != nil {
 			return nil, err
 		}
-		r.Verdict = Verdict(verdict)
+		r.Verdict, r.Stop = Verdict(verdict), Stop(stop)
 		if err := json.Unmarshal([]byte(findings), &r.Findings); err != nil {
 			return nil, fmt.Errorf("review %s: findings: %w", r.Attempt, err)
 		}

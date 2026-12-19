@@ -204,7 +204,14 @@ func why(t task.Task, history []store.AttemptRecord, reviews []store.Review, v *
 		case last.Detail != "":
 			return "Blocked: " + last.Detail
 		case len(reviews) > 0 && open > 0:
-			return fmt.Sprintf("The review rounds are used up; round %d still has %d P0/P1 open.", reviews[len(reviews)-1].Round, open)
+			last := reviews[len(reviews)-1]
+			switch last.Stop {
+			case store.StopStuck:
+				return fmt.Sprintf("Stuck: a P0/P1 the last fix was asked to fix came back in round %d (%d P0/P1 open), so more rounds would not help.", last.Round, open)
+			case store.StopCeiling:
+				return fmt.Sprintf("Stopped after %d rounds, the most a task gets; round %d still has %d P0/P1 open.", store.MaxRounds, last.Round, open)
+			}
+			return fmt.Sprintf("The review rounds are used up; round %d still has %d P0/P1 open.", last.Round, open)
 		}
 		return "Blocked; aimux tasks retry puts it back in its queue."
 	case task.StatusApproved:

@@ -311,3 +311,18 @@ func TestApprovalCurrent(t *testing.T) {
 		t.Error("no clone counted as current")
 	}
 }
+
+// A loop that stopped with P0 or P1 findings open says why: stuck, the budget, or the ceiling.
+func TestTaskView_WhyTheLoopStopped(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	for stop, want := range map[store.Stop]string{
+		store.StopStuck:   "came back",
+		store.StopCeiling: "10 rounds",
+	} {
+		reviews[2].Stop = stop
+		v := TaskView(tk, h, reviews, TaskBranch{Exists: true}, nil)
+		if !strings.Contains(v.Why, want) || !strings.Contains(v.Why, "round 3") {
+			t.Errorf("%s: why = %q, want it to say %q", stop, v.Why, want)
+		}
+	}
+}

@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/modelproxy"
@@ -542,7 +544,7 @@ func TestTasksStart_AReadyBranchIsReviewedAndShown(t *testing.T) {
 	}
 	id, _ := res["task"].(string)
 	got, err := runTasks(t, env, "get", id)
-	if err != nil || !strings.Contains(got, "gpt-6.3-astra · approved: 1 P3") || !strings.Contains(got, "Findings of round 1") ||
+	if err != nil || !strings.Contains(got, "gpt-6.3-astra · - · approved: 1 P3") || !strings.Contains(got, "Findings of round 1") ||
 		!strings.Contains(got, "P3  app.go:1\n      a nit") || !strings.Contains(got, "ready to merge") || !strings.Contains(got, "Merge this reviewed commit into main yourself") {
 		t.Fatalf("get = %q, %v", got, err)
 	}
@@ -594,7 +596,8 @@ func TestTasksRetry_ABlockedTaskGoesBackInTheQueue(t *testing.T) {
 	if list, _ := runTasks(t, env, "--json"); !strings.Contains(list, `"status":"waiting"`) {
 		t.Fatalf("after retry: %s", list)
 	}
-	if _, err := runTasks(t, env, "retry", id); err == nil || !strings.Contains(err.Error(), "not waiting for you") {
+	// A task already waiting needs no retry: say what it waits for and what runs it, not a store error.
+	if _, err := runTasks(t, env, "retry", id); err == nil || !strings.Contains(err.Error(), id+" is already waiting for a fix; run it with: aimux tasks start") {
 		t.Fatalf("retry of a waiting task: err = %v", err)
 	}
 	if _, err := runTasks(t, env, "retry", "t-nope"); err == nil || !strings.Contains(err.Error(), "no task") {
@@ -619,7 +622,9 @@ func TestTasksStart_AfterAReviewTheOutcomeIsNamed(t *testing.T) {
 	}
 }
 
-func TestTasksStart_AfterTheLastRoundItSaysTheTaskNeedsYou(t *testing.T) {
+// A review that finds again what the fix before it was asked to fix stops the loop: the task needs you, and
+// start says why, from the task screen.
+func TestTasksStart_AStuckLoopSaysTheTaskNeedsYou(t *testing.T) {
 	env := tasksRig(t, reviewConfig)
 	env.ProxyEnv = func(context.Context, parts.PartSettings, string) (proxySession, error) { return proxySession{}, nil }
 	t.Setenv("FAKE_ISSUE", `{"number":33,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
@@ -627,7 +632,7 @@ func TestTasksStart_AfterTheLastRoundItSaysTheTaskNeedsYou(t *testing.T) {
 		t.Fatalf("create: %v\n%s", err, out)
 	}
 	var out string
-	for round := 1; round <= 3; round++ {
+	for round := 1; round <= 2; round++ {
 		t.Setenv("FAKE_REVIEW", "")
 		t.Setenv("FAKE_LINE", fmt.Sprint(round)) // each fix changes something new
 		if o, err := runTasks(t, env, "start"); err != nil {
@@ -638,10 +643,23 @@ func TestTasksStart_AfterTheLastRoundItSaysTheTaskNeedsYou(t *testing.T) {
 		if err != nil {
 			t.Fatalf("review %d: %v\n%s", round, err, o)
 		}
+		if round == 1 && !strings.Contains(o, "Back to a fix") {
+			t.Fatalf("after round 1 = %q, want another fix", o)
+		}
 		out = o
 	}
-	if !strings.Contains(out, "Needs you: the review rounds are used up") || !strings.Contains(out, "aimux tasks retry") {
-		t.Fatalf("after the third round = %q", out)
+	if !strings.Contains(out, "Needs you. Stuck:") || !strings.Contains(out, "came back in round 2") || !strings.Contains(out, "aimux tasks get") {
+		t.Fatalf("after round 2 = %q", out)
+	}
+	if list, _ := runTasks(t, env, "--json"); !strings.Contains(list, `"status":"needs you"`) {
+		t.Errorf("list = %s", list)
+	}
+	var id string
+	if list, _ := runTasks(t, env, "--json"); strings.Contains(list, `"id":"`) {
+		id = strings.SplitN(strings.SplitN(list, `"id":"`, 2)[1], `"`, 2)[0]
+	}
+	if got, _ := runTasks(t, env, "get", id, "--json"); !strings.Contains(got, `"stop":"stuck"`) {
+		t.Errorf("get --json = %s; want the last review's stop", got)
 	}
 }
 
@@ -764,5 +782,70 @@ func TestTasksRetry_AnApprovalThatNoLongerCoversTheBranch(t *testing.T) {
 	out, err := runTasks(t, env, "retry", tk.ID, "--json")
 	if err != nil || !strings.Contains(out, `"status":"ready for review"`) {
 		t.Errorf("retry = %s, %v; want it back for a review, as JSON", out, err)
+	}
+}
+
+// start says what it is about to run before the session starts: the task, the step, the model, where, how long
+// it may take, and how to follow and stop it.
+func TestTasksStart_SaysWhatItRuns(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	t.Setenv("FAKE_ISSUE", `{"number":35,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "35"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	out, err := runTasks(t, env, "start")
+	if err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	first := strings.SplitN(out, "\n", 3)
+	if len(first) < 2 || !strings.HasPrefix(first[0], "Fixing #35 on claude-opus-5-5 in ") || !strings.Contains(first[0], "(stops after 30m)") ||
+		!strings.HasPrefix(first[1], "Follow it: aimux timeline ") || !strings.Contains(first[1], "Stop it: Ctrl+C") {
+		t.Errorf("start began with:\n%s", out)
+	}
+	if out, err := runTasks(t, env, "start", "--json"); err == nil && strings.Contains(out, "Fixing #") {
+		t.Errorf("--json printed the start line: %s", out)
+	}
+}
+
+// heartbeat says a session still runs every interval, and stops when told.
+func TestHeartbeat(t *testing.T) {
+	was := heartbeatEvery
+	heartbeatEvery = 5 * time.Millisecond
+	defer func() { heartbeatEvery = was }()
+	var b lockedBuffer
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() { heartbeat(&b, done, time.Now()); close(stopped) }()
+	time.Sleep(30 * time.Millisecond)
+	close(done)
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("heartbeat did not stop")
+	}
+	if n := strings.Count(b.String(), "still running"); n < 2 {
+		t.Errorf("%d lines in 30 ms at 5 ms: %q", n, b.String())
+	}
+}
+
+// lockedBuffer is a bytes.Buffer two goroutines may write to.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// A timeout reads as it was given: 30m, 1m30s, 2h.
+func TestTimeoutWords(t *testing.T) {
+	for d, want := range map[time.Duration]string{30 * time.Minute: "30m", 90 * time.Second: "1m30s", 2 * time.Hour: "2h", 45 * time.Second: "45s", time.Hour + time.Minute: "1h1m"} {
+		if got := timeoutWords(d); got != want {
+			t.Errorf("timeoutWords(%s) = %q, want %q", d, got, want)
+		}
 	}
 }

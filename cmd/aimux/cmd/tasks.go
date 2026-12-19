@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -276,6 +277,11 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	if !homeOK(env) {
 		return errNoHome
 	}
+	// Progress is written while a task is claimed: a reader that went away (aimux tasks start | head) must make
+	// those writes fail, not kill the runner before it ends the attempt. Asking for SIGPIPE does that.
+	broken := make(chan os.Signal, 1)
+	signal.Notify(broken, syscall.SIGPIPE)
+	defer signal.Stop(broken)
 	// Ctrl+C or a stop ends the session and its children and frees the task, rather than leaving them running.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -338,7 +344,22 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	r := &runner.Runner{Store: st, Repo: repo, Worktrees: &worktree.Manager{Root: root, Clone: clone}, Host: host,
 		Binary: env.Claude, Timeout: timeout, PassEnv: env.PassEnv, Model: model, Env: sessionEnv, Hidden: hidden, ReviewModel: reviewModel, ReviewEnv: reviewEnv,
 		Vendor: func(m string) string { return controller.Vendor(proxy, m) }}
+	// Say what runs before it runs, then that it still does, every minute: a session takes minutes and is silent.
+	done := make(chan struct{})
+	var beating sync.WaitGroup
+	if !asJSON {
+		r.OnStart = func(res runner.Result) {
+			writeStarting(out, res, timeout, env.Home)
+			beating.Add(1)
+			go func() {
+				defer beating.Done()
+				heartbeat(out, done, time.Now())
+			}()
+		}
+	}
 	res, err := r.RunNext(ctx)
+	close(done)
+	beating.Wait() // nothing else writes until it has stopped
 	if errors.Is(err, runner.ErrNoTask) {
 		if asJSON {
 			return json.NewEncoder(out).Encode(map[string]any{"reason": "no_task", "repo": repo})
@@ -372,7 +393,11 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 			_, _ = fmt.Fprintf(out, "Ready to merge: read it with git -C %s log -p origin/main..HEAD\n", res.Worktree.Path)
 		default:
 			if statusOf(ctx, st, res.Task.ID) == task.StatusBlocked {
-				_, _ = fmt.Fprintf(out, "Needs you: the review rounds are used up with findings still open. Read the branch, then: aimux tasks retry %s\n", res.Task.ID)
+				why := "the review loop stopped with findings still open."
+				if v, err := readTaskScreen(ctx, env, st, res.Task.ID, false); err == nil {
+					why = v.Why
+				}
+				_, _ = fmt.Fprintf(out, "Needs you. %s\nSee it all: aimux tasks get %s\n", why, res.Task.ID)
 			} else {
 				_, _ = fmt.Fprintln(out, "Back to a fix: the next aimux tasks start answers these findings")
 			}
@@ -494,7 +519,7 @@ func reviewJSON(r *store.Review) any {
 	if r == nil {
 		return nil
 	}
-	return map[string]any{"round": r.Round, "model": r.Model, "verdict": r.Verdict, "commit": r.Head, "findings": r.Findings}
+	return map[string]any{"round": r.Round, "model": r.Model, "verdict": r.Verdict, "commit": r.Head, "findings": r.Findings, "stop": r.Stop}
 }
 
 func newTasksGetCmd(env tasksEnv) *cobra.Command {
@@ -605,8 +630,8 @@ const tasksStartHelp = `Runs the next step of this repository's most urgent task
   session ends, aimux commits its changes to the task's branch.
 - otherwise, with the review role set, a ready fix's review: Claude Code on the review role's model (another
   vendor's than the fix's), in a disposable checkout of the fix's commit. Its P0 or P1 findings send the task
-  back for a fix; whatever it changes is thrown away.
-Nothing is pushed.`
+  back for a fix, until a finding the fix was asked to fix comes back, or ten rounds; then it needs you. Whatever the review changes is thrown away.
+It says what it runs before the session starts, and once a minute while it runs. Nothing is pushed.`
 
 // statusOf is a task's status now, "" when it cannot be read.
 func statusOf(ctx context.Context, st *store.Store, id string) task.Status {
@@ -640,8 +665,19 @@ On an approved task whose branch moved since its review, retry asks for a review
 			if err != nil {
 				return err
 			}
-			if v.Task.Status == task.StatusApproved && !v.Moved {
-				return fmt.Errorf("%s is approved at the commit its branch is at; nothing to retry", id)
+			switch v.Task.Status {
+			case task.StatusApproved:
+				if !v.Moved {
+					return fmt.Errorf("%s is approved at the commit its branch is at; nothing to retry", id)
+				}
+			case task.StatusPending:
+				return fmt.Errorf("%s is already waiting for a fix; run it with: aimux tasks start", id)
+			case task.StatusInProgress:
+				return fmt.Errorf("%s is already waiting for a review; run it with: aimux tasks start", id)
+			case task.StatusClaimed:
+				return fmt.Errorf("%s is running now; see it with: aimux tasks get %s", id, id)
+			case task.StatusCompleted, task.StatusDead:
+				return fmt.Errorf("%s is %s; nothing to retry", id, controller.TaskStatusWord(v.Task.Status))
 			}
 			if v.Task.Status == task.StatusApproved {
 				err = st.ReviewAgain(ctx, id)
@@ -708,4 +744,45 @@ its branch is kept, so any work on it can still be read or merged by hand. A tas
 	}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the result as JSON")
 	return cmd
+}
+
+// writeStarting says what a task session is about to do: the step, the issue, the model and where, how long it
+// may take, and how to follow and stop it.
+func writeStarting(out io.Writer, res runner.Result, timeout time.Duration, home string) {
+	verb := "Fixing"
+	if res.Attempt.Step == store.StepReview {
+		verb = "Reviewing"
+	}
+	where := taskScreen{homeDir: home}.home(res.Worktree.Path)
+	_, _ = fmt.Fprintf(out, "%s #%d on %s in %s (stops after %s)\n", verb, res.Task.Issue, modelName(res.Attempt.Model), where,
+		timeoutWords(timeout))
+	_, _ = fmt.Fprintf(out, "Follow it: aimux timeline %s    Stop it: Ctrl+C\n", res.Attempt.Session)
+}
+
+// heartbeatEvery is how often heartbeat says a session still runs.
+var heartbeatEvery = time.Minute
+
+// heartbeat writes a line every heartbeatEvery until done closes, so a long session is not taken for a hang.
+func heartbeat(out io.Writer, done <-chan struct{}, started time.Time) {
+	tick := time.NewTicker(heartbeatEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case now := <-tick.C:
+			_, _ = fmt.Fprintf(out, "  still running, %s\n", now.Sub(started).Round(time.Minute))
+		}
+	}
+}
+
+// timeoutWords is a duration as it was likely given: 30m, 1m30s, 2h, 1h1m.
+func timeoutWords(d time.Duration) string {
+	s := d.String()
+	for _, zero := range []string{"m0s", "h0m"} {
+		if strings.HasSuffix(s, zero) {
+			s = strings.TrimSuffix(s, zero[1:])
+		}
+	}
+	return s
 }

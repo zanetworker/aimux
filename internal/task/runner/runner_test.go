@@ -1177,3 +1177,23 @@ func TestRunNext_ASessionThatNeverStartedLeavesNothingToKeep(t *testing.T) {
 		t.Fatalf("a commit was made for a session that never ran: %q", log)
 	}
 }
+
+// OnStart is told what is about to run, once, before the session starts: the task, the step, the model and where.
+func TestRunNext_OnStartBeforeTheSession(t *testing.T) {
+	g := newRig(t, "edit")
+	tk := g.add(t, 1, task.P2)
+	var seen []Result
+	g.r.OnStart = func(res Result) {
+		if _, err := os.Stat(filepath.Join(res.Worktree.Path, "app.go")); err != nil {
+			t.Errorf("worktree not ready at OnStart: %v", err)
+		}
+		seen = append(seen, res)
+	}
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBranchReady {
+		t.Fatalf("RunNext = %s, %v", res.Reason, err)
+	}
+	if len(seen) != 1 || seen[0].Task.ID != tk.ID || seen[0].Attempt.Step != store.StepFix || seen[0].Attempt.Model != g.r.Model || seen[0].Attempt.Session == "" {
+		t.Errorf("OnStart saw %+v", seen)
+	}
+}
