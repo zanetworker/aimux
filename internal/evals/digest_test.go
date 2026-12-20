@@ -154,3 +154,13 @@ func TestReadingTurns(t *testing.T) {
 		t.Error("the detector's digest now keeps line breaks")
 	}
 }
+
+// A reading reply of exactly the limit is kept whole.
+func TestReadingTurns_AtTheLimit(t *testing.T) {
+	exact := strings.Repeat("z", readingReply)
+	turns, _ := ReadingTurns(strings.NewReader(`{"type":"user","promptSource":"typed","message":{"content":"q"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"` + exact + `"}]}}`))
+	if turns[0].Replies[0] != exact {
+		t.Errorf("a reply of exactly %d runes was cut to %d", readingReply, len([]rune(turns[0].Replies[0])))
+	}
+}

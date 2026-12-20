@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,5 +154,68 @@ func TestReadCorrectionContext_KeepsExcerpt(t *testing.T) {
 	c.WrongResponse.Excerpt = "Read: /x/b.md"
 	if got := ReadCorrectionContext(c, open); got.Excerpt != "Read: /x/b.md" {
 		t.Errorf("excerpt %q, want the tool call kept", got.Excerpt)
+	}
+}
+
+// Two owner turns open with the same words: the one at the correction's recorded time is the correction; without a
+// time that settles it, an ambiguous match keeps the recorded words.
+func TestReadCorrectionContext_AmbiguousSaid(t *testing.T) {
+	projects := t.TempDir()
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, t.TempDir())
+	twice := contextTranscript + `{"type":"user","promptSource":"typed","timestamp":"2026-12-19T10:05:00Z","message":{"role":"user","content":"but in the tui will I see the corrections? and the fixes"}}
+{"type":"assistant","timestamp":"2026-12-19T10:05:03Z","message":{"content":[{"type":"text","text":"The second answer."}]}}
+`
+	c := contextCorrection(ptr("2"))
+	writeContextTranscript(t, projects, "-x-aimux", c.SessionID, twice)
+	c.CapturedAt = time.Date(2026, 12, 19, 10, 5, 0, 0, time.UTC)
+	if got := ReadCorrectionContext(c, open); got.Then != "The second answer." {
+		t.Errorf("at 10:05 the correction is the second turn; then %q", got.Then)
+	}
+	c.CapturedAt = time.Date(2026, 12, 19, 11, 0, 0, 0, time.UTC) // matches neither turn's time
+	if got := ReadCorrectionContext(c, open); got.YouSaid != c.Said.Text || got.Then != "" {
+		t.Errorf("ambiguous: said %q then %q; want the recorded words, no follow-up", got.YouSaid, got.Then)
+	}
+}
+
+type failingReader struct{ data *strings.Reader }
+
+func (f failingReader) Read(p []byte) (int, error) {
+	if f.data.Len() == 0 {
+		return 0, errors.New("disk went away")
+	}
+	return f.data.Read(p)
+}
+
+// The edges: turn 0 is no turn; the last turn is found; a transcript that cannot be read to its end says so; the
+// agent's follow-up is cut after exactly thenLimit runes.
+func TestReadCorrectionContext_Edges(t *testing.T) {
+	projects := t.TempDir()
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, t.TempDir())
+	c := contextCorrection(ptr("0"))
+	writeContextTranscript(t, projects, "-x-aimux", c.SessionID, contextTranscript)
+	if got := ReadCorrectionContext(c, open); got.Found || !strings.Contains(got.Missing, "not a turn number") {
+		t.Errorf("turn 0: %+v", got)
+	}
+	c.TurnID = ptr("3") // the last turn of the transcript
+	if got := ReadCorrectionContext(c, open); !got.Found || got.Asked != "but in the tui will I see the corrections?" {
+		t.Errorf("the last turn: %+v", got)
+	}
+	broken := func(string) (io.ReadCloser, error) {
+		return io.NopCloser(failingReader{strings.NewReader(contextTranscript)}), nil
+	}
+	c.TurnID = ptr("9")
+	if got := ReadCorrectionContext(c, broken); got.Found || !strings.Contains(got.Missing, "could not be read") {
+		t.Errorf("a broken read past the turn: %+v", got)
+	}
+	for _, n := range []int{thenLimit, thenLimit + 1} {
+		long := strings.Repeat("w", n)
+		body := strings.Replace(contextTranscript, "You are right, the TUI shows them.", long, 1)
+		writeContextTranscript(t, projects, "-x-aimux", c.SessionID, body)
+		c.TurnID = ptr("2")
+		got := ReadCorrectionContext(c, open)
+		cut := strings.HasSuffix(got.Then, "...")
+		if (n > thenLimit) != cut || (cut && len([]rune(got.Then)) != thenLimit+3) {
+			t.Errorf("a follow-up of %d runes: cut %v, %d runes", n, cut, len([]rune(got.Then)))
+		}
 	}
 }

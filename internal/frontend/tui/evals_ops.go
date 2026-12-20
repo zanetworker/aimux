@@ -88,7 +88,10 @@ type evalsTypesMsg struct {
 	err   error
 }
 
-type evalsReviewedMsg struct{ err error }
+type evalsReviewedMsg struct {
+	err     error
+	decided string // the correction being read when the decision was made, or ""
+}
 
 type evalsContextMsg struct {
 	key string
@@ -184,8 +187,8 @@ func (a App) evalsMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.evalsView.ClearMarks()
 		// Reading a pattern, a decided correction stays in the list, so the next one is opened; the queue drops it
 		// by itself.
-		if a.evalsView.Reading() && a.evalsView.Level() == views.EvalsPattern {
-			a.evalsView.AdvancePast(a.evalsView.ReadingKey())
+		if m.decided != "" && a.evalsView.Reading() && a.evalsView.Level() == views.EvalsPattern {
+			a.evalsView.AdvancePast(m.decided) // moves on only if that correction is still on the row
 		}
 		return a, a.readEvals()
 	}
@@ -198,8 +201,8 @@ func (a App) review(verdict string, failureType, kind *string) tea.Cmd {
 	if len(keys) == 0 || a.evalsReader == nil {
 		return nil
 	}
-	r := *a.evalsReader
-	return func() tea.Msg { return evalsReviewedMsg{r.Review(keys, verdict, failureType, kind)} }
+	r, decided := *a.evalsReader, a.evalsView.ReadingKey()
+	return func() tea.Msg { return evalsReviewedMsg{err: r.Review(keys, verdict, failureType, kind), decided: decided} }
 }
 
 // evalsKey handles a key on the Evals view; handled is false for keys the app's own switch takes (Esc, quit).

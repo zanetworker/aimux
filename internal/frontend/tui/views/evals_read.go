@@ -116,7 +116,7 @@ func (v *EvalsView) readingLines() []string {
 		body = append(body, "", section("THEN THE AGENT"))
 		body = append(body, markdownWrapped(ctx.Then, width-2)...)
 	}
-	question := []string{"", section(fmt.Sprintf("IS THIS A %s MISTAKE?", plain(ft))),
+	question := []string{"", section(fmt.Sprintf("IS THIS A %s MISTAKE?", plain(label))),
 		"  " + systemWarnStyle.Render("y keep") + healthDimStyle.Render(" (a real mistake)   ") + "x drop" + healthDimStyle.Render(" (not one)   ") +
 			"t other type" + healthDimStyle.Render("   j/k next/previous   J/K scroll   Esc list")}
 	// The header and the question stay; the body scrolls between them.

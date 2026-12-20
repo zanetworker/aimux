@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"time"
 	"errors"
 	"fmt"
 	"io"
@@ -96,7 +97,7 @@ func ReadCorrectionContext(c evals.Correction, open func(session string) (io.Rea
 	if ex := normalized(c.WrongResponse.Excerpt); ex != "" && !strings.Contains(normalized(out.Answer), strings.TrimSuffix(ex, "...")) {
 		out.Excerpt = c.WrongResponse.Excerpt
 	}
-	if said, ok := saidTurn(turns, n, c.Said.Text); ok {
+	if said, ok := saidTurn(turns, n, c.Said.Text, c.CapturedAt); ok {
 		out.YouSaid = said.User
 		then := strings.Join(said.Replies, "\n\n")
 		if r := []rune(then); len(r) > thenLimit {
@@ -107,10 +108,11 @@ func ReadCorrectionContext(c evals.Correction, open func(session string) (io.Rea
 	return out
 }
 
-// saidTurn is the owner's turn after n where the correction was made: the first of the owner's own turns whose words
-// hold the recorded correction's start. No match leaves the recorded words, with no follow-up: a guess could put
-// someone else's words, or a system message, in the owner's mouth.
-func saidTurn(turns []evals.Turn, n int, said string) (evals.Turn, bool) {
+// saidTurn is the owner's turn after n where the correction was made: among the owner's own turns whose words hold
+// the recorded correction's start, the one at the time the correction was captured, else the only one. Anything
+// less certain leaves the recorded words with no follow-up: a guess could put other words, or a system message, in
+// the owner's mouth.
+func saidTurn(turns []evals.Turn, n int, said string, at time.Time) (evals.Turn, bool) {
 	head := []rune(normalized(said))
 	if len(head) > 40 {
 		head = head[:40]
@@ -118,10 +120,17 @@ func saidTurn(turns []evals.Turn, n int, said string) (evals.Turn, bool) {
 	if len(head) == 0 {
 		return evals.Turn{}, false
 	}
+	var matches []evals.Turn
 	for _, t := range turns[n:] {
 		if t.Owner && strings.Contains(normalized(t.User), string(head)) {
-			return t, true
+			if !at.IsZero() && !t.At.IsZero() && t.At.Sub(at).Abs() < 2*time.Second {
+				return t, true
+			}
+			matches = append(matches, t)
 		}
+	}
+	if len(matches) == 1 { // the only turn that fits; two or more need the time to tell them apart
+		return matches[0], true
 	}
 	return evals.Turn{}, false
 }

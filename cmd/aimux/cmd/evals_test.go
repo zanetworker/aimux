@@ -600,3 +600,28 @@ func TestWriteReviewItem_PlainTools(t *testing.T) {
 		t.Errorf("a terminal control was printed: %q", b.String())
 	}
 }
+
+// The answer is cut after exactly reviewAnswerLines lines; the question is never cut; blank lines stay blank.
+func TestWriteReviewItem_Limits(t *testing.T) {
+	var b strings.Builder
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Answer: strings.Repeat("l\n", reviewAnswerLines)})
+	if strings.Contains(b.String(), "more lines") || strings.Count(b.String(), "  l\n") != reviewAnswerLines {
+		t.Errorf("an answer of exactly %d lines was cut:\n%s", reviewAnswerLines, b.String())
+	}
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Answer: strings.Repeat("l\n", reviewAnswerLines+1)})
+	if !strings.Contains(b.String(), "(1 more lines)") {
+		t.Errorf("one line over was not cut:\n%s", b.String())
+	}
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Asked: strings.Repeat("q ", 10), Answer: "a\n\nb"})
+	if !strings.Contains(b.String(), "  a\n\n  b\n") {
+		t.Errorf("blank line not kept blank: %q", b.String())
+	}
+	long := strings.TrimSpace(strings.Repeat("q\n", reviewAnswerLines+5))
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Asked: long, Answer: "a"})
+	if strings.Contains(b.String(), "more lines") {
+		t.Errorf("the question was cut:\n%s", b.String())
+	}
+}

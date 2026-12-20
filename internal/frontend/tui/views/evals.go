@@ -124,12 +124,13 @@ func (v *EvalsView) SetCorrections(list controller.CorrectionList, reviews map[s
 		}
 	}
 	v.row = min(v.row, max(len(v.items)-1, 0))
-	if v.advance != "" && v.row < len(v.items) && v.items[v.row].CaseKey == v.advance && v.row+1 < len(v.items) {
+	if v.advance != "" && v.picking == nil && v.row < len(v.items) && v.items[v.row].CaseKey == v.advance && v.row+1 < len(v.items) {
 		v.row++
 	}
 	v.advance = ""
 	if v.row >= len(v.items) || v.items[v.row].CaseKey != selected {
 		v.ctx, v.ctxKey, v.detail = nil, "", 0 // another correction took the row
+		v.picking = nil                        // a type chosen now would land on it
 	}
 	for k := range v.marked {
 		if !v.has(k) {

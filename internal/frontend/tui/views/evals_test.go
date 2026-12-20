@@ -516,3 +516,20 @@ func TestMarkdownWrapped_HardBreak(t *testing.T) {
 		t.Errorf("text repeated: %q", got)
 	}
 }
+
+// While the type picker is open the row never moves under it: no advance, and if its correction leaves the row
+// the picker closes, so a type is never set on another correction.
+func TestEvalsView_PickerHoldsItsCorrection(t *testing.T) {
+	v, items := readingView(t)
+	key, _ := v.StartReading()
+	v.AdvancePast(key)
+	v.StartTypePick([]string{"a_type"})
+	v.SetCorrections(controller.CorrectionList{Items: items}, nil)
+	if !v.Picking() || v.ReadingKey() != key {
+		t.Errorf("the refresh moved the row under the open picker: picking %v, row %q", v.Picking(), v.ReadingKey())
+	}
+	v.SetCorrections(controller.CorrectionList{Items: items[1:]}, nil) // its correction is gone
+	if v.Picking() {
+		t.Error("the picker stayed open on another correction")
+	}
+}
