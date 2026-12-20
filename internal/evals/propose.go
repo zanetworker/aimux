@@ -31,6 +31,7 @@ type Example struct {
 	CaseKey, Project, Asked, AgentSaid, OwnerSaid string
 	Skills                                        []string
 	AfterLastFix                                  bool
+	CapturedAt                                    time.Time // for ordering; not sent
 }
 
 // PastTarget is a fix applied before for the type: where, what, and how many corrections came after it.
