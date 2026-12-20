@@ -63,7 +63,9 @@ Press `T` (or `:tasks`) in the TUI. **On this machine** lists the same tasks wit
 
 `d` on a task shows its change: the files its branch changes against `main`, each with how many of the last review's findings are on it. `Enter` opens a file's patch with each finding's severity in the gutter at its line; `n` and `N` go from one finding to the next and show its summary under the line. A finding is placed only when the branch is still at the commit its review read: once the branch has moved, or when the review recorded no commit, the findings are listed apart, and the view says why. Findings on a line the patch does not show, or on a file the change does not touch, are listed apart too, never moved to a line near them. `Esc` goes back a step at a time. Tasks of Kubernetes agents, when that environment is on, are listed below under **Kubernetes (agents)**.
 
-The dashboard serves the same two documents as JSON: `GET /api/queue/tasks` is what `aimux tasks --json` prints, and `GET /api/queue/tasks/<task>` what `aimux tasks get <task> --json` prints. `GET /api/queue/tasks/<task>/diff` is the change with its findings, and `?file=<path>` one file's patch with them placed. There is no dashboard page for them yet.
+`r` shows only what the last round changed: from the commit the review before it read to the fix that answers it, so you can check that each finding was dealt with without reading the whole change again. That review's findings are listed apart, since their lines are about the commit before. `aimux tasks get` names the same range as **What round N changed**.
+
+The dashboard serves the same two documents as JSON: `GET /api/queue/tasks` is what `aimux tasks --json` prints, and `GET /api/queue/tasks/<task>` what `aimux tasks get <task> --json` prints. `GET /api/queue/tasks/<task>/diff` is the change with its findings (`?round=1`: the last round's), and `?file=<path>` one file's patch with them placed. There is no dashboard page for them yet.
 
 ## Read a task
 

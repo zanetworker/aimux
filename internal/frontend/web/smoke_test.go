@@ -156,6 +156,7 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		"/api/queue/tasks",
 		"/api/queue/tasks/t-nonexistent",
 		"/api/queue/tasks/t-nonexistent/diff",
+		"/api/queue/tasks/t-nonexistent/diff?round=1",
 		"/api/models",
 		"/api/budgets",
 		"/api/teams",

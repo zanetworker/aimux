@@ -167,3 +167,19 @@ func TestTaskDiffView_FileNamesCannotWriteControlCodes(t *testing.T) {
 		t.Errorf("a file name's escape reached the file's title: %q", out)
 	}
 }
+
+// The title says which change is shown: the whole branch, or one round of it.
+func TestTaskDiffView_TheTitleNamesTheRange(t *testing.T) {
+	v := NewTaskDiffView()
+	v.SetSize(120, 10)
+	d := diffFixture()
+	v.SetDiff(d)
+	if out := stripped(v.View()); strings.Contains(out, "what round") {
+		t.Errorf("the whole change titled as a round:\n%s", out)
+	}
+	d.Round = 1
+	v.SetDiff(d)
+	if out := stripped(v.View()); !strings.Contains(out, "what round 1 changed: aaaaaaaaaaaa..bbbbbbbbbbbb") {
+		t.Errorf("round 1's title:\n%s", out)
+	}
+}

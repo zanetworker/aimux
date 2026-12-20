@@ -31,6 +31,16 @@ func (a App) readTaskDiff(id string) tea.Cmd {
 	}
 }
 
+// readTaskRoundDiff reads what queue task id's last fix changed since the review before it.
+func (a App) readTaskRoundDiff(id string) tea.Cmd {
+	home, place := a.taskHome, a.taskPlace
+	return func() tea.Msg {
+		ctx := context.Background()
+		d, err := controller.ReadTaskRoundDiff(ctx, home, place(ctx), id)
+		return taskDiffMsg{diff: d, err: err}
+	}
+}
+
 // readTaskPatch reads one file of the change d.
 func (a App) readTaskPatch(d controller.TaskDiff, file string) tea.Cmd {
 	place := a.taskPlace

@@ -241,8 +241,9 @@ func TestTaskView_FixesWithNoRecordedCommit(t *testing.T) {
 		v.Rounds[0].Fix.Cost.USD != 0.84 || v.Rounds[2].Fix.Commit != "e2cabbeb33dd44ee" {
 		t.Errorf("rounds = %+v", v.Rounds)
 	}
-	if commandOf(v.Read, "What round 3 changed") != "" {
-		t.Errorf("a round change with no commit before it: %+v", v.Read)
+	// Round 3 is read from what round 2's review read, which it recorded, not from round 2's fix.
+	if got := commandOf(v.Read, "What round 3 changed"); got != "git diff 880a0891bb11cc22..e2cabbeb33dd44ee" {
+		t.Errorf("round 3's command = %q", got)
 	}
 }
 
@@ -446,5 +447,42 @@ func TestParseBootTime(t *testing.T) {
 	}
 	if _, err := parseBootTime("nonsense"); err == nil {
 		t.Error("nonsense parsed")
+	}
+}
+
+// What a round changed is from the commit the review before it read to the round's fix: when the branch moved after
+// that review (the owner's commit), the command starts where the review left off, not at the previous fix.
+func TestTaskView_WhatARoundChangedStartsWhereItsReviewRead(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	reviews[1].Head = "aaaaaaaa00000000" // round 2's review read a commit after round 2's fix
+	v := TaskView(tk, h, reviews, TaskBranch{Exists: true}, nil)
+	if got := commandOf(v.Read, "What round 3 changed"); got != "git diff aaaaaaaa00000000..e2cabbeb33dd44ee" {
+		t.Errorf("round 3's command = %q", got)
+	}
+	if v.Rounds[1].Read != "aaaaaaaa00000000" {
+		t.Errorf("round 2 read %q", v.Rounds[1].Read)
+	}
+	reviews[1].Head = "" // a review from before the commit it read was recorded
+	v = TaskView(tk, h, reviews, TaskBranch{Exists: true}, nil)
+	if got := commandOf(v.Read, "What round 3 changed"); got != "" {
+		t.Errorf("with no commit the review read, a command anyway: %q", got)
+	}
+}
+
+// Two rounds is the first time a round's change can be named: round 2 from what round 1's review read.
+func TestTaskView_TheSecondRoundIsTheFirstWithAChange(t *testing.T) {
+	tk, h, reviews := roundsFixture()
+	v := TaskView(tk, h[:3], reviews[:1], TaskBranch{Exists: true}, nil) // round 1 fixed and reviewed, round 2 fixed
+	if len(v.Rounds) != 2 {
+		t.Fatalf("rounds = %+v", v.Rounds)
+	}
+	if got := commandOf(v.Read, "What round 2 changed"); got != "git diff 87dfcc9b2a1c55aa..880a0891bb11cc22" {
+		t.Errorf("round 2's command = %q", got)
+	}
+	v = TaskView(tk, h[:2], reviews[:1], TaskBranch{Exists: true}, nil) // one round only
+	for _, c := range v.Read {
+		if strings.HasPrefix(c.Label, "What round") {
+			t.Errorf("one round has a round change: %+v", c)
+		}
 	}
 }

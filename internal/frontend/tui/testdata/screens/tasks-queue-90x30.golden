@@ -1,6 +1,6 @@
  Agents 3  ⚠ 1  ●1 working ◐1 needs you ○1 idle ✕0 err  $0.00  claude:2 codex:1
  Agents > Tasks                       Permission alerts need `aimux remote hooks install`
- ❯ j/k nav  Enter open  d diff  g/G top/bottom  :new:launch  Esc back
+ ❯ j/k nav  Enter open  d diff  r round  g/G top/bottom  :new:launch  Esc back
 ──────────────────────────────────────────────────────────────────────────────────────────
  On this machine · 1 need you
   STATUS                PRI ISSUE  TITLE
@@ -27,4 +27,4 @@
 
 
 
- j/k:nav  Enter:open  d:diff  g/G:top/bottom  :new:launch  Esc:back
+ j/k:nav  Enter:open  d:diff  r:round  g/G:top/bottom  :new:launch  Esc:back

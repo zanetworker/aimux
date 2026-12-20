@@ -286,3 +286,51 @@ func TestTaskDiff_APatchForAFileLeftIsDropped(t *testing.T) {
 		t.Error("the patch asked for did not open")
 	}
 }
+
+// TestScreen_TaskRound: r on a task shows what its last fix changed since the review before it read the branch,
+// that review's findings listed apart.
+func TestScreen_TaskRound(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	clone := diffClone(t, h.home)
+	h.app.launchDir = clone
+	// A second fix answers the review: a commit on the branch, and its attempt.
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(gitForTests, args...) // #nosec G204 -- fixed test commands
+		cmd.Dir = clone
+		cmd.Env = append(worktree.CleanGitEnv(os.Environ()), "GIT_AUTHOR_DATE=2026-12-18T10:00:00Z", "GIT_COMMITTER_DATE=2026-12-18T10:00:00Z")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("checkout", "-q", "task/t-0000000000000348")
+	if err := os.WriteFile(filepath.Join(clone, "a.go"), []byte("package app\n\nfunc one() {}\n\nfunc two() {}\n\nfunc three() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "-qam", "answer the review")
+	tip := git("rev-parse", "HEAD")
+	git("checkout", "-q", "main")
+	dir, _ := controller.TaskPaths(h.home, "")
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, a, err := st.ClaimNext(context.Background(), store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}, Session: "1f1e2d3c-4b5a-4697-8889-aabbccddeeff", Model: "vertex:claude-opus-5-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.EndFix(context.Background(), a.ID, a.Generation, tip)
+	_ = st.Close()
+
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("T"))
+	h.settle(h.press("r"))
+	h.golden("taskdiff-round-120x30")
+	h.settle(h.press("enter"))
+	// The round took the panic out and added three(): from the reviewed fix, not from main.
+	if out := h.screen(); !strings.Contains(out, "+func three() {}") || !strings.Contains(out, `-func two() { panic("todo") }`) {
+		t.Errorf("the round's patch is not from the reviewed commit to the new fix:\n%s", out)
+	}
+}
