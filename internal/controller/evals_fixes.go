@@ -271,3 +271,11 @@ func naming(lines []evals.Unreadable, fixID, failureType string) (evals.Unreadab
 	}
 	return evals.Unreadable{}, false
 }
+
+// ProjectCount is "1 project" or "N projects", as the fix pages say it.
+func ProjectCount(n int) string {
+	if n == 1 {
+		return "1 project"
+	}
+	return fmt.Sprintf("%d projects", n)
+}

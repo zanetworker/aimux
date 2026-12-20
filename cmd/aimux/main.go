@@ -682,5 +682,6 @@ func sandboxSessionCommand(profile, mode string, dryRun bool) []string {
 func evalsReader(home string) tui.EvalsReader {
 	r := tui.EvalsReaderOver(evals.Store{Dir: evals.DefaultStoreDir(home)}, time.Now)
 	r.Context = cmd.CorrectionContext(home)
+	r.Propose = cmd.Proposer(home, "sonnet")
 	return r
 }

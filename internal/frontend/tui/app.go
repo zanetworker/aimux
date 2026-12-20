@@ -827,7 +827,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.showSystemActionPreview(msg)
 	case systemActionDoneMsg:
 		return a.showSystemActionDone(msg)
-	case evalsPatternsMsg, evalsCorrectionsMsg, evalsTypesMsg, evalsReviewedMsg, evalsContextMsg:
+	case evalsPatternsMsg, evalsCorrectionsMsg, evalsTypesMsg, evalsReviewedMsg, evalsContextMsg, evalsFixPageMsg, evalsFixDoneMsg, evalsProposedMsg:
 		return a.evalsMessage(msg)
 	case systemMsg:
 		// Two reads can be in flight; the one taken earlier never replaces the one taken later.
@@ -1556,6 +1556,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	if a.currentView == viewEvals {
+		// While the fix page's input is open, every key but Esc edits the line.
+		if a.evalsView.Typing() && msg.String() != "esc" {
+			return a.fixInputKey(msg)
+		}
 		// Esc closes a type choice, then a pattern or the queue; on the patterns it leaves the view.
 		if msg.String() == "esc" && a.evalsView.Back() {
 			return a, a.readEvals()

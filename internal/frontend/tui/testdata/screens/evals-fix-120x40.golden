@@ -1,0 +1,40 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > Evals                                                     Permission alerts need `aimux remote hooks install`
+ ❯ p propose/revise  n note  y approve  x drop  A applied  Esc back
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+FIX · verify_before_concluding · 0 kept · 2 not reviewed · 1 project
+
+PAST FIXES
+  none applied
+
+NOTES
+  none yet: n writes one
+
+PROPOSAL
+  proposed · rule · /h/.claude/rules/verify.md  f-1 · Dec 20 11:00
+  run the tests before saying they pass
+  why:
+  it spans projects
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ p:propose/revise  n:note  y:approve  x:drop  A:applied  Esc:back
