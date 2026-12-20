@@ -387,6 +387,9 @@ func (v *EvalsView) detailLines() []string {
 	if c.Kind == evals.KindPreference {
 		ft = "preference"
 	}
+	if v.reviews[c.CaseKey].By == "sort" { // sort only retypes; any decision of the owner's makes the owner the latest
+		ft += " (proposed)" // sort's proposal, until the owner confirms it (y) or corrects it (t)
+	}
 	out := []string{healthDimStyle.Render(fmt.Sprintf(" %s · %s · %s · session %s", c.CapturedAt.Local().Format("Jan 02 2006 15:04"),
 		plain(c.Project), plain(ft), plain(c.SessionID)))}
 	textW := max(20, v.width-14)

@@ -211,3 +211,25 @@ func TestEvals_StaleReadingIgnored(t *testing.T) {
 		t.Errorf("a reading for another pattern was shown:\n%s", h.screen())
 	}
 }
+
+// In the review queue too, a type sort proposed is marked as a proposal.
+func TestEvals_QueueMarksProposals(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	reader, store := evalsFixture(t)
+	ft := "verify_before_concluding"
+	if err := store.AppendReview(evals.Review{Schema: evals.ReviewSchema, CaseKey: evals.CaseKey("s4", "2", 0), Verdict: evals.VerdictRetype,
+		FailureType: &ft, At: evalsClock(), By: "sort"}); err != nil {
+		t.Fatal(err)
+	}
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("r"))
+	for range 4 {
+		if strings.Contains(h.screen(), "(proposed)") {
+			return
+		}
+		h.settle(h.press("j"))
+	}
+	t.Errorf("no proposal marked in the queue:\n%s", h.screen())
+}

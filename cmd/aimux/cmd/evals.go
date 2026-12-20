@@ -33,7 +33,7 @@ func newEvalsCmd() *cobra.Command {
 			"sessions and records where you corrected the agent; corrections lists them. Files are kept in\n" +
 			"~/.aimux/evaluations (yours alone).",
 	}
-	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd(), newEvalsPatternsCmd())
+	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd(), newEvalsPatternsCmd(), newEvalsSortCmd())
 	return cmd
 }
 
@@ -592,4 +592,85 @@ func PatternCorrectionsReader(home string) func(context.Context, string, time.Du
 		})
 		return r.list, r.reviews, err
 	}
+}
+
+func newEvalsSortCmd() *cobra.Command {
+	var model string
+	var limit, batch int
+	cmd := &cobra.Command{
+		Use:   "sort",
+		Short: "Propose a failure type for the corrections that have none",
+		Long: "Sends the errors that have no type and no decision yet, newest first, to a model through your model proxy " +
+			"(as detect does), with aimux's failure types, and records the type it proposes for each as a retype by sort. " +
+			"The corrections stay new: aimux evals review (or E in the TUI) confirms each with y or corrects it with t. " +
+			"Preferences, typed and decided corrections are left alone.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := sortFlags(limit, batch); err != nil {
+				return err
+			}
+			cmd.SilenceUsage = true
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			key := keyring.Stored(modelproxy.KeyService).Lookup
+			proxy, err := proveDetectProxy(cmd.Context(), home, key)
+			if err != nil {
+				return err
+			}
+			reprove := func(ctx context.Context) error {
+				again, err := proveDetectProxy(ctx, home, key)
+				if err == nil && again != proxy {
+					err = fmt.Errorf("the model proxy moved from %s to %s during the run", proxy, again)
+				}
+				return err
+			}
+			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "sort"}
+			report, err := controller.SortUntyped(cmd.Context(), controller.SortOptions{Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
+				Model: client, ModelName: model, Batch: batch, Limit: limit, Now: time.Now, BeforeCall: reprove})
+			if werr := writeSortReport(cmd.OutOrStdout(), report, jsonOutput); werr != nil && err == nil {
+				err = werr
+			}
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&model, "model", "sonnet", "The model that sorts")
+	cmd.Flags().IntVar(&limit, "limit", 200, "Sort at most this many corrections in one run (1 or more)")
+	cmd.Flags().IntVar(&batch, "batch", 25, "Corrections per model call (1 to 50)")
+	return cmd
+}
+
+// sortFlags checks sort's flags before anything is read or sent.
+func sortFlags(limit, batch int) error {
+	if limit < 1 {
+		return fmt.Errorf("--limit %d: sort at least one correction per run; the limit bounds what a run spends", limit)
+	}
+	if batch < 1 || batch > 50 {
+		return fmt.Errorf("--batch %d: between 1 and 50 corrections per call", batch)
+	}
+	return nil
+}
+
+// writeSortReport prints what a sorting run did, or the report as JSON.
+func writeSortReport(w io.Writer, r controller.SortReport, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "read %d, typed %d", r.Read, r.Sorted)
+	if r.Left > 0 {
+		fmt.Fprintf(&b, ", %d left for the next run", r.Left)
+	}
+	b.WriteString("\n")
+	for _, p := range r.Problems {
+		fmt.Fprintf(&b, "  %s\n", plainText(p))
+	}
+	if r.Sorted > 0 {
+		b.WriteString("The types are proposals: aimux evals review (or E in the TUI) confirms each with y or corrects it with t.\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
