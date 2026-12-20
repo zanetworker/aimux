@@ -162,6 +162,9 @@ func TestReadingTurns_AtTheLimit(t *testing.T) {
 {"type":"assistant","message":{"content":[{"type":"text","text":"` + exact + `"}]}}`))
 	if turns[0].Replies[0] != exact {
 		t.Errorf("a reply of exactly %d runes was cut to %d", readingReply, len([]rune(turns[0].Replies[0])))
+	}
+}
+
 // Each turn records the skills its Skill calls loaded, once each, in order.
 func TestDigest_Skills(t *testing.T) {
 	src := `{"type":"user","promptSource":"typed","message":{"content":"write the post"}}
