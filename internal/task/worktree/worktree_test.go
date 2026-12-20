@@ -361,15 +361,24 @@ func TestCleanGitEnv_DropsRepositoryAndConfigurationOverrides(t *testing.T) {
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer t", "GIT_CONFIG_GLOBAL=/g",
 		"GIT_LITERAL_PATHSPECS=1", "GIT_GLOB_PATHSPECS=1", "GIT_ICASE_PATHSPECS=1", "GIT_SHALLOW_FILE=/s", "GIT_AUTHOR_NAME=Owner", "PATH=/bin"}
 	got := CleanGitEnv(in)
-	want := []string{"HOME=/h", "GIT_AUTHOR_NAME=Owner", "PATH=/bin"}
+	want := []string{"HOME=/h", "GIT_AUTHOR_NAME=Owner", "PATH=/bin", "GIT_NO_REPLACE_OBJECTS=1"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("CleanGitEnv = %v, want %v", got, want)
 	}
 }
 
+// Replace refs are off for every task git command, the owner's GIT_NO_REPLACE_OBJECTS=0 included: a review reads,
+// and accept publishes, the objects the commit id names.
+func TestCleanGitEnv_TurnsReplaceRefsOff(t *testing.T) {
+	got := CleanGitEnv([]string{"GIT_NO_REPLACE_OBJECTS=0", "GIT_REPLACE_REF_BASE=refs/other/"})
+	if strings.Join(got, "|") != "GIT_NO_REPLACE_OBJECTS=1" {
+		t.Fatalf("CleanGitEnv = %v", got)
+	}
+}
+
 func TestCleanGitEnv_DropsTracingThatPrintsAddresses(t *testing.T) {
 	got := CleanGitEnv([]string{"GIT_TRACE=1", "GIT_TRACE_CURL=1", "GIT_TRACE_PACKET=/tmp/x", "GIT_CURL_VERBOSE=1", "PATH=/bin"})
-	if strings.Join(got, "|") != "PATH=/bin" {
+	if strings.Join(got, "|") != "PATH=/bin|GIT_NO_REPLACE_OBJECTS=1" { // the switch every task git command carries
 		t.Fatalf("CleanGitEnv = %v; tracing prints remote addresses, tokens included", got)
 	}
 }

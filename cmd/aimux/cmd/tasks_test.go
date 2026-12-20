@@ -545,7 +545,7 @@ func TestTasksStart_AReadyBranchIsReviewedAndShown(t *testing.T) {
 	id, _ := res["task"].(string)
 	got, err := runTasks(t, env, "get", id)
 	if err != nil || !strings.Contains(got, "gpt-6.3-astra · - · approved: 1 P3") || !strings.Contains(got, "Findings of round 1") ||
-		!strings.Contains(got, "P3  app.go:1\n      a nit") || !strings.Contains(got, "ready to merge") || !strings.Contains(got, "Merge this reviewed commit into main yourself") {
+		!strings.Contains(got, "P3  app.go:1\n      a nit") || !strings.Contains(got, "ready to merge") || !strings.Contains(got, "aimux tasks accept "+id) {
 		t.Fatalf("get = %q, %v", got, err)
 	}
 	asJSON, err := runTasks(t, env, "get", id, "--json")
@@ -1054,5 +1054,26 @@ func TestTasksRevise(t *testing.T) {
 	}
 	if _, err := runTasks(t, env, "revise", "t-nope", "x"); err == nil || !strings.Contains(err.Error(), "no task t-nope") {
 		t.Errorf("an unknown task: %v", err)
+	}
+}
+
+// aimux tasks accept refuses what is not approved, before it touches git or GitHub.
+func TestTasksAccept_RefusesATaskNotApproved(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	ctx := context.Background()
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 37, Title: "t", Kind: task.KindBug, Priority: task.P2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if _, err := runTasks(t, env, "accept", tk.ID); err == nil || !strings.Contains(err.Error(), "not approved") {
+		t.Errorf("accept of a waiting task: %v", err)
+	}
+	if _, err := runTasks(t, env, "accept", "t-nope"); err == nil || !strings.Contains(err.Error(), "no task t-nope") {
+		t.Errorf("accept of an unknown task: %v", err)
 	}
 }

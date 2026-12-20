@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,7 +37,7 @@ func roundsFixture() (task.Task, []store.AttemptRecord, []store.Review) {
 		rev := store.AttemptRecord{ID: "rev-" + head[:4], Generation: 2*i + 2, Model: "codex:gpt-6.3-astra",
 			Step: store.StepReview, Session: "rev-session-" + head[:4], EndReason: store.EndReviewed, Started: at}
 		h = append(h, fix, rev)
-		reviews = append(reviews, store.Review{Attempt: rev.ID, Head: head, TaskID: viewID, Round: i + 1, Model: rev.Model,
+		reviews = append(reviews, store.Review{Attempt: rev.ID, Head: head, TaskID: viewID, Round: i + 1, Model: rev.Model, ReplaceFree: true,
 			Verdict: store.VerdictChanges, Findings: []store.Finding{
 				{Severity: "P1", File: "internal/frontend/tui/app.go", Line: 1689 + i, Summary: "Esc changes on a page"},
 				{Severity: "P3", File: "internal/frontend/tui/render.go", Line: 337, Summary: "a label splits"},
@@ -102,9 +103,17 @@ func TestTaskView_ApprovalIsBoundToTheReviewedCommit(t *testing.T) {
 	v := TaskView(tk, h, reviews, TaskBranch{Name: "task/" + viewID, Exists: true, Tip: "e2cabbeb33dd44ee"}, nil)
 	// The screen names the commit the review read (the branch may move after it); merging stays the owner's own
 	// git command, which no copied line can run in the wrong checkout or over an ignored file.
-	if v.Status != "ready to merge" || v.Moved || commandOf(v.Actions, "Merge this reviewed commit into main yourself") != "e2cabbeb33dd44ee" ||
+	if v.Status != "ready to merge" || v.Moved || commandOf(v.Actions, "Or merge this reviewed commit yourself") != "e2cabbeb33dd44ee" ||
+		commandOf(v.Actions, "Open its pull request (you merge it on GitHub)") != "aimux tasks accept "+viewID ||
 		commandOf(v.Actions, "Ask for changes") != "aimux tasks revise "+viewID+` "<what to change>"` {
 		t.Errorf("tip reviewed: status %q, moved %v, actions %+v", v.Status, v.Moved, v.Actions)
+	}
+	// An approval from a review made before reviews ignored git replace refs needs another review.
+	older := slices.Clone(reviews)
+	older[2].ReplaceFree = false
+	if v := TaskView(tk, h, older, TaskBranch{Name: "task/" + viewID, Exists: true, Tip: "e2cabbeb33dd44ee"}, nil); !v.Moved ||
+		commandOf(v.Actions, "Have it reviewed again") != "aimux tasks retry "+viewID {
+		t.Errorf("an older approval: moved %v, actions %+v", v.Moved, v.Actions)
 	}
 	v = TaskView(tk, h, reviews, TaskBranch{Name: "task/" + viewID, Exists: true, Tip: "ffff0000aaaa"}, nil)
 	if v.Status != "changed since review" || !v.Moved || !strings.Contains(v.Why, "ffff0000aaaa") ||

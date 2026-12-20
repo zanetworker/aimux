@@ -5,7 +5,7 @@ description: Hand a repository issue to an agent. It works in its own worktree u
 
 import { Steps } from '@astrojs/starlight/components';
 
-Hand an issue to an agent and get back a reviewed branch instead of another terminal to watch. aimux gives each task its own git worktree, runs Claude Code there without a terminal, commits what it changed, and has a model from another vendor review the fix. Nothing is pushed and no pull request is opened: you read the branch and decide.
+Hand an issue to an agent and get back a reviewed branch instead of another terminal to watch. aimux gives each task its own git worktree, runs Claude Code there without a terminal, commits what it changed, and has a model from another vendor review the fix. Nothing is pushed until you say so: you read the branch and decide, and `aimux tasks accept` opens its pull request for you to merge.
 
 ## Start
 
@@ -48,6 +48,6 @@ When the `review` role is set, the next `aimux tasks start` reviews a ready bran
 
 The session edits files in its worktree only, cannot read your credential files, push, run `gh` or reach the network beyond the model, and starts without your settings, hooks or MCP servers. These limits keep it on task; they are not a security boundary, so hand over only issues you trust.
 
-`aimux tasks revise <task> "<what to change>"` sends a task back with your words for the next fix. `aimux tasks retry <task>` puts a task back in its queue; `aimux tasks drop <task>` gives up on it and keeps its branch.
+`aimux tasks accept <task>` opens the pull request of an approved task for you to merge on GitHub; `aimux tasks revise <task> "<what to change>"` sends a task back with your words for the next fix. `aimux tasks retry <task>` puts a task back in its queue; `aimux tasks drop <task>` gives up on it and keeps its branch.
 
 Every status, step, review rule and guard rail: [Agent tasks reference](/reference/agent-tasks/).

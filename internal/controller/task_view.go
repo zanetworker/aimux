@@ -232,6 +232,9 @@ func why(t task.Task, history []store.AttemptRecord, reviews []store.Review, v *
 		case v.Branch.Tip != "" && v.Branch.Tip != v.Reviewed:
 			v.Moved = true
 			return fmt.Sprintf("Approved at commit %s, but the branch has moved to %s since: that approval no longer covers it.", short(v.Reviewed), short(v.Branch.Tip))
+		case len(reviews) > 0 && !reviews[len(reviews)-1].ReplaceFree:
+			v.Moved = true // retry reviews it again
+			return fmt.Sprintf("Approved at commit %s by a review from before reviews ignored git replace refs: it needs another review before accept takes it (aimux tasks retry).", short(v.Reviewed))
 		}
 		return fmt.Sprintf("Approved: round %d found nothing blocking in commit %s.", round, short(v.Reviewed))
 	case task.StatusDead:
@@ -266,8 +269,10 @@ func actions(t task.Task, v *TaskDetail, ref string) []TaskCommand {
 		// The commit the review read, not the branch, which may move after this screen. The merge itself is the
 		// owner's own git command: a copied one could run in another checkout (GIT_DIR, GIT_COMMON_DIR) or, as git's
 		// merge strategy does, overwrite an ignored file the commit brings.
-		return []TaskCommand{{"Merge this reviewed commit into main yourself", v.Reviewed},
-			{"Ask for changes", "aimux tasks revise " + t.ID + ` "<what to change>"`}, drop}
+		// accept publishes the commit the review read, not the branch, which may move after this screen.
+		return []TaskCommand{{"Open its pull request (you merge it on GitHub)", "aimux tasks accept " + t.ID},
+			{"Ask for changes", "aimux tasks revise " + t.ID + ` "<what to change>"`},
+			{"Or merge this reviewed commit yourself", v.Reviewed}, drop}
 	}
 	return nil
 }
@@ -372,7 +377,8 @@ func ApprovalCurrent(ctx context.Context, st *store.Store, id, clone string) (bo
 	if err != nil {
 		return false, nil // no branch here
 	}
-	return tip == reviews[len(reviews)-1].Head, nil
+	last := reviews[len(reviews)-1]
+	return tip == last.Head && last.ReplaceFree, nil // an older review may have read through replace refs
 }
 
 // RunnerAlive says whether the runner that claimed a task at claimedAt as process pid still runs: the process is

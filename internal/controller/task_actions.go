@@ -26,6 +26,11 @@ type TaskActionResult struct {
 // with abandoned, the owner's word that its runner was killed, and only while nothing of it is seen running. A
 // task with nothing to retry is an error saying what to run instead; an unknown one is store.ErrNotFound.
 func RetryTask(ctx context.Context, home string, place TaskPlace, id string, abandoned bool) (TaskActionResult, error) {
+	unlock, err := waitForAccept(home, id)
+	if err != nil {
+		return TaskActionResult{}, err
+	}
+	defer unlock()
 	st, ok, err := openTasks(home)
 	if err != nil {
 		return TaskActionResult{}, err
@@ -81,6 +86,11 @@ func RetryTask(ctx context.Context, home string, place TaskPlace, id string, aba
 // aimux made, and never one holding changes); its branch is kept, so its work can still be read or merged by hand.
 // A task a session is running is refused (store.ErrStale); an unknown one is store.ErrNotFound.
 func DropTask(ctx context.Context, home string, place TaskPlace, id string) (TaskActionResult, error) {
+	unlock, err := waitForAccept(home, id)
+	if err != nil {
+		return TaskActionResult{}, err
+	}
+	defer unlock()
 	st, ok, err := openTasks(home)
 	if err != nil {
 		return TaskActionResult{}, err
@@ -154,6 +164,11 @@ func refused(format string, args ...any) error {
 // one waiting for the owner, or one already waiting for a fix (a word more for it). No words, or a running task, is a
 // TaskRefusal; an unknown task store.ErrNotFound.
 func ReviseTask(ctx context.Context, home, id, note string) (TaskActionResult, error) {
+	unlock, err := waitForAccept(home, id)
+	if err != nil {
+		return TaskActionResult{}, err
+	}
+	defer unlock()
 	st, ok, err := openTasks(home)
 	if err != nil {
 		return TaskActionResult{}, err

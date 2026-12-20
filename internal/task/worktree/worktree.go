@@ -276,12 +276,14 @@ func CleanGitEnv(env []string) []string {
 		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 			"GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_PREFIX", "GIT_SHALLOW_FILE",
 			// Pathspec modes would turn aimux's own pathspec magic (exclusions) into plain file names.
-			"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
+			"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+			// Replace refs would show a review other objects than the commit id names, and accept publishes the id's.
+			"GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE":
 			continue
 		}
 		out = append(out, kv)
 	}
-	return out
+	return append(out, "GIT_NO_REPLACE_OBJECTS=1")
 }
 
 // userInfo is the user and password part of a URL: what a remote's address may carry as its credential.
