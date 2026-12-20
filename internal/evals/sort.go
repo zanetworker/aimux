@@ -69,7 +69,7 @@ func Sort(ctx context.Context, m Model, model string, items []Correction, types 
 			problems = append(problems, fmt.Sprintf("case %q was not asked about", a.CaseKey))
 		case done[a.CaseKey]:
 			problems = append(problems, fmt.Sprintf("case %s was answered twice; the first answer stands", a.CaseKey))
-		case a.Type == nil:
+		case a.Type == nil || isNullWord(*a.Type):
 			out = append(out, Assignment{CaseKey: a.CaseKey}) // answered: not placeable
 			done[a.CaseKey] = true
 		default:
@@ -83,4 +83,13 @@ func Sort(ctx context.Context, m Model, model string, items []Correction, types 
 		}
 	}
 	return out, problems, nil
+}
+
+// isNullWord is a type a model wrote as a word meaning "none": the JSON null it was asked for, spelled out.
+func isNullWord(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "", "null", "none":
+		return true
+	}
+	return false
 }
