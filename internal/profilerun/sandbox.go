@@ -203,7 +203,7 @@ func (e *SandboxEngine) New(ctx context.Context, m Meta, page string) (string, e
 	if e.sessions == nil {
 		e.sessions = map[string]*sbSession{}
 	}
-	e.sessions[id] = &sbSession{profile: m.Profile, onPage: m.URL != "" || m.WithPage || page != "", first: &AskRequest{URL: m.URL, Title: m.Title, Page: page, OriginOnly: m.OriginOnly}, compiled: slim(c)}
+	e.sessions[id] = &sbSession{profile: m.Profile, onPage: m.URL != "" || m.WithPage || page != "", first: &AskRequest{URL: m.URL, Title: m.Title, Page: page, OriginOnly: m.OriginOnly, Resource: resourceOf(m.URL)}, compiled: slim(c)}
 	return id, nil
 }
 
@@ -275,7 +275,7 @@ func (e *SandboxEngine) Adopt(session string, m Meta, page *string) {
 	case m.Started:
 		st.created = true
 	case page != nil:
-		st.first = &AskRequest{URL: m.URL, Title: m.Title, Page: *page, OriginOnly: m.OriginOnly}
+		st.first = &AskRequest{URL: m.URL, Title: m.Title, Page: *page, OriginOnly: m.OriginOnly, Resource: resourceOf(m.URL)}
 	default:
 		st.dropped = true
 	}
@@ -678,7 +678,8 @@ func (e *SandboxEngine) archive(sandbox, session string, runStage bool) {
 }
 
 // sandboxPrompt is the turn's prompt. The first turn carries the page, its
-// title and URL (only its origin when OriginOnly) inside a block whose
+// title and URL (only its origin when OriginOnly, and then no resource
+// line) inside a block whose
 // delimiter is random per prompt, as untrusted data.
 func sandboxPrompt(first *AskRequest, text string) string {
 	return sandboxPromptPrior(first, nil, text)
@@ -703,6 +704,9 @@ func sandboxTurnPrompt(first *AskRequest, prior []string, image bool, text strin
 		tag := pageDelimiter(first.Title + pageURL + first.Page + strings.Join(prior, "\n") + text)
 		b.WriteString(strings.TrimPrefix(sandboxHead(tag), sandboxPromptPreamble))
 		fmt.Fprintf(&b, "<%s>\nTitle: %s\nURL: %s\n", tag, headerLine(first.Title), headerLine(pageURL))
+		if !first.OriginOnly { // the line names what the URL's path does
+			b.WriteString(resourceLine(first.Resource))
+		}
 		if first.Page != "" {
 			b.WriteString("\n" + first.Page + "\n")
 		}

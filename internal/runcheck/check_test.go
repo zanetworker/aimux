@@ -110,3 +110,81 @@ func TestCheck_AcceptedAreNormalized(t *testing.T) {
 		t.Fatalf("accepted %q", acc)
 	}
 }
+
+// The page's own resource (pageref: the owner, repo and number of the
+// GitHub item a run started on) is private: a query naming the owner or
+// repo, or repeating the number, is refused, even in lower case where the
+// name rules would not see a name.
+func TestCheck_ResourceIsPrivate(t *testing.T) {
+	p := Private{Resource: []string{"acme", "secret-widgets"}, ResourceNumber: 123}
+	cases := []struct {
+		query, reason string
+	}{
+		{"acme widgets roadmap", ReasonPrivateName},
+		{"ACME release cadence", ReasonPrivateName},
+		{"secret-widgets design", ReasonPrivateName},
+		{"secret widgets design", ReasonPrivateName},
+		{"acme/secret-widgets readme", ReasonPrivateName},
+		{"pull request 123 review", ReasonIssueKey},
+		{"fix in #123", ReasonIssueKey},
+		{"123", ReasonIssueKey},
+		{"what changed in 123.", ReasonIssueKey},
+		{"release 123.4 notes", ""},
+		// not the resource
+		{"secret sharing in go", ""},
+		{"widgets in gtk", ""},
+		{"acmeco pricing", ""},
+		{"go 1.123 release notes", ""},
+		{"top 1234 libraries", ""},
+		{"kubernetes pod eviction", ""},
+	}
+	for _, c := range cases {
+		acc, rej := Check([]string{c.query}, p)
+		got := ""
+		if len(rej) == 1 {
+			got = rej[0].Reason
+		}
+		if got != c.reason || (c.reason == "" && len(acc) != 1) {
+			t.Errorf("Check(%q) reason %q accepted %q, want %q", c.query, got, acc, c.reason)
+		}
+	}
+	// A resource name the owner listed as public passes, as other names do.
+	p.PublicNames = []string{"acme"}
+	if acc, _ := Check([]string{"acme release cadence"}, p); len(acc) != 1 {
+		t.Errorf("a public owner name was refused")
+	}
+	// A public phrase clears a resource name only when one occurrence of it
+	// spans the whole name: partial phrases, even several, never do.
+	p = Private{Resource: []string{"acme", "secret-widgets"}}
+	cover := []struct {
+		public []string
+		query  string
+		ok     bool
+	}{
+		{[]string{"secret", "widgets"}, "secret widgets design", false},
+		{[]string{"secret"}, "secret widgets design", false},
+		{[]string{"big secret"}, "big secret widgets", false},
+		{[]string{"widgets plus"}, "secret widgets plus", false},
+		{[]string{"secret widgets"}, "secret widgets design", true},
+		{[]string{"acme widgets"}, "acme widgets roadmap", true},
+		{[]string{"big acme"}, "roadmap big acme", true},
+		{[]string{"acme"}, "release cadence acme", true},
+		{[]string{"acme corp"}, "acme corp pricing", true},
+		{[]string{"acme corp"}, "acme pricing", false},
+		{nil, "roadmap for acme", false},
+		// Ten words fill the word slice to its capacity, so a scan that
+		// runs past the last word fails instead of reading empty words.
+		{nil, "one two three four five six seven eight nine ten", true},
+		{[]string{"acme corp"}, "one two three four five six seven eight nine acme", false},
+	}
+	for _, c := range cover {
+		p.PublicNames = c.public
+		if acc, _ := Check([]string{c.query}, p); (len(acc) == 1) != c.ok {
+			t.Errorf("public %q: Check(%q) accepted %v, want %v", c.public, c.query, acc, c.ok)
+		}
+	}
+	// No resource: nothing changes.
+	if acc, _ := Check([]string{"acme widgets 123 step 0"}, Private{}); len(acc) != 1 {
+		t.Errorf("a query was refused without a resource")
+	}
+}

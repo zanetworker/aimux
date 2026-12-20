@@ -1,5 +1,7 @@
 package profilerun
 
+import "github.com/zanetworker/aimux/internal/pageref"
+
 // AskRequest is one Wingman side-panel question as the lane engines take it.
 type AskRequest struct {
 	URL      string
@@ -18,6 +20,10 @@ type AskRequest struct {
 	// OriginOnly: the prompt names only the URL's scheme://host[:port]
 	// (a private page asked about without its text).
 	OriginOnly bool
+	// Resource is what the URL names (pageref), parsed when the session
+	// is created; the prompt describes it in one line, only when it shows
+	// the full URL.
+	Resource *pageref.Ref
 }
 
 // LaneEvent is one thing a lane engine streams back: Type is delta or

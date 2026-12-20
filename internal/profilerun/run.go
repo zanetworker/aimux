@@ -18,6 +18,7 @@ import (
 	"github.com/zanetworker/aimux/internal/acprun"
 	"github.com/zanetworker/aimux/internal/errcode"
 	claudehistory "github.com/zanetworker/aimux/internal/history"
+	"github.com/zanetworker/aimux/internal/pageref"
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/runcheck"
 	"github.com/zanetworker/aimux/internal/toolreg"
@@ -65,11 +66,12 @@ type RunEngine struct {
 }
 
 type runSession struct {
-	meta    Meta
-	page    string
-	cancel  context.CancelFunc // the running turn's, nil between turns
-	child   Engine             // the active stage's engine and child session
-	childID string
+	meta     Meta
+	page     string
+	resource *pageref.Ref       // what meta.URL names, private for the query check
+	cancel   context.CancelFunc // the running turn's, nil between turns
+	child    Engine             // the active stage's engine and child session
+	childID  string
 }
 
 // plan is the planner's reply.
@@ -89,7 +91,7 @@ func (e *RunEngine) New(_ context.Context, m Meta, page string) (string, error) 
 	if e.sessions == nil {
 		e.sessions = map[string]*runSession{}
 	}
-	e.sessions[id] = &runSession{meta: m, page: page}
+	e.sessions[id] = &runSession{meta: m, page: page, resource: resourceOf(m.URL)}
 	return id, nil
 }
 
@@ -207,6 +209,9 @@ func (e *RunEngine) Send(ctx context.Context, session, text string, onEvent func
 		prior = append(prior, x.Question, x.Answer)
 	}
 	priv := runcheck.Private{Question: text, PageText: s.page, Notes: p.PrivateNotes, Prior: prior}
+	if r := s.resource; r != nil {
+		priv.Resource, priv.ResourceNumber = []string{r.Owner, r.Repo}, r.Number
+	}
 	if e.PublicNames != nil {
 		priv.PublicNames = e.PublicNames()
 	}
