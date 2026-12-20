@@ -205,8 +205,20 @@ func TestPromptApprover_NeverGrantsAllowAlways(t *testing.T) {
 		{OptionId: "rej", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
 		{OptionId: "always", Name: "Always allow", Kind: acp.PermissionOptionKindAllowAlways},
 	}
-	var out bytes.Buffer
-	id, ok := promptApprover(strings.NewReader("y\n"), &out)(context.Background(), req)
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+	var out syncBuffer
+	approve := promptApprover(pr, &out)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// Input before the prompt is deliberately discarded, so answer only once it shows.
+	go func() {
+		for !strings.Contains(out.String(), "Allow ") && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		_, _ = pw.Write([]byte("y\n"))
+	}()
+	id, ok := approve(ctx, req)
 	if ok || id == "always" {
 		t.Fatalf("y to a one-off prompt granted %q", id)
 	}

@@ -210,7 +210,7 @@ func (c *Claude) matchSessionFile(inst *agent.Agent, projectsDir string, assigne
 		sessionFile = discovery.FindSessionFileAt(inst.SessionID, inst.WorkingDir, projectsDir)
 	}
 	if sessionFile == "" && inst.WorkingDir != "" {
-		sessionFile = c.matchSessionFileByStartTime(inst.PID, inst.WorkingDir, assignedFiles)
+		sessionFile = c.matchSessionFileByStartTime(inst.StartTime, inst.WorkingDir, assignedFiles)
 	}
 
 	if sessionFile != "" {
@@ -568,14 +568,13 @@ func deduplicateAgents(agents []agent.Agent) []agent.Agent {
 // best matches this process's start time. This correctly pairs each Claude
 // process with its own session file, even when multiple sessions share a
 // directory. Falls back to newest-unassigned if start time can't be obtained.
-func (c *Claude) matchSessionFileByStartTime(pid int, workingDir string, assignedFiles map[string]bool) string {
+func (c *Claude) matchSessionFileByStartTime(startTime time.Time, workingDir string, assignedFiles map[string]bool) string {
 	files := discovery.SessionFilesForDir(workingDir)
 	if len(files) == 0 {
 		return ""
 	}
 
 	// Try timing-based match first.
-	startTime := getProcessStartTime(pid)
 	if !startTime.IsZero() {
 		var bestFile string
 		var bestDelta time.Duration = 1<<63 - 1
