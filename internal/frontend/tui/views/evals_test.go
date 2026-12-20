@@ -290,6 +290,22 @@ func TestEvalsView_Colours(t *testing.T) {
 	if out := done.View(); !strings.Contains(out, healthOKStyle.Render("      2/2")) {
 		t.Errorf("a fully reviewed pattern is not green:\n%q", out)
 	}
+	// A fix with nothing since is green, no fix is dim, and a row with nothing in the window is dim throughout.
+	mixed := NewEvalsView()
+	mixed.SetSize(120, 30)
+	mixed.SetPatterns(controller.PatternReport{Total: 2, Patterns: []controller.Pattern{
+		{ID: "holding", Label: "holding", All: 1, Fixes: []controller.PatternFix{{Since: 0}}},
+		{ID: "unfixed", Label: "unfixed", All: 1},
+		{ID: "quiet", Label: "quiet", All: 0}}})
+	out = mixed.View()
+	if !strings.Contains(out, healthOKStyle.Render("applied · 0 since")) || !strings.Contains(out, healthDimStyle.Render("none")) {
+		t.Errorf("fix colours:\n%q", out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "quiet") && !strings.HasPrefix(l, healthDimStyle.Render("")[:4]) {
+			t.Errorf("a row with nothing in the window is not dim: %q", l)
+		}
+	}
 }
 
 // At exactly 80 columns LAST is still shown; under it, it goes.
