@@ -309,7 +309,7 @@ func (f FailureTypes) Has(id string) bool {
 
 // record is what ReadLines reads: a contract with its own validation.
 type record interface {
-	Correction | Exclusion | Fix | Review
+	Correction | Exclusion | Fix | Note | Review
 	Validate() error
 }
 
