@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,5 +140,13 @@ func TestWriteProposeResult(t *testing.T) {
 	_ = writeProposeResult(&b, "dont_overstate", controller.ProposeResult{Fix: &f}, true)
 	if !strings.Contains(b.String(), `"fix_id": "f-1"`) {
 		t.Errorf("json:\n%s", b.String())
+	}
+}
+
+// The setup roots come from the harnesses: Claude Code's ~/.claude is among them.
+func TestSetupRoots(t *testing.T) {
+	home := t.TempDir()
+	if roots := setupRoots(home); !slices.Contains(roots, filepath.Join(home, ".claude")) {
+		t.Errorf("roots %v lack ~/.claude", roots)
 	}
 }

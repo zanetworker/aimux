@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zanetworker/aimux/internal/keyring"
+	"github.com/zanetworker/aimux/internal/llm"
+	"github.com/zanetworker/aimux/internal/modelproxy"
 	"io"
 	"os"
 	"strings"
@@ -226,4 +229,40 @@ func writeProposeResult(w io.Writer, failureType string, r controller.ProposeRes
 		f.FixID, f.FixID, failureType)
 	_, err := io.WriteString(w, out)
 	return err
+}
+
+func newEvalsProposeCmd() *cobra.Command {
+	var model string
+	cmd := &cobra.Command{
+		Use:   "propose <type>",
+		Short: "Draft a fix for a failure type, from its kept corrections, for you to approve",
+		Long: "Sends a summary of the type's kept corrections (projects, skills in use, past fixes and the corrections " +
+			"since each), up to 30 of them as examples across projects, your notes not yet carried, and the open draft " +
+			"when revising, to a model through your model proxy (as detect does). The answer is checked (a known target " +
+			"type, a path inside your setup, a hook's trigger, condition and false positives, a reason, cases from the " +
+			"examples) and written as the type's open proposal, replacing the open draft. aimux never edits your setup: " +
+			"approve it with aimux evals fix approve. The model may decline when the evidence is thin; nothing is written.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			proxy, err := proveDetectProxy(cmd.Context(), home, keyring.Stored(modelproxy.KeyService).Lookup)
+			if err != nil {
+				return err
+			}
+			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "propose"}
+			res, err := controller.ProposeFix(cmd.Context(), controller.ProposeOptions{Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
+				Type: args[0], Model: client, ModelName: model, Skills: controller.TurnSkills(transcriptOpener(home)),
+				Roots: setupRoots(home), Now: time.Now})
+			if err != nil {
+				return err
+			}
+			return writeProposeResult(cmd.OutOrStdout(), args[0], res, jsonOutput)
+		},
+	}
+	cmd.Flags().StringVar(&model, "model", "sonnet", "The model that drafts")
+	return cmd
 }
