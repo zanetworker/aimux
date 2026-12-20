@@ -219,3 +219,16 @@ func TestReadCorrectionContext_Edges(t *testing.T) {
 		}
 	}
 }
+
+// Turn 1 is a turn; a correction shorter than the matching prefix is still matched.
+func TestReadCorrectionContext_TurnOneAndShortSaid(t *testing.T) {
+	projects := t.TempDir()
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, t.TempDir())
+	c := contextCorrection(ptr("1"))
+	c.Said.Text = "will there be a TUI for it?" // turn 2's words, 27 runes
+	writeContextTranscript(t, projects, "-x-aimux", c.SessionID, contextTranscript)
+	got := ReadCorrectionContext(c, open)
+	if !got.Found || got.Asked != "start" || got.YouSaid != "will there be a TUI for it?" || !strings.HasPrefix(got.Then, "## Review") {
+		t.Errorf("turn 1, short correction: %+v", got)
+	}
+}

@@ -625,3 +625,17 @@ func TestWriteReviewItem_Limits(t *testing.T) {
 		t.Errorf("the question was cut:\n%s", b.String())
 	}
 }
+
+// With no turn and no tools the heading is bare; with no excerpt there is no excerpt section.
+func TestWriteReviewItem_BareHeading(t *testing.T) {
+	var b strings.Builder
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Answer: "a"})
+	if !strings.Contains(b.String(), "── THE AGENT ANSWERED\n") || strings.Contains(b.String(), "DETECTOR PICKED") {
+		t.Errorf("bare: %q", b.String())
+	}
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Answer: "a", Excerpt: "Read: /x"})
+	if !strings.Contains(b.String(), "── THE PART THE DETECTOR PICKED\n  Read: /x\n") {
+		t.Errorf("excerpt: %q", b.String())
+	}
+}
