@@ -93,6 +93,10 @@ func ReadTaskBoard(ctx context.Context, home string, place TaskPlace) (TaskBoard
 			b.Words[t.ID] = "approved, not checked here"
 		case !current:
 			b.Words[t.ID] = "changed since review"
+		default:
+			if a, ok, err := st.Acceptance(ctx, t.ID); err == nil && ok && a.PR > 0 && a.Merge == "" {
+				b.Words[t.ID] = "pull request open" // accept opened it; the owner merges it on GitHub
+			}
 		}
 	}
 	return b, nil

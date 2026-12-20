@@ -100,6 +100,12 @@ var migrations = []string{
 	`ALTER TABLE review ADD COLUMN stop TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE attempt ADD COLUMN runner_pid INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE attempt ADD COLUMN session_group INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE acceptance (
+		task TEXT PRIMARY KEY, head TEXT NOT NULL, pr INTEGER NOT NULL DEFAULT 0, merge TEXT NOT NULL DEFAULT '',
+		started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0)`,
+	// Reviews from here on ran with git replace refs off (worktree.CleanGitEnv); older rows did not, and accept
+	// does not take their approvals.
+	`ALTER TABLE review ADD COLUMN replace_free INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Open opens the store in dir, creating the folder and the file (owner-only) when there is none, and applies

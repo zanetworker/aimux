@@ -5,7 +5,7 @@ description: Every status, step, review rule and guard rail of an agent task.
 
 The short version is the [Agent tasks guide](/guides/agent-tasks/).
 
-A task is an issue you hand to an agent. aimux keeps the list, gives each task a git worktree of its own, starts Claude Code there without a terminal, and commits what the session changed to the task's branch. Nothing is pushed and no pull request is opened: you read the branch and decide.
+A task is an issue you hand to an agent. aimux keeps the list, gives each task a git worktree of its own, starts Claude Code there without a terminal, and commits what the session changed to the task's branch. Nothing is pushed until you say so: you read the branch and decide, and `aimux tasks accept` pushes the reviewed commit and opens its pull request.
 
 This first version runs one step at a time, when you ask, on your own Mac: a fix, or a review of a fix by a second model. Merging, and running tasks in the background or in sandboxes, come later.
 
@@ -54,6 +54,8 @@ aimux tasks --json   # the same, as JSON
 | ready to merge | a review found nothing blocking in the commit the branch is at |
 | changed since review | a review approved the branch, but it has moved since (or is not in this clone): that approval no longer covers it. `aimux tasks retry <task>` asks for another review |
 | approved, not checked here | a review approved it, but this list runs outside a clone of the task's repository, or could not read its branch, so it cannot tell whether the approval still covers it. Run `aimux tasks` from that clone |
+| pull request open | `aimux tasks accept` pushed the reviewed commit and opened its pull request; you merge it on GitHub, then `accept` again records it |
+| done | its pull request, at the reviewed commit, was merged into `main` |
 | dropped | you gave up on it with `aimux tasks drop <task>` |
 | needs you | the session changed nothing, the worktree was switched to another branch, a credential file was staged, reviews kept finding blocking problems, the branch moved after the fix that was reviewed, or there are changes of yours in the task's worktree when a fix goes back to it. Deal with it, then `aimux tasks retry <task>` |
 
@@ -114,7 +116,7 @@ What you can do
 - **Branch** is what the change is: its commits and lines against `main`, and whether the branch is still at the commit the last review read. An approval covers that commit only: a branch that moved since, or is not in this clone, is **changed since review**, not ready to merge.
 - **Rounds** is one row per fix and its review: the fix's model, commit and cost (from the ledger), the review's model, cost and verdict with its findings by severity. Fixes from before aimux recorded their commit say so.
 - **Findings** are the last round's in full, each with the command that shows its file's change; `--rounds` shows every round's.
-- **Read it** and **What you can do** are commands to copy. For an approved task the screen names the commit the review read, not the branch, which can move after you look; you merge that commit into `main` with your own git command, or send it back with `aimux tasks revise`. The `git` commands run in the clone you ran `get` from; outside a clone of the task's repository, the branch is not shown.
+- **Read it** and **What you can do** are commands to copy. For an approved task the screen names the commit the review read, not the branch, which can move after you look; `aimux tasks accept` opens its pull request, or you merge that commit by hand, or send it back with `aimux tasks revise`. The `git` commands run in the clone you ran `get` from; outside a clone of the task's repository, the branch is not shown.
 
 On a terminal the status, severities, places and commands are coloured, and long text wraps to its width; piped output is plain and unwrapped. `--json` holds all of it, every review in full.
 
@@ -122,7 +124,10 @@ On a terminal the status, severities, places and commands are coloured, and long
 aimux tasks retry t-510a994e1bdec236   # after it needs you: back in its queue; on a changed approval, another review
 aimux tasks drop t-510a994e1bdec236    # give up on it: its worktree is removed unless it holds changes, its branch kept
 aimux tasks revise t-510a994e1bdec236 "keep the old flag name"   # back for a fix that answers your words
+aimux tasks accept t-510a994e1bdec236  # push the reviewed commit and open its pull request; you merge it on GitHub
 ```
+
+`accept` publishes the commit the review approved and nothing later. It pushes it to the task's branch, without your pre-push hooks (they build and run the code being pushed, which would run an agent's change with your rights; CI checks it on GitHub before you merge), and opens the pull request into `main` that closes the issue; the task reads **pull request open**. You merge it on GitHub once CI passes; `accept` again afterwards records the merge and the task is **done**, but only a merge of that commit into `main`, from the task's own repository, counts. Running it again before is safe: the open pull request is reused, and nothing is pushed or opened twice. Before it pushes anything it refuses a task that is not approved or whose branch moved since its review (`retry` first), a `security` task (published privately, which `accept` does not do yet), a credential file in any commit it would push (merges included, even one a later commit removed), a clone with git replace refs, and a second `accept` of the task while one runs; `retry`, `drop` and `revise` of that task wait for it. It pushes to the task's repository on github.com from a repository of its own, with `gh`'s login as the credential, so nothing in the clone's git config applies (its `origin`, rewrites, hooks): a task's session shares that config through its worktree. It pushes no tags and no submodules. Task git commands, the review's included, ignore git replace refs, so a review reads exactly the commit that `accept` publishes. An approval from a review made before that reads **changed since review**: `aimux tasks retry` has it reviewed again before `accept` takes it. If the task is revised, retried, dropped or reviewed again while `accept` runs, it stops before the next step.
 
 `revise` takes your words as yours, not as a review round: the next fix answers them along with any findings the last review left open, and the loop's rounds and stop rules stay the reviewers'. It works on an approved task, one that needs you, or one already waiting for a fix (a word more for it); a task being worked on is refused.
 
@@ -196,6 +201,6 @@ These limits keep a session in its lane; they are not a security boundary. Hand 
 |---|---|
 | The task list | `~/.aimux/tasks/tasks-v1.db` |
 | A task's worktree | `<clone>-worktrees/tasks/<task>`, marked as aimux's in its git folder |
-| A task's branch | `task/<task>`, in the clone, never pushed |
+| A task's branch | `task/<task>`, in the clone; pushed only by `aimux tasks accept`, at the reviewed commit |
 
 aimux never touches a worktree it did not make, and never removes a task's worktree with changes in it. A review's checkout is the exception: aimux made it for that review alone, and deletes it with whatever the reviewer left.

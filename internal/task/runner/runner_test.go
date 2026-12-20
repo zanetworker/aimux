@@ -1202,14 +1202,15 @@ func TestRunNext_OnStartBeforeTheSession(t *testing.T) {
 	}
 }
 
-// credentialPath is credentialFile for a path in a change: its own name, or any folder of credentials on its way.
+// CredentialPath is credentialFile for a path in a change: its own name, or any folder of credentials on its way.
 func TestCredentialPath(t *testing.T) {
 	for p, want := range map[string]bool{
 		".env": true, "services/api/.env.local": true, "certs/server.pem": true, ".ssh/config": true, "deploy/.aws/x": true,
 		"home/.config/gcloud/adc": true, "internal/gcloud/client.go": false, ".env.example": false, "app.go": false,
+		"mcp-oauth-tokens.json": true, "config/credentials.enc": true,
 	} {
-		if got := credentialPath(p); got != want {
-			t.Errorf("credentialPath(%q) = %v, want %v", p, got, want)
+		if got := CredentialPath(p); got != want {
+			t.Errorf("CredentialPath(%q) = %v, want %v", p, got, want)
 		}
 	}
 }

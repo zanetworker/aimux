@@ -97,7 +97,7 @@ func newTasksCmdWith(env tasksEnv) *cobra.Command {
 	}
 	// The shared flag: with --json an error is written as JSON too (Execute reads it).
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the tasks as JSON")
-	cmd.AddCommand(newTasksCreateCmd(env), newTasksStartCmd(env), newTasksGetCmd(env), newTasksRetryCmd(env), newTasksDropCmd(env), newTasksReviseCmd(env))
+	cmd.AddCommand(newTasksCreateCmd(env), newTasksStartCmd(env), newTasksGetCmd(env), newTasksRetryCmd(env), newTasksDropCmd(env), newTasksReviseCmd(env), newTasksAcceptCmd(env))
 	return cmd
 }
 
@@ -673,8 +673,8 @@ const tasksHelp = `Tasks are issues handed to agents. aimux tasks lists them; ai
 repository's issues; aimux tasks start runs the next step of the most urgent one: a fix in a worktree of its own
 on the implement role's model, or, with the review role set, a review of a ready fix by another vendor's model;
 aimux tasks get <task> shows why it is where it is, its change, its rounds and what you can do; aimux tasks
-retry <task> and aimux tasks drop <task> act on it. Everything goes through the model proxy. Nothing is pushed:
-you read the branch.`
+retry <task> and aimux tasks drop <task> act on it. Everything goes through the model proxy. Nothing is pushed
+until you run aimux tasks accept <task>: you read the branch first.`
 
 const tasksStartHelp = `Runs the next step of this repository's most urgent task, under guard rails, through the model proxy:
 - a waiting fix: Claude Code on the implement role's model, in the task's worktree beside the clone. When the
@@ -737,6 +737,49 @@ of its session's process group, still runs.`,
 	}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the result as JSON")
 	cmd.Flags().BoolVar(&abandoned, "abandoned", false, "release a running task whose runner was killed, once nothing of it runs")
+	return cmd
+}
+
+func newTasksAcceptCmd(env tasksEnv) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "accept <task>",
+		Short: "Publish an approved task's change: push the reviewed commit and open its pull request",
+		Long: `accept publishes the commit a task's review approved, and nothing later: it pushes it to the task's branch (no
+tags, and without your pre-push hooks, which build and run the code being pushed: CI checks it on GitHub) and
+opens the pull request into main that closes the issue. You merge it on GitHub once CI passes; run accept again afterwards and it records the merge and completes
+the task (only a merge of that commit into main counts). Running it again before is safe: the open pull request is
+reused, and nothing is pushed or opened twice.
+
+It refuses a task that is not approved or whose branch moved since its review, a security task, a credential file
+in any commit it would push (merges included), a clone with git replace refs, and a second accept of the task
+while one runs. It pushes to the task's repository on github.com from a repository of its own, so nothing in the
+clone's git config (origin, rewrites, hooks) applies, with gh's login as the credential.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			ctx, out, id := c.Context(), c.OutOrStdout(), args[0]
+			if !homeOK(env) {
+				return errNoHome
+			}
+			place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin)
+			opts := controller.AcceptOptions{GH: env.Gh}
+			if !jsonOutput {
+				opts.Progress = func(s string) { _, _ = fmt.Fprintln(out, "  "+s) }
+			}
+			r, err := controller.AcceptTask(ctx, env.Home, place, id, opts)
+			if errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("no task %s; see: aimux tasks", id)
+			}
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return json.NewEncoder(out).Encode(r)
+			}
+			_, err = fmt.Fprintf(out, "%s: %s\n", id, r.Note)
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the result as JSON")
 	return cmd
 }
 

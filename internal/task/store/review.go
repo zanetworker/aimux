@@ -43,6 +43,9 @@ type Review struct {
 	Verdict  Verdict
 	Findings []Finding
 	Stop     Stop // why the loop stopped at this review with P0 or P1 findings still open; "" when it went on
+	// ReplaceFree is a review that ran with git replace refs off, so it read the objects Head names (every review
+	// since migration 11).
+	ReplaceFree bool
 }
 
 // Stop is why the review loop stopped although P0 or P1 findings remained.
@@ -136,10 +139,11 @@ func (s *Store) EndReview(ctx context.Context, attemptID string, generation int,
 			next = task.StatusBlocked
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO review (attempt, task, round, model, verdict, findings, blocking, at, head, stop) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO review (attempt, task, round, model, verdict, findings, blocking, at, head, stop, replace_free) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 		attemptID, r.TaskID, r.Round, r.Model, string(r.Verdict), string(data), blocking, now.UnixNano(), head, string(r.Stop)); err != nil {
 		return Review{}, err
 	}
+	r.ReplaceFree = true
 	if _, err := tx.ExecContext(ctx, `UPDATE attempt SET ended_at = ?, end_reason = ? WHERE id = ?`, now.UnixNano(), string(EndReviewed), attemptID); err != nil {
 		return Review{}, err
 	}
@@ -170,7 +174,7 @@ func lastFindings(ctx context.Context, tx *sql.Tx, taskID string) (rounds int, l
 
 // Reviews returns a task's reviews, first round first.
 func (s *Store) Reviews(ctx context.Context, taskID string) ([]Review, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT attempt, round, model, verdict, findings, head, stop FROM review WHERE task = ? ORDER BY round`, taskID)
+	rows, err := s.db.QueryContext(ctx, `SELECT attempt, round, model, verdict, findings, head, stop, replace_free FROM review WHERE task = ? ORDER BY round`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +183,7 @@ func (s *Store) Reviews(ctx context.Context, taskID string) ([]Review, error) {
 	for rows.Next() {
 		r := Review{TaskID: taskID}
 		var verdict, findings, stop string
-		if err := rows.Scan(&r.Attempt, &r.Round, &r.Model, &verdict, &findings, &r.Head, &stop); err != nil {
+		if err := rows.Scan(&r.Attempt, &r.Round, &r.Model, &verdict, &findings, &r.Head, &stop, &r.ReplaceFree); err != nil {
 			return nil, err
 		}
 		r.Verdict, r.Stop = Verdict(verdict), Stop(stop)

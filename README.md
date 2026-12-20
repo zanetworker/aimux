@@ -69,7 +69,7 @@ PID   PROVIDER  STATUS   PROJECT       MODEL
 | Evaluate | Good, bad and waste labels with notes; MLflow, OTLP or JSONL export | [MLflow](https://aimux.ai/guides/mlflow-integration/) |
 | Evals | The moments you corrected an agent, found in your finished sessions and recorded, so fixes can stay fixed | [Evals](https://aimux.ai/guides/evals/) |
 | Launch | A launcher with profiles, Google Tasks launches, `aimux chat` for idle sessions | [Launch](https://aimux.ai/guides/launch-modes/) |
-| Agent tasks | Hand a repository issue to an agent: it works in its own worktree under guard rails, a second model reviews the fix, and you read the branch it leaves | [Agent tasks](https://aimux.ai/guides/agent-tasks/) |
+| Agent tasks | Hand a repository issue to an agent: it works in its own worktree under guard rails, a second model reviews the fix, and you open its pull request with `aimux tasks accept` or send it back with `aimux tasks revise` | [Agent tasks](https://aimux.ai/guides/agent-tasks/) |
 | Remote | OpenShell sandboxes and Kubernetes pods; your sessions on your phone | [Remote access](https://aimux.ai/guides/remote-access/) |
 | MCP | One shared daemon for your MCP servers; session tools for agents | [MCP proxy](https://aimux.ai/guides/mcp-proxy/) |
 | Inference proxy | Claude Code on Codex, Anthropic, Vertex AI or your own gateway from one local address, every call counted (experimental) | [Inference proxy](https://aimux.ai/guides/inference-proxy/) |

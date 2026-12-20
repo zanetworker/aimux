@@ -73,16 +73,17 @@ func credentialFile(name string) bool {
 		return false
 	case ".env", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".dockercfg", ".htpasswd",
 		"auth.json", "credentials", "credentials.json", "secrets.json", "token.json",
-		"application_default_credentials.json", "access_tokens.db", "credentials.db", "adc.json": // gcloud's, wherever its folder is
+		"application_default_credentials.json", "access_tokens.db", "credentials.db", "adc.json", // gcloud's, wherever its folder is
+		"mcp-oauth-tokens.json", "credentials.enc": // OAuth token caches and encrypted credential stores
 		return true
 	}
 	return strings.HasPrefix(name, ".env.") || strings.HasSuffix(name, ".pem") || strings.HasSuffix(name, ".key") ||
 		strings.HasPrefix(name, "id_rsa") || strings.HasPrefix(name, "id_ed25519") || strings.HasPrefix(name, "id_ecdsa")
 }
 
-// credentialPath reports whether a path in a change (slash-separated, from the repository's root) is a credential:
+// CredentialPath reports whether a path in a change (slash-separated, from the repository's root) is a credential:
 // its file name is one, or a folder on its way holds nothing but credentials.
-func credentialPath(p string) bool {
+func CredentialPath(p string) bool {
 	parts := strings.Split(p, "/")
 	for i, part := range parts[:len(parts)-1] {
 		if slices.Contains(credentialDirs, part) || (part == "gcloud" && i > 0 && parts[i-1] == ".config") {
@@ -253,7 +254,7 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 		if len(paths) == 0 {
 			return finish(store.EndBlocked, "the task's branch changes nothing against main, so there is nothing to review")
 		}
-		if i := slices.IndexFunc(paths, credentialPath); i >= 0 {
+		if i := slices.IndexFunc(paths, CredentialPath); i >= 0 {
 			return finish(store.EndBlocked, "the change touches a credential file ("+paths[i]+"), whose contents the reviewer would read; take it out of the branch, then: aimux tasks retry "+res.Task.ID)
 		}
 		id := fmt.Sprintf("%s-review-%d", res.Task.ID, res.Attempt.Generation)
