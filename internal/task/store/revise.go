@@ -85,3 +85,52 @@ func (s *Store) OwnerNotes(ctx context.Context, taskID string) ([]string, error)
 	}
 	return notes, rows.Err()
 }
+
+// AnsweredNotes is the owner's words the latest fix answered: those written after the fix before it left a ready
+// branch and before it did, in order. Its review reads them, so it can check the change does what the owner asked
+// as well as what the task says; words an earlier fix answered are not asked for again.
+func (s *Store) AnsweredNotes(ctx context.Context, taskID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT seq FROM event WHERE task = ? AND kind = ? AND data = ? ORDER BY seq DESC LIMIT 2`,
+		taskID, EventAttemptEnded, string(EndBranchReady))
+	if err != nil {
+		return nil, err
+	}
+	var ready []int64
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		ready = append(ready, seq)
+	}
+	if err := rows.Err(); err != nil { // a read that stopped early is not "no ready fix"
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(ready) == 0 {
+		return nil, nil
+	}
+	latest, before := ready[0], int64(0)
+	if len(ready) == 2 {
+		before = ready[1]
+	}
+	notes, err := s.db.QueryContext(ctx, `SELECT data FROM event WHERE task = ? AND kind = ? AND seq > ? AND seq < ? ORDER BY seq`,
+		taskID, EventRevised, before, latest)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = notes.Close() }()
+	var out []string
+	for notes.Next() {
+		var n string
+		if err := notes.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, notes.Err()
+}

@@ -272,7 +272,11 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 		if _, err := os.Lstat(filepath.Join(res.Worktree.Path, reviewFile)); err == nil {
 			return finish(store.EndBlocked, "the branch itself holds "+reviewFile+", so a verdict could not be told from it; remove it from the branch, then: aimux tasks retry "+res.Task.ID)
 		}
-		prompt = ReviewPrompt(res.Task, base)
+		notes, err := r.Store.AnsweredNotes(ctx, res.Task.ID)
+		if err != nil {
+			return fail(err)
+		}
+		prompt = ReviewPrompt(res.Task, base, notes...)
 	} else {
 		// A ready fix from before vendors were recorded can never be reviewed independently: it is made again from
 		// main, its branch kept under another name, so the vendor recorded is the one whose work the branch holds.
@@ -811,10 +815,17 @@ func Prompt(open []store.Finding, t task.Task, ownerNotes ...string) string {
 	return b.String()
 }
 
-// ReviewPrompt is a review session's first and only message: the task, how to read the change, and where the
-// verdict goes.
-func ReviewPrompt(t task.Task, base string) string {
-	return brief(t) + "\nAnother agent made a change on this branch for the task above. Review it: read it with " +
+// ReviewPrompt is a review session's first and only message: the task, the owner's words the change was to answer
+// (ownerNotes, from aimux tasks revise), how to read the change, and where the verdict goes.
+func ReviewPrompt(t task.Task, base string, ownerNotes ...string) string {
+	var asked strings.Builder
+	if len(ownerNotes) > 0 {
+		asked.WriteString("\nThe owner also asked for this; check the change does it:\n")
+		for _, n := range ownerNotes {
+			asked.WriteString("- " + n + "\n")
+		}
+	}
+	return brief(t) + asked.String() + "\nAnother agent made a change on this branch for the task above. Review it: read it with " +
 		"git diff " + base + "..HEAD and the code around it, and check that it does what the task asks, breaks nothing, " +
 		"and is tested. Do not change any file but this one: write your findings, and only them, to " + reviewFile +
 		` in this folder, as JSON: {"findings": [{"severity": "P1", "file": "path/to/file.go", "line": 12, "summary": "what is wrong and why"}]}. ` +
