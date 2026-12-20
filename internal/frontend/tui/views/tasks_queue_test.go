@@ -221,3 +221,25 @@ func TestTasksView_ATitleWithLineBreaksTakesOneRow(t *testing.T) {
 		t.Errorf("a title broke its row:\n%s", out)
 	}
 }
+
+// SelectedQueueTask is the highlighted queue task itself, and nil on a Kubernetes row or an empty list.
+func TestTasksView_SelectedQueueTask(t *testing.T) {
+	v := NewTasksView()
+	if v.SelectedQueueTask() != nil {
+		t.Error("an empty list has a selected task")
+	}
+	q, words := queueFixture()
+	v.SetQueue(q, words)
+	v.SetTasks([]task.Task{{ID: "k1", Prompt: "k8s", Status: task.StatusPending}})
+	if got := v.SelectedQueueTask(); got == nil || got.ID != "t-aaa" {
+		t.Errorf("first row: %+v", got)
+	}
+	v.HandleKey("j")
+	if got := v.SelectedQueueTask(); got == nil || got.ID != "t-bbb" {
+		t.Errorf("last queue row: %+v", got)
+	}
+	v.HandleKey("j")
+	if got := v.SelectedQueueTask(); got != nil {
+		t.Errorf("a Kubernetes row: %+v", got)
+	}
+}
