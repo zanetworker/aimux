@@ -276,3 +276,56 @@ func SaidText(s string) string {
 
 // pastedOpen is an opening wrapper whose closing tag was clipped away.
 var pastedOpen = regexp.MustCompile(`<pasted_content id="[^"]*">`)
+
+// PatternSentence says what a pattern's row means, in plain words: its size in the window, how much of it is
+// reviewed, and what its last fix is doing. The TUI shows it under the table for the selected row; the dashboard
+// can say the same.
+func PatternSentence(p Pattern, window string) string {
+	noun := "corrections"
+	if p.All == 1 {
+		noun = "correction"
+	}
+	reviewed := p.All - p.New
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d %s in %s, ", p.All, noun, window)
+	switch {
+	case p.All == 0:
+		b.WriteString("none in this window. ")
+	case reviewed == 0:
+		b.WriteString("none reviewed yet. ")
+	case p.New == 0:
+		b.WriteString("all reviewed. ")
+	default:
+		fmt.Fprintf(&b, "%d reviewed. ", reviewed)
+	}
+	switch {
+	case p.ID == PatternUntyped:
+		b.WriteString("These have no type yet: open them (Enter, then t on each) or let aimux evals sort propose one.")
+	case p.ID == PatternPreferences:
+		b.WriteString("Preferences: how you like things done, not mistakes.")
+	case len(p.Fixes) == 0:
+		b.WriteString("No fix recorded for it yet.")
+	default:
+		f := p.Fixes[0]
+		where := fixPlace(f.Where)
+		if f.Since == 0 {
+			fmt.Fprintf(&b, "Its last fix (%s, %s) has had no corrections since.", f.At.Local().Format("Jan 02"), where)
+		} else {
+			since := "corrections"
+			if f.Since == 1 {
+				since = "correction"
+			}
+			fmt.Fprintf(&b, "Its last fix (%s, %s) has had %d %s since: the mistake keeps coming back after it.", f.At.Local().Format("Jan 02"), where, f.Since, since)
+		}
+	}
+	return b.String()
+}
+
+// fixPlace is a short name for where a fix landed: a skill's folder name for its SKILL.md, else the file's name.
+func fixPlace(path string) string {
+	parts := strings.Split(strings.TrimRight(path, "/"), "/")
+	if len(parts) >= 2 && parts[len(parts)-1] == "SKILL.md" {
+		return parts[len(parts)-2]
+	}
+	return parts[len(parts)-1]
+}

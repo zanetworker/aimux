@@ -130,7 +130,7 @@ Content search uses the same ranked index as `aimux sessions` (`~/.aimux/search.
 ## System
 
 The **Evals** tab shows your corrections patterns first, the same as the TUI's Evals view (`E`): one row per
-failure type with how many corrections fall in the window (7d, 30d, 90d, all), how many await review, a 13-week
+failure type with how many corrections fall in the window (7d, 30d, 90d, all), how many of them you have kept (Reviewed, such as 10/41), a 13-week
 strip, the newest, and the latest applied fix with how many corrections came after it. Click a pattern for its
 corrections and the selected one whole: what you asked, what the agent said, what you said. The tab reads only
 (`GET /api/evals/patterns?since=`, `GET /api/evals/corrections?type=&since=`): keeping, dropping and retyping happen

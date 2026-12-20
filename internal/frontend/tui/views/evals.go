@@ -62,7 +62,6 @@ func (v *EvalsView) DetailOffset() int           { return v.detail }
 func (v *EvalsView) Picking() bool               { return v.picking != nil }
 func (v *EvalsView) PatternID() string           { return v.pattern.ID }
 func (v *EvalsView) CycleWindow()                { v.window = (v.window + 1) % len(evalsWindows) }
-func (v *EvalsView) windowLabel() string         { return evalsWindows[v.window].label }
 
 // SetPatterns takes a reading of the patterns, keeping the selection on the same pattern when it is still there.
 func (v *EvalsView) SetPatterns(r controller.PatternReport) {
@@ -243,7 +242,8 @@ func (v *EvalsView) View() string {
 
 func (v *EvalsView) patternLines() []string {
 	r := v.report
-	head := fmt.Sprintf("EVALS   %d corrections · %d new · window %s (w)", r.Total, r.New, v.windowLabel())
+	// The counts are the window's; r opens every correction not reviewed yet, whatever its age.
+	head := fmt.Sprintf("EVALS · %s (w) · %d corrections · %d not reviewed · r: review queue", v.windowWords(), r.Total, r.New)
 	lines := []string{healthTitleStyle.Render(head), ""}
 	if len(r.Patterns) == 0 {
 		lines = append(lines, healthDimStyle.Render("  No corrections in this window. aimux evals detect reads your finished sessions and records where you corrected the agent."))
@@ -254,18 +254,25 @@ func (v *EvalsView) patternLines() []string {
 		labelW = max(labelW, len([]rune(p.Label)))
 	}
 	// Under 100 columns the week strip goes, so the names keep their room.
+	// Under 100 columns the week strip goes, under 80 the LAST column too, so the names keep their room.
 	strip := v.width == 0 || v.width >= 100
-	fixed := 41 // cursor 2, ALL and NEW 10, a gap 2, LAST 9, the longest FIX words 18 ("applied · 24 since")
+	last := v.width == 0 || v.width >= 80
+	fixed := 43 // cursor 2, CORRECTIONS 12, REVIEWED 10, a gap 2, the longest FIX words 18 ("applied · 24 since")
 	if strip {
 		fixed += 15
 	}
-	labelW = min(labelW, max(12, v.width-fixed))
-	weeks := func(p controller.Pattern) string { return "" }
-	header := fmt.Sprintf("  %-*s %4s %4s  %-8s %s", labelW, "PATTERN", "ALL", "NEW", "LAST", "FIX")
-	if strip {
-		weeks = func(p controller.Pattern) string { return fmt.Sprintf("%-13s  ", controller.WeekStrip(p.Weeks[:])) }
-		header = fmt.Sprintf("  %-*s %4s %4s  %-13s  %-8s %s", labelW, "PATTERN", "ALL", "NEW", "13 WEEKS", "LAST", "FIX")
+	if last {
+		fixed += 9
 	}
+	labelW = min(labelW, max(12, v.width-fixed))
+	header := fmt.Sprintf("  %-*s %11s %9s  ", labelW, "PATTERN", "CORRECTIONS", "REVIEWED")
+	if strip {
+		header += fmt.Sprintf("%-13s  ", "13 WEEKS")
+	}
+	if last {
+		header += fmt.Sprintf("%-8s ", "LAST")
+	}
+	header += "FIX"
 	lines = append(lines, healthDimStyle.Render(header))
 	rows := make([]string, len(r.Patterns))
 	for i, p := range r.Patterns {
@@ -273,10 +280,35 @@ func (v *EvalsView) patternLines() []string {
 		if i == v.cursor {
 			cursor = "❯ "
 		}
-		rows[i] = fmt.Sprintf("%s%-*s %4d %4d  %s%-8s %s", cursor, labelW, clipRunes(plain(p.Label), labelW), p.All, p.New,
-			weeks(p), controller.Ago(p.Newest, v.now()), controller.FixLine(p))
+		// Each cell is padded first and coloured after, so the colour codes never shift a column.
+		label := fmt.Sprintf("%-*s", labelW, clipRunes(plain(p.Label), labelW))
+		if i == v.cursor {
+			label = evalsBold.Render(label)
+		}
+		reviewed := fmt.Sprintf("%9s", fmt.Sprintf("%d/%d", p.All-p.New, p.All))
+		switch {
+		case p.New > 0:
+			reviewed = systemWarnStyle.Render(reviewed) // waits for you
+		case p.All > 0:
+			reviewed = healthOKStyle.Render(reviewed) // all reviewed
+		default:
+			reviewed = healthDimStyle.Render(reviewed)
+		}
+		row := fmt.Sprintf("%s%s %11d %s  ", cursor, label, p.All, reviewed)
+		if strip {
+			row += fmt.Sprintf("%-13s  ", controller.WeekStrip(p.Weeks[:]))
+		}
+		if last {
+			row += fmt.Sprintf("%-8s ", controller.Ago(p.Newest, v.now()))
+		}
+		row += fixStyled(p)
+		if p.All == 0 {
+			row = healthDimStyle.Render(row) // nothing in the window: listed for its week strip only
+		}
+		rows[i] = row
 	}
-	room := v.height - len(lines) - 1
+	// The table, then a rule and a sentence about the selected row.
+	room := v.height - len(lines) - 4
 	v.offset = scrollTo(v.offset, v.cursor, len(rows), room)
 	end := len(rows)
 	if room > 0 {
@@ -286,8 +318,43 @@ func (v *EvalsView) patternLines() []string {
 	if r.Unreadable > 0 {
 		lines = append(lines, healthDimStyle.Render(fmt.Sprintf("  %d lines could not be read and are not counted.", r.Unreadable)))
 	}
+	if v.cursor < len(r.Patterns) {
+		lines = append(lines, healthDimStyle.Render(" "+strings.Repeat("─", max(10, v.width-2))))
+		sentence := controller.PatternSentence(r.Patterns[v.cursor], v.windowWords())
+		width := max(20, v.width-2)
+		for _, l := range strings.Split(lipgloss.NewStyle().Width(width).Render(sentence), "\n") {
+			lines = append(lines, " "+strings.TrimRight(l, " "))
+		}
+	}
 	return lines
 }
+
+// fixStyled is the FIX column in colour: red while corrections keep coming after the last fix (not holding),
+// green when none have, dim for none and for the rows that are not a failure type.
+func fixStyled(p controller.Pattern) string {
+	text := controller.FixLine(p)
+	switch {
+	case len(p.Fixes) > 0 && p.Fixes[0].Since > 0:
+		return healthFailStyle.Render(text)
+	case len(p.Fixes) > 0:
+		return healthOKStyle.Render(text)
+	default:
+		return healthDimStyle.Render(text)
+	}
+}
+
+// windowWords is the window as a reader says it.
+func (v *EvalsView) windowWords() string {
+	switch evalsWindows[v.window].label {
+	case "all":
+		return "all time"
+	default:
+		return "the last " + strings.TrimSuffix(evalsWindows[v.window].label, "d") + " days"
+	}
+}
+
+// evalsBold marks the selected pattern.
+var evalsBold = lipgloss.NewStyle().Bold(true)
 
 func (v *EvalsView) correctionLines() []string {
 	var title string
@@ -326,7 +393,7 @@ func (v *EvalsView) correctionLines() []string {
 		}
 		saidW := max(10, v.width-len([]rune(cursor))-2-13-len([]rune(project))-10)
 		rows[i] = fmt.Sprintf("%s%s %-12s %s%-*s  %s", cursor, mark, c.CapturedAt.Local().Format("Jan 02 15:04"), project, saidW,
-			clipRunes(plain(controller.SaidText(c.Said.Text)), saidW), status)
+			clipRunes(plain(controller.SaidText(c.Said.Text)), saidW), statusStyled(status))
 	}
 	listRoom := max(3, (v.height-3)/2)
 	v.rowOff = scrollTo(v.rowOff, v.row, len(rows), listRoom)
@@ -387,11 +454,12 @@ func (v *EvalsView) detailLines() []string {
 	if c.Kind == evals.KindPreference {
 		ft = "preference"
 	}
+	proposed := ""
 	if v.reviews[c.CaseKey].By == "sort" { // sort only retypes; any decision of the owner's makes the owner the latest
-		ft += " (proposed)" // sort's proposal, until the owner confirms it (y) or corrects it (t)
+		proposed = systemWarnStyle.Render(" (proposed)") // sort's proposal, until the owner confirms it (y) or corrects it (t)
 	}
-	out := []string{healthDimStyle.Render(fmt.Sprintf(" %s · %s · %s · session %s", c.CapturedAt.Local().Format("Jan 02 2006 15:04"),
-		plain(c.Project), plain(ft), plain(c.SessionID)))}
+	out := []string{healthDimStyle.Render(fmt.Sprintf(" %s · %s · %s", c.CapturedAt.Local().Format("Jan 02 2006 15:04"), plain(c.Project), plain(ft))) +
+		proposed + healthDimStyle.Render(" · session "+plain(c.SessionID))}
 	textW := max(20, v.width-14)
 	for _, part := range []struct{ label, text string }{
 		{"YOU ASKED", controller.SaidText(c.Request)}, {"AGENT SAID", c.WrongResponse.Excerpt}, {"YOU SAID", controller.SaidText(c.Said.Text)},
@@ -431,4 +499,16 @@ func (v *EvalsView) SelectedSession() string {
 		return ""
 	}
 	return v.items[v.row].SessionID
+}
+
+// statusStyled colours a correction's state: new waits for you (amber), kept is settled (green), dropped is out
+// of every count (dim).
+func statusStyled(status string) string {
+	switch status {
+	case "new":
+		return systemWarnStyle.Render(status)
+	case "kept":
+		return healthOKStyle.Render(status)
+	}
+	return healthDimStyle.Render(status)
 }

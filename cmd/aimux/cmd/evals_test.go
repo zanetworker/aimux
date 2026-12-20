@@ -347,7 +347,7 @@ func TestWritePatterns(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	for _, want := range []string{"5 corrections · 2 new", "PATTERN", "verify_before_concluding", "applied · 3 since", "(no type yet)", "none", "2h ago"} {
+	for _, want := range []string{"5 corrections · 2 to review", "PATTERN", "CORRECTIONS", "REVIEWED", "2/4", "verify_before_concluding", "applied · 3 since", "(no type yet)", "none", "2h ago"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}

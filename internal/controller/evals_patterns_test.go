@@ -3,6 +3,7 @@ package controller
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -252,5 +253,39 @@ func TestPatterns_PromotedTypeIsOneRow(t *testing.T) {
 	r, _ := Patterns(s, 0, now)
 	if len(r.Patterns) != 1 || r.Patterns[0].ID != "claims_unseen" || r.Patterns[0].All != 2 {
 		t.Errorf("patterns %+v; want one claims_unseen row of 2", r.Patterns)
+	}
+}
+
+// The sentence about a pattern says, in plain words, its size, how much is reviewed, and what its last fix is
+// doing: not holding when corrections came after it.
+func TestPatternSentence(t *testing.T) {
+	at := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	cases := []struct {
+		p    Pattern
+		want []string
+	}{
+		{Pattern{ID: "dont_overstate", All: 41, New: 31, Fixes: []PatternFix{{At: at, Where: "/x/skills/humanizer/SKILL.md", Since: 30}}},
+			[]string{"41 corrections in the last 30 days", "10 reviewed", "Its last fix ("+at.Local().Format("Jan 02")+", humanizer) has had 30 corrections since: the mistake keeps coming back after it"}},
+		{Pattern{ID: "verify", All: 5, New: 0, Fixes: []PatternFix{{At: at, Where: "/x/hooks/verify.py", Since: 0}}},
+			[]string{"5 corrections", "all reviewed", "no corrections since"}},
+		{Pattern{ID: "scope", All: 1, New: 1}, []string{"1 correction in", "none reviewed yet", "No fix recorded for it yet"}},
+		{Pattern{ID: PatternUntyped, All: 9, New: 9}, []string{"no type yet", "Enter, then t", "aimux evals sort"}},
+	}
+	for _, c := range cases {
+		got := PatternSentence(c.p, "the last 30 days")
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q lacks %q", c.p.ID, got, w)
+			}
+		}
+	}
+}
+
+// A skill's place is its folder, even when the path is only that folder and SKILL.md.
+func TestFixPlace(t *testing.T) {
+	for in, want := range map[string]string{"humanizer/SKILL.md": "humanizer", "/x/skills/poc/SKILL.md": "poc", "/x/hooks/verify.py": "verify.py", "SKILL.md": "SKILL.md"} {
+		if got := fixPlace(in); got != want {
+			t.Errorf("fixPlace(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

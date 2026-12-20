@@ -2,6 +2,8 @@ package views
 
 import (
 	"fmt"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 	"strings"
 	"testing"
 	"time"
@@ -44,9 +46,12 @@ func newEvalsTestView(w, h int) *EvalsView {
 // The front page: totals and window, one row per pattern with its counts, week strip, age and fix line.
 func TestEvalsView_Patterns(t *testing.T) {
 	out := newEvalsTestView(120, 30).View()
-	for _, want := range []string{"EVALS", "9 corrections · 4 new", "window 30d", "PATTERN", "13 WEEKS", "FIX",
-		"❯ verify_before_concluding", "applied · 1 since", "2h ago", "scope_to_what_was_given", "none", "(no type yet)"} {
-		if !strings.Contains(out, want) {
+	// Plain words: the window as a reader says it, corrections and how many wait for review, a REVIEWED progress
+	// column, and a sentence under the table about the selected row.
+	for _, want := range []string{"EVALS", "last 30 days (w)", "9 corrections", "4 not reviewed", "PATTERN", "CORRECTIONS", "REVIEWED",
+		"3/6", "13 WEEKS", "FIX", "❯ verify_before_concluding", "applied · 1 since", "2h ago", "scope_to_what_was_given", "none",
+		"(no type yet)", "6 corrections in the last 30 days, 3 reviewed", "has had 1 correction since: the mistake keeps coming back after it"} {
+		if !strings.Contains(strings.Join(strings.Fields(out), " "), want) { // the sentence may wrap
 			t.Errorf("missing %q:\n%s", want, out)
 		}
 	}
@@ -141,10 +146,10 @@ func TestEvalsView_Window(t *testing.T) {
 	want := []struct {
 		label  string
 		window time.Duration
-	}{{"90d", 90 * 24 * time.Hour}, {"all", 0}, {"7d", 7 * 24 * time.Hour}, {"30d", 30 * 24 * time.Hour}}
+	}{{"last 90 days", 90 * 24 * time.Hour}, {"all time", 0}, {"last 7 days", 7 * 24 * time.Hour}, {"last 30 days", 30 * 24 * time.Hour}}
 	for _, w := range want {
 		v.CycleWindow()
-		if v.Window() != w.window || !strings.Contains(v.View(), "window "+w.label) {
+		if v.Window() != w.window || !strings.Contains(v.View(), w.label+" (w)") {
 			t.Errorf("after w: %v, header %q", v.Window(), strings.SplitN(v.View(), "\n", 2)[0])
 		}
 	}
@@ -236,5 +241,113 @@ func TestEvalsView_ProposedType(t *testing.T) {
 	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{c}}, map[string]evals.Review{c.CaseKey: {By: "owner", Verdict: evals.VerdictKeep}})
 	if strings.Contains(v.View(), "(proposed)") {
 		t.Errorf("a confirmed type still marked proposed:\n%s", v.View())
+	}
+}
+
+// On a short screen the selected pattern stays visible above the sentence.
+func TestEvalsView_SelectedVisibleOnShortScreen(t *testing.T) {
+	v := newEvalsTestView(120, 9)
+	r := evalsReport()
+	for i := range 12 {
+		r.Patterns = append(r.Patterns, controller.Pattern{ID: fmt.Sprintf("type_%02d", i), Label: fmt.Sprintf("type_%02d", i), All: 1, New: 1})
+	}
+	v.SetPatterns(r)
+	v.Bottom()
+	if out := v.View(); !strings.Contains(out, "❯ type_11") {
+		t.Errorf("the selected last pattern is off a 9-line screen:\n%s", out)
+	}
+}
+
+// Colour and weight carry state: the selected pattern is bold, REVIEWED is amber while corrections wait, and a fix
+// with corrections since is red. Checked with a colour profile forced, since a test has no terminal.
+func TestEvalsView_Colours(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(prev)
+	out := newEvalsTestView(120, 30).View()
+	var selected, other string
+	for _, l := range strings.Split(out, "\n") {
+		switch {
+		case strings.Contains(l, "verify_before_concluding") && strings.Contains(l, "❯"):
+			selected = l
+		case strings.Contains(l, "scope_to_what_was_given"):
+			other = l
+		}
+	}
+	if !strings.Contains(selected, "\x1b[1m") || strings.Contains(other, "\x1b[1mscope") {
+		t.Errorf("bold: selected %q, other %q", selected, other)
+	}
+	if !strings.Contains(selected, systemWarnStyle.Render("      3/6")) {
+		t.Errorf("REVIEWED not amber while corrections wait: %q", selected)
+	}
+	if !strings.Contains(selected, healthFailStyle.Render("applied · 1 since")) {
+		t.Errorf("a fix with corrections since is not red: %q", selected)
+	}
+	// A pattern with every correction reviewed shows REVIEWED green, not amber.
+	done := NewEvalsView()
+	done.SetSize(120, 30)
+	done.SetPatterns(controller.PatternReport{Total: 2, Patterns: []controller.Pattern{{ID: "settled", Label: "settled", All: 2, New: 0}}})
+	if out := done.View(); !strings.Contains(out, healthOKStyle.Render("      2/2")) {
+		t.Errorf("a fully reviewed pattern is not green:\n%q", out)
+	}
+	// A fix with nothing since is green, no fix is dim, and a row with nothing in the window is dim throughout.
+	mixed := NewEvalsView()
+	mixed.SetSize(120, 30)
+	mixed.SetPatterns(controller.PatternReport{Total: 2, Patterns: []controller.Pattern{
+		{ID: "holding", Label: "holding", All: 1, Fixes: []controller.PatternFix{{Since: 0}}},
+		{ID: "unfixed", Label: "unfixed", All: 1},
+		{ID: "quiet", Label: "quiet", All: 0}}})
+	out = mixed.View()
+	if !strings.Contains(out, healthOKStyle.Render("applied · 0 since")) || !strings.Contains(out, healthDimStyle.Render("none")) {
+		t.Errorf("fix colours:\n%q", out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "quiet") && !strings.HasPrefix(l, healthDimStyle.Render("")[:4]) {
+			t.Errorf("a row with nothing in the window is not dim: %q", l)
+		}
+	}
+}
+
+// At exactly 80 columns LAST is still shown; under it, it goes.
+func TestEvalsView_LastColumnAt80(t *testing.T) {
+	if out := newEvalsTestView(80, 30).View(); !strings.Contains(out, "LAST") {
+		t.Errorf("80 columns lost LAST:\n%s", out)
+	}
+	if out := newEvalsTestView(79, 30).View(); strings.Contains(out, "LAST") {
+		t.Errorf("79 columns kept LAST:\n%s", out)
+	}
+}
+
+// A pattern with nothing in the window is not shown as reviewed, and the rule and the sentence under the table
+// fit the screen: the rule is the width less two, and no sentence line passes the width.
+func TestEvalsView_EmptyPatternAndSentenceWidth(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(prev)
+	v := NewEvalsView()
+	v.SetSize(100, 30)
+	v.SetPatterns(controller.PatternReport{Patterns: []controller.Pattern{{ID: "quiet", Label: "quiet", All: 0}}})
+	out := v.View()
+	if strings.Contains(out, healthOKStyle.Render("      0/0")) {
+		t.Errorf("an empty pattern shows REVIEWED green:\n%q", out)
+	}
+	lipgloss.SetColorProfile(termenv.Ascii)
+	long := newEvalsTestView(60, 30)
+	// The view clips each line to the width, so a sentence wrapped too wide loses words: all of it must show.
+	if flat := strings.Join(strings.Fields(long.View()), " "); !strings.Contains(flat, "the mistake keeps coming back after it.") {
+		t.Errorf("the sentence lost words at 60 columns:\n%s", long.View())
+	}
+	afterRule := false
+	for _, l := range strings.Split(long.View(), "\n") {
+		if strings.Contains(l, "──") {
+			afterRule = true
+			if n := len([]rune(strings.TrimSpace(l))); n != 58 {
+				t.Errorf("rule is %d wide at 60 columns, want 58", n)
+			}
+			continue
+		}
+		if w := len([]rune(l)); afterRule && w > 59 { // the sentence: one space of margin, text wrapped at width less two
+			t.Errorf("line %d wide at 60 columns: %q", w, l)
+		}
 	}
 }

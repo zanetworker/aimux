@@ -552,11 +552,11 @@ func writePatterns(w io.Writer, r controller.PatternReport, now time.Time, asJSO
 	if len(r.Patterns) == 0 {
 		b.WriteString("No corrections in this window. aimux evals detect reads finished sessions.\n")
 	} else {
-		fmt.Fprintf(&b, "%d corrections · %d new\n\n", r.Total, r.New)
+		fmt.Fprintf(&b, "%d corrections · %d to review\n\n", r.Total, r.New)
 		tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "PATTERN\tALL\tNEW\t13 WEEKS\tLAST\tFIX")
+		_, _ = fmt.Fprintln(tw, "PATTERN\tCORRECTIONS\tREVIEWED\t13 WEEKS\tLAST\tFIX")
 		for _, p := range r.Patterns {
-			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\n", plainText(p.Label), p.All, p.New, controller.WeekStrip(p.Weeks[:]),
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d/%d\t%s\t%s\t%s\n", plainText(p.Label), p.All, p.All-p.New, p.All, controller.WeekStrip(p.Weeks[:]),
 				controller.Ago(p.Newest, now), controller.FixLine(p))
 		}
 		if err := tw.Flush(); err != nil {
