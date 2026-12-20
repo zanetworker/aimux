@@ -104,6 +104,10 @@ func (s *Store) AnsweredNotes(ctx context.Context, taskID string) ([]string, err
 		}
 		ready = append(ready, seq)
 	}
+	if err := rows.Err(); err != nil { // a read that stopped early is not "no ready fix"
+		_ = rows.Close()
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
