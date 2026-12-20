@@ -266,7 +266,8 @@ func actions(t task.Task, v *TaskDetail, ref string) []TaskCommand {
 		// The commit the review read, not the branch, which may move after this screen. The merge itself is the
 		// owner's own git command: a copied one could run in another checkout (GIT_DIR, GIT_COMMON_DIR) or, as git's
 		// merge strategy does, overwrite an ignored file the commit brings.
-		return []TaskCommand{{"Merge this reviewed commit into main yourself", v.Reviewed}, drop}
+		return []TaskCommand{{"Merge this reviewed commit into main yourself", v.Reviewed},
+			{"Ask for changes", "aimux tasks revise " + t.ID + ` "<what to change>"`}, drop}
 	}
 	return nil
 }

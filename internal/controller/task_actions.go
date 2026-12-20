@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/zanetworker/aimux/internal/task"
 	"github.com/zanetworker/aimux/internal/task/store"
@@ -147,4 +148,29 @@ func (r *TaskRefusal) Unwrap() error { return r.Err }
 
 func refused(format string, args ...any) error {
 	return &TaskRefusal{Msg: fmt.Sprintf(format, args...)}
+}
+
+// ReviseTask sends task id back for a fix that must answer note, the owner's words (store.Revise): an approved task,
+// one waiting for the owner, or one already waiting for a fix (a word more for it). No words, or a running task, is a
+// TaskRefusal; an unknown task store.ErrNotFound.
+func ReviseTask(ctx context.Context, home, id, note string) (TaskActionResult, error) {
+	st, ok, err := openTasks(home)
+	if err != nil {
+		return TaskActionResult{}, err
+	}
+	if !ok {
+		return TaskActionResult{}, fmt.Errorf("%w: no task %s; see: aimux tasks", store.ErrNotFound, id)
+	}
+	defer func() { _ = st.Close() }()
+	switch err := st.Revise(ctx, id, note); {
+	case errors.Is(err, store.ErrInvalid):
+		return TaskActionResult{}, &TaskRefusal{Msg: "say what to change: aimux tasks revise " + id + ` "<what to change>"`, Err: err}
+	case errors.Is(err, store.ErrStale) && strings.Contains(err.Error(), "review was blocked"):
+		return TaskActionResult{}, &TaskRefusal{Msg: id + "'s review was blocked, not its fix: deal with why (aimux tasks get " + id + "), then aimux tasks retry " + id, Err: err}
+	case errors.Is(err, store.ErrStale):
+		return TaskActionResult{}, &TaskRefusal{Msg: id + " is being worked on now; revise it once it is ready for review or needs you", Err: err}
+	case err != nil:
+		return TaskActionResult{}, err
+	}
+	return TaskActionResult{ID: id, Status: statusWordOf(ctx, st, id)}, nil
 }

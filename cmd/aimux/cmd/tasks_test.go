@@ -1025,3 +1025,34 @@ func TestTaskActionReader(t *testing.T) {
 		t.Error("an action that is not one ran")
 	}
 }
+
+// aimux tasks revise sends a task back with the owner's words, which the next fix answers.
+func TestTasksRevise(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	ctx := context.Background()
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 37, Title: "t", Kind: task.KindBug, Priority: task.P2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	out, err := runTasks(t, env, "revise", tk.ID, "keep", "the old flag name")
+	if err != nil || !strings.Contains(out, "next fix answers") {
+		t.Fatalf("revise: %q, %v", out, err)
+	}
+	st, _ = openTaskStore(env)
+	notes, _ := st.OwnerNotes(ctx, tk.ID)
+	_ = st.Close()
+	if len(notes) != 1 || notes[0] != "keep the old flag name" {
+		t.Errorf("notes = %v", notes)
+	}
+	if _, err := runTasks(t, env, "revise", tk.ID); err == nil {
+		t.Error("revise with no words ran")
+	}
+	if _, err := runTasks(t, env, "revise", "t-nope", "x"); err == nil || !strings.Contains(err.Error(), "no task t-nope") {
+		t.Errorf("an unknown task: %v", err)
+	}
+}

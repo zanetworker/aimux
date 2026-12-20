@@ -97,7 +97,7 @@ func newTasksCmdWith(env tasksEnv) *cobra.Command {
 	}
 	// The shared flag: with --json an error is written as JSON too (Execute reads it).
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the tasks as JSON")
-	cmd.AddCommand(newTasksCreateCmd(env), newTasksStartCmd(env), newTasksGetCmd(env), newTasksRetryCmd(env), newTasksDropCmd(env))
+	cmd.AddCommand(newTasksCreateCmd(env), newTasksStartCmd(env), newTasksGetCmd(env), newTasksRetryCmd(env), newTasksDropCmd(env), newTasksReviseCmd(env))
 	return cmd
 }
 
@@ -737,6 +737,37 @@ of its session's process group, still runs.`,
 	}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the result as JSON")
 	cmd.Flags().BoolVar(&abandoned, "abandoned", false, "release a running task whose runner was killed, once nothing of it runs")
+	return cmd
+}
+
+func newTasksReviseCmd(env tasksEnv) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "revise <task> <what to change>",
+		Short: "Send a task back for a fix that answers your words",
+		Long: `revise sends an approved task, or one that needs you, back for a fix: the next aimux tasks start answers your
+words, with any findings the last review left open. Your words are yours, not a review round, so the loop's rounds
+stay the reviewers'. A task being worked on is refused.`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			ctx, out, id := c.Context(), c.OutOrStdout(), args[0]
+			if !homeOK(env) {
+				return errNoHome
+			}
+			r, err := controller.ReviseTask(ctx, env.Home, id, strings.Join(args[1:], " "))
+			if errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("no task %s; see: aimux tasks", id)
+			}
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return json.NewEncoder(out).Encode(map[string]string{"id": id, "status": r.Status})
+			}
+			_, err = fmt.Fprintf(out, "%s is %s: the next fix answers your words. Run it with: aimux tasks start\n", id, r.Status)
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the result as JSON")
 	return cmd
 }
 

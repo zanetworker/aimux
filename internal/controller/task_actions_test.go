@@ -196,3 +196,54 @@ func TestDropTask_TheWorktree(t *testing.T) {
 		})
 	}
 }
+
+// ReviseTask sends a task back with the owner's words: approved, stuck, or waiting already (one word more); a
+// running task, or no words, is a TaskRefusal.
+func TestReviseTask(t *testing.T) {
+	g := newBoardRig(t)
+	ctx := context.Background()
+	r, err := ReviseTask(ctx, g.home, g.approved.ID, "keep the old flag name")
+	if err != nil || r.Status != "waiting" {
+		t.Fatalf("revise an approved task: %+v, %v", r, err)
+	}
+	var refusal *TaskRefusal
+	if _, err := ReviseTask(ctx, g.home, g.approved.ID, " "); !errors.As(err, &refusal) {
+		t.Errorf("no words: %v, want a refusal", err)
+	}
+	withStore(t, g.home, func(st *store.Store) {
+		if _, _, err := st.ClaimNext(ctx, store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}, Session: "4f1e2d3c-4b5a-4697-8889-aabbccddeeff", Model: "m"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := ReviseTask(ctx, g.home, g.approved.ID, "x"); !errors.As(err, &refusal) {
+		t.Errorf("a running task: %v, want a refusal", err)
+	}
+	if _, err := ReviseTask(ctx, g.home, "t-nope", "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+}
+
+// A task whose review was itself blocked is refused, saying to deal with why and retry, not to wait.
+func TestReviseTask_ABlockedReviewSaysWhatToDo(t *testing.T) {
+	g := newBoardRig(t)
+	ctx := context.Background()
+	g.git("commit", "-q", "--allow-empty", "-m", "moved") // the approval no longer covers the branch
+	g.git("branch", "-f", "task/"+g.approved.ID, "HEAD")
+	if _, err := RetryTask(ctx, g.home, TaskPlace{Clone: g.clone, Repo: "zanetworker/aimux"}, g.approved.ID, false); err != nil {
+		t.Fatal(err) // back for a review
+	}
+	withStore(t, g.home, func(st *store.Store) {
+		_, r, err := st.ClaimNext(ctx, store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}, Session: "5f1e2d3c-4b5a-4697-8889-aabbccddeeff", Model: "m", Step: store.StepReview})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.EndAttemptWith(ctx, r.ID, r.Generation, store.EndBlocked, "the branch lost its fix"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var refusal *TaskRefusal
+	_, err := ReviseTask(ctx, g.home, g.approved.ID, "x")
+	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "review was blocked") || !strings.Contains(err.Error(), "aimux tasks retry "+g.approved.ID) {
+		t.Errorf("revise of a blocked review: %v", err)
+	}
+}

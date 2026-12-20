@@ -114,14 +114,17 @@ What you can do
 - **Branch** is what the change is: its commits and lines against `main`, and whether the branch is still at the commit the last review read. An approval covers that commit only: a branch that moved since, or is not in this clone, is **changed since review**, not ready to merge.
 - **Rounds** is one row per fix and its review: the fix's model, commit and cost (from the ledger), the review's model, cost and verdict with its findings by severity. Fixes from before aimux recorded their commit say so.
 - **Findings** are the last round's in full, each with the command that shows its file's change; `--rounds` shows every round's.
-- **Read it** and **What you can do** are commands to copy. For an approved task the screen names the commit the review read, not the branch, which can move after you look; you merge that commit into `main` with your own git command. The `git` commands run in the clone you ran `get` from; outside a clone of the task's repository, the branch is not shown.
+- **Read it** and **What you can do** are commands to copy. For an approved task the screen names the commit the review read, not the branch, which can move after you look; you merge that commit into `main` with your own git command, or send it back with `aimux tasks revise`. The `git` commands run in the clone you ran `get` from; outside a clone of the task's repository, the branch is not shown.
 
 On a terminal the status, severities, places and commands are coloured, and long text wraps to its width; piped output is plain and unwrapped. `--json` holds all of it, every review in full.
 
 ```bash
 aimux tasks retry t-510a994e1bdec236   # after it needs you: back in its queue; on a changed approval, another review
 aimux tasks drop t-510a994e1bdec236    # give up on it: its worktree is removed unless it holds changes, its branch kept
+aimux tasks revise t-510a994e1bdec236 "keep the old flag name"   # back for a fix that answers your words
 ```
+
+`revise` takes your words as yours, not as a review round: the next fix answers them along with any findings the last review left open, and the loop's rounds and stop rules stay the reviewers'. It works on an approved task, one that needs you, or one already waiting for a fix (a word more for it); a task being worked on is refused.
 
 `aimux tasks` fits each task on one line, cutting the title at a word to the terminal's width; on a narrow terminal it leaves out kind and priority first. `aimux tasks start` takes no task: in the checkout you run it from, it runs the most urgent waiting fix, and a review only when no fix is waiting.
 
