@@ -180,3 +180,32 @@ func TestClaudeCode_TerminalPrepare(t *testing.T) {
 		t.Errorf("an existing state was replaced: %v", state)
 	}
 }
+
+// Claude Code's setup lives in ~/.claude and in the folders its plugins install from; a plugin folder that is gone
+// is left out, and a home with no plugin file gives ~/.claude alone.
+func TestClaudeCode_SetupRoots(t *testing.T) {
+	home := t.TempDir()
+	plugin := filepath.Join(t.TempDir(), "writing-tools")
+	if err := os.MkdirAll(plugin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := HostFor("claude-code")
+	r, ok := h.(SetupRooter)
+	if !ok {
+		t.Fatal("Claude Code's host does not say where its setup lives")
+	}
+	if got := r.SetupRoots(home); len(got) != 1 || got[0] != filepath.Join(home, ".claude") {
+		t.Errorf("no plugin file: %v", got)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "plugins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := `{"version":2,"plugins":{"w@m":[{"scope":"user","installPath":"` + plugin + `"}],"gone@m":[{"installPath":"/no/such/folder"}]}}`
+	if err := os.WriteFile(filepath.Join(home, ".claude", "plugins", "installed_plugins.json"), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := r.SetupRoots(home)
+	if len(got) != 2 || got[0] != filepath.Join(home, ".claude") || got[1] != plugin {
+		t.Errorf("roots %v, want ~/.claude and the existing plugin folder", got)
+	}
+}

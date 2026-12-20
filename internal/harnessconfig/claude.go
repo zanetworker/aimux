@@ -3,6 +3,8 @@ package harnessconfig
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -301,4 +303,39 @@ func (claudeCode) TerminalPermission(args []string) (permission, rest []string, 
 func (claudeCode) TerminalPrepare() string {
 	return `if [ ! -e "$HOME/.claude.json" ]; then case "$PWD" in *'"'*|*'\'*) ;; *) ` +
 		`printf '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$PWD" > "$HOME/.claude.json";; esac; fi`
+}
+
+// SetupRoots is ~/.claude and every folder Claude Code's plugins install from that exists.
+func (claudeCode) SetupRoots(home string) []string {
+	roots := []string{filepath.Join(home, ".claude")}
+	data, err := os.ReadFile(filepath.Join(home, ".claude", "plugins", "installed_plugins.json")) // #nosec G304 -- Claude Code's own file
+	if err != nil {
+		return roots
+	}
+	var file struct {
+		Plugins map[string][]struct {
+			InstallPath string `json:"installPath"`
+		} `json:"plugins"`
+	}
+	if json.Unmarshal(data, &file) != nil {
+		return roots
+	}
+	names := make([]string, 0, len(file.Plugins))
+	for name := range file.Plugins {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	seen := map[string]bool{}
+	for _, name := range names {
+		for _, entry := range file.Plugins[name] {
+			p := filepath.Clean(entry.InstallPath)
+			if entry.InstallPath == "" || seen[p] {
+				continue
+			}
+			if st, err := os.Stat(p); err == nil && st.IsDir() {
+				roots, seen[p] = append(roots, p), true
+			}
+		}
+	}
+	return roots
 }

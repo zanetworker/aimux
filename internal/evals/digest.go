@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -62,6 +63,7 @@ type Turn struct {
 	Replies []string
 	Tools   []string
 	Errors  []string
+	Skills  []string // the skills the turn's Skill calls loaded, once each, in order
 }
 
 // DigestTurns reads a Claude Code transcript into its turns: the main conversation only (no meta entries, no
@@ -129,6 +131,14 @@ func digestTurns(r io.Reader, sh shape) ([]Turn, error) {
 					}
 				case "tool_use":
 					tools[b.ID] = b.Name
+					if b.Name == "Skill" {
+						var in struct {
+							Skill string `json:"skill"`
+						}
+						if json.Unmarshal(b.Input, &in) == nil && in.Skill != "" && !slices.Contains(last.Skills, in.Skill) {
+							last.Skills = append(last.Skills, in.Skill)
+						}
+					}
 					last.Tools = append(last.Tools, clip(b.Name+": "+callSummary(b.Input), sh.tool))
 				}
 			}

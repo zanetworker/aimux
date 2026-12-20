@@ -37,6 +37,12 @@ type TerminalStarter interface {
 	TerminalPrepare() string
 }
 
+// SetupRooter is a harness that says where its owner's setup lives (rules, skills, hooks, tools, knowledge): the
+// folders a fix aimux proposes may land under.
+type SetupRooter interface {
+	SetupRoots(home string) []string
+}
+
 // hosts is every harness a profile can start on the host. Adding one is a type in this package and a line here,
 // once the provider it names is one provider.NewRegistry builds: a host nothing can launch is not registered.
 var hosts = []Host{claudeCode{}, codexCLI{}}

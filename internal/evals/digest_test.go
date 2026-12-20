@@ -162,5 +162,15 @@ func TestReadingTurns_AtTheLimit(t *testing.T) {
 {"type":"assistant","message":{"content":[{"type":"text","text":"` + exact + `"}]}}`))
 	if turns[0].Replies[0] != exact {
 		t.Errorf("a reply of exactly %d runes was cut to %d", readingReply, len([]rune(turns[0].Replies[0])))
+// Each turn records the skills its Skill calls loaded, once each, in order.
+func TestDigest_Skills(t *testing.T) {
+	src := `{"type":"user","promptSource":"typed","message":{"content":"write the post"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Skill","input":{"skill":"writing-tools:humanizer"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"ok"}]}}
+{"type":"user","promptSource":"typed","message":{"content":"now the code"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b","name":"Skill","input":{"skill":"crafted-code"}},{"type":"tool_use","id":"c","name":"Read","input":{"file_path":"/x"}},{"type":"tool_use","id":"d","name":"Skill","input":{"skill":"crafted-code"}}]}}`
+	turns := DigestTurns(strings.NewReader(src))
+	if len(turns) != 2 || strings.Join(turns[0].Skills, ",") != "writing-tools:humanizer" || strings.Join(turns[1].Skills, ",") != "crafted-code" {
+		t.Errorf("skills: %+v / %+v", turns[0].Skills, turns[1].Skills)
 	}
 }
