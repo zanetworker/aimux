@@ -1509,6 +1509,24 @@ func (s *Server) handleQueueTask(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleQueueTaskDiff serves a task's change with its review's findings; ?file= one file's patch with the findings
+// placed at their lines. 404 for an unknown task.
+func (s *Server) handleQueueTaskDiff(w http.ResponseWriter, r *http.Request) {
+	id, file := r.PathValue("id"), r.URL.Query().Get("file")
+	read := s.machine.TaskDiff
+	if read == nil {
+		writeMachine[any](w, r, "a task's change", nil)
+		return
+	}
+	writeMachine(w, r, "the task's change", func(ctx context.Context) (any, error) {
+		doc, err := read(ctx, id, file)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, notFound{err}
+		}
+		return doc, err
+	})
+}
+
 // handleBudgets serves each budgeted engine's spend this period (controller.Budgets), as aimux engine list shows it.
 func (s *Server) handleBudgets(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the budgets", s.machine.Budgets)

@@ -99,6 +99,9 @@ type MachineReaders struct {
 	// store.ErrNotFound for an unknown task.
 	TaskList   func(context.Context) (any, error)
 	TaskScreen func(context.Context, string) (any, error)
+	// TaskDiff is a task's change with its findings (controller.ReadTaskDiff), or with a file one file's patch with
+	// its findings placed (ReadTaskFilePatch); store.ErrNotFound for an unknown task.
+	TaskDiff func(ctx context.Context, id, file string) (any, error)
 	ProxyDoctor func(context.Context) (controller.ProxyReport, error)
 	// Engines is the document `aimux engine list --json` prints: engines, roles and subagent definitions.
 	Engines func(context.Context) (any, error)
@@ -310,6 +313,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/engines", s.handleEngines)
 	mux.HandleFunc("GET /api/queue/tasks", s.handleQueueTasks)
 	mux.HandleFunc("GET /api/queue/tasks/{id}", s.handleQueueTask)
+	mux.HandleFunc("GET /api/queue/tasks/{id}/diff", s.handleQueueTaskDiff)
 	mux.HandleFunc("GET /api/budgets", s.handleBudgets)
 	mux.HandleFunc("GET /api/models", s.handleModels)
 	mux.HandleFunc("GET /api/agents", s.handleAgents)

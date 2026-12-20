@@ -88,6 +88,9 @@ func (a App) mainView() string {
 	case viewTasks:
 		a.tasksView.SetSize(a.width, contentHeight)
 		content = a.tasksView.View()
+	case viewTaskDiff:
+		a.taskDiffView.SetSize(a.width, contentHeight)
+		content = a.taskDiffView.View()
 	case viewSessions:
 		a.sessionsView.SetSize(a.width, contentHeight)
 		content = a.sessionsView.View()
@@ -320,7 +323,7 @@ const helpKeysHint = "j/k:scroll  Esc/q:back  :quit"
 const (
 	costsKeysHint          = "Esc:back  ?:help"
 	teamsKeysHint          = "Esc:back  ?:help"
-	tasksKeysHint          = "j/k:nav  Enter:open  g/G:top/bottom  :new:launch  Esc:back" // :new opens the agent launcher
+	tasksKeysHint          = "j/k:nav  Enter:open  d:diff  g/G:top/bottom  :new:launch  Esc:back" // :new opens the agent launcher
 	starredKeysHint        = "j/k:nav  Enter:resume  C:copy-cmd  *:unpin  s:sort  p:preview  Esc:back"
 	healthKeysHint         = "Esc:back  :health to refresh"
 	pluginKeysHint         = "j/k:scroll  d/u:page  r:refresh  Esc:back"
@@ -340,6 +343,8 @@ func (a App) viewKeysHint() string {
 		return teamsKeysHint
 	case viewTasks:
 		return tasksKeysHint
+	case viewTaskDiff:
+		return a.taskDiffView.KeysHint()
 	case viewStarred:
 		return starredKeysHint
 	case viewHealth:

@@ -61,3 +61,37 @@ func TestHandleQueueTasks(t *testing.T) {
 		t.Errorf("a failed read: %d, want 500", code)
 	}
 }
+
+// GET /api/queue/tasks/{id}/diff serves a task's change with its findings (controller.ReadTaskDiff), and with
+// ?file= one file's patch with its findings placed (ReadTaskFilePatch).
+func TestHandleQueueTaskDiff(t *testing.T) {
+	serve := func(s *Server, path string) (int, string) {
+		t.Helper()
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /api/queue/tasks/{id}/diff", s.handleQueueTaskDiff)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Code, rec.Body.String()
+	}
+	if code, _ := serve(NewServer(0), "/api/queue/tasks/t-1/diff"); code != http.StatusServiceUnavailable {
+		t.Errorf("with no reader: %d", code)
+	}
+	s := NewServer(0)
+	var gotID, gotFile string
+	s.SetMachineReaders(MachineReaders{TaskDiff: func(_ context.Context, id, file string) (any, error) {
+		gotID, gotFile = id, file
+		if id != "t-1" {
+			return nil, fmt.Errorf("%w: no task %s", store.ErrNotFound, id)
+		}
+		return map[string]any{"id": id, "file": file}, nil
+	}})
+	if code, body := serve(s, "/api/queue/tasks/t-1/diff"); code != http.StatusOK || gotID != "t-1" || gotFile != "" || !strings.Contains(body, `"t-1"`) {
+		t.Errorf("the change: %d %s (asked %q %q)", code, body, gotID, gotFile)
+	}
+	if code, _ := serve(s, "/api/queue/tasks/t-1/diff?file=internal%2Fa%20b.go"); code != http.StatusOK || gotFile != "internal/a b.go" {
+		t.Errorf("one file: %d, asked for %q", code, gotFile)
+	}
+	if code, _ := serve(s, "/api/queue/tasks/t-nope/diff"); code != http.StatusNotFound {
+		t.Errorf("an unknown task: %d, want 404", code)
+	}
+}

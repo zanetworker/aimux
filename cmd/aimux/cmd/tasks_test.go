@@ -955,3 +955,43 @@ func TestTaskReaders_ServeWhatTheCommandsPrint(t *testing.T) {
 		t.Errorf("a home with no tasks: %s, %v", asJSON(doc), err)
 	}
 }
+
+// The dashboard's diff endpoint reads a task's change through controller.ReadTaskDiff, and with a file that file's
+// patch with its findings placed.
+func TestTaskDiffReader(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	ctx := context.Background()
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 37, Title: "t", Kind: task.KindBug, Priority: task.P2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	read := taskDiffReader(env)
+	if _, err := read(ctx, tk.ID, ""); err == nil || !strings.Contains(err.Error(), "not in this clone") {
+		t.Errorf("a task with no branch yet: %v", err)
+	}
+	clone := env.Cwd
+	tasksGit(t, clone, "checkout", "-q", "-b", "task/"+tk.ID)
+	if err := os.WriteFile(filepath.Join(clone, "app.go"), []byte("package app\n\nvar x = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tasksGit(t, clone, "commit", "-qam", "fix")
+	tasksGit(t, clone, "checkout", "-q", "main")
+	tasksGit(t, clone, "fetch", "-q", "origin")
+	doc, err := read(ctx, tk.ID, "")
+	d, ok := doc.(controller.TaskDiff)
+	if err != nil || !ok || len(d.Files) != 1 || d.Files[0].Path != "app.go" {
+		t.Fatalf("the change: %+v, %v", doc, err)
+	}
+	doc, err = read(ctx, tk.ID, "app.go")
+	if p, ok := doc.(controller.TaskFilePatch); err != nil || !ok || p.Path != "app.go" || len(p.Lines) == 0 {
+		t.Errorf("one file: %+v, %v", doc, err)
+	}
+	if _, err := read(ctx, "t-nope", ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("an unknown task: %v, want store.ErrNotFound", err)
+	}
+}

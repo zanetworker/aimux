@@ -159,9 +159,9 @@ func (v *TasksView) listView() string {
 		cursorLine = 2 + v.cursor // under the section's title and the column header
 	}
 	if v.k8sOn || len(v.tasks) > 0 {
-		b.WriteString("\n" + sectionStyle.Render(" Kubernetes (agents)") + "\n")
-		if v.cursor >= len(v.queue) { // under the queue, a blank line, the title, the summary, its rule and its header
-			cursorLine = strings.Count(queue, "\n") + 5 + v.cursor - len(v.queue)
+		b.WriteString("\n" + v.renderSummary() + "\n") // the section's title, with its counts
+		if v.cursor >= len(v.queue) { // under the queue, a blank line, the title, its rule and its header
+			cursorLine = strings.Count(queue, "\n") + 4 + v.cursor - len(v.queue)
 		}
 		b.WriteString(v.k8sTable())
 	}
