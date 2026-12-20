@@ -49,11 +49,14 @@ func SortUntyped(ctx context.Context, o SortOptions) (SortReport, error) {
 	} else if len(problems) > 0 {
 		return report, fmt.Errorf("%d lines of reviews.jsonl could not be read; sorting could override a decision in them (aimux evals review names the problem lines)", len(problems))
 	}
-	rows, _, _, err := readReviewed(o.Store)
+	rows, initial, _, err := readReviewed(o.Store)
 	if err != nil {
 		return report, err
 	}
-	skipped := o.Store.SortSkipped()
+	skipped, err := o.Store.SortSkipped()
+	if err != nil {
+		return report, err
+	}
 	var todo []evals.Correction
 	for _, r := range rows {
 		if skipped[r.c.CaseKey] == evals.SortPromptVersion {
@@ -82,26 +85,25 @@ func SortUntyped(ctx context.Context, o SortOptions) (SortReport, error) {
 			return report, fmt.Errorf("sort corrections %d to %d: %w", start+1, start+len(items), err)
 		}
 		report.Problems = append(report.Problems, problems...)
-		// A decision made while the call ran wins: re-read the reviews and drop proposals for corrections decided since.
-		reviews, _, err := o.Store.Reviews()
-		if err != nil {
-			return report, err
-		}
-		decided := evals.LatestReviews(reviews)
 		var unplaced []string
 		for _, a := range got {
-			if _, changed := decided[a.CaseKey]; changed {
-				report.Problems = append(report.Problems, fmt.Sprintf("case %s was decided while sorting; its proposal is dropped", a.CaseKey))
-				continue
-			}
 			if a.Type == "" {
 				unplaced = append(unplaced, a.CaseKey)
 				continue
 			}
-			ft := a.Type
-			if err := o.Store.AppendReview(evals.Review{Schema: evals.ReviewSchema, CaseKey: a.CaseKey, Verdict: evals.VerdictRetype,
-				FailureType: &ft, At: o.Now(), By: "sort"}); err != nil {
+			ft, key, was := a.Type, a.CaseKey, initial[a.CaseKey]
+			// A decision made since the run read the reviews wins: checked and written under the reviews file's lock.
+			wrote, err := o.Store.AppendReviewIf(evals.Review{Schema: evals.ReviewSchema, CaseKey: key, Verdict: evals.VerdictRetype,
+				FailureType: &ft, At: o.Now(), By: "sort"}, func(latest map[string]evals.Review) bool {
+				now := latest[key]
+				return now.At.Equal(was.At) && now.By == was.By
+			})
+			if err != nil {
 				return report, err
+			}
+			if !wrote {
+				report.Problems = append(report.Problems, fmt.Sprintf("case %s was decided while sorting; its proposal is dropped", key))
+				continue
 			}
 			report.Sorted++
 		}

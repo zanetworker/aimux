@@ -151,3 +151,27 @@ func TestSortUntyped_ExactlyTheLimit(t *testing.T) {
 		t.Errorf("report %+v, %v", r, err)
 	}
 }
+
+// A correction whose only review is the owner's kind change (made before the run) is sorted like the rest; a Limit
+// of 0 is no limit.
+func TestSortUntyped_KindOnlyReviewAndNoLimit(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store := patternStore(t)
+	a := corr("a", "", evals.KindPreference, now.Add(-time.Hour))
+	b := corr("b", "", evals.KindError, now.Add(-2*time.Hour))
+	if _, err := store.AppendCorrections([]evals.Correction{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddFailureType(evals.FailureType{ID: "verify_before_concluding", Description: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	kind := evals.KindError
+	if err := Review(store, a.CaseKey, evals.VerdictRetype, nil, &kind, now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	client, _ := sorterScript(t, "verify_before_concluding")
+	r, err := SortUntyped(t.Context(), SortOptions{Store: store, Model: client, ModelName: "sonnet", Batch: 5, Limit: 0, Now: func() time.Time { return now }})
+	if err != nil || r.Read != 2 || r.Sorted != 2 {
+		t.Errorf("report %+v, %v; want both sorted", r, err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -314,15 +315,23 @@ func (s Store) AddFailureType(t FailureType) error {
 func (s Store) sortSkippedPath() string { return filepath.Join(s.Dir, "sort-skipped.json") }
 
 // SortSkipped is the corrections the sorter answered it could not place, with the prompt version that answered.
-// A missing file is none.
-func (s Store) SortSkipped() map[string]string {
+// A missing file is none; a file that cannot be read or decoded is an error, so progress is never silently lost.
+func (s Store) SortSkipped() (map[string]string, error) {
 	out := map[string]string{}
 	data, err := os.ReadFile(s.sortSkippedPath())
-	if err != nil {
-		return out
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
 	}
-	_ = json.Unmarshal(data, &out)
-	return out
+	if err != nil {
+		return nil, fmt.Errorf("read sort-skipped.json: %w", err)
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("sort-skipped.json: %w", err)
+	}
+	if out == nil { // the file held null
+		out = map[string]string{}
+	}
+	return out, nil
 }
 
 // MarkSortSkipped records corrections the sorter could not place under a prompt version, so the next run with the
@@ -331,7 +340,10 @@ func (s Store) MarkSortSkipped(keys []string, version string) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	skipped := s.SortSkipped()
+	skipped, err := s.SortSkipped()
+	if err != nil {
+		return err
+	}
 	for _, k := range keys {
 		skipped[k] = version
 	}
@@ -359,4 +371,45 @@ func (s Store) MarkSortSkipped(keys []string, version string) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), s.sortSkippedPath())
+}
+
+// AppendReviewIf appends r only when ok holds for the standing reviews, checked and written under the reviews file's
+// lock, the lock every review write takes: no decision can land between the check and the write. It says whether it
+// wrote.
+func (s Store) AppendReviewIf(r Review, ok func(latest map[string]Review) bool) (bool, error) {
+	if err := r.Validate(); err != nil {
+		return false, fmt.Errorf("review of %s: %w", r.CaseKey, err)
+	}
+	line, err := json.Marshal(r)
+	if err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return false, err
+	}
+	f, err := os.OpenFile(s.reviewsPath(), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600) // #nosec G304 -- a file of the store
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor
+		return false, fmt.Errorf("lock reviews.jsonl: %w", err)
+	}
+	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }() // #nosec G115 -- a file descriptor
+	reviews, _ := ReadLines[Review](io.NewSectionReader(f, 0, 1<<62))
+	if !ok(LatestReviews(reviews)) {
+		return false, nil
+	}
+	if st, err := f.Stat(); err == nil && st.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, st.Size()-1); err == nil && last[0] != '\n' {
+			if _, err := f.Write([]byte{'\n'}); err != nil {
+				return false, err
+			}
+		}
+	}
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return false, err
+	}
+	return true, nil
 }

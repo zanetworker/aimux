@@ -107,3 +107,46 @@ func TestStore_AppendReview(t *testing.T) {
 		t.Errorf("no file: %v, %v", got, err)
 	}
 }
+
+// AppendReviewIf checks and appends under the reviews file's lock: a false check writes nothing.
+func TestStore_AppendReviewIf(t *testing.T) {
+	s := Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	key := CaseKey("s1", "1", 0)
+	if err := s.AppendReview(review(key, VerdictKeep, at)); err != nil {
+		t.Fatal(err)
+	}
+	wrote, err := s.AppendReviewIf(review(key, VerdictDrop, at.Add(time.Minute)), func(latest map[string]Review) bool {
+		return latest[key].Verdict == "" // not the case: it is kept
+	})
+	if err != nil || wrote {
+		t.Fatalf("a false check wrote: %v %v", wrote, err)
+	}
+	wrote, err = s.AppendReviewIf(review(key, VerdictDrop, at.Add(time.Minute)), func(latest map[string]Review) bool { return latest[key].Verdict == VerdictKeep })
+	if got, _, _ := s.Reviews(); err != nil || !wrote || len(got) != 2 {
+		t.Errorf("a true check: %v %v, %d lines", wrote, err, len(got))
+	}
+}
+
+// A skip file holding null, or not JSON, never crashes a run: null is none, a broken one is an error.
+func TestStore_SortSkippedBadFile(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(s.Dir, "sort-skipped.json"), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SortSkipped(); err != nil || len(got) != 0 {
+		t.Errorf("null: %v %v", got, err)
+	}
+	if err := s.MarkSortSkipped([]string{"k"}, "sort/1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir, "sort-skipped.json"), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SortSkipped(); err == nil {
+		t.Error("a broken skip file read as none")
+	}
+	if err := s.MarkSortSkipped([]string{"k2"}, "sort/1"); err == nil {
+		t.Error("a broken skip file was overwritten")
+	}
+}
