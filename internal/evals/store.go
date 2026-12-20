@@ -26,6 +26,8 @@ func DefaultStoreDir(home string) string {
 func (s Store) correctionsPath() string { return filepath.Join(s.Dir, "corrections.jsonl") }
 func (s Store) seenPath() string        { return filepath.Join(s.Dir, "seen.json") }
 func (s Store) reviewsPath() string     { return filepath.Join(s.Dir, "reviews.jsonl") }
+func (s Store) fixesPath() string       { return filepath.Join(s.Dir, "fixes.jsonl") }
+func (s Store) typesPath() string       { return filepath.Join(s.Dir, "failure-types.json") }
 
 // Corrections reads every valid correction, with a problem for each line that is not one. No file is no corrections.
 func (s Store) Corrections() ([]Correction, []string, error) {
@@ -204,4 +206,102 @@ func (s Store) Lock() (func(), error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // #nosec G115 -- a file descriptor
 		_ = f.Close()
 	}, nil
+}
+
+// Fixes reads every valid fix line in file order, with a problem for each line that is not one. No file is none.
+func (s Store) Fixes() ([]Fix, []string, error) {
+	f, err := os.Open(s.fixesPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read fixes: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	got, problems := ReadLines[Fix](f)
+	return got, problems, nil
+}
+
+// AppendFix appends one valid fix line.
+func (s Store) AppendFix(fix Fix) error {
+	if err := fix.Validate(); err != nil {
+		return fmt.Errorf("fix %s: %w", fix.FixID, err)
+	}
+	line, err := json.Marshal(fix)
+	if err != nil {
+		return fmt.Errorf("encode fix: %w", err)
+	}
+	if err := s.appendLines(s.fixesPath(), [][]byte{line}); err != nil {
+		return fmt.Errorf("write fix: %w", err)
+	}
+	return nil
+}
+
+// FailureTypes is aimux's own failure-type list, failure-types.json in the store. No file is an empty list.
+func (s Store) FailureTypes() (FailureTypes, error) {
+	empty := FailureTypes{Schema: FailureTypesSchema, Version: 1, Types: []FailureType{}}
+	data, err := os.ReadFile(s.typesPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return empty, nil
+	}
+	if err != nil {
+		return empty, fmt.Errorf("read failure types: %w", err)
+	}
+	var types FailureTypes
+	if err := json.Unmarshal(data, &types); err != nil {
+		return empty, fmt.Errorf("failure types: %w", err)
+	}
+	if err := types.Validate(); err != nil {
+		return empty, fmt.Errorf("failure types: %w", err)
+	}
+	return types, nil
+}
+
+// AddFailureType adds a type to the list unless its id is there already. The file is rewritten whole, under a lock,
+// through a temporary file renamed over it, so a reader never sees half a list.
+func (s Store) AddFailureType(t FailureType) error {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", s.Dir, err)
+	}
+	lock, err := os.OpenFile(s.typesPath()+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor
+		return fmt.Errorf("lock the failure types: %w", err)
+	}
+	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }() // #nosec G115 -- a file descriptor
+	types, err := s.FailureTypes()
+	if err != nil {
+		return err
+	}
+	if types.Has(t.ID) {
+		return nil
+	}
+	types.Types = append(types.Types, t)
+	if err := types.Validate(); err != nil {
+		return fmt.Errorf("failure type %q: %w", t.ID, err)
+	}
+	data, err := json.MarshalIndent(types, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.Dir, "failure-types-*.json")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), s.typesPath())
 }

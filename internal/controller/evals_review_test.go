@@ -109,3 +109,28 @@ func TestReviewQueue_Order(t *testing.T) {
 	}
 	_ = cs
 }
+
+// Keeping a correction whose type the detector proposed (new:<name>) adds that type to aimux's list; keeping one
+// with a known type adds nothing.
+func TestReview_KeepAddsProposedType(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store, cs := reviewFixture(t, now)
+	proposed := cs[3]
+	ft := "new:claims_unseen_output"
+	proposed.FailureType = &ft
+	proposed.CaseKey = evals.CaseKey("s5", "2", 0)
+	proposed.SessionID = "s5"
+	if _, err := store.AppendCorrections([]evals.Correction{proposed}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Review(store, proposed.CaseKey, evals.VerdictKeep, nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := Review(store, cs[0].CaseKey, evals.VerdictKeep, nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	types, err := store.FailureTypes()
+	if err != nil || len(types.Types) != 1 || !types.Has("claims_unseen_output") {
+		t.Errorf("types %+v, %v; want only the proposed one added", types, err)
+	}
+}

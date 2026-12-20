@@ -33,7 +33,7 @@ func newEvalsCmd() *cobra.Command {
 			"sessions and records where you corrected the agent; corrections lists them. Files are kept in\n" +
 			"~/.aimux/evaluations (yours alone).",
 	}
-	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd())
+	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd())
 	return cmd
 }
 
@@ -48,7 +48,7 @@ func newEvalsDetectCmd() *cobra.Command {
 			"A session is read once until it changes; one with no message you typed costs no model call. The model\n" +
 			"is asked through the installed model proxy as aimux's own call (role aimux, caller detect), so\n" +
 			"aimux cost --by role shows what detection costs. Failure types come from continuous learning's list\n" +
-			"(~/.claude/cl-failure-clusters.json) when it is there. Exits 1 when the model proxy does not answer.",
+			"(~/.aimux/evaluations/failure-types.json). Exits 1 when the model proxy does not answer.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			window, idleFor, err := detectFlags(since, idle, limit)
@@ -61,6 +61,10 @@ func newEvalsDetectCmd() *cobra.Command {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
 			key := keyring.Stored(modelproxy.KeyService).Lookup
+			types, err := (evals.Store{Dir: evals.DefaultStoreDir(home)}).FailureTypes()
+			if err != nil {
+				return err
+			}
 			proxy, err := proveDetectProxy(cmd.Context(), home, key)
 			if err != nil {
 				return err
@@ -76,7 +80,7 @@ func newEvalsDetectCmd() *cobra.Command {
 			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "detect"}
 			report, err := controller.DetectCorrections(cmd.Context(), controller.DetectOptions{
 				ProjectsDir: claudeProjectsDir(), Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
-				Model: client, ModelName: model, Types: detectFailureTypes(home),
+				Model: client, ModelName: model, Types: types,
 				IdleFor: idleFor, Since: window, Limit: limit, Now: time.Now, BeforeCall: reprove,
 			})
 			if err != nil {
@@ -183,17 +187,6 @@ func detectProxyCheck(live modelproxy.Liveness, secret, nonce string, port int) 
 		return errors.New("the model proxy's ledger is off, so detection would not be metered; see aimux model proxy doctor")
 	}
 	return nil
-}
-
-// detectFailureTypes is continuous learning's failure-type list when it is there and readable, else none.
-func detectFailureTypes(home string) evals.FailureTypes {
-	data, err := os.ReadFile(filepath.Join(home, ".claude", "cl-failure-clusters.json")) // #nosec G304 -- a fixed file in the owner's home
-	if err == nil {
-		if types, err := evals.FailureTypesFromCL(data); err == nil {
-			return types
-		}
-	}
-	return evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1}
 }
 
 func writeDetectReport(w io.Writer, r controller.DetectReport, asJSON bool) error {
@@ -331,7 +324,11 @@ func newEvalsReviewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return reviewLoop(cmd.InOrStdin(), cmd.OutOrStdout(), store, queue, detectFailureTypes(home), time.Now)
+			types, err := store.FailureTypes()
+			if err != nil {
+				return err
+			}
+			return reviewLoop(cmd.InOrStdin(), cmd.OutOrStdout(), store, queue, types, time.Now)
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "30d", "Corrections captured within this window (90m, 24h, 7d), or all")
@@ -400,4 +397,42 @@ func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.
 		}
 	}
 	return nil
+}
+
+func newEvalsTypesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "types",
+		Short: "List aimux's failure types",
+		Long: "Lists the failure types in ~/.aimux/evaluations/failure-types.json, the list detection sorts " +
+			"corrections into. Keeping a correction whose type the detector proposed (new:<name>) adds that type.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			types, err := (evals.Store{Dir: evals.DefaultStoreDir(home)}).FailureTypes()
+			if err != nil {
+				return err
+			}
+			return writeTypes(cmd.OutOrStdout(), types)
+		},
+	}
+}
+
+// writeTypes prints the failure types, one per line with its description, plain.
+func writeTypes(w io.Writer, types evals.FailureTypes) error {
+	var b strings.Builder
+	if len(types.Types) == 0 {
+		b.WriteString("No failure types yet. Detection proposes them (new:<name>); keeping such a correction adds its type.\n")
+	}
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	for _, t := range types.Types {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\n", plainText(t.ID), plainText(t.Description))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }

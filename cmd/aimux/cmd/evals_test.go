@@ -59,24 +59,6 @@ func TestWriteCorrections(t *testing.T) {
 	}
 }
 
-// The detector sorts by continuous learning's failure types when that file is there (none otherwise).
-func TestEvalsSetup(t *testing.T) {
-	home := t.TempDir()
-	if types := detectFailureTypes(home); len(types.Types) != 0 || types.Schema != evals.FailureTypesSchema {
-		t.Errorf("no file: %+v", types)
-	}
-	p := filepath.Join(home, ".claude", "cl-failure-clusters.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(`{"version":3,"clusters":[{"name":"verify_before_concluding","description":"d"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if types := detectFailureTypes(home); len(types.Types) != 1 || types.Version != 3 {
-		t.Errorf("with the file: %+v", types)
-	}
-}
-
 // Detection sends transcripts only to a listener that proves it is the model proxy (it signs the nonce with the
 // proxy key), serves Claude models (its Anthropic engine is on) and writes its ledger, so every call is metered.
 func TestDetectProxyCheck(t *testing.T) {
@@ -275,5 +257,23 @@ func TestReviewLoop(t *testing.T) {
 	}
 	if strings.ContainsFunc(strings.ReplaceAll(out.String(), "\n", ""), unicode.IsControl) || !strings.Contains(out.String(), "this") {
 		t.Errorf("output not plain or lost the words:\n%q", out.String())
+	}
+}
+
+// aimux evals types prints the store's own list, plain.
+func TestWriteTypes(t *testing.T) {
+	types := evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1, Types: []evals.FailureType{
+		{ID: "verify_before_concluding", Description: "declares \x1b[2Jwithout checking"}}}
+	var b strings.Builder
+	if err := writeTypes(&b, types); err != nil {
+		t.Fatal(err)
+	}
+	if out := b.String(); !strings.Contains(out, "verify_before_concluding") || strings.ContainsFunc(strings.ReplaceAll(out, "\n", ""), unicode.IsControl) {
+		t.Errorf("types: %q", out)
+	}
+	var empty strings.Builder
+	_ = writeTypes(&empty, evals.FailureTypes{})
+	if !strings.Contains(empty.String(), "No failure types") {
+		t.Errorf("empty: %q", empty.String())
 	}
 }

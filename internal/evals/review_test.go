@@ -12,7 +12,6 @@ func review(key, verdict string, at time.Time) Review {
 	return Review{Schema: ReviewSchema, CaseKey: key, Verdict: verdict, At: at, By: "owner"}
 }
 
-
 // A keep needs no type; an unknown verdict, a key that is not one, and a retype that changes nothing are refused.
 func TestReview_Validate(t *testing.T) {
 	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)

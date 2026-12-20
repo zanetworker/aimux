@@ -35,9 +35,9 @@ what you had asked are copied from the transcript itself, never from the model's
 Corrections are kept in `~/.aimux/evaluations/corrections.jsonl` (yours alone: the folder is 0700, the files 0600),
 one per line, never edited. Each says the session and the turn whose answer you corrected, what you had asked, an
 excerpt of what the agent did, your words, whether it was an error or a preference, and its failure type. Failure
-types come from continuous learning's list (`~/.claude/cl-failure-clusters.json`) when it is there; a correction
-that fits none may propose a new one (`new:<name>`); a type the model names that is in neither form is dropped, and
-the command says so.
+types come from aimux's own list, `~/.aimux/evaluations/failure-types.json` (`aimux evals types` prints it); a
+correction that fits none may propose a new one (`new:<name>`), and keeping that correction in review adds the type
+to the list. A type the model names that is in neither form is dropped, and the command says so.
 
 ## Seeing them
 

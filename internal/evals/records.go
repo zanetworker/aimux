@@ -74,6 +74,9 @@ func Excluded(decisions []Exclusion) map[string]bool {
 const (
 	KindFix = "fix"
 	KindTip = "tip"
+	// KindPattern is a fix that answers a failure type, not one case: one pattern can have several. Only a case's
+	// replay says verified or regressed, so a pattern fix stops at applied.
+	KindPattern = "pattern"
 )
 
 // The statuses a fix moves through: proposed, then approved or dropped; applied; verified when its case passes the
@@ -143,8 +146,18 @@ func (f Fix) Validate() error {
 		if f.Status == StatusVerified || f.Status == StatusRegressed {
 			bad("status %q needs a case, and a tip has none", f.Status)
 		}
+	case KindPattern:
+		if f.CaseKey != nil {
+			bad("a pattern fix has a case_key; it answers a failure type")
+		}
+		if f.FailureType == "" {
+			bad("a pattern fix names no failure_type")
+		}
+		if f.Status == StatusVerified || f.Status == StatusRegressed {
+			bad("status %q needs a case's replay, and a pattern fix has none", f.Status)
+		}
 	default:
-		bad("kind %q, want %q or %q", f.Kind, KindFix, KindTip)
+		bad("kind %q, want %q, %q or %q", f.Kind, KindFix, KindTip, KindPattern)
 	}
 	if f.CaseKey != nil && !keyPattern.MatchString(*f.CaseKey) {
 		bad("case_key %q is not 12 hex digits", *f.CaseKey)
