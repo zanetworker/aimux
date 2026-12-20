@@ -232,3 +232,34 @@ func TestReadCorrectionContext_TurnOneAndShortSaid(t *testing.T) {
 		t.Errorf("turn 1, short correction: %+v", got)
 	}
 }
+
+// The skills a session used up to and including the corrected turn, once each; the whole session without a turn;
+// nothing when the transcript is gone.
+func TestTurnSkills(t *testing.T) {
+	projects := t.TempDir()
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, t.TempDir())
+	id := "0a1b2c3d-1111-2222-3333-444455556666"
+	body := `{"type":"user","promptSource":"typed","message":{"content":"one"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Skill","input":{"skill":"humanizer"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"ok"}]}}
+{"type":"user","promptSource":"typed","message":{"content":"two"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b","name":"Skill","input":{"skill":"humanizer"}},{"type":"tool_use","id":"c","name":"Skill","input":{"skill":"crafted-code"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"ok"},{"type":"tool_result","tool_use_id":"c","content":"ok"}]}}
+{"type":"user","promptSource":"typed","message":{"content":"three"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d","name":"Skill","input":{"skill":"diagram"}}]}}
+`
+	writeContextTranscript(t, projects, "-x-aimux", id, body)
+	skills := TurnSkills(open)
+	if got := strings.Join(skills(id, ptr("2")), ","); got != "humanizer,crafted-code" {
+		t.Errorf("up to turn 2: %q", got)
+	}
+	if got := strings.Join(skills(id, ptr("1")), ","); got != "humanizer" {
+		t.Errorf("up to turn 1: %q", got)
+	}
+	if got := strings.Join(skills(id, nil), ","); got != "humanizer,crafted-code,diagram" {
+		t.Errorf("whole session: %q", got)
+	}
+	if got := skills("0a1b2c3d-9999-2222-3333-444455556666", ptr("1")); got != nil {
+		t.Errorf("a missing transcript gave %v", got)
+	}
+}

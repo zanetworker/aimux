@@ -9,7 +9,7 @@ your setup and whether each keeps holding. You never label anything by hand: a d
 you review what it found.
 
 Recording, reviewing, the patterns view and the fix records (notes, approval, applied with evidence) are here.
-aimux drafting the fix proposals itself comes next.
+aimux drafts fix proposals from the corrections you keep.
 
 ## Recording corrections
 
@@ -116,6 +116,7 @@ A failure type that keeps coming back after its fix needs a better one, in a pla
 shows up in. Each type has at most one open fix: proposed, or approved and not yet applied.
 
 ```bash
+aimux evals propose dont_overstate_or_assume_facts     # aimux drafts a fix from the kept corrections
 aimux evals fixes dont_overstate_or_assume_facts       # past fixes, your notes, the open proposal
 aimux evals note dont_overstate_or_assume_facts "a hook, not another skill: it happens in every project"
 aimux evals fix approve f-1a2b3c4d5e6f
@@ -130,6 +131,17 @@ to the next. `fix approve` and `fix drop` act on the open fix; `fix applied` tak
 evidence: the commit that made the change, or a line saying what changed, and when it took effect (`--at`, now by
 default; not in the future, not before the approval). The FIX column then counts corrections after that time.
 aimux never edits your hooks, rules or skills: a session you choose applies an approved fix.
+
+`propose` drafts the fix. It reads only the corrections you kept (so review some first), counts them across
+projects and skills, lists the past fixes and how many corrections came after each, and sends that with up to 30
+examples spread across projects (those after the last fix first), your notes no draft has carried yet, and the open
+draft when revising, to a model through your model proxy, as detect does. It asks for the earliest place in your
+order (a hook, a skill's learned rules, a tool, knowledge, a rule) that covers every project the corrections come
+from, and a hook must name its trigger, the condition it checks and its expected false positives. The answer is
+checked before anything is written: a known kind of target, a path inside your setup (`~/.claude` and the folders
+your plugins install from), a reason, and cases from the examples. It becomes the type's open proposal, replacing
+the open draft; the model may instead decline when the evidence is thin, and then nothing is written. To revise,
+write a note and propose again.
 Notes and fixes are kept in `notes.jsonl` and `fixes.jsonl` beside the corrections, one line per change.
 
 ## What it costs

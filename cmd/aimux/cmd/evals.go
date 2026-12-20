@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/harness"
+	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/keyring"
 	"github.com/zanetworker/aimux/internal/provider"
 	"io"
@@ -36,7 +37,7 @@ func newEvalsCmd() *cobra.Command {
 			"sessions and records where you corrected the agent; corrections lists them. Files are kept in\n" +
 			"~/.aimux/evaluations (yours alone).",
 	}
-	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd(), newEvalsPatternsCmd(), newEvalsSortCmd(), newEvalsNoteCmd(), newEvalsFixesCmd(), newEvalsFixCmd())
+	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd(), newEvalsPatternsCmd(), newEvalsSortCmd(), newEvalsNoteCmd(), newEvalsFixesCmd(), newEvalsFixCmd(), newEvalsProposeCmd())
 	return cmd
 }
 
@@ -737,14 +738,30 @@ func writeReviewItem(w io.Writer, i, n int, c evals.Correction, ctx controller.C
 // CorrectionContext reads a correction's context from the transcripts of every harness whose provider keeps them,
 // then from aimux's archive; the TUI and the CLI review share it.
 func CorrectionContext(home string) func(evals.Correction) controller.CorrectionContext {
+	open := transcriptOpener(home)
+	return func(c evals.Correction) controller.CorrectionContext {
+		return controller.ReadCorrectionContext(c, open)
+	}
+}
+
+// transcriptOpener opens a session's transcript from every harness whose provider keeps them, then aimux's archive.
+func transcriptOpener(home string) func(session string) (io.ReadCloser, error) {
 	var stores []harness.SessionStore
 	for _, p := range provider.NewRegistry(home, config.Config{}).Local() {
 		if s, ok := p.(harness.SessionStore); ok {
 			stores = append(stores, s)
 		}
 	}
-	open := controller.TranscriptOpener(stores, filepath.Join(home, ".aimux", "archive"))
-	return func(c evals.Correction) controller.CorrectionContext {
-		return controller.ReadCorrectionContext(c, open)
+	return controller.TranscriptOpener(stores, filepath.Join(home, ".aimux", "archive"))
+}
+
+// setupRoots is every folder a registered harness keeps its owner's setup in: where a proposed fix may land.
+func setupRoots(home string) []string {
+	var roots []string
+	for _, h := range harnessconfig.Hosts() {
+		if r, ok := h.(harnessconfig.SetupRooter); ok {
+			roots = append(roots, r.SetupRoots(home)...)
+		}
 	}
+	return roots
 }

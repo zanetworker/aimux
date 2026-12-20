@@ -54,13 +54,20 @@ type reviewed struct {
 // readReviewed reads every correction as the owner's reviews leave it, the standing reviews, and how many lines of
 // corrections and reviews could not be read.
 func readReviewed(store evals.Store) ([]reviewed, map[string]evals.Review, int, error) {
+	rows, latest, problems, reviewProblems, err := readReviewedApart(store)
+	return rows, latest, problems + reviewProblems, err
+}
+
+// readReviewedApart is readReviewed with the unreadable lines of corrections and of reviews counted apart, from the
+// same read the rows come from: a caller that must not act on a decision it could not read checks the second.
+func readReviewedApart(store evals.Store) ([]reviewed, map[string]evals.Review, int, int, error) {
 	all, problems, err := store.Corrections()
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, 0, 0, err
 	}
 	reviews, reviewProblems, err := store.Reviews()
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, 0, 0, err
 	}
 	latest := evals.LatestReviews(reviews)
 	out := make([]reviewed, 0, len(all))
@@ -69,7 +76,7 @@ func readReviewed(store evals.Store) ([]reviewed, map[string]evals.Review, int, 
 		c.FailureType, c.Kind = ft, kind
 		out = append(out, reviewed{c, verdict})
 	}
-	return out, latest, len(problems) + len(reviewProblems), nil
+	return out, latest, len(problems), len(reviewProblems), nil
 }
 
 // patternOf is the row a correction belongs to.

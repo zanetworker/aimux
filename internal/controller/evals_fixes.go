@@ -264,8 +264,8 @@ func SetFixStatus(store evals.Store, fixID, status string, applied *evals.Applie
 // not JSON (a torn write, say) whose text holds either as a JSON string.
 func naming(lines []evals.Unreadable, fixID, failureType string) (evals.Unreadable, bool) {
 	for _, u := range lines {
-		if u.FixID == fixID || u.FailureType == failureType ||
-			(u.Raw != "" && (strings.Contains(u.Raw, `"`+fixID+`"`) || strings.Contains(u.Raw, `"`+failureType+`"`))) {
+		if (fixID != "" && u.FixID == fixID) || u.FailureType == failureType ||
+			(u.Raw != "" && ((fixID != "" && strings.Contains(u.Raw, `"`+fixID+`"`)) || strings.Contains(u.Raw, `"`+failureType+`"`))) {
 			return u, true
 		}
 	}

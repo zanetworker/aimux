@@ -1,9 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zanetworker/aimux/internal/keyring"
+	"github.com/zanetworker/aimux/internal/llm"
+	"github.com/zanetworker/aimux/internal/modelproxy"
 	"io"
 	"os"
 	"strings"
@@ -175,14 +179,7 @@ func writeFixPage(w io.Writer, p controller.FixPage, asJSON bool) error {
 	} else {
 		f := p.Open
 		out += fmt.Sprintf("  %s · %s · %s  (%s, %s)\n", f.Status, f.Target.Type, plainText(f.Target.Path), f.FixID,
-			f.At.Local().Format("Jan 02 15:04")) + indented(f.Text, "  ")
-		if h := f.Hook; h != nil {
-			out += fmt.Sprintf("  trigger: %s\n  checks: %s\n  false positives: %s\n", plainText(h.Trigger), plainText(h.Condition), plainText(h.FalsePositives))
-		}
-		for _, c := range f.Changes {
-			out += fmt.Sprintf("  also: %s · %s\n", c.Target.Type, plainText(c.Target.Path)) + indented(c.Text, "    ")
-		}
-		out += fmt.Sprintf("  why: %s\n", plainText(f.Why))
+			f.At.Local().Format("Jan 02 15:04")) + fixBody(*f)
 	}
 	_, err := io.WriteString(w, out)
 	return err
@@ -195,4 +192,88 @@ func indented(text, prefix string) string {
 		out += prefix + plainText(l) + "\n"
 	}
 	return out
+}
+
+// fixBody is what approving a fix covers, after its first line: the text, a hook's spec, every further change and
+// the reason.
+func fixBody(f evals.Fix) string {
+	out := indented(f.Text, "  ")
+	if h := f.Hook; h != nil {
+		out += fmt.Sprintf("  trigger: %s\n  checks: %s\n  false positives: %s\n", plainText(h.Trigger), plainText(h.Condition), plainText(h.FalsePositives))
+	}
+	for _, c := range f.Changes {
+		out += fmt.Sprintf("  also: %s · %s\n", c.Target.Type, plainText(c.Target.Path)) + indented(c.Text, "    ")
+	}
+	return out + fmt.Sprintf("  why: %s\n", plainText(f.Why))
+}
+
+// writeProposeResult prints what propose did: the proposal and the commands to act on it, or the decline and what
+// to do next; or the result as JSON.
+func writeProposeResult(w io.Writer, failureType string, r controller.ProposeResult, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	if r.Fix == nil {
+		_, err := fmt.Fprintf(w, "No proposal: %s\nWrite what you know with aimux evals note %s \"...\", review more corrections, then propose again.\n",
+			plainText(r.Declined), failureType)
+		return err
+	}
+	f := *r.Fix
+	head := fmt.Sprintf("Proposed for %s (%s)", failureType, f.FixID)
+	if f.Supersedes != "" {
+		head += ", replacing " + f.Supersedes
+	}
+	out := head + "\n  " + f.Target.Type + " · " + plainText(f.Target.Path) + "\n" + fixBody(f)
+	out += fmt.Sprintf("\nApprove: aimux evals fix approve %s · drop: aimux evals fix drop %s · revise: aimux evals note %s \"...\", then propose again.\n",
+		f.FixID, f.FixID, failureType)
+	_, err := io.WriteString(w, out)
+	return err
+}
+
+func newEvalsProposeCmd() *cobra.Command {
+	var model string
+	cmd := &cobra.Command{
+		Use:   "propose <type>",
+		Short: "Draft a fix for a failure type, from its kept corrections, for you to approve",
+		Long: "Sends a summary of the type's kept corrections (projects, skills in use, past fixes and the corrections " +
+			"since each), up to 30 of them as examples across projects, your notes not yet carried, and the open draft " +
+			"when revising, to a model through your model proxy (as detect does). The answer is checked (a known target " +
+			"type, a path inside your setup, a hook's trigger, condition and false positives, a reason, cases from the " +
+			"examples) and written as the type's open proposal, replacing the open draft. aimux never edits your setup: " +
+			"approve it with aimux evals fix approve. The model may decline when the evidence is thin; nothing is written.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			key := keyring.Stored(modelproxy.KeyService).Lookup
+			proxy, err := proveDetectProxy(cmd.Context(), home, key)
+			if err != nil {
+				return err
+			}
+			// Gathering the inputs reads transcripts and can take a while: the proxy is proven again right before
+			// the call, so the corrections never go to a listener that took its place meanwhile.
+			reprove := func(ctx context.Context) error {
+				again, err := proveDetectProxy(ctx, home, key)
+				if err == nil && again != proxy {
+					err = fmt.Errorf("the model proxy moved from %s to %s while the proposal was prepared", proxy, again)
+				}
+				return err
+			}
+			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "propose"}
+			res, err := controller.ProposeFix(cmd.Context(), controller.ProposeOptions{Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
+				Type: args[0], Model: client, ModelName: model, Skills: controller.TurnSkills(transcriptOpener(home)),
+				Roots: setupRoots(home), Now: time.Now, BeforeCall: reprove})
+			if err != nil {
+				return err
+			}
+			return writeProposeResult(cmd.OutOrStdout(), args[0], res, jsonOutput)
+		},
+	}
+	cmd.Flags().StringVar(&model, "model", "sonnet", "The model that drafts")
+	return cmd
 }

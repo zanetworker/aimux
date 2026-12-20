@@ -1,15 +1,16 @@
 package controller
 
 import (
-	"time"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/harness"
@@ -157,4 +158,33 @@ func toolCounts(tools []string) []string {
 		}
 	}
 	return out
+}
+
+// TurnSkills reads, for a correction's session, the skills its Skill calls loaded up to and including the corrected
+// turn (the whole session without a turn), once each in the order first loaded; nil when the transcript cannot be
+// opened. Each call reads the transcript; a caller reading many corrections of one session should expect that.
+func TurnSkills(open func(session string) (io.ReadCloser, error)) func(session string, turn *string) []string {
+	return func(session string, turn *string) []string {
+		r, err := open(session)
+		if err != nil {
+			return nil
+		}
+		turns := evals.DigestTurns(r)
+		_ = r.Close()
+		last := len(turns)
+		if turn != nil {
+			if n, err := strconv.Atoi(*turn); err == nil && n >= 1 && n < last {
+				last = n
+			}
+		}
+		var out []string
+		for _, t := range turns[:last] {
+			for _, s := range t.Skills {
+				if !slices.Contains(out, s) {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	}
 }
