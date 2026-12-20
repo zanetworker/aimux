@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -104,7 +105,11 @@ func Propose(ctx context.Context, m Model, model string, in ProposeInput) (*Prop
 		return nil, "", errors.New("the proposer's answer both proposes and declines")
 	}
 	if answer.Decline != nil {
-		return nil, strings.TrimSpace(*answer.Decline), nil
+		reason := strings.TrimSpace(*answer.Decline)
+		if reason == "" {
+			return nil, "", errors.New("the proposer declined without saying what it would need")
+		}
+		return nil, reason, nil
 	}
 	if answer.Target == nil {
 		return nil, "", errors.New("the proposer's answer has neither a target nor a decline")
@@ -189,12 +194,16 @@ func insideRoots(path string, roots []string) error {
 func resolveExisting(path string) (string, error) {
 	rest := ""
 	for p := path; ; p = filepath.Dir(p) {
-		if _, err := os.Lstat(p); err == nil {
+		_, err := os.Lstat(p)
+		if err == nil {
 			r, err := filepath.EvalSymlinks(p)
 			if err != nil {
 				return "", err
 			}
 			return filepath.Join(r, rest), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err // an unreadable folder: what lies below it cannot be checked
 		}
 		if filepath.Dir(p) == p {
 			return path, nil

@@ -45,15 +45,13 @@ type ProposeResult struct {
 // proposal, superseding the open draft if there is one. The model is called with no lock held; the write checks
 // that the open fix is still the one the draft started from.
 func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
-	rows, _, _, err := readReviewed(o.Store)
+	rows, _, _, reviewProblems, err := readReviewedApart(o.Store)
 	if err != nil {
 		return ProposeResult{}, err
 	}
-	if _, reviewProblems, err := o.Store.Reviews(); err != nil {
-		return ProposeResult{}, err
-	} else if len(reviewProblems) > 0 {
+	if reviewProblems > 0 { // from the same read as the rows: a decision that could not be read may be a later drop
 		return ProposeResult{}, fmt.Errorf("%d lines of your review decisions cannot be read; one may be a later drop, so nothing is proposed "+
-			"until they are repaired", len(reviewProblems))
+			"until they are repaired", reviewProblems)
 	}
 	if !knownType(o.Store, rows, o.Type) {
 		return ProposeResult{}, fmt.Errorf("%q is not a failure type", o.Type)
@@ -120,22 +118,16 @@ func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
 	for _, n := range fresh {
 		fix.Notes = append(fix.Notes, n.NoteID)
 	}
-	startedFrom := ""
 	if open != nil {
-		fix.Supersedes, startedFrom = open.FixID, open.FixID
+		fix.Supersedes = open.FixID
 	}
 	wrote, err := o.Store.AppendFixIf(fix, func(_ map[string]evals.Fix, all []evals.Fix, unreadable []evals.Unreadable) bool {
 		if _, bad := naming(unreadable, openID, o.Type); bad {
 			return false
 		}
-		if countOfType(all, o.Type) != linesOfType { // anything written for the type meanwhile, even a draft since closed
-			return false
-		}
-		now, isOpen := OpenFix(all, o.Type)
-		if !isOpen {
-			return startedFrom == ""
-		}
-		return now.FixID == startedFrom && (open == nil || now.Status == open.Status)
+		// Any line written for the type meanwhile (a proposal, an approval, a draft since closed) means the open fix
+		// may not be the one this draft started from.
+		return countOfType(all, o.Type) == linesOfType
 	})
 	if err != nil {
 		return ProposeResult{}, err
@@ -199,12 +191,8 @@ func proposeInput(rows []reviewed, ft evals.FailureType, fixes []evals.Fix, open
 	sort.Strings(projects)
 	for _, p := range projects {
 		ex := byProject[p]
-		sort.SliceStable(ex, func(i, j int) bool {
-			if ex[i].AfterLastFix != ex[j].AfterLastFix {
-				return ex[i].AfterLastFix
-			}
-			return ex[i].CapturedAt.After(ex[j].CapturedAt)
-		})
+		// Newest first: a correction after the last fix is newer than every one before it, so those come first.
+		sort.SliceStable(ex, func(i, j int) bool { return ex[i].CapturedAt.After(ex[j].CapturedAt) })
 	}
 	// Corrections after the last fix first, one from each project in turn; then the rest the same way. Each project's
 	// list has its post-fix corrections first, so the first pass takes only those.
@@ -236,12 +224,7 @@ func proposeInput(rows []reviewed, ft evals.FailureType, fixes []evals.Fix, open
 			break
 		}
 	}
-	sort.SliceStable(examples, func(i, j int) bool {
-		if examples[i].AfterLastFix != examples[j].AfterLastFix {
-			return examples[i].AfterLastFix
-		}
-		return examples[i].CapturedAt.After(examples[j].CapturedAt)
-	})
+	sort.SliceStable(examples, func(i, j int) bool { return examples[i].CapturedAt.After(examples[j].CapturedAt) })
 	return evals.ProposeInput{Type: ft, Summary: s, Examples: examples, Open: open, Notes: notes, Order: targetOrder, Roots: roots}
 }
 

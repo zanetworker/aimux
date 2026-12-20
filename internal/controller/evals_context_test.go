@@ -253,6 +253,9 @@ func TestTurnSkills(t *testing.T) {
 	if got := strings.Join(skills(id, ptr("2")), ","); got != "humanizer,crafted-code" {
 		t.Errorf("up to turn 2: %q", got)
 	}
+	if got := strings.Join(skills(id, ptr("1")), ","); got != "humanizer" {
+		t.Errorf("up to turn 1: %q", got)
+	}
 	if got := strings.Join(skills(id, nil), ","); got != "humanizer,crafted-code,diagram" {
 		t.Errorf("whole session: %q", got)
 	}

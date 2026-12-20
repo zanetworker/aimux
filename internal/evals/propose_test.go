@@ -185,3 +185,27 @@ func TestPropose_Round1(t *testing.T) {
 		}
 	}
 }
+
+// A path under a folder that cannot be read is refused: what lies below it was never checked. A decline must give
+// a reason.
+func TestPropose_Round2(t *testing.T) {
+	in, root := proposeInput(t)
+	locked := filepath.Join(root, "locked")
+	if err := os.MkdirAll(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(locked, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(locked, 0o700) }() // #nosec G302 -- a test folder made readable again for cleanup
+	reply := `{"target":{"type":"rule","path":"` + locked + `/out/r.md"},"text":"t","why":"w","cases":["aaaaaaaaaaaa"]}`
+	if p, _, _, err := proposeOn(t, in, reply); err == nil || p != nil || !strings.Contains(err.Error(), "cannot be resolved") {
+		t.Errorf("a path under an unreadable folder: p %+v, err %v", p, err)
+	}
+	if p, declined, _, err := proposeOn(t, in, `{"decline":"   "}`); err == nil || p != nil || declined != "" {
+		t.Errorf("an empty decline: p %+v, declined %q, err %v", p, declined, err)
+	}
+}

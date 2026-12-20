@@ -320,3 +320,77 @@ func TestProposeInput_PostFixSpread(t *testing.T) {
 		t.Errorf("%d examples, %d from b; want 30 with all 4 of b", len(in.Examples), b)
 	}
 }
+
+// The type's description from aimux's list goes into the prompt.
+func TestProposeFix_TypeDescription(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s, _ := keptStore(t, now, "a")
+	if err := s.AddFailureType(evals.FailureType{ID: fixType, Description: "DESCRIPTION-OF-THE-TYPE"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	client, _ := proposerScript(t, `{"decline":"x"}`, "cat /dev/null")
+	prompt := filepath.Join(dir, "prompt.txt")
+	client.Primary.(*llm.CLI).Bin = writeRecorder(t, dir, prompt)
+	if _, err := ProposeFix(t.Context(), ProposeOptions{Store: s, Type: fixType, Model: client, Roots: []string{t.TempDir()}, Now: func() time.Time { return now }}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(prompt) // #nosec G304 -- the test's own file
+	if !strings.Contains(string(data), "DESCRIPTION-OF-THE-TYPE") {
+		t.Error("the type's description is not in the prompt")
+	}
+}
+
+// writeRecorder is a claude stand-in that keeps its input in prompt and declines.
+func writeRecorder(t *testing.T, dir, prompt string) string {
+	t.Helper()
+	bin := filepath.Join(dir, "claude")
+	script := "#!/bin/sh\ncat > " + prompt + "\nprintf '%s' '{\"type\":\"result\",\"is_error\":false,\"result\":\"{\\\"decline\\\":\\\"x\\\"}\"}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- an executable test script
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// When corrections after the last fix alone pass the cap, they fill it: older ones from another project wait.
+func TestProposeInput_PostFixFillTheCap(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	var rows []reviewed
+	for i := range 31 { // project a: 31 after the fix
+		c := corr(fmt.Sprintf("a%02d", i), fixType, evals.KindError, now.Add(-time.Duration(i+1)*time.Minute))
+		c.Project = "/x/a"
+		rows = append(rows, reviewed{c, evals.VerdictKeep})
+	}
+	for i := range 5 { // project b: 5 before it
+		c := corr(fmt.Sprintf("b%02d", i), fixType, evals.KindError, now.Add(-time.Duration(48+i)*time.Hour))
+		c.Project = "/x/b"
+		rows = append(rows, reviewed{c, evals.VerdictKeep})
+	}
+	last := proposal("m1", now.Add(-24*time.Hour))
+	last.Status, last.Applied = evals.StatusApplied, &evals.Applied{At: last.At, What: "x"}
+	in := proposeInput(rows, evals.FailureType{ID: fixType}, []evals.Fix{last}, nil, nil, nil, nil)
+	if len(in.Examples) != maxExamples {
+		t.Fatalf("%d examples, want %d", len(in.Examples), maxExamples)
+	}
+	for _, e := range in.Examples {
+		if !e.AfterLastFix {
+			t.Errorf("%s, from before the fix, took a place a later correction needed", e.CaseKey)
+		}
+	}
+}
+
+// Two projects with corrections after the fix: the cap holds when the turn passes from one to the other.
+func TestProposeInput_CapAcrossProjects(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	var rows []reviewed
+	for i := range 40 {
+		c := corr(fmt.Sprintf("c%02d", i), fixType, evals.KindError, now.Add(-time.Duration(i+1)*time.Minute))
+		c.Project = "/x/" + string(rune('a'+i%4)) // four projects: the cap falls in the middle of a turn
+		rows = append(rows, reviewed{c, evals.VerdictKeep})
+	}
+	last := proposal("m1", now.Add(-24*time.Hour))
+	last.Status, last.Applied = evals.StatusApplied, &evals.Applied{At: last.At, What: "x"}
+	if in := proposeInput(rows, evals.FailureType{ID: fixType}, []evals.Fix{last}, nil, nil, nil, nil); len(in.Examples) != maxExamples {
+		t.Errorf("%d examples, want %d", len(in.Examples), maxExamples)
+	}
+}
