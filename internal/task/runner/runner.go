@@ -338,7 +338,11 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 		if fresh {
 			open = nil // they were about the old fix's code
 		}
-		prompt = Prompt(open, res.Task)
+		notes, err := r.Store.OwnerNotes(ctx, res.Task.ID)
+		if err != nil {
+			return fail(err)
+		}
+		prompt = Prompt(open, res.Task, notes...)
 	}
 	wt := res.Worktree.Path
 	deny, err := r.denied(wt)
@@ -786,13 +790,19 @@ func brief(t task.Task) string {
 
 // Prompt is a fix session's first and only message: the task, the review findings the fix must answer (open),
 // and what to do.
-func Prompt(open []store.Finding, t task.Task) string {
+func Prompt(open []store.Finding, t task.Task, ownerNotes ...string) string {
 	var b strings.Builder
 	b.WriteString(brief(t))
 	if len(open) > 0 {
 		b.WriteString("\nA review of the earlier fix found these, which this fix must answer:\n")
 		for _, f := range open {
 			fmt.Fprintf(&b, "- [%s] %s:%d: %s\n", f.Severity, f.File, f.Line, f.Summary)
+		}
+	}
+	if len(ownerNotes) > 0 {
+		b.WriteString("\nThe owner asked for this too:\n")
+		for _, n := range ownerNotes {
+			b.WriteString("- " + n + "\n")
 		}
 	}
 	b.WriteString("\nMake the change in this folder and add or update tests that show it works. " +

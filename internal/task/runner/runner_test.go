@@ -1463,3 +1463,35 @@ func TestStillIgnored(t *testing.T) {
 		t.Error("outside a repository: no error")
 	}
 }
+
+// The owner's words (store.Revise) reach the next fix with the review's open findings, both of which it must answer.
+func TestRunNext_TheOwnersRevisionReachesTheNextFix(t *testing.T) {
+	g, tk, _ := reviewRig(t)
+	t.Setenv("FAKE_MODE", "review-changes")
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Review == nil {
+		t.Fatalf("review = %+v, %v", res.Review, err)
+	}
+	if err := g.store.Revise(context.Background(), tk.ID, "keep the old flag name"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_MODE", "none")
+	if _, err := g.r.RunNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stdin, _ := os.ReadFile(g.args + ".stdin")
+	for _, want := range []string{"[P1] app.go:1: the fix misses the empty case", "The owner asked for this too:", "- keep the old flag name"} {
+		if !strings.Contains(string(stdin), want) {
+			t.Errorf("the next fix's prompt lacks %q:\n%s", want, stdin)
+		}
+	}
+}
+
+// Without words of the owner's, a fix's prompt says nothing about them.
+func TestPrompt_NoOwnerNotesNoOwnerSection(t *testing.T) {
+	if got := Prompt(nil, task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2}); strings.Contains(got, "The owner asked") {
+		t.Errorf("a prompt with no owner notes mentions them:\n%s", got)
+	}
+	if got := Prompt(nil, task.Task{Prompt: "x", Kind: task.KindBug, Priority: task.P2}, "one"); !strings.Contains(got, "The owner asked for this too:\n- one") {
+		t.Errorf("one note:\n%s", got)
+	}
+}

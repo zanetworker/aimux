@@ -102,7 +102,8 @@ func TestTaskView_ApprovalIsBoundToTheReviewedCommit(t *testing.T) {
 	v := TaskView(tk, h, reviews, TaskBranch{Name: "task/" + viewID, Exists: true, Tip: "e2cabbeb33dd44ee"}, nil)
 	// The screen names the commit the review read (the branch may move after it); merging stays the owner's own
 	// git command, which no copied line can run in the wrong checkout or over an ignored file.
-	if v.Status != "ready to merge" || v.Moved || commandOf(v.Actions, "Merge this reviewed commit into main yourself") != "e2cabbeb33dd44ee" {
+	if v.Status != "ready to merge" || v.Moved || commandOf(v.Actions, "Merge this reviewed commit into main yourself") != "e2cabbeb33dd44ee" ||
+		commandOf(v.Actions, "Ask for changes") != "aimux tasks revise "+viewID+` "<what to change>"` {
 		t.Errorf("tip reviewed: status %q, moved %v, actions %+v", v.Status, v.Moved, v.Actions)
 	}
 	v = TaskView(tk, h, reviews, TaskBranch{Name: "task/" + viewID, Exists: true, Tip: "ffff0000aaaa"}, nil)

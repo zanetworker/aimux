@@ -48,6 +48,6 @@ When the `review` role is set, the next `aimux tasks start` reviews a ready bran
 
 The session edits files in its worktree only, cannot read your credential files, push, run `gh` or reach the network beyond the model, and starts without your settings, hooks or MCP servers. These limits keep it on task; they are not a security boundary, so hand over only issues you trust.
 
-`aimux tasks retry <task>` puts a task back in its queue; `aimux tasks drop <task>` gives up on it and keeps its branch.
+`aimux tasks revise <task> "<what to change>"` sends a task back with your words for the next fix. `aimux tasks retry <task>` puts a task back in its queue; `aimux tasks drop <task>` gives up on it and keeps its branch.
 
 Every status, step, review rule and guard rail: [Agent tasks reference](/reference/agent-tasks/).
