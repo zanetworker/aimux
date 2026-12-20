@@ -43,7 +43,9 @@ the command says so.
 
 The corrections of the last 7 days are on the System screens: press `M` in the TUI or open the dashboard's System tab,
 then `7` (Evals). Each row says when, which project, the failure type (`(preference)` for a preference) and what you
-said; `aimux evals corrections` prints the same list, `--json` for scripts.
+said; `aimux evals corrections` prints the same list, `--json` for scripts. Lines of the file that cannot be
+read as a correction are counted and turn the overview's Evals line into a warning. Recorded text is shown with
+terminal control characters removed; `--json` gives each record as it is.
 
 ## What it costs
 

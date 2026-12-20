@@ -147,17 +147,18 @@ func TestDetectFlags(t *testing.T) {
 	}
 }
 
-// The System screens read the last week's corrections beside everything else.
-func TestSystemReader_Corrections(t *testing.T) {
+// The System screens read the last week's corrections through readCorrections (the System reader's own call),
+// tested alone: the full SystemReader reads the real proxy key and config, which no test may touch.
+func TestReadCorrections_LastWeek(t *testing.T) {
 	home := t.TempDir()
 	store := evals.Store{Dir: evals.DefaultStoreDir(home)}
 	if _, err := store.AppendCorrections([]evals.Correction{someCorrection("s1", time.Now().Add(-time.Hour)),
 		someCorrection("s2", time.Now().Add(-30*24*time.Hour))}); err != nil {
 		t.Fatal(err)
 	}
-	snap := SystemReader(home, "test", "")(t.Context())
-	if snap.CorrectionsErr != "" || len(snap.Corrections.Items) != 1 || snap.Corrections.Items[0].SessionID != "s1" {
-		t.Fatalf("corrections %+v, err %q; want the one from the last week", snap.Corrections, snap.CorrectionsErr)
+	got, err := readCorrections(home, systemFindingsWindow, time.Now())
+	if err != nil || len(got.Items) != 1 || got.Items[0].SessionID != "s1" {
+		t.Fatalf("corrections %+v, err %v; want the one from the last week", got, err)
 	}
 }
 
@@ -183,7 +184,27 @@ func TestCorrectionsReaders_NoHome(t *testing.T) {
 	if got, err := CorrectionsReader("")(t.Context(), 0); err == nil || len(got.Items) != 0 {
 		t.Errorf("dashboard reader with no home: %+v, %v; want an error and nothing read", got, err)
 	}
-	if snap := SystemReader("", "test", "")(t.Context()); snap.CorrectionsErr == "" || len(snap.Corrections.Items) != 0 {
-		t.Errorf("System reader with no home: %+v, %q", snap.Corrections, snap.CorrectionsErr)
+	if got, err := readCorrections("", 0, time.Now()); err == nil || len(got.Items) != 0 {
+		t.Errorf("System screens with no home: %+v, %v", got, err)
+	}
+}
+
+// The table prints no terminal control sequence a recorded correction may hold; --json keeps the record as it is.
+func TestWriteCorrections_Plain(t *testing.T) {
+	c := someCorrection("s1", time.Now())
+	c.Project, c.Said.Text = "pro\x1b]0;x\aject", "said \x1b[31mthis\x07"
+	var b strings.Builder
+	if err := writeCorrections(&b, controller.CorrectionList{Items: []evals.Correction{c}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if out := b.String(); strings.ContainsAny(out, "\x1b\a") || !strings.Contains(out, "this") || !strings.Contains(out, "ject") {
+		t.Errorf("table: %q", out)
+	}
+	var j strings.Builder
+	if err := writeCorrections(&j, controller.CorrectionList{Items: []evals.Correction{c}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(j.String(), `\u001b[31m`) {
+		t.Errorf("--json changed the record: %s", j.String())
 	}
 }

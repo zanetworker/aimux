@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/zanetworker/aimux/internal/controller"
@@ -239,11 +240,11 @@ func writeCorrections(w io.Writer, list controller.CorrectionList, asJSON bool) 
 					kind = *c.FailureType
 				}
 			}
-			said := []rune(c.Said.Text)
+			said := []rune(plainText(c.Said.Text))
 			if len(said) > 70 {
 				said = append(said[:69], '…')
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.CapturedAt.Local().Format("Jan 02 15:04"), c.Project, kind, string(said))
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.CapturedAt.Local().Format("Jan 02 15:04"), plainText(c.Project), plainText(kind), string(said))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -275,4 +276,14 @@ func readCorrections(home string, window time.Duration, now time.Time) (controll
 		return controller.CorrectionList{Items: []evals.Correction{}}, errors.New("the home folder is not known, so the corrections cannot be found")
 	}
 	return controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, now)
+}
+
+// plainText drops control characters (escape sequences start with one), so recorded text cannot drive the terminal.
+func plainText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }

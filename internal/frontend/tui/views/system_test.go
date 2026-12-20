@@ -578,3 +578,28 @@ func TestSystemView_ShowsCorrections(t *testing.T) {
 		t.Errorf("no corrections, no hint:\n%s", out)
 	}
 }
+
+// clipRunes keeps exactly n characters whole and cuts n+1; the Evals page says unreadable lines only when there are.
+func TestSystemView_EvalsEdges(t *testing.T) {
+	if got := clipRunes("abcde", 5); got != "abcde" {
+		t.Errorf("at the limit: %q", got)
+	}
+	if got := clipRunes("abcdef", 5); got != "abcd…" {
+		t.Errorf("one over: %q", got)
+	}
+	now := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
+	snap := systemSnapshot(now)
+	v := NewSystemView()
+	v.SetSize(160, 200)
+	v.SetNow(func() time.Time { return now })
+	v.SetSnapshot(snap)
+	v.OpenPage("7")
+	if out := v.View(); strings.Contains(out, "could not be read") {
+		t.Errorf("no unreadable lines, yet a note:\n%s", out)
+	}
+	snap.Corrections.Unreadable = 2
+	v.SetSnapshot(snap)
+	if out := v.View(); !strings.Contains(out, "2 lines of the corrections file could not be read") {
+		t.Errorf("unreadable lines not said:\n%s", out)
+	}
+}
