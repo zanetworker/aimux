@@ -175,14 +175,7 @@ func writeFixPage(w io.Writer, p controller.FixPage, asJSON bool) error {
 	} else {
 		f := p.Open
 		out += fmt.Sprintf("  %s · %s · %s  (%s, %s)\n", f.Status, f.Target.Type, plainText(f.Target.Path), f.FixID,
-			f.At.Local().Format("Jan 02 15:04")) + indented(f.Text, "  ")
-		if h := f.Hook; h != nil {
-			out += fmt.Sprintf("  trigger: %s\n  checks: %s\n  false positives: %s\n", plainText(h.Trigger), plainText(h.Condition), plainText(h.FalsePositives))
-		}
-		for _, c := range f.Changes {
-			out += fmt.Sprintf("  also: %s · %s\n", c.Target.Type, plainText(c.Target.Path)) + indented(c.Text, "    ")
-		}
-		out += fmt.Sprintf("  why: %s\n", plainText(f.Why))
+			f.At.Local().Format("Jan 02 15:04")) + fixBody(*f)
 	}
 	_, err := io.WriteString(w, out)
 	return err
@@ -195,4 +188,42 @@ func indented(text, prefix string) string {
 		out += prefix + plainText(l) + "\n"
 	}
 	return out
+}
+
+// fixBody is what approving a fix covers, after its first line: the text, a hook's spec, every further change and
+// the reason.
+func fixBody(f evals.Fix) string {
+	out := indented(f.Text, "  ")
+	if h := f.Hook; h != nil {
+		out += fmt.Sprintf("  trigger: %s\n  checks: %s\n  false positives: %s\n", plainText(h.Trigger), plainText(h.Condition), plainText(h.FalsePositives))
+	}
+	for _, c := range f.Changes {
+		out += fmt.Sprintf("  also: %s · %s\n", c.Target.Type, plainText(c.Target.Path)) + indented(c.Text, "    ")
+	}
+	return out + fmt.Sprintf("  why: %s\n", plainText(f.Why))
+}
+
+// writeProposeResult prints what propose did: the proposal and the commands to act on it, or the decline and what
+// to do next; or the result as JSON.
+func writeProposeResult(w io.Writer, failureType string, r controller.ProposeResult, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	if r.Fix == nil {
+		_, err := fmt.Fprintf(w, "No proposal: %s\nWrite what you know with aimux evals note %s \"...\", review more corrections, then propose again.\n",
+			plainText(r.Declined), failureType)
+		return err
+	}
+	f := *r.Fix
+	head := fmt.Sprintf("Proposed for %s (%s)", failureType, f.FixID)
+	if f.Supersedes != "" {
+		head += ", replacing " + f.Supersedes
+	}
+	out := head + "\n  " + f.Target.Type + " · " + plainText(f.Target.Path) + "\n" + fixBody(f)
+	out += fmt.Sprintf("\nApprove: aimux evals fix approve %s · drop: aimux evals fix drop %s · revise: aimux evals note %s \"...\", then propose again.\n",
+		f.FixID, f.FixID, failureType)
+	_, err := io.WriteString(w, out)
+	return err
 }

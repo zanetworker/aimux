@@ -113,3 +113,30 @@ func TestWriteFixPage_Unreadable_AndNoNotes(t *testing.T) {
 		t.Errorf("none unreadable, one note:\n%s", b.String())
 	}
 }
+
+// A proposal is printed with everything approval covers and the commands to act on it; a decline with the model's
+// words and what to do next.
+func TestWriteProposeResult(t *testing.T) {
+	f := evals.Fix{FixID: "f-1", Target: evals.Target{Type: "hook", Path: "/h/.claude/hooks/claims.py"}, Text: "check claims",
+		Hook: &evals.Hook{Trigger: "Stop", Condition: "a claim with no source", FalsePositives: "quotes"}, Why: "13 projects", Supersedes: "f-0"}
+	var b bytes.Buffer
+	if err := writeProposeResult(&b, "dont_overstate", controller.ProposeResult{Fix: &f}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Proposed for dont_overstate (f-1), replacing f-0", "hook · /h/.claude/hooks/claims.py", "check claims",
+		"trigger: Stop", "why: 13 projects", "aimux evals fix approve f-1", "aimux evals note dont_overstate"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q:\n%s", want, b.String())
+		}
+	}
+	b.Reset()
+	_ = writeProposeResult(&b, "dont_overstate", controller.ProposeResult{Declined: "need more projects"}, false)
+	if !strings.Contains(b.String(), "No proposal: need more projects") || !strings.Contains(b.String(), "aimux evals note") {
+		t.Errorf("decline:\n%s", b.String())
+	}
+	b.Reset()
+	_ = writeProposeResult(&b, "dont_overstate", controller.ProposeResult{Fix: &f}, true)
+	if !strings.Contains(b.String(), `"fix_id": "f-1"`) {
+		t.Errorf("json:\n%s", b.String())
+	}
+}
