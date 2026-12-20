@@ -101,10 +101,10 @@ func (a App) mainView() string {
 		if a.killConfirm {
 			content = lipgloss.NewStyle().Width(a.width).Render(a.killPrompt)
 			a.statusHint = ""
-		} else {
-			a.systemView.SetSize(a.width, contentHeight)
-			content = a.systemView.View()
+			break
 		}
+		a.systemView.SetSize(a.width, contentHeight)
+		content = a.systemView.View()
 	case viewProfiles:
 		a.profilesView.SetSize(a.width, contentHeight)
 		content = a.profilesView.View()
@@ -358,10 +358,11 @@ func (a App) viewKeysHint() string {
 		if a.commandMode {
 			return "Esc:exit-command"
 		}
-		if a.systemView.Page() != "" {
-			return systemPageKeysHint
-		}
-		if c := a.systemView.Confirm(); c != nil {
+		if a.systemView.Page() == "" {
+			c := a.systemView.Confirm()
+			if c == nil {
+				return systemOverviewKeysHint
+			}
 			switch {
 			case c.Busy || c.Result != "":
 				return "Esc:close  j/k:scroll"
@@ -371,7 +372,7 @@ func (a App) viewKeysHint() string {
 				return "y:apply  n/Esc:cancel  j/k:scroll"
 			}
 		}
-		return systemOverviewKeysHint
+		return systemPageKeysHint
 	case viewProfiles:
 		return profilesKeysHint
 	case viewWaterfall:
