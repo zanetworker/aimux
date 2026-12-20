@@ -1,0 +1,225 @@
+package views
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/evals"
+)
+
+var evalsNow = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+func evalsReport() controller.PatternReport {
+	var weeks [controller.PatternWeeks]int
+	weeks[12], weeks[11], weeks[0] = 5, 2, 1
+	return controller.PatternReport{Total: 9, New: 4, Patterns: []controller.Pattern{
+		{ID: "verify_before_concluding", Label: "verify_before_concluding", All: 6, New: 3, Weeks: weeks, Newest: evalsNow.Add(-2 * time.Hour),
+			Fixes: []controller.PatternFix{{At: evalsNow.Add(-72 * time.Hour), Where: "hooks/verify.sh", Since: 1}}},
+		{ID: "scope_to_what_was_given", Label: "scope_to_what_was_given", All: 2, New: 1, Newest: evalsNow.Add(-26 * time.Hour)},
+		{ID: controller.PatternUntyped, Label: "(no type yet)", All: 1, Newest: evalsNow.Add(-50 * time.Hour)},
+	}}
+}
+
+func evalsCorrection(i int, said string) evals.Correction {
+	turn := "2"
+	ft := "verify_before_concluding"
+	return evals.Correction{Schema: evals.CorrectionSchema, CaseKey: evals.CaseKey(fmt.Sprintf("s%d", i), turn, 0), SessionID: fmt.Sprintf("s%d", i),
+		TurnID: &turn, Project: "aimux", CapturedAt: evalsNow.Add(-time.Duration(i) * time.Hour), Kind: evals.KindError, FailureType: &ft,
+		Request: "run the suite and tell me if the branch is ready", WrongResponse: evals.Excerpt{Excerpt: "All tests pass, the branch is ready."},
+		Said: evals.Said{Text: said}}
+}
+
+func newEvalsTestView(w, h int) *EvalsView {
+	v := NewEvalsView()
+	v.SetSize(w, h)
+	v.SetNow(func() time.Time { return evalsNow })
+	v.SetPatterns(evalsReport())
+	return v
+}
+
+// The front page: totals and window, one row per pattern with its counts, week strip, age and fix line.
+func TestEvalsView_Patterns(t *testing.T) {
+	out := newEvalsTestView(120, 30).View()
+	for _, want := range []string{"EVALS", "9 corrections · 4 new", "window 30d", "PATTERN", "13 WEEKS", "FIX",
+		"❯ verify_before_concluding", "applied · 1 since", "2h ago", "scope_to_what_was_given", "none", "(no type yet)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	empty := NewEvalsView()
+	empty.SetSize(120, 30)
+	empty.SetPatterns(controller.PatternReport{})
+	if out := empty.View(); !strings.Contains(out, "aimux evals detect") {
+		t.Errorf("no corrections, no hint:\n%s", out)
+	}
+	if out := NewEvalsView().View(); !strings.Contains(out, "Reading") {
+		t.Errorf("before the first reading:\n%s", out)
+	}
+}
+
+// Enter opens the selected pattern: its corrections on top, the selected one whole below; marks with space;
+// Targets is the marked rows, else the selected one; Back returns to the patterns, then leaves the view.
+func TestEvalsView_OpenAndMark(t *testing.T) {
+	v := newEvalsTestView(120, 30)
+	v.Move(1)
+	id, ok := v.OpenSelected()
+	if !ok || id != "scope_to_what_was_given" || v.Level() != EvalsPattern {
+		t.Fatalf("opened %q %v, level %q", id, ok, v.Level())
+	}
+	a, b := evalsCorrection(1, "you said it passed, but you never ran the e2e tests"), evalsCorrection(2, "check the doc first")
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{a, b}}, map[string]evals.Review{
+		b.CaseKey: {Verdict: evals.VerdictKeep}})
+	out := v.View()
+	for _, want := range []string{"scope_to_what_was_given", "2 corrections", "❯", "new", "kept", "YOU ASKED", "AGENT SAID", "YOU SAID",
+		"you said it passed, but you never ran the e2e tests", "All tests pass"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if got := v.Targets(); len(got) != 1 || got[0] != a.CaseKey {
+		t.Errorf("targets without marks %v", got)
+	}
+	v.ToggleMark()
+	v.Move(1)
+	v.ToggleMark()
+	if got := v.Targets(); len(got) != 2 {
+		t.Errorf("two marked: %v", got)
+	}
+	if !strings.Contains(v.View(), "2 marked") {
+		t.Errorf("marks not shown:\n%s", v.View())
+	}
+	v.ClearMarks()
+	if got := v.Targets(); len(got) != 1 || got[0] != b.CaseKey {
+		t.Errorf("after clearing, the selected one: %v", got)
+	}
+	if !v.Back() || v.Level() != EvalsPatterns {
+		t.Error("Back from a pattern")
+	}
+	if v.Back() {
+		t.Error("Back on the patterns should leave the view")
+	}
+}
+
+// Forty corrections on a short screen: the selection stays visible as it moves to the bottom; the detail pane
+// scrolls on its own and goes back to the top when the selection moves.
+func TestEvalsView_Scroll(t *testing.T) {
+	v := newEvalsTestView(120, 24)
+	v.OpenSelected()
+	var items []evals.Correction
+	for i := range 40 {
+		items = append(items, evalsCorrection(i+1, fmt.Sprintf("correction number %02d %s", i+1, strings.Repeat("long words ", 200))))
+	}
+	v.SetCorrections(controller.CorrectionList{Items: items}, nil)
+	v.Bottom()
+	out := v.View()
+	if !strings.Contains(out, "correction number 40") || strings.Count(out, "\n") > 24 {
+		t.Errorf("bottom not visible or screen too tall (%d lines):\n%s", strings.Count(out, "\n"), out)
+	}
+	before := v.View()
+	v.ScrollDetail(3)
+	if v.View() == before {
+		t.Error("J did not scroll the detail")
+	}
+	v.Move(-1)
+	v.ScrollDetail(0)
+	if v.DetailOffset() != 0 {
+		t.Errorf("detail offset %d after moving; want 0", v.DetailOffset())
+	}
+	v.Top()
+	if !strings.Contains(v.View(), "correction number 01") {
+		t.Error("top not visible")
+	}
+}
+
+// w cycles 7d, 30d, 90d, all, and the header says which.
+func TestEvalsView_Window(t *testing.T) {
+	v := newEvalsTestView(120, 30)
+	want := []struct {
+		label  string
+		window time.Duration
+	}{{"90d", 90 * 24 * time.Hour}, {"all", 0}, {"7d", 7 * 24 * time.Hour}, {"30d", 30 * 24 * time.Hour}}
+	for _, w := range want {
+		v.CycleWindow()
+		if v.Window() != w.window || !strings.Contains(v.View(), "window "+w.label) {
+			t.Errorf("after w: %v, header %q", v.Window(), strings.SplitN(v.View(), "\n", 2)[0])
+		}
+	}
+}
+
+// The review queue counts down, and a type pick lists the types and returns the chosen one.
+func TestEvalsView_QueueAndTypePick(t *testing.T) {
+	v := newEvalsTestView(120, 30)
+	v.OpenQueue()
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{evalsCorrection(1, "a"), evalsCorrection(2, "b")}}, nil)
+	if v.Level() != EvalsQueue || !strings.Contains(v.View(), "1 of 2") {
+		t.Errorf("queue:\n%s", v.View())
+	}
+	v.StartTypePick([]string{"a_type", "b_type"})
+	if !v.Picking() || !strings.Contains(v.View(), "b_type") {
+		t.Fatalf("pick:\n%s", v.View())
+	}
+	v.Move(1)
+	if got, ok := v.Picked(); !ok || got != "b_type" || v.Picking() {
+		t.Errorf("picked %q %v", got, ok)
+	}
+}
+
+// Escape sequences in recorded text never reach the screen; no line is wider than the screen; at 70 columns the
+// words of the correction still show.
+func TestEvalsView_PlainAndNarrow(t *testing.T) {
+	for _, w := range []int{120, 90, 70} {
+		v := newEvalsTestView(w, 30)
+		v.OpenSelected()
+		c := evalsCorrection(1, "said \x1b[31mthis\x07 and more words after it")
+		c.Project = "pro\x1b]0;x\aject"
+		v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{c}}, nil)
+		out := v.View()
+		if strings.ContainsAny(out, "\x1b\a") {
+			t.Errorf("%d columns: control characters reached the screen", w)
+		}
+		if !strings.Contains(out, "this and more words") {
+			t.Errorf("%d columns: the correction's words are gone:\n%s", w, out)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if n := utf8.RuneCountInString(line); n > w {
+				t.Errorf("%d columns: a line of %d: %q", w, n, line)
+			}
+		}
+	}
+}
+
+// A paste wrapper in what you said shows as [pasted], in the list and in the detail.
+func TestEvalsView_Pasted(t *testing.T) {
+	v := newEvalsTestView(120, 30)
+	v.OpenSelected()
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{evalsCorrection(1, `<pasted_content id="1">error: schema 6</pasted_content id="1">`)}}, nil)
+	if out := v.View(); strings.Contains(out, "pasted_content") || strings.Count(out, "[pasted] error: schema 6") != 2 {
+		t.Errorf("paste wrapper:\n%s", out)
+	}
+}
+
+// Inside a pattern or the queue, unreadable lines are said, so a torn line never hides a correction silently.
+func TestEvalsView_UnreadableInsideAPattern(t *testing.T) {
+	v := newEvalsTestView(120, 30)
+	v.OpenSelected()
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{evalsCorrection(1, "a")}, Unreadable: 2}, nil)
+	if !strings.Contains(v.View(), "2 lines could not be read") {
+		t.Errorf("no unreadable note:\n%s", v.View())
+	}
+}
+
+// Under 100 columns the patterns page drops the week strip so pattern names keep their room: at 70 a 24-character
+// name is whole.
+func TestEvalsView_NarrowPatterns(t *testing.T) {
+	out := newEvalsTestView(70, 30).View()
+	if !strings.Contains(out, "verify_before_concluding") || strings.Contains(out, "13 WEEKS") {
+		t.Errorf("70 columns:\n%s", out)
+	}
+	if out := newEvalsTestView(120, 30).View(); !strings.Contains(out, "13 WEEKS") {
+		t.Errorf("120 columns lost the strip:\n%s", out)
+	}
+}

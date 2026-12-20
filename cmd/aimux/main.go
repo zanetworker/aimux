@@ -21,6 +21,7 @@ import (
 	"github.com/zanetworker/aimux/internal/debuglog"
 	"github.com/zanetworker/aimux/internal/discovery"
 	"github.com/zanetworker/aimux/internal/environment"
+	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/frontend/tui"
 	"github.com/zanetworker/aimux/internal/frontend/web"
 	"github.com/zanetworker/aimux/internal/history"
@@ -69,6 +70,7 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
+		app.SetEvalsReader(tui.EvalsReaderOver(evals.Store{Dir: evals.DefaultStoreDir(home)}, time.Now))
 		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
 		cwd, _ := os.Getwd()
 		go cmd.NeedsYouWatcher(home, version, cwd, "")(context.Background()) // no dashboard here: the note says where to look
@@ -106,6 +108,7 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
+		app.SetEvalsReader(tui.EvalsReaderOver(evals.Store{Dir: evals.DefaultStoreDir(home)}, time.Now))
 		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
 		cwd, _ := os.Getwd()
 		go cmd.NeedsYouWatcher(home, version, cwd, fmt.Sprintf("http://127.0.0.1:%d/#system", port))(context.Background())
@@ -410,19 +413,21 @@ func createWebServer(port int) *web.Server {
 	}
 	s.SetDiscoverFunc(disco.Discover)
 	s.SetMachineReaders(web.MachineReaders{
-		Services:    cmd.ServicesReader(home, version),
-		TaskList:    cmd.TaskListReader(home, cwd),
-		TaskScreen:  cmd.TaskScreenReader(home, cwd),
-		TaskDiff:    cmd.TaskDiffReader(home, cwd),
-		ProxyDoctor: cmd.ProxyDoctorReader(home, version),
-		Models:      cmd.ModelsReader(home),
-		Engines:     cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
-		Budgets:     cmd.BudgetsReader(home),
-		Findings:    cmd.FindingsReader(home, version),
-		Corrections: cmd.CorrectionsReader(home),
-		System:      cmd.SystemReader(home, version, cwd),
-		Actions:     cmd.ActionRunners(home, version),
-		LedgerDir:   filepath.Join(home, ".aimux", "ledger"),
+		Services:           cmd.ServicesReader(home, version),
+		TaskList:           cmd.TaskListReader(home, cwd),
+		TaskScreen:         cmd.TaskScreenReader(home, cwd),
+		TaskDiff:           cmd.TaskDiffReader(home, cwd),
+		ProxyDoctor:        cmd.ProxyDoctorReader(home, version),
+		Models:             cmd.ModelsReader(home),
+		Engines:            cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
+		Budgets:            cmd.BudgetsReader(home),
+		Findings:           cmd.FindingsReader(home, version),
+		Corrections:        cmd.CorrectionsReader(home),
+		Patterns:           cmd.PatternsReader(home),
+		PatternCorrections: cmd.PatternCorrectionsReader(home),
+		System:             cmd.SystemReader(home, version, cwd),
+		Actions:            cmd.ActionRunners(home, version),
+		LedgerDir:          filepath.Join(home, ".aimux", "ledger"),
 	})
 	s.SetActivity(localActivity(registry, home))
 	s.SetProfiles(controller.NewSessionProfiles(home, cmd.ProfileDir()))

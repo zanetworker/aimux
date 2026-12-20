@@ -82,3 +82,25 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - Left open: P1 on access. The dashboard trusts any local account on loopback for every endpoint, and `/api/history` already serves full transcripts; owner-only access is a dashboard-wide change, not this endpoint's. P2: the corrections read does not observe the System reader's deadline; narrow terminals cut the WHAT YOU SAID column. P3: the smoke test does not configure a corrections reader.
 - From CodeRabbit on #416, fixed: the corrections are read to the side with the caller's deadline (a stalled store costs the corrections, not the System screen); "no readable corrections" when lines could not be read (TUI and dashboard); the shared window parser refuses non-positive day counts (`-200000d` wrapped into a positive window). Still open: narrow terminals.
 - Gate on the parser: the 36500-day ceiling pinned; `n >= 0` is equivalent (a 0-day window is refused by `back <= 0`).
+
+## Evals view plan, Task 1 review round 1, fixed
+
+- P1: the review queue shows each correction as reviewed so far (a retype of a still-new correction moves it).
+- P2: failure-type overrides validated; preferences grouped together in the queue; unreadable lines said before review starts; with no types, `t` says so; read errors returned; `--json` refused; the guide says only what this release does.
+- Mutation survivors pinned: the header count, the preference label, type numbering and its bound, a kind kept after a keep.
+- Left open: P3, the partial append count on a write failure.
+
+## Evals view plan, Tasks 1-2 review round 2 (the last), fixed
+
+- P1: a proposed type is added before the keep is recorded, so a failed addition records nothing and can be retried.
+- P2: retyping a kept correction to `new:<name>` adds the type; a preference's proposed type is not added; types added during a review are offered at the next `t`; with no types, `t` keeps the same correction; `aimux evals types --json`; pattern fixes validate their type id; records longer than the reader takes are refused on write.
+- Mutation survivors pinned and checked by hand (5 of 5 caught).
+- Left open: P3, pointing unreadable-record warnings at a command that names the lines.
+
+## Evals view plan, Tasks 4 to 6
+
+- Task 4, patterns: `controller.Patterns`, `PatternCorrections`, the shared wording (`WeekStrip`, `FixLine`, `Ago`, `SaidText`); `aimux evals patterns`.
+- Task 5, the TUI view: `E` or `:evals`, patterns first, a pattern's corrections with the selected one whole, the queue (`r`), `y`/`x`/`t`, space marks, `w` window; golden screens at 120, 90 and 70 columns on a fixed clock. Checked by hand in tmux on the dry-run copy (342 corrections in 30 days).
+- Task 6, the dashboard tab (read only) and the reminder on the System overview's Evals line; checked in a headless browser on the dry-run copy. Found and fixed while looking: a zero time shown as "739969d", paste wrappers cut off before their closing tag.
+- Task 3, the move from CL, is waiting for the owner's approval of the dry run.
+- CodeRabbit on #425, fixed: two findings of one message both kept (the words check is against the store, not within a reading); a slow reading for another pattern or window is dropped; the two date tests follow the local day; dashboard rows reachable by keyboard. Its minors are left open.

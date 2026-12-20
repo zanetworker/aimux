@@ -374,6 +374,7 @@ func (v *SystemView) pageBody(id string) string {
 
 	if id == controller.PageEvals {
 		section("CORRECTIONS", "aimux evals corrections")
+		note("E opens the Evals view: corrections by pattern, read whole, reviewed in place.")
 		switch {
 		case s.CorrectionsErr != "":
 			note("The corrections could not be read: " + s.CorrectionsErr)

@@ -15,6 +15,7 @@ import (
 	aimuxcompose "github.com/zanetworker/aimux/internal/compose"
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/plugin"
 	"github.com/zanetworker/aimux/internal/sandboxsync"
 	"github.com/zanetworker/aimux/internal/search"
@@ -94,14 +95,14 @@ func (s *Server) SetLedgerDir(dir string) { s.ledgerDir = dir }
 // One left nil makes its endpoint answer 503.
 type MachineReaders struct {
 	// Services is the document `aimux status --json` prints.
-	Services    func(context.Context) (any, error)
+	Services func(context.Context) (any, error)
 	// TaskList is the document `aimux tasks --json` prints; TaskScreen the one `aimux tasks get <id> --json` prints,
 	// store.ErrNotFound for an unknown task.
 	TaskList   func(context.Context) (any, error)
 	TaskScreen func(context.Context, string) (any, error)
 	// TaskDiff is a task's change with its findings (controller.ReadTaskDiff), or with a file one file's patch with
 	// its findings placed (ReadTaskFilePatch); store.ErrNotFound for an unknown task.
-	TaskDiff func(ctx context.Context, id, file string) (any, error)
+	TaskDiff    func(ctx context.Context, id, file string) (any, error)
 	ProxyDoctor func(context.Context) (controller.ProxyReport, error)
 	// Engines is the document `aimux engine list --json` prints: engines, roles and subagent definitions.
 	Engines func(context.Context) (any, error)
@@ -115,6 +116,10 @@ type MachineReaders struct {
 	// Corrections are the corrections detection recorded within a window (0 is every one): what `aimux evals
 	// corrections --json` prints, and the System tab's Evals page.
 	Corrections func(context.Context, time.Duration) (controller.CorrectionList, error)
+	// Patterns is the Evals tab's front page within a window (0 is every correction): `aimux evals patterns --json`.
+	Patterns func(context.Context, time.Duration) (controller.PatternReport, error)
+	// PatternCorrections is one pattern's corrections as reviewed, with the standing reviews by case key.
+	PatternCorrections func(context.Context, string, time.Duration) (controller.CorrectionList, map[string]evals.Review, error)
 	// System is one reading of the whole machine, the one the TUI's System view shows; the overview is made from it.
 	System func(context.Context) controller.SystemSnapshot
 	// Actions carry out what the overview's items offer (cmd.ActionRunners), and LedgerDir is where each
@@ -304,6 +309,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/timeline", s.handleTimeline)
 	mux.HandleFunc("GET /api/findings", s.handleFindings)
 	mux.HandleFunc("GET /api/evals/corrections", s.handleCorrections)
+	mux.HandleFunc("GET /api/evals/patterns", s.handleEvalsPatterns)
 	mux.HandleFunc("GET /api/system/overview", s.handleSystemOverview)
 	mux.HandleFunc("GET /api/actions", s.handleActions)
 	mux.HandleFunc("POST /api/actions/{id...}", s.handleAction)

@@ -77,6 +77,16 @@ func DetectCorrections(ctx context.Context, o DetectOptions) (DetectReport, erro
 		todo = append(todo, candidate{path: p, id: id, size: st.Size(), modified: st.ModTime()})
 	}
 	sort.Slice(todo, func(i, j int) bool { return todo[i].modified.After(todo[j].modified) })
+	// What the store already holds, by session and words, whatever detector or key it came from: a migrated
+	// correction is not recorded again under detection's own key.
+	held := map[string]bool{}
+	existing, _, err := o.Store.Corrections()
+	if err != nil {
+		return report, err
+	}
+	for _, c := range existing {
+		held[heldKey(c)] = true
+	}
 	if o.Limit > 0 && len(todo) > o.Limit {
 		report.Left = len(todo) - o.Limit
 		todo = todo[:o.Limit]
@@ -95,7 +105,15 @@ func DetectCorrections(ctx context.Context, o DetectOptions) (DetectReport, erro
 			report.Failures = append(report.Failures, fmt.Sprintf("%s: %v", c.id, err))
 			continue
 		}
-		added, err := o.Store.AppendCorrections(found)
+		// Checked against what the store held before this reading only: two findings of one message (an error and a
+		// preference) are distinct corrections with their own keys.
+		fresh := found[:0:0]
+		for _, c := range found {
+			if !held[heldKey(c)] {
+				fresh = append(fresh, c)
+			}
+		}
+		added, err := o.Store.AppendCorrections(fresh)
 		if err != nil {
 			return report, err
 		}
@@ -154,4 +172,11 @@ func Corrections(store evals.Store, window time.Duration, now time.Time) (Correc
 	}
 	sort.SliceStable(out.Items, func(i, j int) bool { return out.Items[i].CapturedAt.After(out.Items[j].CapturedAt) })
 	return out, nil
+}
+
+// heldKey is a correction's identity across detectors: its session and the owner's words (whitespace folded, the
+// first 200 characters).
+func heldKey(c evals.Correction) string {
+	words := []rune(strings.Join(strings.Fields(c.Said.Text), " "))
+	return c.SessionID + "\n" + string(words[:min(len(words), 200)])
 }

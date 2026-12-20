@@ -18,6 +18,7 @@ description: Keyboard shortcuts for the terminal dashboard.
 | `c` | Open costs view |
 | `M` | Open the System view: what is worth a look and what to do about it, the harnesses and sandboxes, the services, the model proxy, engines and roles, model calls |
 | `R` | Open the Profiles view: every profile on the left, and the selected one in plain words on the right (where it runs, what of yours it loads, what it reaches and whether that is enforced there, its tools, the agent it is pinned to), with how to start it. `j`/`k` move, `r` reads again. Also `:profiles` |
+| `E` | Open the Evals view: your corrections by pattern, read whole and reviewed in place (also from the System view, or `:evals`) |
 | `H` | Same as `M`: the System view, which holds what the Health view showed (`:health` still opens the old screen) |
 | `/` | Filter the list: by a row's name (a sandbox's own name too), where it runs (`local`, `remote`), the start of its session id (six characters or more), project, model, status or provider |
 | `$` | Toggle cost-per-turn display |
@@ -110,6 +111,30 @@ A session that is open leads its title with what it is doing: **needs you** (in 
 ## Cross-Session Search
 
 Press `/` from the agent list to search across all active agent traces. Type a query (file name, function, error message) and aimux highlights matching sessions. This searches inside the trace content, not just session titles.
+
+## Evals View
+
+`E` from the agent list or the System view, or `:evals`, opens on your **patterns**: one row per failure type (plus
+preferences and corrections with no type yet) with how many corrections fall in the window, how many await review,
+a 13-week strip, the newest, and the latest applied fix with how many corrections came after it. Enter opens a
+pattern: its corrections on top, the selected one whole below (what you asked, what the agent said, what you said).
+`r` opens the review queue, every correction no decision covers yet, one pattern at a time.
+
+| Key | Patterns | A pattern or the queue |
+|---|---|---|
+| `j`/`k`, PgUp/PgDn, `g`/`G` | Move | Move |
+| `Enter` | Open the pattern | Pick the highlighted type, while choosing one |
+| `J`/`K` | | Scroll the selected correction |
+| `y` / `x` | | Keep / drop the selected correction, or every marked one |
+| `t` | | Change the type (choose from aimux's list) |
+| `space` | | Mark a correction, to decide several at once |
+| `s` | | Open the session's timeline |
+| `r` | The review queue | The review queue |
+| `w` | Window: 7d, 30d, 90d, all | Window |
+| `Esc` | Leave the view | Close a type choice, then back to the patterns |
+
+Text from transcripts is shown plain; Claude Code's paste wrappers show as `[pasted]`. On a terminal under 100
+columns the PROJECT column is left out so what you said keeps its room.
 
 ## System View
 
