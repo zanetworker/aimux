@@ -101,6 +101,11 @@ func (a App) mainView() string {
 		a.healthView.SetSize(a.width, contentHeight)
 		content = a.healthView.View()
 	case viewSystem:
+		if a.killConfirm {
+			content = lipgloss.NewStyle().Width(a.width).Render(a.killPrompt)
+			a.statusHint = ""
+			break
+		}
 		a.systemView.SetSize(a.width, contentHeight)
 		content = a.systemView.View()
 	case viewEvals:
@@ -358,8 +363,25 @@ func (a App) viewKeysHint() string {
 	case viewPlugin:
 		return pluginKeysHint
 	case viewSystem:
+		if a.killConfirm {
+			return "n:cancel"
+		}
+		if a.commandMode {
+			return "Esc:exit-command"
+		}
 		if a.systemView.Page() == "" {
-			return systemOverviewKeysHint
+			c := a.systemView.Confirm()
+			if c == nil {
+				return systemOverviewKeysHint
+			}
+			switch {
+			case c.Busy || c.Result != "":
+				return "Esc:close  j/k:scroll"
+			case c.Second:
+				return "y:confirm  n/Esc:cancel  j/k:scroll"
+			default:
+				return "y:apply  n/Esc:cancel  j/k:scroll"
+			}
 		}
 		return systemPageKeysHint
 	case viewEvals:

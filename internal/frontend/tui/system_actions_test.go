@@ -134,15 +134,15 @@ func TestSystemView_CancelAndNoAction(t *testing.T) {
 
 func actionApp(t *testing.T, deps controller.ActionDeps, width int) App {
 	t.Helper()
-	app := NewApp()
+	h := newHarness(t, width, 50)
+	app := h.app
 	app.SetSystemReader(func(context.Context) controller.SystemSnapshot {
 		return controller.SystemSnapshot{At: time.Now(), Services: controller.StatusOverview{Services: []controller.ServiceStatus{
 			{ID: "model-proxy", Name: "model proxy", State: controller.ServiceOK,
 				Attention: []controller.Attention{{Problem: "old", Kind: controller.AttentionOlderBuild}}}}}}
 	})
 	app.SetActions(deps, t.TempDir())
-	sized, _ := app.Update(tea.WindowSizeMsg{Width: width, Height: 50})
-	m, cmd := sized.(App).executeCommand("system")
+	m, cmd := app.executeCommand("system")
 	return run(t, m.(App), cmd)
 }
 
@@ -269,5 +269,221 @@ func TestSystemView_QuitAllowedAfterApplies(t *testing.T) {
 		t.Fatal("q did not quit once nothing was being applied")
 	} else if _, quit := cmd().(tea.QuitMsg); !quit {
 		t.Error("q did not quit once nothing was being applied")
+	}
+}
+
+// While an action panel is open on the overview, the footer names the keys that answer it, not the overview's
+// (#348): y and n while it asks, then Esc once it is done, and the overview's keys again once it is closed.
+func TestSystemView_FooterFollowsTheActionPanel(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 140)
+	if got := a.viewKeysHint(); got != systemOverviewKeysHint {
+		t.Fatalf("overview footer = %q", got)
+	}
+	a = press(t, a, "a")
+	if a.systemView.Confirm() == nil {
+		t.Fatal("a opened no panel")
+	}
+	if got := a.viewKeysHint(); got != "y:apply  n/Esc:cancel  j/k:scroll" {
+		t.Errorf("footer with the panel open = %q, want %q", got, "y:apply  n/Esc:cancel  j/k:scroll")
+	}
+	if bar := ansi.Strip(a.renderStatusBar()); !strings.Contains(bar, "y:apply") || strings.Contains(bar, "Esc:back") {
+		t.Errorf("status bar with the panel open = %q", bar)
+	}
+	a = press(t, a, "y") // the upgrade cannot be undone: asked a second time
+	if got := a.viewKeysHint(); got != "y:confirm  n/Esc:cancel  j/k:scroll" {
+		t.Errorf("footer on the second ask = %q, want %q", got, "y:confirm  n/Esc:cancel  j/k:scroll")
+	}
+	if screen := ansi.Strip(a.View()); !strings.Contains(screen, "y confirm  n/Esc cancel") || !strings.Contains(screen, "y:confirm  n/Esc:cancel  j/k:scroll") {
+		t.Errorf("second confirmation missing from header or footer:\n%s", screen)
+	}
+	a = press(t, a, ":")
+	if !a.commandMode || strings.Contains(ansi.Strip(a.View()), "y confirm") {
+		t.Fatal("command input should own the header shortcuts")
+	}
+	a = press(t, a, "esc")
+	if a.commandMode || !strings.Contains(ansi.Strip(a.View()), "y confirm") {
+		t.Fatal("leaving command input did not restore the confirmation hints")
+	}
+	// The second y starts applying; before its command is run the panel is busy, and y/n no longer answer it.
+	m, cmd := a.Update(key("y"))
+	a = m.(App)
+	if c := a.systemView.Confirm(); c == nil || !c.Busy || ran != 0 {
+		t.Fatalf("after the second y, before applying: ran %d, panel %+v", ran, c)
+	}
+	if got := a.viewKeysHint(); got != "Esc:close  j/k:scroll" {
+		t.Errorf("footer while applying = %q, want %q", got, "Esc:close  j/k:scroll")
+	}
+	if bar := ansi.Strip(a.renderStatusBar()); strings.Contains(bar, "y:") || strings.Contains(bar, "cancel") {
+		t.Errorf("status bar while applying = %q", bar)
+	}
+	a = run(t, a, cmd)
+	if ran != 1 || a.systemView.Confirm() == nil || a.systemView.Confirm().Result == "" {
+		t.Fatalf("after the second y: ran %d, panel %+v", ran, a.systemView.Confirm())
+	}
+	if got := a.viewKeysHint(); got != "Esc:close  j/k:scroll" {
+		t.Errorf("footer once done = %q, want %q", got, "Esc:close  j/k:scroll")
+	}
+	a = press(t, a, "esc")
+	if got := a.viewKeysHint(); got != systemOverviewKeysHint {
+		t.Errorf("footer after Esc closed the panel = %q", got)
+	}
+	a = press(t, a, "a")
+	a = press(t, a, "n")
+	if got := a.viewKeysHint(); got != systemOverviewKeysHint {
+		t.Errorf("footer after n cancelled = %q", got)
+	}
+}
+
+// The footer says n/Esc:cancel, so Esc cancels the panel even while an agents filter, not shown on the System
+// view, is set: it is not spent clearing that filter while the second confirmation stays armed for another y.
+func TestSystemView_EscCancelsThePanelWithAnAgentFilterSet(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 140)
+	a.filterInput.SetValue("foo")
+	a.agentsView.SetFilter("foo")
+	a = press(t, a, "a")
+	a = press(t, a, "y") // the upgrade cannot be undone: asked a second time
+	if got := a.viewKeysHint(); got != "y:confirm  n/Esc:cancel  j/k:scroll" {
+		t.Fatalf("footer on the second ask = %q", got)
+	}
+	a = press(t, a, "esc")
+	if a.systemView.Confirm() != nil {
+		t.Fatalf("Esc left the panel open: %+v", a.systemView.Confirm())
+	}
+	if a.currentView != viewSystem {
+		t.Errorf("Esc left the System view")
+	}
+	a = press(t, a, "y")
+	if ran != 0 {
+		t.Errorf("the upgrade ran %d times after Esc cancelled it", ran)
+	}
+	if got := a.filterInput.Value(); got != "foo" {
+		t.Errorf("Esc on the panel changed the agents filter to %q", got)
+	}
+}
+
+// Only the action panel's Esc comes ahead of clearing the agents filter; Esc on a page with no panel open keeps its
+// order, clearing the filter first and going back to the overview on the next Esc. This pins that the panel fix
+// above did not also move going back from a page.
+func TestSystemView_EscOnAPageWithAnAgentFilterSet(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 140)
+	a.filterInput.SetValue("foo")
+	a.agentsView.SetFilter("foo")
+	a = press(t, a, "2")
+	if a.systemView.Page() == "" {
+		t.Fatal("2 opened no page")
+	}
+	a = press(t, a, "esc")
+	if got := a.filterInput.Value(); got != "" {
+		t.Errorf("first Esc on a page left the agents filter %q", got)
+	}
+	if a.currentView != viewSystem || a.systemView.Page() == "" {
+		t.Fatalf("first Esc on a page: view %d, page %q; want the page kept while the filter is cleared", a.currentView, a.systemView.Page())
+	}
+	a = press(t, a, "esc")
+	if a.currentView != viewSystem || a.systemView.Page() != "" {
+		t.Fatalf("second Esc on a page: view %d, page %q; want the overview", a.currentView, a.systemView.Page())
+	}
+}
+
+func TestScreen_SystemConfirmation(t *testing.T) {
+	h := newHarness(t, 120, 18)
+	ran := 0
+	h.app = actionApp(t, upgradeDeps(&ran), 120)
+	h.send(tea.WindowSizeMsg{Width: 120, Height: 18})
+	h.settle(h.press("a"))
+	h.app.systemView.Confirm().Preview.Text = "aimux upgrade to build 782 (dry run, nothing was changed)\n\nSERVICE      RESULT    BUILD\nmodel proxy  upgrade   780 -> 782\n\nNOTES\nremote serve: not moved by upgrade yet\nremote serve: Wingman fallback may delay restart\ntool gateway: not moved by upgrade yet"
+	h.app.systemView.SetSize(120, 6)
+	if !strings.Contains(h.app.systemView.View(), "780 -> 782") {
+		t.Error("the initial prompt pushed the build row off a short screen")
+	}
+	h.settle(h.press("y"))
+	h.press("j", "j", "j", "k", "k", "k")
+	screen := h.screen()
+	for _, text := range []string{"Upgrade model-proxy", "This cannot be undone", "in flight on it.", "y:confirm"} {
+		if !strings.Contains(screen, text) {
+			t.Fatalf("missing %q after scrolling back:\n%s", text, screen)
+		}
+	}
+	h.golden("system-confirm-120x18")
+	// The panel gets the full content area on a short terminal.
+	h.app.systemView.SetSize(120, 7)
+	if !strings.Contains(h.app.systemView.View(), "Upgrade model-proxy") {
+		t.Error("the preview scrolled off a short screen")
+	}
+	c := h.app.systemView.Confirm()
+	c.Result = "service restarted"
+	if !strings.Contains(h.screen(), "Done: service restarted") {
+		t.Error("long preview hid success")
+	}
+	c.Failed, c.Result = true, "service unavailable"
+	if !strings.Contains(h.screen(), "Not done: service unavailable") {
+		t.Error("long preview hid failure")
+	}
+	h.press("esc")
+	h.settle(h.press("a"))
+	if screen := h.screen(); !strings.Contains(screen, "Upgrade model-proxy") || !strings.Contains(screen, "y:apply") {
+		t.Fatal("moving behind the panel lost the selected upgrade")
+	}
+}
+
+func TestSystemView_EscDoesNotReviveAnOlderPreview(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 120)
+	m, delayed := a.Update(key("a"))
+	a = press(t, m.(App), "a")
+	a = press(t, a, "esc")
+	a = run(t, a, delayed)
+	if a.systemView.Confirm() != nil {
+		t.Fatal("an earlier preview reopened after Esc")
+	}
+}
+
+func TestSystemView_ScrollLongActionOnShortScreen(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 120)
+	a = press(t, a, "a")
+	c := a.systemView.Confirm()
+	c.Preview.Text = strings.Repeat("upgrade details\n", 12) + "last note"
+	v := a.systemView
+	v.SetSize(120, 4)
+	for range 15 {
+		a = press(t, a, "j")
+	}
+	if !strings.Contains(v.View(), "last note") {
+		t.Error("cannot scroll to the end of the preview")
+	}
+	a = press(t, a, "y")
+	if got := v.View(); !strings.Contains(got, "Upgrade model-proxy") || !strings.Contains(got, "in flight on it.") {
+		t.Errorf("the warning must start at the top: %s", got)
+	}
+	a = press(t, a, "j")
+	if strings.Contains(v.View(), "Upgrade model-proxy") {
+		t.Error("confirmation did not scroll")
+	}
+	a = press(t, a, "k")
+	if !strings.Contains(v.View(), "Upgrade model-proxy") || !strings.Contains(a.viewKeysHint(), "j/k:scroll") {
+		t.Error("missing action or scroll hint")
+	}
+}
+
+func TestSystemView_KillOwnsConfirmationDuringRefresh(t *testing.T) {
+	ran := 0
+	a := actionApp(t, upgradeDeps(&ran), 140)
+	a.agentsView.SetAgents(fixtureSessions(time.Now()))
+	a = press(t, a, "a")
+	a = press(t, a, "y")
+	m, _ := a.executeCommand("kill")
+	a = m.(App)
+	if !a.killConfirm || a.killTarget == nil {
+		t.Fatal("missing kill target")
+	}
+	prompt := a.statusHint
+	a = run(t, a, a.readSystem)
+	screen := ansi.Strip(a.View())
+	if a.viewKeysHint() != "n:cancel" || !strings.Contains(screen, prompt) || strings.Contains(screen, "y confirm  n/Esc cancel") || strings.Contains(screen, "y to go ahead") {
+		t.Errorf("expected only kill prompt %q after refresh:\n%s", prompt, screen)
 	}
 }

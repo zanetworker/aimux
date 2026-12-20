@@ -159,7 +159,9 @@ columns the PROJECT column is left out so what you said keeps its room.
 | `r` | Read the machine again | Read the machine again |
 | `a` | Preview the action aimux can take on the selected item (upgrade a service, move its job, delete a sandbox in Error); an item with none says what to do instead | |
 | `y` / `n` | Apply the previewed action / cancel it. One that cannot be undone asks `y` a second time, naming what stays | |
-| `Esc` | Close an open action, else leave the System view | Back to the overview |
+| `Esc` | Cancel a preview, close a running or finished action’s panel, or leave the overview | Back to the overview |
+
+Use `j` and `k` to scroll through a long preview or result without changing the selected item. While the header and footer show `n/Esc:cancel`, either key cancels the preview without clearing your agent filter. Once the action starts, `Esc:close` closes the panel without stopping the action.
 
 Where something is wrong, the line gives the command that fixes it, and where aimux can do it for you, `a` shows what it would do and `y` does it, the same as `aimux findings --fix`, recorded in the ledger. History the running proxy did not cause (calls answered by another model before it started) is reported as a passing check, not something that needs you.
 
