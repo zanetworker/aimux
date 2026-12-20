@@ -331,7 +331,7 @@ const helpKeysHint = "j/k:scroll  Esc/q:back  :quit"
 const (
 	costsKeysHint            = "Esc:back  ?:help"
 	teamsKeysHint            = "Esc:back  ?:help"
-	tasksKeysHint            = "j/k:nav  Enter:open  d:diff  r:round  g/G:top/bottom  :new:launch  Esc:back" // :new opens the agent launcher
+	tasksKeysHint            = "j/k:nav  Enter:open  d:diff  r:round  R:retry  D:drop  g/G:top/bottom  Esc:back"
 	starredKeysHint          = "j/k:nav  Enter:resume  C:copy-cmd  *:unpin  s:sort  p:preview  Esc:back"
 	healthKeysHint           = "Esc:back  :health to refresh"
 	pluginKeysHint           = "j/k:scroll  d/u:page  r:refresh  Esc:back"
@@ -353,6 +353,9 @@ func (a App) viewKeysHint() string {
 	case viewTeams:
 		return teamsKeysHint
 	case viewTasks:
+		if a.taskAction != nil { // the question, in the header and the footer, until it is answered
+			return a.taskAction.question
+		}
 		return tasksKeysHint
 	case viewTaskDiff:
 		return a.taskDiffView.KeysHint()

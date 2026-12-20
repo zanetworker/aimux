@@ -998,3 +998,30 @@ func TestTaskDiffReader(t *testing.T) {
 		t.Errorf("an unknown task: %v, want store.ErrNotFound", err)
 	}
 }
+
+// The dashboard's actions do what aimux tasks retry and drop do, through the same controller functions.
+func TestTaskActionReader(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	ctx := context.Background()
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 37, Title: "t", Kind: task.KindBug, Priority: task.P2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	act := taskActionReader(env)
+	var refusal *controller.TaskRefusal
+	if _, err := act(ctx, tk.ID, "retry", false); !errors.As(err, &refusal) {
+		t.Errorf("retry of a waiting task: %v, want a refusal", err)
+	}
+	doc, err := act(ctx, tk.ID, "drop", false)
+	if r, ok := doc.(controller.TaskActionResult); err != nil || !ok || r.Status != "dropped" {
+		t.Errorf("drop: %+v, %v", doc, err)
+	}
+	if _, err := act(ctx, tk.ID, "sweep", false); err == nil {
+		t.Error("an action that is not one ran")
+	}
+}

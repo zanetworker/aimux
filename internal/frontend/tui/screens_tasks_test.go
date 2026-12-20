@@ -334,3 +334,135 @@ func TestScreen_TaskRound(t *testing.T) {
 		t.Errorf("the round's patch is not from the reviewed commit to the new fix:\n%s", out)
 	}
 }
+
+// queueStatus is a seeded task's status in the store under home.
+func queueStatus(t *testing.T, home, id string) task.Status {
+	t.Helper()
+	b, err := controller.ReadTaskBoard(context.Background(), home, controller.TaskPlace{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range b.Tasks {
+		if tk.ID == id {
+			return tk.Status
+		}
+	}
+	t.Fatalf("no task %s", id)
+	return ""
+}
+
+// R asks, naming the task, and y does it: a task that needs you goes back in its queue.
+func TestTasksQueue_RetryAsksThenActs(t *testing.T) {
+	h := newHarness(t, 140, 34)
+	seedQueue(t, h.home)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("T"))
+	h.settle(h.press("j")) // #12, which needs you
+	stuck := "t-0000000000000012"
+	h.press("R")
+	if out := h.screen(); !strings.Contains(out, "Retry #12") || !strings.Contains(out, "y:retry") {
+		t.Fatalf("R did not ask about #12:\n%s", out)
+	}
+	if queueStatus(t, h.home, stuck) != task.StatusBlocked {
+		t.Fatal("R acted before y")
+	}
+	h.settle(h.press("y"))
+	if got := queueStatus(t, h.home, stuck); got != task.StatusPending {
+		t.Errorf("after y the task is %s, want waiting", got)
+	}
+	out := h.screen()
+	if !strings.Contains(out, "waiting again") {
+		t.Errorf("the result is not said:\n%s", out)
+	}
+	// The list is read again: #12's row now says waiting, not needs you.
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, " #12 ") && !strings.Contains(line, "waiting") { // the list row, not the screen's "aimux#12"
+			t.Errorf("#12's row after the retry: %q", line)
+		}
+	}
+}
+
+// Any key but y cancels: a confirmation never waits to act on a task the owner has moved away from.
+func TestTasksQueue_AnyOtherKeyCancelsAnAction(t *testing.T) {
+	h := newHarness(t, 140, 34)
+	seedQueue(t, h.home)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("T"))
+	h.settle(h.press("j"))
+	h.press("D")
+	if out := h.screen(); !strings.Contains(out, "Drop #12") {
+		t.Fatalf("D did not ask:\n%s", out)
+	}
+	h.settle(h.press("j")) // moves on: the question goes
+	if out := h.screen(); strings.Contains(out, "Drop #12") {
+		t.Errorf("the question stayed after another key:\n%s", out)
+	}
+	h.settle(h.press("y"))
+	if got := queueStatus(t, h.home, "t-0000000000000012"); got != task.StatusBlocked {
+		t.Errorf("a cancelled drop acted anyway: %s", got)
+	}
+}
+
+// An action that cannot be done says why, from the same words as the command.
+func TestTasksQueue_AnActionThatCannotBeDoneSaysWhy(t *testing.T) {
+	h := newHarness(t, 140, 34)
+	seedQueue(t, h.home)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("T")) // #348, waiting for its review
+	h.press("R")
+	h.settle(h.press("y"))
+	if out := h.screen(); !strings.Contains(out, "already waiting for a review") {
+		t.Errorf("the refusal is not said:\n%s", out)
+	}
+}
+
+// A question left when another screen opens (here, a diff read before D was pressed) is never answered there:
+// y does nothing, and the question is gone.
+func TestTasksQueue_AQuestionDoesNotFollowToAnotherScreen(t *testing.T) {
+	h := newHarness(t, 140, 34)
+	seedQueue(t, h.home)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("T"))
+	h.settle(h.press("j"))
+	id := h.app.tasksView.SelectedQueueID()
+	h.press("D")
+	h.send(taskDiffMsg{diff: controller.TaskDiff{ID: id, Base: "a", Head: "b"}}) // the diff asked for before D lands
+	h.settle(h.press("y"))
+	if got := queueStatus(t, h.home, id); got != task.StatusBlocked {
+		t.Errorf("y on another screen dropped the task: %s", got)
+	}
+	if h.app.taskAction != nil {
+		t.Error("the question is still waiting")
+	}
+}
+
+// On a running task R asks to release it, naming that its runner must be gone; with no task of this machine
+// selected, R says what it is for.
+func TestTasksQueue_RFitsTheTask(t *testing.T) {
+	h := newHarness(t, 140, 34)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("T"))
+	h.press("R")
+	if out := h.screen(); !strings.Contains(out, "R and D act on a task on this machine") {
+		t.Errorf("R with no task:\n%s", out)
+	}
+	seedQueue(t, h.home)
+	dir, _ := controller.TaskPaths(h.home, "")
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ClaimNext(context.Background(), store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}, Session: "3f1e2d3c-4b5a-4697-8889-aabbccddeeff", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	h.settle(h.press("esc"))
+	h.settle(h.press("T"))
+	for h.app.tasksView.SelectedQueueTask() != nil && h.app.tasksView.SelectedQueueTask().Status != task.StatusClaimed {
+		h.settle(h.press("j"))
+	}
+	h.press("R")
+	if out := h.screen(); !strings.Contains(out, "Release #7") || !strings.Contains(out, "runner is gone") {
+		t.Errorf("R on a running task:\n%s", out)
+	}
+}

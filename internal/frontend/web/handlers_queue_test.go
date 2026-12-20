@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/task/store"
 )
 
@@ -100,5 +101,49 @@ func TestHandleQueueTaskDiff(t *testing.T) {
 	}
 	if code, _ := serve(s, "/api/queue/tasks/t-nope/diff"); code != http.StatusNotFound {
 		t.Errorf("an unknown task: %d, want 404", code)
+	}
+}
+
+// POST /api/queue/tasks/{id}/retry (?abandoned=1) and /drop do what aimux tasks retry and drop do; a refusal is
+// 409, an unknown task 404.
+func TestHandleQueueTaskActions(t *testing.T) {
+	serve := func(s *Server, path string) (int, string) {
+		t.Helper()
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /api/queue/tasks/{id}/retry", s.handleQueueTaskRetry)
+		mux.HandleFunc("POST /api/queue/tasks/{id}/drop", s.handleQueueTaskDrop)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+		return rec.Code, rec.Body.String()
+	}
+	if code, _ := serve(NewServer(0), "/api/queue/tasks/t-1/retry"); code != http.StatusServiceUnavailable {
+		t.Errorf("with no actions: %d", code)
+	}
+	s := NewServer(0)
+	var did []string
+	s.SetMachineReaders(MachineReaders{TaskAction: func(_ context.Context, id, kind string, abandoned bool) (any, error) {
+		did = append(did, fmt.Sprintf("%s %s %v", kind, id, abandoned))
+		switch id {
+		case "t-nope":
+			return nil, fmt.Errorf("%w: no task %s", store.ErrNotFound, id)
+		case "t-waiting":
+			return nil, &controller.TaskRefusal{Msg: "t-waiting is already waiting for a fix"}
+		}
+		return controller.TaskActionResult{ID: id, Status: "waiting"}, nil
+	}})
+	if code, body := serve(s, "/api/queue/tasks/t-1/retry?abandoned=1"); code != http.StatusOK || !strings.Contains(body, `"waiting"`) {
+		t.Errorf("retry: %d %s", code, body)
+	}
+	if code, _ := serve(s, "/api/queue/tasks/t-1/drop"); code != http.StatusOK {
+		t.Errorf("drop: %d", code)
+	}
+	if code, body := serve(s, "/api/queue/tasks/t-waiting/retry"); code != http.StatusConflict || !strings.Contains(body, "already waiting") {
+		t.Errorf("a refusal: %d %s", code, body)
+	}
+	if code, _ := serve(s, "/api/queue/tasks/t-nope/drop"); code != http.StatusNotFound {
+		t.Errorf("an unknown task: %d", code)
+	}
+	if strings.Join(did, "; ") != "retry t-1 true; drop t-1 false; retry t-waiting false; drop t-nope false" {
+		t.Errorf("actions done = %v", did)
 	}
 }
