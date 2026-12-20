@@ -319,4 +319,11 @@ func TestParseMeterOptions_NegativeDays(t *testing.T) {
 	if o, err := ParseMeterOptions("7d", "", "", now); err != nil || !o.Since.Equal(now.Add(-7*24*time.Hour)) {
 		t.Errorf("7d: %+v, %v", o, err)
 	}
+	// The ceiling is 100 years, inclusive.
+	if _, err := ParseMeterOptions("36500d", "", "", now); err != nil {
+		t.Errorf("36500d refused: %v", err)
+	}
+	if _, err := ParseMeterOptions("36501d", "", "", now); err == nil {
+		t.Error("36501d accepted")
+	}
 }
