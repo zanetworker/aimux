@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -275,5 +277,55 @@ func TestWriteTypes(t *testing.T) {
 	_ = writeTypes(&empty, evals.FailureTypes{})
 	if !strings.Contains(empty.String(), "No failure types") {
 		t.Errorf("empty: %q", empty.String())
+	}
+}
+
+type failingInput struct{}
+
+func (failingInput) Read([]byte) (int, error) { return 0, errors.New("terminal went away") }
+
+// The loop's edges: the header counts from 1 and shows a preference as such; unreadable lines are said before
+// anything is asked; with no types, t says so instead of asking; a number one past the list is refused; a read
+// error is returned, not taken for the end; --json is refused for an interactive command.
+func TestReviewLoop_Edges(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	c := someCorrection("s1", now)
+	c.Kind = evals.KindPreference
+	if _, err := store.AppendCorrections([]evals.Correction{c}); err != nil {
+		t.Fatal(err)
+	}
+	list := controller.CorrectionList{Items: []evals.Correction{c}, Unreadable: 2}
+	var out strings.Builder
+	if err := reviewLoop(strings.NewReader("t\nq\n"), &out, store, list, evals.FailureTypes{}, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2 lines could not be read", "1 of 1", "(preference)", "No failure types yet"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "type number") {
+		t.Error("asked for a number with no types")
+	}
+	types := evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1, Types: []evals.FailureType{{ID: "a_type"}, {ID: "b_type"}}}
+	var two strings.Builder
+	if err := reviewLoop(strings.NewReader("t\n3\n"), &two, store, controller.CorrectionList{Items: []evals.Correction{c}}, types, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(two.String(), "  1 a_type") || !strings.Contains(two.String(), "  2 b_type") || !strings.Contains(two.String(), "not a listed type") {
+		t.Errorf("numbering or bound:\n%s", two.String())
+	}
+	if r, _, _ := store.Reviews(); len(r) != 0 {
+		t.Errorf("a refused number recorded %+v", r)
+	}
+	if err := reviewLoop(failingInput{}, io.Discard, store, controller.CorrectionList{Items: []evals.Correction{c}}, types, func() time.Time { return now }); err == nil || !strings.Contains(err.Error(), "went away") {
+		t.Errorf("read error: %v", err)
+	}
+	if err := reviewFlags(true); err == nil {
+		t.Error("--json accepted for review")
+	}
+	if err := reviewFlags(false); err != nil {
+		t.Error(err)
 	}
 }

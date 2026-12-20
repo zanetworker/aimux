@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -48,6 +49,11 @@ func (r Review) Validate() error {
 		}
 	default:
 		bad("verdict %q is not keep, drop or retype", r.Verdict)
+	}
+	if r.FailureType != nil {
+		if id, _ := strings.CutPrefix(*r.FailureType, "new:"); !typePattern.MatchString(id) {
+			bad("failure_type %q is not a failure type id (lowercase letters, digits and _, or new:<id>)", *r.FailureType)
+		}
 	}
 	if r.Kind != nil && *r.Kind != KindError && *r.Kind != KindPreference {
 		bad("kind %q is not error or preference", *r.Kind)

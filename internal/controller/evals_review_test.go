@@ -2,6 +2,7 @@ package controller
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,5 +133,36 @@ func TestReview_KeepAddsProposedType(t *testing.T) {
 	types, err := store.FailureTypes()
 	if err != nil || len(types.Types) != 1 || !types.Has("claims_unseen_output") {
 		t.Errorf("types %+v, %v; want only the proposed one added", types, err)
+	}
+}
+
+// The queue shows each correction as the owner's reviews leave it: a retype of a still-new correction moves it to
+// its new type, and preferences are grouped together (after the typed ones, before the untyped).
+func TestReviewQueue_ShowsReviewedTypeAndGroupsPreferences(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store, cs := reviewFixture(t, now)
+	ft, pref := "a_first_type", evals.KindPreference
+	if err := Review(store, cs[2].CaseKey, evals.VerdictRetype, &ft, nil, now); err != nil { // s3, untyped → a_first_type
+		t.Fatal(err)
+	}
+	if err := Review(store, cs[1].CaseKey, evals.VerdictRetype, nil, &pref, now); err != nil { // s2 becomes a preference
+		t.Fatal(err)
+	}
+	q, err := ReviewQueue(store, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range q.Items {
+		label := "-"
+		if c.FailureType != nil {
+			label = *c.FailureType
+		}
+		got = append(got, c.SessionID+":"+label+":"+c.Kind)
+	}
+	want := []string{"s3:a_first_type:error", "s4:scope_to_what_was_given:error", "s1:verify_before_concluding:error",
+		"s2:verify_before_concluding:preference"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("queue\n got %v\nwant %v", got, want)
 	}
 }

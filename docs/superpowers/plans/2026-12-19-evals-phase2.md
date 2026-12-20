@@ -82,3 +82,10 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - Left open: P1 on access. The dashboard trusts any local account on loopback for every endpoint, and `/api/history` already serves full transcripts; owner-only access is a dashboard-wide change, not this endpoint's. P2: the corrections read does not observe the System reader's deadline; narrow terminals cut the WHAT YOU SAID column. P3: the smoke test does not configure a corrections reader.
 - From CodeRabbit on #416, fixed: the corrections are read to the side with the caller's deadline (a stalled store costs the corrections, not the System screen); "no readable corrections" when lines could not be read (TUI and dashboard); the shared window parser refuses non-positive day counts (`-200000d` wrapped into a positive window). Still open: narrow terminals.
 - Gate on the parser: the 36500-day ceiling pinned; `n >= 0` is equivalent (a 0-day window is refused by `back <= 0`).
+
+## Evals view plan, Task 1 review round 1, fixed
+
+- P1: the review queue shows each correction as reviewed so far (a retype of a still-new correction moves it).
+- P2: failure-type overrides validated; preferences grouped together in the queue; unreadable lines said before review starts; with no types, `t` says so; read errors returned; `--json` refused; the guide says only what this release does.
+- Mutation survivors pinned: the header count, the preference label, type numbering and its bound, a kind kept after a keep.
+- Left open: P3, the partial append count on a write failure.

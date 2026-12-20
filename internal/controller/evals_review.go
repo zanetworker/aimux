@@ -71,24 +71,34 @@ func ReviewQueue(store evals.Store, window time.Duration, now time.Time) (Correc
 	}
 	latest := evals.LatestReviews(reviews)
 	out := CorrectionList{Items: []evals.Correction{}, Unreadable: list.Unreadable + len(problems)}
-	typeOf := map[string]string{}
 	for _, c := range list.Items {
-		verdict, ft, _ := ReviewState(c, latest)
+		verdict, ft, kind := ReviewState(c, latest)
 		if verdict != "" {
 			continue
 		}
-		if ft != nil {
-			typeOf[c.CaseKey] = *ft
-		}
+		// Shown as reviewed so far: a retype of a still-new correction moves it.
+		c.FailureType, c.Kind = ft, kind
 		out.Items = append(out.Items, c)
 	}
-	sort.SliceStable(out.Items, func(i, j int) bool {
-		a, b := typeOf[out.Items[i].CaseKey], typeOf[out.Items[j].CaseKey]
-		if (a == "") != (b == "") {
-			return b == ""
+	// Typed errors by type, then preferences, then untyped; oldest first within each.
+	group := func(c evals.Correction) (int, string) {
+		switch {
+		case c.Kind == evals.KindPreference:
+			return 1, ""
+		case c.FailureType == nil:
+			return 2, ""
+		default:
+			return 0, *c.FailureType
 		}
-		if a != b {
-			return a < b
+	}
+	sort.SliceStable(out.Items, func(i, j int) bool {
+		gi, ti := group(out.Items[i])
+		gj, tj := group(out.Items[j])
+		if gi != gj {
+			return gi < gj
+		}
+		if ti != tj {
+			return ti < tj
 		}
 		return out.Items[i].CapturedAt.Before(out.Items[j].CapturedAt)
 	})

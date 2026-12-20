@@ -58,7 +58,9 @@ Each correction no decision covers yet is shown in turn, one pattern at a time a
 what the agent did, and what you said. Press `y` to keep it (a real mistake), `x` to drop it (not one), `t` to
 change its failure type, `s` to skip it, `q` to stop. Decisions go to `~/.aimux/evaluations/reviews.jsonl`, one per
 line, never edited; the latest decision on a correction wins, so dropping by mistake is undone by keeping it again.
-A kept correction counts in its pattern; a dropped one is left out of every count.
+Keeping a correction whose type the detector proposed (`new:<name>`) adds that type to aimux's list. If some lines
+of the store cannot be read, the review says how many before it starts; `--json` is refused, since review asks
+questions (read with `aimux evals corrections --json`).
 
 ## What it costs
 

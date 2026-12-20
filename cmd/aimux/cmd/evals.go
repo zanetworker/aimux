@@ -311,6 +311,9 @@ func newEvalsReviewCmd() *cobra.Command {
 			"decision on a correction wins.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := reviewFlags(jsonOutput); err != nil {
+				return err
+			}
 			window, err := parseWindow(since)
 			if err != nil {
 				return err
@@ -337,7 +340,10 @@ func newEvalsReviewCmd() *cobra.Command {
 
 // reviewLoop asks for a decision on each correction of list in turn and records it through controller.Review. Every
 // text it shows is made plain first.
-func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.CorrectionList, types evals.FailureTypes, now func() time.Time) error {
+func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.CorrectionList, types evals.FailureTypes, now func() time.Time) (retErr error) {
+	if list.Unreadable > 0 {
+		_, _ = fmt.Fprintf(out, "%d lines could not be read and are not shown (aimux evals corrections says which).\n", list.Unreadable)
+	}
 	if len(list.Items) == 0 {
 		_, err := fmt.Fprintln(out, "Nothing to review: every correction in this window has a decision.")
 		return err
@@ -350,6 +356,11 @@ func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.
 		}
 		return strings.TrimSpace(answers.Text()), true
 	}
+	defer func() {
+		if err := answers.Err(); err != nil && retErr == nil {
+			retErr = fmt.Errorf("read your answer: %w", err)
+		}
+	}()
 	for i, c := range list.Items {
 		var b strings.Builder
 		ft := "-"
@@ -377,6 +388,10 @@ func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.
 		case "x":
 			err = controller.Review(store, c.CaseKey, evals.VerdictDrop, nil, nil, now())
 		case "t":
+			if len(types.Types) == 0 {
+				_, _ = fmt.Fprintln(out, "  No failure types yet; keeping a correction with a proposed type (new:<name>) adds one.")
+				continue
+			}
 			for n, t := range types.Types {
 				_, _ = fmt.Fprintf(out, "  %d %s\n", n+1, plainText(t.ID))
 			}
@@ -435,4 +450,12 @@ func writeTypes(w io.Writer, types evals.FailureTypes) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// reviewFlags refuses --json: review asks questions, and its answers are not a document.
+func reviewFlags(asJSON bool) error {
+	if asJSON {
+		return errors.New("aimux evals review asks for a decision on each correction and has no --json form; use aimux evals corrections --json to read them")
+	}
+	return nil
 }

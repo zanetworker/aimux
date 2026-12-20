@@ -31,6 +31,7 @@ func TestReview_Validate(t *testing.T) {
 		"no time":           review(key, VerdictKeep, time.Time{}),
 		"bad kind":          {Schema: ReviewSchema, CaseKey: key, Verdict: VerdictKeep, Kind: ptr("opinion"), At: at},
 		"other schema":      {Schema: "review/v9", CaseKey: key, Verdict: VerdictKeep, At: at},
+		"bad type":          {Schema: ReviewSchema, CaseKey: key, Verdict: VerdictRetype, FailureType: ptr("Not A Type"), At: at},
 	} {
 		if err := r.Validate(); err == nil {
 			t.Errorf("%s accepted", name)
@@ -55,6 +56,12 @@ func TestLatestReviews(t *testing.T) {
 	a := got["aaaaaaaaaaaa"]
 	if a.Verdict != VerdictKeep || a.FailureType == nil || *a.FailureType != "scope_to_what_was_given" {
 		t.Errorf("a: %+v; want keep, type kept from the retype", a)
+	}
+	// A kind set by an earlier retype survives a later keep.
+	pref := review("dddddddddddd", VerdictRetype, t0)
+	pref.Kind = ptr(KindPreference)
+	if k := LatestReviews([]Review{pref, review("dddddddddddd", VerdictKeep, t0.Add(time.Minute))})["dddddddddddd"]; k.Kind == nil || *k.Kind != KindPreference || k.Verdict != VerdictKeep {
+		t.Errorf("kind after a keep: %+v", k)
 	}
 	if got["bbbbbbbbbbbb"].Verdict != VerdictDrop || len(got) != 2 {
 		t.Errorf("b: %+v, %d cases", got["bbbbbbbbbbbb"], len(got))
