@@ -605,4 +605,9 @@ func TestSystemView_EvalsEdges(t *testing.T) {
 	if out := v.View(); !strings.Contains(out, "2 lines of the corrections file could not be read") {
 		t.Errorf("unreadable lines not said:\n%s", out)
 	}
+	snap.CorrectionsErr = "permission denied"
+	v.SetSnapshot(snap)
+	if out := v.View(); !strings.Contains(out, "The corrections could not be read: permission denied") {
+		t.Errorf("a read error not said:\n%s", out)
+	}
 }
