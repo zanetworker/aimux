@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseAgents, parseSessions, mergeItems, resumeFromDryRun, shownTitle } from "./sessions.ts";
+import { parseAgents, parseSessions, mergeItems, resumeFromDryRun, shownTitle, canResume } from "./sessions.ts";
 
 const agentsJSON = JSON.stringify({
   agents: [
@@ -63,9 +63,20 @@ test("shownTitle follows aimux's order: owner title, rename, namer title, ai tit
 });
 
 test("resumeFromDryRun builds the command aimux checked, in the folder it recorded", () => {
-  const out = JSON.stringify({ command: "/bin/claude --resume s-old", dry_run: true, work_dir: "/my repo/it's" });
+  const out = JSON.stringify({ command: "/bin/claude --resume s-old", dry_run: true, profile_checked: true, work_dir: "/my repo/it's" });
   assert.equal(resumeFromDryRun(out), "cd '/my repo/it'\\''s' && /bin/claude --resume s-old");
-  assert.equal(resumeFromDryRun(JSON.stringify({ command: "/bin/claude --resume s", dry_run: true, work_dir: "" })), "/bin/claude --resume s");
+  assert.equal(resumeFromDryRun(JSON.stringify({ command: "/bin/claude --resume s", dry_run: true, profile_checked: true, work_dir: "" })), "/bin/claude --resume s");
   assert.throws(() => resumeFromDryRun("refused"), /aimux resume/);
-  assert.throws(() => resumeFromDryRun(JSON.stringify({ dry_run: true })), /aimux resume/);
+  assert.throws(() => resumeFromDryRun(JSON.stringify({ dry_run: true, profile_checked: true })), /aimux resume/);
+});
+
+test("resumeFromDryRun refuses an aimux build that does not check profiles before resuming", () => {
+  const old = JSON.stringify({ command: "/bin/claude --resume s", dry_run: true, work_dir: "/src" });
+  assert.throws(() => resumeFromDryRun(old), /update aimux/);
+});
+
+test("canResume offers a checked resume for Claude sessions only", () => {
+  assert.equal(canResume({ provider: "claude", sessionId: "s" }), true);
+  assert.equal(canResume({ provider: "codex", sessionId: "s" }), false);
+  assert.equal(canResume({ provider: "claude", sessionId: "" }), false);
 });

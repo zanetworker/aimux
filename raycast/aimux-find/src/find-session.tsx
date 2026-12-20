@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
 import { useEffect, useState } from "react";
-import { Item, mergeItems, parseAgents, parseSessions, resumeFromDryRun } from "./sessions";
+import { Item, canResume, mergeItems, parseAgents, parseSessions, resumeFromDryRun } from "./sessions";
 
 const run = promisify(execFile);
 
@@ -59,7 +59,7 @@ async function copyResume(item: Item) {
   } catch (e) {
     const err = e as { stderr?: string; message?: string };
     const msg = (err.stderr || err.message || String(e)).trim();
-    await showToast({ title: "aimux will not resume this session", message: msg.slice(0, 200), style: Toast.Style.Failure });
+    await showToast({ title: "No resume command copied", message: msg.slice(0, 200), style: Toast.Style.Failure });
   }
 }
 
@@ -102,7 +102,7 @@ export default function Command() {
       actions={
         <ActionPanel>
           {item.running && <Action title="Jump to Session" icon={Icon.ArrowRight} onAction={() => jump(item)} />}
-          {item.sessionId && <Action title="Copy Resume Command" icon={Icon.Clipboard} onAction={() => copyResume(item)} />}
+          {canResume(item) && <Action title="Copy Resume Command" icon={Icon.Clipboard} onAction={() => copyResume(item)} />}
           {item.sessionId && <Action.CopyToClipboard title="Copy Session ID" content={item.sessionId} />}
         </ActionPanel>
       }

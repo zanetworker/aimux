@@ -32,6 +32,11 @@ func TestResumeCmd_DryRun_JSON(t *testing.T) {
 	if result["command"] != "claude --resume abc-123" {
 		t.Errorf("command=%q, want %q", result["command"], "claude --resume abc-123")
 	}
+	// The builder refuses a session started from a clean profile before it returns a command,
+	// and the JSON says so, so a client can tell a checked command from an older build's.
+	if result["profile_checked"] != true {
+		t.Errorf("profile_checked=%v, want true", result["profile_checked"])
+	}
 }
 
 func TestResumeCmd_MissingID(t *testing.T) {

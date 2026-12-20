@@ -125,7 +125,17 @@ function shellQuote(s: string): string {
 // the provider's command and the folder the session recorded.
 export function resumeFromDryRun(raw: string): string {
   const doc = parseDoc(raw, "aimux resume --dry-run");
+  // Builds before the profile check print the same command without checking anything.
+  if (doc.profile_checked !== true) {
+    throw new Error("This aimux does not check profiles before resuming; update aimux (brew upgrade aimux) to copy resume commands");
+  }
   if (typeof doc.command !== "string" || !doc.command) throw new Error("aimux resume --dry-run printed no command");
   const dir = typeof doc.work_dir === "string" ? doc.work_dir : "";
   return dir ? `cd ${shellQuote(dir)} && ${doc.command}` : doc.command;
+}
+
+// canResume says whether Copy Resume Command is offered: aimux resumes Claude Code sessions only,
+// and needs a session id.
+export function canResume(item: Pick<Item, "provider" | "sessionId">): boolean {
+  return item.provider === "claude" && item.sessionId !== "";
 }
