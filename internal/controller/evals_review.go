@@ -38,6 +38,7 @@ func Review(store evals.Store, caseKey, verdict string, failureType, kind *strin
 				if err := store.AddFailureType(evals.FailureType{ID: name, Description: "proposed by the detector, kept " + now.Format("2006-01-02")}); err != nil {
 					return fmt.Errorf("add the proposed type %s: %w", name, err)
 				}
+				review.FailureType = &name // the correction now counts under the type itself, not new:<name>
 			}
 		}
 		break
@@ -107,4 +108,13 @@ func ReviewQueue(store evals.Store, window time.Duration, now time.Time) (Correc
 		return out.Items[i].CapturedAt.Before(out.Items[j].CapturedAt)
 	})
 	return out, nil
+}
+
+// ReviewNewType adds a failure type the owner names in review to aimux's list and moves the correction to it. A
+// name that is not a type id is refused before anything is recorded.
+func ReviewNewType(store evals.Store, caseKey, name string, now time.Time) error {
+	if err := store.AddFailureType(evals.FailureType{ID: name, Description: "named in review, " + now.Format("2006-01-02")}); err != nil {
+		return fmt.Errorf("new type %q: %w", name, err)
+	}
+	return Review(store, caseKey, evals.VerdictRetype, &name, nil, now)
 }

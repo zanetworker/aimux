@@ -253,16 +253,28 @@ func (v *EvalsView) patternLines() []string {
 	for _, p := range r.Patterns {
 		labelW = max(labelW, len([]rune(p.Label)))
 	}
-	labelW = min(labelW, max(12, v.width-62))
-	lines = append(lines, healthDimStyle.Render(fmt.Sprintf("  %-*s %4s %4s  %-13s  %-8s %s", labelW, "PATTERN", "ALL", "NEW", "13 WEEKS", "LAST", "FIX")))
+	// Under 100 columns the week strip goes, so the names keep their room.
+	strip := v.width == 0 || v.width >= 100
+	fixed := 41 // cursor 2, ALL and NEW 10, a gap 2, LAST 9, the longest FIX words 18 ("applied · 24 since")
+	if strip {
+		fixed += 15
+	}
+	labelW = min(labelW, max(12, v.width-fixed))
+	weeks := func(p controller.Pattern) string { return "" }
+	header := fmt.Sprintf("  %-*s %4s %4s  %-8s %s", labelW, "PATTERN", "ALL", "NEW", "LAST", "FIX")
+	if strip {
+		weeks = func(p controller.Pattern) string { return fmt.Sprintf("%-13s  ", controller.WeekStrip(p.Weeks[:])) }
+		header = fmt.Sprintf("  %-*s %4s %4s  %-13s  %-8s %s", labelW, "PATTERN", "ALL", "NEW", "13 WEEKS", "LAST", "FIX")
+	}
+	lines = append(lines, healthDimStyle.Render(header))
 	rows := make([]string, len(r.Patterns))
 	for i, p := range r.Patterns {
 		cursor := "  "
 		if i == v.cursor {
 			cursor = "❯ "
 		}
-		rows[i] = fmt.Sprintf("%s%-*s %4d %4d  %-13s  %-8s %s", cursor, labelW, clipRunes(plain(p.Label), labelW), p.All, p.New,
-			controller.WeekStrip(p.Weeks[:]), controller.Ago(p.Newest, v.now()), controller.FixLine(p))
+		rows[i] = fmt.Sprintf("%s%-*s %4d %4d  %s%-8s %s", cursor, labelW, clipRunes(plain(p.Label), labelW), p.All, p.New,
+			weeks(p), controller.Ago(p.Newest, v.now()), controller.FixLine(p))
 	}
 	room := v.height - len(lines) - 1
 	v.offset = scrollTo(v.offset, v.cursor, len(rows), room)
@@ -290,6 +302,9 @@ func (v *EvalsView) correctionLines() []string {
 	lines := []string{healthTitleStyle.Render(title)}
 	if !v.loaded {
 		return append(lines, healthDimStyle.Render("  Reading..."))
+	}
+	if v.unread > 0 {
+		lines = append(lines, healthDimStyle.Render(fmt.Sprintf("  %d lines could not be read and are not shown.", v.unread)))
 	}
 	if len(v.items) == 0 {
 		return append(lines, healthDimStyle.Render("  Nothing here in this window."))

@@ -234,3 +234,23 @@ func TestSaidText(t *testing.T) {
 		t.Errorf("plain = %q", got)
 	}
 }
+
+// Keeping a correction of a proposed type (new:foo) promotes it to foo, and the correction counts under foo: one
+// row, not a new:foo row beside a foo row.
+func TestPatterns_PromotedTypeIsOneRow(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{
+		corr("a1", "new:claims_unseen", evals.KindError, now.Add(-time.Hour)),
+		corr("a2", "claims_unseen", evals.KindError, now.Add(-2*time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Review(s, evals.CaseKey("a1", "2", 0), evals.VerdictKeep, nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := Patterns(s, 0, now)
+	if len(r.Patterns) != 1 || r.Patterns[0].ID != "claims_unseen" || r.Patterns[0].All != 2 {
+		t.Errorf("patterns %+v; want one claims_unseen row of 2", r.Patterns)
+	}
+}

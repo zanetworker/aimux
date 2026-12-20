@@ -229,3 +229,30 @@ func TestDetectCorrections_Edges(t *testing.T) {
 		t.Errorf("a correction exactly 7 days old in a 7-day window: %+v, %v; want it listed", got, err)
 	}
 }
+
+// A correction already held from another detector (a migrated one, under its own key) is not recorded again: same
+// session, same words.
+func TestDetectCorrections_SkipsWhatIsHeld(t *testing.T) {
+	now := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
+	projects := t.TempDir()
+	writeTranscript(t, projects, "aaaa1111-done", typedSession, now.Add(-2*time.Hour))
+	client, _ := detectorScript(t)
+	store := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	legacy := evals.LegacyKey("aaaa1111-done", "show me the sessions", "I don't see them")
+	held := evals.Correction{Schema: evals.CorrectionSchema, CaseKey: legacy, LegacyKey: &legacy, SessionID: "aaaa1111-done",
+		Harness: "claude-code", Project: "aimux", CapturedAt: now.Add(-3 * time.Hour), Detector: evals.Detector{Model: "cl", PromptVersion: "cl"},
+		Request: "show me the sessions", Said: evals.Said{Form: evals.FormWritten, Text: "I  don't see them"}, Kind: evals.KindError}
+	if _, err := store.AppendCorrections([]evals.Correction{held}); err != nil {
+		t.Fatal(err)
+	}
+	opts := DetectOptions{ProjectsDir: projects, Store: store, Model: client, ModelName: "sonnet",
+		IdleFor: 30 * time.Minute, Since: 7 * 24 * time.Hour, Limit: 5, Now: func() time.Time { return now }}
+	report, err := DetectCorrections(t.Context(), opts)
+	if err != nil || report.Read != 1 || report.Found != 1 || report.Added != 0 {
+		t.Errorf("report %+v, %v; want found 1, added 0 (already held)", report, err)
+	}
+	all, _, _ := store.Corrections()
+	if len(all) != 1 {
+		t.Errorf("%d corrections; want the held one only", len(all))
+	}
+}

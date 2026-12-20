@@ -109,12 +109,12 @@ func TestScreen_EvalsPatternAndQueue(t *testing.T) {
 	if !strings.Contains(h.screen(), "1 of 3") {
 		t.Errorf("after x:\n%s", h.screen())
 	}
-	// t then Enter retypes to the first listed type.
+	// t, then two lines down past the kind choices, then Enter retypes to the first listed type.
 	h.settle(h.press("t"))
 	if !strings.Contains(h.screen(), "CHOOSE A TYPE") {
 		t.Fatalf("type pick:\n%s", h.screen())
 	}
-	h.settle(h.press("enter"))
+	h.settle(h.press("j", "j", "enter"))
 	reviews, _, _ := store.Reviews()
 	if len(reviews) != 2 || reviews[1].Verdict != evals.VerdictRetype || reviews[1].FailureType == nil {
 		t.Errorf("reviews %+v", reviews)
@@ -140,3 +140,56 @@ func TestEvals_CommandAndNoReader(t *testing.T) {
 
 // evalsClock is the fixed moment the Evals screens are drawn at, so the golden screens never change with the day.
 func evalsClock() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) }
+
+// The review queue holds every undecided correction whatever its age (the reminder counts those), not only the
+// window's.
+func TestEvals_QueueIgnoresWindow(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	reader, store := evalsFixture(t)
+	turn := "2"
+	old := evals.Correction{Schema: evals.CorrectionSchema, CaseKey: evals.CaseKey("s9", turn, 0), SessionID: "s9", TurnID: &turn,
+		Harness: "claude-code", Project: "aimux", CapturedAt: evalsClock().AddDate(0, 0, -60), Detector: evals.Detector{Model: "sonnet", PromptVersion: "detect/1"},
+		Request: "r", Said: evals.Said{Form: evals.FormWritten, Text: "an old one"}, Kind: evals.KindError}
+	if _, err := store.AppendCorrections([]evals.Correction{old}); err != nil {
+		t.Fatal(err)
+	}
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("r"))
+	if !strings.Contains(h.screen(), "1 of 5") {
+		t.Errorf("queue with a 60-day-old correction:\n%s", h.screen())
+	}
+}
+
+// In the TUI, t offers to make a correction a preference (or an error) above the types; picking it records the kind.
+func TestEvals_TypePickChangesKind(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	reader, store := evalsFixture(t)
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("enter"))
+	h.settle(h.press("t"))
+	if !strings.Contains(h.screen(), "make it a preference") {
+		t.Fatalf("no kind choice:\n%s", h.screen())
+	}
+	h.settle(h.press("enter"))
+	reviews, _, _ := store.Reviews()
+	if len(reviews) != 1 || reviews[0].Kind == nil || *reviews[0].Kind != evals.KindPreference {
+		t.Errorf("reviews %+v", reviews)
+	}
+}
+
+// The patterns page at 70 columns: whole names, no week strip.
+func TestScreen_EvalsPatternsNarrow(t *testing.T) {
+	h := newHarness(t, 70, 30)
+	reader, _ := evalsFixture(t)
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	if !strings.Contains(h.screen(), "verify_before_concluding") {
+		t.Errorf("a name was cut:\n%s", h.screen())
+	}
+	h.golden("evals-patterns-70x30")
+}

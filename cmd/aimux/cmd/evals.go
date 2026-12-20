@@ -349,7 +349,7 @@ func newEvalsReviewCmd() *cobra.Command {
 			return reviewLoop(cmd.InOrStdin(), cmd.OutOrStdout(), store, queue, types, time.Now)
 		},
 	}
-	cmd.Flags().StringVar(&since, "since", "30d", "Corrections captured within this window (90m, 24h, 7d), or all")
+	cmd.Flags().StringVar(&since, "since", "all", "Corrections captured within this window (90m, 24h, 7d), or all (every undecided one)")
 	return cmd
 }
 
@@ -412,24 +412,41 @@ func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.
 				}
 			}
 			if len(types.Types) == 0 {
-				_, _ = fmt.Fprintln(out, "  No failure types yet; keeping a correction with a proposed type (new:<name>) adds one.")
-				i-- // the same correction again
-				continue
+				_, _ = fmt.Fprintln(out, "  No failure types yet; n names a new one.")
 			}
 			for n, t := range types.Types {
 				_, _ = fmt.Fprintf(out, "  %d %s\n", n+1, plainText(t.ID))
 			}
-			pick, ok := ask("type number: ")
+			_, _ = fmt.Fprintln(out, "  p preference · e error · n new type")
+			pick, ok := ask("choice: ")
 			if !ok {
 				return nil
 			}
-			n, convErr := strconv.Atoi(pick)
-			if convErr != nil || n < 1 || n > len(types.Types) {
-				_, _ = fmt.Fprintln(out, "  not a listed type; skipped")
-				continue
+			switch pick {
+			case "p", "e":
+				kind := map[string]string{"p": evals.KindPreference, "e": evals.KindError}[pick]
+				err = controller.Review(store, c.CaseKey, evals.VerdictRetype, nil, &kind, now())
+			case "n":
+				name, ok := ask("new type (lowercase letters, digits and _): ")
+				if !ok {
+					return nil
+				}
+				err = controller.ReviewNewType(store, c.CaseKey, name, now())
+				if err != nil {
+					_, _ = fmt.Fprintf(out, "  %v\n", err)
+					err = nil
+					i-- // the same correction again
+					continue
+				}
+			default:
+				n, convErr := strconv.Atoi(pick)
+				if convErr != nil || n < 1 || n > len(types.Types) {
+					_, _ = fmt.Fprintln(out, "  not a listed type; skipped")
+					continue
+				}
+				id := types.Types[n-1].ID
+				err = controller.Review(store, c.CaseKey, evals.VerdictRetype, &id, nil, now())
 			}
-			id := types.Types[n-1].ID
-			err = controller.Review(store, c.CaseKey, evals.VerdictRetype, &id, nil, now())
 		}
 		if err != nil {
 			return err

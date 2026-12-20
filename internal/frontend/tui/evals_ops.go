@@ -16,7 +16,7 @@ type EvalsReader struct {
 	Patterns    func(window time.Duration) (controller.PatternReport, error)
 	Corrections func(id string, window time.Duration) (controller.CorrectionList, map[string]evals.Review, error)
 	Queue       func(window time.Duration) (controller.CorrectionList, error)
-	Review      func(keys []string, verdict string, failureType *string) error
+	Review      func(keys []string, verdict string, failureType, kind *string) error
 	Types       func() ([]string, error)
 	Now         func() time.Time // the clock ages are told by
 }
@@ -34,9 +34,9 @@ func EvalsReaderOver(store evals.Store, now func() time.Time) EvalsReader {
 		Queue: func(w time.Duration) (controller.CorrectionList, error) {
 			return controller.ReviewQueue(store, w, now())
 		},
-		Review: func(keys []string, verdict string, ft *string) error {
+		Review: func(keys []string, verdict string, ft, kind *string) error {
 			for _, k := range keys {
-				if err := controller.Review(store, k, verdict, ft, nil, now()); err != nil {
+				if err := controller.Review(store, k, verdict, ft, kind, now()); err != nil {
 					return err
 				}
 			}
@@ -105,7 +105,7 @@ func (a App) readEvals() tea.Cmd {
 		})
 	case views.EvalsQueue:
 		cmds = append(cmds, func() tea.Msg {
-			list, err := r.Queue(window)
+			list, err := r.Queue(0) // every undecided correction, whatever its age: what the reminder counts
 			return evalsCorrectionsMsg{views.EvalsQueue, list, nil, err}
 		})
 	}
@@ -134,11 +134,8 @@ func (a App) evalsMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.statusHint = "Could not read the failure types: " + m.err.Error()
 			return a, nil
 		}
-		if len(m.types) == 0 {
-			a.statusHint = "No failure types yet; keeping a correction with a proposed type (new:<name>) adds one"
-			return a, nil
-		}
-		a.evalsView.StartTypePick(m.types)
+		// The kind choices come first, so t is never a dead end, even before any type exists.
+		a.evalsView.StartTypePick(append([]string{pickPreference, pickError}, m.types...))
 	case evalsReviewedMsg:
 		if m.err != nil {
 			a.statusHint = "Could not record the decision: " + m.err.Error()
@@ -151,13 +148,13 @@ func (a App) evalsMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // review records one decision on the view's targets, off the UI thread, then reads again.
-func (a App) review(verdict string, failureType *string) tea.Cmd {
+func (a App) review(verdict string, failureType, kind *string) tea.Cmd {
 	keys := a.evalsView.Targets()
 	if len(keys) == 0 || a.evalsReader == nil {
 		return nil
 	}
 	r := *a.evalsReader
-	return func() tea.Msg { return evalsReviewedMsg{r.Review(keys, verdict, failureType)} }
+	return func() tea.Msg { return evalsReviewedMsg{r.Review(keys, verdict, failureType, kind)} }
 }
 
 // evalsKey handles a key on the Evals view; handled is false for keys the app's own switch takes (Esc, quit).
@@ -171,7 +168,15 @@ func (a App) evalsKey(k string) (tea.Model, tea.Cmd, bool) {
 			v.Move(-1)
 		case "enter":
 			if t, ok := v.Picked(); ok {
-				return a, a.review(evals.VerdictRetype, &t), true
+				switch t {
+				case pickPreference, pickError:
+					kind := evals.KindPreference
+					if t == pickError {
+						kind = evals.KindError
+					}
+					return a, a.review(evals.VerdictRetype, nil, &kind), true
+				}
+				return a, a.review(evals.VerdictRetype, &t, nil), true
 			}
 		default:
 			return a, nil, k != "esc"
@@ -208,9 +213,9 @@ func (a App) evalsKey(k string) (tea.Model, tea.Cmd, bool) {
 	case " ":
 		v.ToggleMark()
 	case "y":
-		return a, a.review(evals.VerdictKeep, nil), true
+		return a, a.review(evals.VerdictKeep, nil, nil), true
 	case "x":
-		return a, a.review(evals.VerdictDrop, nil), true
+		return a, a.review(evals.VerdictDrop, nil, nil), true
 	case "t":
 		if v.Level() == views.EvalsPatterns || len(v.Targets()) == 0 {
 			return a, nil, true
@@ -234,3 +239,10 @@ func (a App) openWaterfallFor(session string) (tea.Model, tea.Cmd, bool) {
 	m, cmd := a.openWaterfall(&agent.Agent{Name: session[:min(8, len(session))], SessionID: session})
 	return m, cmd, true
 }
+
+// The picker's two kind choices, above the failure types. A new type is named with aimux evals review (n), which
+// reads a line; the TUI picker only chooses.
+const (
+	pickPreference = "make it a preference"
+	pickError      = "make it an error"
+)

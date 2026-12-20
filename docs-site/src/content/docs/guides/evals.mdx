@@ -70,13 +70,14 @@ corrections are left out; a retyped one counts under its new type.
 ## Reviewing
 
 ```bash
-aimux evals review              # new corrections from the last 30 days
-aimux evals review --since all
+aimux evals review              # every correction no decision covers yet
+aimux evals review --since 7d   # only the last week's
 ```
 
 Each correction no decision covers yet is shown in turn, one pattern at a time and oldest first: what you asked,
 what the agent did, and what you said. Press `y` to keep it (a real mistake), `x` to drop it (not one), `t` to
-change its failure type, `s` to skip it, `q` to stop. Decisions go to `~/.aimux/evaluations/reviews.jsonl`, one per
+change its failure type (a listed one by number, `p` to make it a preference, `e` an error, or `n` to name a new
+type), `s` to skip it, `q` to stop. Decisions go to `~/.aimux/evaluations/reviews.jsonl`, one per
 line, never edited; the latest decision on a correction wins, so dropping by mistake is undone by keeping it again.
 Keeping an error whose type the detector proposed (`new:<name>`), or retyping a kept one to such a type, adds
 that type to aimux's list (preferences never add one); the type is added before the decision is recorded, so if

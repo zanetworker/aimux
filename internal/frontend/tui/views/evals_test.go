@@ -201,3 +201,25 @@ func TestEvalsView_Pasted(t *testing.T) {
 		t.Errorf("paste wrapper:\n%s", out)
 	}
 }
+
+// Inside a pattern or the queue, unreadable lines are said, so a torn line never hides a correction silently.
+func TestEvalsView_UnreadableInsideAPattern(t *testing.T) {
+	v := newEvalsTestView(120, 30)
+	v.OpenSelected()
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{evalsCorrection(1, "a")}, Unreadable: 2}, nil)
+	if !strings.Contains(v.View(), "2 lines could not be read") {
+		t.Errorf("no unreadable note:\n%s", v.View())
+	}
+}
+
+// Under 100 columns the patterns page drops the week strip so pattern names keep their room: at 70 a 24-character
+// name is whole.
+func TestEvalsView_NarrowPatterns(t *testing.T) {
+	out := newEvalsTestView(70, 30).View()
+	if !strings.Contains(out, "verify_before_concluding") || strings.Contains(out, "13 WEEKS") {
+		t.Errorf("70 columns:\n%s", out)
+	}
+	if out := newEvalsTestView(120, 30).View(); !strings.Contains(out, "13 WEEKS") {
+		t.Errorf("120 columns lost the strip:\n%s", out)
+	}
+}

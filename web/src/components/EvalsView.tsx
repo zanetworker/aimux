@@ -66,6 +66,7 @@ function OnePattern({ id, since, back }: { id: string; since: string; back: () =
   return (
     <Section title={id === 'untyped' ? '(no type yet)' : id === 'preferences' ? '(preferences)' : id} command="aimux evals patterns" error={list.error}>
       <button type="button" onClick={back} style={chip(false)}>← Patterns</button>
+      {(list.data?.unreadable ?? 0) > 0 && <Note>{list.data?.unreadable} lines could not be read and are not shown.</Note>}
       {list.data && items.length === 0 && <Note>Nothing in this window.</Note>}
       {items.length > 0 && (
         <Table head={['When', 'Project', 'What you said', '']}>

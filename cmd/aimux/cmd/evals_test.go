@@ -367,7 +367,7 @@ func TestWritePatterns(t *testing.T) {
 }
 
 // More loop edges: no unreadable note when every line read; a typed error shows its type and the count starts at
-// 1; with no types, t keeps the same correction (the next answer decides it); 0 is not a listed type; a type a keep
+// 1; 0 is not a listed type; a type a keep
 // promotes is offered at the next t; types --json is the list.
 func TestReviewLoop_MoreEdges(t *testing.T) {
 	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
@@ -379,8 +379,9 @@ func TestReviewLoop_MoreEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	// t with no types, then y keeps a (promoting its type); on b, t lists the new type, 0 is refused.
-	if err := reviewLoop(strings.NewReader("t\ny\nt\n0\nq\n"), &out, store, controller.CorrectionList{Items: []evals.Correction{a, b}},
+	// y keeps a (promoting its type); on b, t lists the new type, 0 is refused. (t with no types offers p, e and n,
+	// TestReviewLoop_KindAndNewType.)
+	if err := reviewLoop(strings.NewReader("y\nt\n0\nq\n"), &out, store, controller.CorrectionList{Items: []evals.Correction{a, b}},
 		evals.FailureTypes{}, func() time.Time { return now }); err != nil {
 		t.Fatal(err)
 	}
@@ -467,5 +468,34 @@ func TestEvalsDashboardReaders(t *testing.T) {
 	}
 	if _, err := PatternsReader("")(t.Context(), 0); err == nil {
 		t.Error("no home read something")
+	}
+}
+
+// In review, t offers p (preference), e (error) and n (a new type by name) beside the listed types.
+func TestReviewLoop_KindAndNewType(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	a, b := someCorrection("s1", now.Add(-time.Hour)), someCorrection("s2", now)
+	if _, err := store.AppendCorrections([]evals.Correction{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := reviewLoop(strings.NewReader("t\np\nt\nn\nskips_the_tests\n"), &out, store, controller.CorrectionList{Items: []evals.Correction{a, b}},
+		evals.FailureTypes{}, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	l := evals.LatestReviews(reviews)
+	if k := l[a.CaseKey].Kind; k == nil || *k != evals.KindPreference {
+		t.Errorf("p: %+v", l[a.CaseKey])
+	}
+	if ft := l[b.CaseKey].FailureType; ft == nil || *ft != "skips_the_tests" {
+		t.Errorf("n: %+v", l[b.CaseKey])
+	}
+	if types, _ := store.FailureTypes(); !types.Has("skips_the_tests") {
+		t.Errorf("the new type was not added: %+v", types.Types)
+	}
+	if !strings.Contains(out.String(), "p preference") {
+		t.Errorf("the choices are not offered:\n%s", out.String())
 	}
 }

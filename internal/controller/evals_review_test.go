@@ -215,3 +215,25 @@ func TestReview_PromotionEdges(t *testing.T) {
 		t.Errorf("types %+v", types.Types)
 	}
 }
+
+// A type the owner names in review joins the list and the correction moves to it; a name that is not an id is
+// refused and nothing is recorded.
+func TestReviewNewType(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store, cs := reviewFixture(t, now)
+	if err := ReviewNewType(store, cs[2].CaseKey, "skips_the_tests", now); err != nil {
+		t.Fatal(err)
+	}
+	types, _ := store.FailureTypes()
+	reviews, _, _ := store.Reviews()
+	_, ft, _ := ReviewState(cs[2], evals.LatestReviews(reviews))
+	if !types.Has("skips_the_tests") || ft == nil || *ft != "skips_the_tests" {
+		t.Errorf("types %+v, type %v", types.Types, ft)
+	}
+	if err := ReviewNewType(store, cs[1].CaseKey, "Not An Id", now); err == nil {
+		t.Error("a bad name accepted")
+	}
+	if r, _, _ := store.Reviews(); len(r) != 1 {
+		t.Errorf("a refused name recorded something: %+v", r)
+	}
+}
