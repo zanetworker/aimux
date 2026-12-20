@@ -110,6 +110,47 @@ type Fix struct {
 	At          time.Time `json:"at"`
 	By          string    `json:"by"`
 	Evidence    Evidence  `json:"evidence"`
+
+	// The fields below are set on fixes aimux proposes (By is ByPropose, and every later status line repeats them);
+	// fixes migrated from CL have none of them.
+
+	// Why says why this target can carry the fix and why earlier fixes did not hold.
+	Why string `json:"why,omitempty"`
+	// Cases are the case keys of the examples the fix answers, fixed when it was proposed.
+	Cases []string `json:"cases,omitempty"`
+	// Changes are further coordinated changes beside Target and Text, approved and applied with them.
+	Changes []Change `json:"changes,omitempty"`
+	// Hook is what a hook proposal checks; set when Target.Type is "hook".
+	Hook *Hook `json:"hook,omitempty"`
+	// Supersedes is the fix this one replaces; the replaced one is closed by this line alone.
+	Supersedes string `json:"supersedes,omitempty"`
+	// Notes are the ids of the owner's notes the proposal's prompt carried.
+	Notes []string `json:"notes,omitempty"`
+	// Applied says when the change took effect and what changed (or Evidence.Commit names the commit).
+	Applied *Applied `json:"applied,omitempty"`
+}
+
+// ByPropose marks a fix aimux drafted.
+const ByPropose = "propose"
+
+// Change is one more target and its text in a fix that needs several coordinated changes.
+type Change struct {
+	Target Target `json:"target"`
+	Text   string `json:"text"`
+}
+
+// Hook is what a proposed hook does: the event that triggers it, the condition it checks in what the agent sends,
+// and the false positives it expects.
+type Hook struct {
+	Trigger        string `json:"trigger"`
+	Condition      string `json:"condition"`
+	FalsePositives string `json:"false_positives"`
+}
+
+// Applied is when an approved fix took effect, and in words what changed when no commit names it.
+type Applied struct {
+	At   time.Time `json:"at"`
+	What string    `json:"what,omitempty"`
 }
 
 // Target is where a fix lands: a rule, skill, hook, tool or knowledge file, by path.
@@ -173,6 +214,41 @@ func (f Fix) Validate() error {
 	}
 	if f.At.IsZero() {
 		bad("at is not set")
+	}
+	if f.By == ByPropose || f.Why != "" {
+		if strings.TrimSpace(f.Why) == "" {
+			bad("a proposed fix has no why")
+		}
+		if strings.TrimSpace(f.Text) == "" {
+			bad("a proposed fix has no text")
+		}
+		if len(f.Cases) == 0 {
+			bad("a proposed fix names no cases")
+		}
+		for _, k := range f.Cases {
+			if !keyPattern.MatchString(k) {
+				bad("case %q is not a case key", k)
+			}
+		}
+		if f.Target.Type == "hook" && (f.Hook == nil || f.Hook.Trigger == "" || f.Hook.Condition == "" || f.Hook.FalsePositives == "") {
+			bad("a proposed hook needs its trigger, condition and false positives")
+		}
+		if f.Status == StatusApplied {
+			switch {
+			case f.Applied == nil || f.Applied.At.IsZero():
+				bad("an applied proposal does not say when it was applied")
+			case strings.TrimSpace(f.Applied.What) == "" && f.Evidence.Commit == nil:
+				bad("an applied proposal does not say what changed or name a commit")
+			}
+		}
+	}
+	if f.Evidence.Commit != nil && strings.TrimSpace(*f.Evidence.Commit) == "" {
+		bad("the commit is blank")
+	}
+	for i, c := range f.Changes {
+		if !targetTypes[c.Target.Type] || c.Target.Path == "" || c.Text == "" {
+			bad("change %d needs a known target type, a path and text", i+1)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -244,7 +320,7 @@ func (f FailureTypes) Has(id string) bool {
 
 // record is what ReadLines reads: a contract with its own validation.
 type record interface {
-	Correction | Exclusion | Fix | Review
+	Correction | Exclusion | Fix | Note | Review
 	Validate() error
 }
 

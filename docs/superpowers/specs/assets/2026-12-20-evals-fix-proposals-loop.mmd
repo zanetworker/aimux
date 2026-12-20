@@ -1,0 +1,15 @@
+flowchart LR
+  P["Failure type<br/>FIX: applied · 30 since"]
+  D["Proposal<br/>target, change, why"]:::accent
+  N["Notes<br/>(n, any time)"]
+  B["Brief<br/>(c, to clipboard)"]
+  S["Claude Code session<br/>reads the file, applies,<br/>owner checks the diff"]
+  A["Applied (A)"]
+  F["FIX column<br/>counts corrections since"]
+  P -->|"p draft"| D
+  N -->|"p revise"| D
+  D -->|"wrong"| N
+  D -->|"y approve"| B
+  D -->|"x drop"| P
+  B --> S --> A --> F
+  F -->|"keeps coming back"| P

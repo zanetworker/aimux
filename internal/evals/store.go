@@ -1,6 +1,7 @@
 package evals
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -384,21 +385,103 @@ func (s Store) AppendReviewIf(r Review, ok func(latest map[string]Review) bool) 
 	if err != nil {
 		return false, err
 	}
+	return s.appendIf(s.reviewsPath(), line, func(f io.ReaderAt) (bool, error) {
+		reviews, _ := ReadLines[Review](io.NewSectionReader(f, 0, 1<<62))
+		return ok(LatestReviews(reviews)), nil
+	})
+}
+
+// Unreadable is a line of fixes.jsonl that is not a valid fix: its line number, the fix id and failure type it
+// names when it is whole JSON (decoded, so escapes cannot hide them), and the raw text otherwise. A status change
+// on a fix it may name is refused, since it may be a later decision on that fix.
+type Unreadable struct {
+	Line        int
+	FixID       string
+	FailureType string
+	Raw         string
+}
+
+// FixHistory reads fixes.jsonl as status changes need it: every valid fix line within the reader's size limit, and
+// every other non-empty line as Unreadable.
+func (s Store) FixHistory() (all []Fix, unreadable []Unreadable, err error) {
+	data, err := os.ReadFile(s.fixesPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read fixes: %w", err)
+	}
+	all, unreadable = fixHistory(data)
+	return all, unreadable, nil
+}
+
+func fixHistory(data []byte) (all []Fix, unreadable []Unreadable) {
+	for i, line := range bytes.Split(data, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var f Fix
+		if len(line) <= maxLine && json.Unmarshal(line, &f) == nil && f.Validate() == nil {
+			all = append(all, f)
+			continue
+		}
+		u := Unreadable{Line: i + 1}
+		var ids struct {
+			FixID       string `json:"fix_id"`
+			FailureType string `json:"failure_type"`
+		}
+		if json.Unmarshal(line, &ids) == nil {
+			u.FixID, u.FailureType = ids.FixID, ids.FailureType
+		} else {
+			u.Raw = string(line)
+		}
+		unreadable = append(unreadable, u)
+	}
+	return all, unreadable
+}
+
+// AppendFixIf appends f only when ok holds for the fixes on file (each fix at its latest line, every line, and the
+// complete lines that are not valid fixes, as FixHistory reads them), checked and written under the fixes file's
+// lock, the lock every fix write takes. It says whether it wrote.
+func (s Store) AppendFixIf(f Fix, ok func(latest map[string]Fix, all []Fix, unreadable []Unreadable) bool) (bool, error) {
+	if err := f.Validate(); err != nil {
+		return false, fmt.Errorf("fix %s: %w", f.FixID, err)
+	}
+	line, err := json.Marshal(f)
+	if err != nil {
+		return false, err
+	}
+	return s.appendIf(s.fixesPath(), line, func(r io.ReaderAt) (bool, error) {
+		data, err := io.ReadAll(io.NewSectionReader(r, 0, 1<<62))
+		if err != nil {
+			return false, fmt.Errorf("reread fixes: %w", err)
+		}
+		all, unreadable := fixHistory(data)
+		return ok(LatestFixes(all), all, unreadable), nil
+	})
+}
+
+// appendIf appends line to path only when ok holds for the file as it stands, under the file's lock; a torn last
+// line is ended first.
+func (s Store) appendIf(path string, line []byte, ok func(io.ReaderAt) (bool, error)) (bool, error) {
+	if len(line) > maxLine {
+		return false, fmt.Errorf("a record of %d bytes is longer than the reader takes (%d)", len(line), maxLine)
+	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return false, err
 	}
-	f, err := os.OpenFile(s.reviewsPath(), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600) // #nosec G304 -- a file of the store
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600) // #nosec G304 -- a file of the store
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = f.Close() }()
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor
-		return false, fmt.Errorf("lock reviews.jsonl: %w", err)
+		return false, fmt.Errorf("lock %s: %w", filepath.Base(path), err)
 	}
 	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }() // #nosec G115 -- a file descriptor
-	reviews, _ := ReadLines[Review](io.NewSectionReader(f, 0, 1<<62))
-	if !ok(LatestReviews(reviews)) {
-		return false, nil
+	if pass, err := ok(f); err != nil || !pass {
+		return false, err
 	}
 	if st, err := f.Stat(); err == nil && st.Size() > 0 {
 		last := make([]byte, 1)

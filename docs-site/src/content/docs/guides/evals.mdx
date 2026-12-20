@@ -4,11 +4,12 @@ description: Find where you corrected your agents, so the fixes can stay fixed
 ---
 
 aimux's eval engine learns from the moments you correct an agent ("no, use X", "I don't see it", "give me proof").
-It reads your finished sessions, records each correction, and, in later releases, turns them into fixes to your
-setup with a test that checks each fix keeps holding. You never label anything by hand: a detector finds the
-corrections and you review what it found.
+It reads your finished sessions, records each correction, groups them by failure type, and tracks the fixes to
+your setup and whether each keeps holding. You never label anything by hand: a detector finds the corrections and
+you review what it found.
 
-This release records the corrections. Reviewing them and turning them into fixes come next.
+Recording, reviewing, the patterns view and the fix records (notes, approval, applied with evidence) are here.
+aimux drafting the fix proposals itself comes next.
 
 ## Recording corrections
 
@@ -105,6 +106,28 @@ that fails nothing is recorded and the decision can be made again. A type added 
 next `t`. `aimux evals types --json` prints the list as JSON. If some lines
 of the store cannot be read, the review says how many before it starts; `--json` is refused, since review asks
 questions (read with `aimux evals corrections --json`).
+
+## Fixes
+
+A failure type that keeps coming back after its fix needs a better one, in a place that covers every project it
+shows up in. Each type has at most one open fix: proposed, or approved and not yet applied.
+
+```bash
+aimux evals fixes dont_overstate_or_assume_facts       # past fixes, your notes, the open proposal
+aimux evals note dont_overstate_or_assume_facts "a hook, not another skill: it happens in every project"
+aimux evals fix approve f-1a2b3c4d5e6f
+aimux evals fix applied f-1a2b3c4d5e6f --commit 4f2a9c1
+aimux evals fix applied f-1a2b3c4d5e6f --what "added the claims check to the pre-reply hook"
+```
+
+`fixes` shows how many corrections the type has (kept and not yet reviewed apart; dropped ones are left out) and
+across how many projects, each applied fix with how many corrections came after it, your notes (those no draft
+has seen yet marked new) and the open fix. Notes belong to the type, so a note written against one draft carries
+to the next. `fix approve` and `fix drop` act on the open fix; `fix applied` takes an approved one and asks for
+evidence: the commit that made the change, or a line saying what changed, and when it took effect (`--at`, now by
+default; not in the future, not before the approval). The FIX column then counts corrections after that time.
+aimux never edits your hooks, rules or skills: a session you choose applies an approved fix.
+Notes and fixes are kept in `notes.jsonl` and `fixes.jsonl` beside the corrections, one line per change.
 
 ## What it costs
 

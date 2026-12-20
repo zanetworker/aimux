@@ -142,13 +142,14 @@ func Patterns(store evals.Store, window time.Duration, now time.Time) (PatternRe
 		if f.Kind != evals.KindPattern || f.Status != evals.StatusApplied || p == nil {
 			continue
 		}
+		at := effectiveAt(f)
 		since := 0
 		for _, r := range rows {
-			if r.verdict != evals.VerdictDrop && patternOf(r.c) == f.FailureType && r.c.CapturedAt.After(f.At) {
+			if r.verdict != evals.VerdictDrop && patternOf(r.c) == f.FailureType && r.c.CapturedAt.After(at) {
 				since++
 			}
 		}
-		p.Fixes = append(p.Fixes, PatternFix{At: f.At, Where: f.Target.Path, Since: since})
+		p.Fixes = append(p.Fixes, PatternFix{At: at, Where: f.Target.Path, Since: since})
 	}
 	for _, p := range byID {
 		if p.All == 0 && sum(p.Weeks[:]) == 0 {
@@ -307,7 +308,7 @@ func PatternSentence(p Pattern, window string) string {
 		b.WriteString("No fix recorded for it yet.")
 	default:
 		f := p.Fixes[0]
-		where := fixPlace(f.Where)
+		where := FixPlace(f.Where)
 		if f.Since == 0 {
 			fmt.Fprintf(&b, "Its last fix (%s, %s) has had no corrections since.", f.At.Local().Format("Jan 02"), where)
 		} else {
@@ -321,8 +322,8 @@ func PatternSentence(p Pattern, window string) string {
 	return b.String()
 }
 
-// fixPlace is a short name for where a fix landed: a skill's folder name for its SKILL.md, else the file's name.
-func fixPlace(path string) string {
+// FixPlace is a short name for where a fix landed: a skill's folder name for its SKILL.md, else the file's name.
+func FixPlace(path string) string {
 	parts := strings.Split(strings.TrimRight(path, "/"), "/")
 	if len(parts) >= 2 && parts[len(parts)-1] == "SKILL.md" {
 		return parts[len(parts)-2]

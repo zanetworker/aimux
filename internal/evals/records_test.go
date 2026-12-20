@@ -247,3 +247,81 @@ func TestReadLines_LimitWithCRLF(t *testing.T) {
 		t.Fatalf("%d records, problems %q; want both lines read", len(got), problems)
 	}
 }
+
+// A fix aimux proposes carries its reason, the cases it answers, and for a hook what the hook checks; once applied it
+// carries when it took effect and what changed. Migrated fixes, which have none of these, stay valid.
+func TestFix_ProposalRules(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	commit := "abc1234"
+	proposal := func() Fix {
+		return Fix{Schema: FixSchema, FixID: "f1", Kind: KindPattern, FailureType: "scope_to_what_was_given",
+			Target: Target{Type: "rule", Path: "/h/.claude/rules/scope.md"}, Text: "say what was given", Status: StatusProposed,
+			At: at, By: ByPropose, Why: "spans 13 projects", Cases: []string{"aaaaaaaaaaaa"}}
+	}
+	cases := []struct {
+		name string
+		edit func(*Fix)
+		want string // "" means valid
+	}{
+		{"complete proposal", func(*Fix) {}, ""},
+		{"no why", func(f *Fix) { f.Why = "" }, "why"},
+		{"no cases", func(f *Fix) { f.Cases = nil }, "cases"},
+		{"hook without its spec", func(f *Fix) { f.Target.Type = "hook" }, "hook"},
+		{"hook with its spec", func(f *Fix) {
+			f.Target.Type = "hook"
+			f.Hook = &Hook{Trigger: "PreToolUse Write", Condition: "claim with no source", FalsePositives: "quotes"}
+		}, ""},
+		{"hook spec missing its condition", func(f *Fix) {
+			f.Target.Type = "hook"
+			f.Hook = &Hook{Trigger: "PreToolUse Write", FalsePositives: "quotes"}
+		}, "hook"},
+		{"a change with no path", func(f *Fix) { f.Changes = []Change{{Target: Target{Type: "rule"}, Text: "x"}} }, "change"},
+		{"a change of an unknown type", func(f *Fix) { f.Changes = []Change{{Target: Target{Type: "wiki", Path: "/p"}, Text: "x"}} }, "change 1"},
+		{"a second change with no text", func(f *Fix) {
+			f.Changes = []Change{{Target: Target{Type: "rule", Path: "/a"}, Text: "x"}, {Target: Target{Type: "rule", Path: "/b"}}}
+		}, "change 2"},
+		{"applied without when", func(f *Fix) { f.Status = StatusApplied }, "applied"},
+		{"applied without what changed", func(f *Fix) { f.Status = StatusApplied; f.Applied = &Applied{At: at} }, "what changed"},
+		{"applied with what changed", func(f *Fix) { f.Status = StatusApplied; f.Applied = &Applied{At: at, What: "added the rule"} }, ""},
+		{"applied with a commit", func(f *Fix) {
+			f.Status = StatusApplied
+			f.Applied = &Applied{At: at}
+			f.Evidence.Commit = &commit
+		}, ""},
+		{"migrated applied line", func(f *Fix) {
+			*f = Fix{Schema: FixSchema, FixID: "m1", Kind: KindPattern, FailureType: "scope_to_what_was_given",
+				Target: Target{Type: "skill", Path: "/h/s/SKILL.md"}, Text: "x", Status: StatusApplied, At: at, By: "cl"}
+		}, ""},
+	}
+	for _, c := range cases {
+		f := proposal()
+		c.edit(&f)
+		err := f.Validate()
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: unexpected error %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: error %v, want one naming %q", c.name, err, c.want)
+		}
+	}
+}
+
+// A proposal needs text, and each case key must be a case key.
+func TestFix_ProposalTextAndCaseKeys(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	f := Fix{Schema: FixSchema, FixID: "f1", Kind: KindPattern, FailureType: "scope_to_what_was_given",
+		Target: Target{Type: "rule", Path: "/r.md"}, Text: "  ", Status: StatusProposed, At: at, By: ByPropose,
+		Why: "w", Cases: []string{"aaaaaaaaaaaa"}}
+	if err := f.Validate(); err == nil || !strings.Contains(err.Error(), "text") {
+		t.Errorf("blank text: %v", err)
+	}
+	f.Text, f.Cases = "x", []string{"not-a-key"}
+	if err := f.Validate(); err == nil || !strings.Contains(err.Error(), "case") {
+		t.Errorf("bad case key: %v", err)
+	}
+	blank := " "
+	f.Cases, f.Status, f.Applied, f.Evidence.Commit = []string{"aaaaaaaaaaaa"}, StatusApplied, &Applied{At: at}, &blank
+	if err := f.Validate(); err == nil {
+		t.Error("a blank commit passed as evidence")
+	}
+}
