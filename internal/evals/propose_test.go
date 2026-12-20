@@ -209,3 +209,20 @@ func TestPropose_Round2(t *testing.T) {
 		t.Errorf("an empty decline: p %+v, declined %q, err %v", p, declined, err)
 	}
 }
+
+// Counts read largest first, names in order for ties; no past fix reads "none", and a past fix never does.
+func TestPropose_CountsAndNoPast(t *testing.T) {
+	if got := counts(map[string]int{"b": 1, "a": 1, "c": 3}); got != "c: 3, a: 1, b: 1" {
+		t.Errorf("counts %q", got)
+	}
+	if got := counts(nil); got != "none" {
+		t.Errorf("empty counts %q", got)
+	}
+	in, _ := proposeInput(t)
+	_, withPast := proposePrompt(in, "F")
+	in.Summary.Past = nil
+	_, without := proposePrompt(in, "F")
+	if strings.Contains(withPast, "- none") || !strings.Contains(without, "Past fixes, newest first:\n- none\n") {
+		t.Errorf("past fixes: with %v, without %v", strings.Contains(withPast, "- none"), strings.Contains(without, "- none"))
+	}
+}

@@ -394,3 +394,17 @@ func TestProposeInput_CapAcrossProjects(t *testing.T) {
 		t.Errorf("%d examples, want %d", len(in.Examples), maxExamples)
 	}
 }
+
+// With no fix on record the cap holds across four projects too, when the turn passes between them.
+func TestProposeInput_CapWithoutAFix(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	var rows []reviewed
+	for i := range 40 {
+		c := corr(fmt.Sprintf("n%02d", i), fixType, evals.KindError, now.Add(-time.Duration(i+1)*time.Minute))
+		c.Project = "/x/" + string(rune('a'+i%4))
+		rows = append(rows, reviewed{c, evals.VerdictKeep})
+	}
+	if in := proposeInput(rows, evals.FailureType{ID: fixType}, nil, nil, nil, nil, nil); len(in.Examples) != maxExamples {
+		t.Errorf("%d examples, want %d", len(in.Examples), maxExamples)
+	}
+}
