@@ -1,0 +1,37 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "aimux-find",
+  "title": "aimux Find",
+  "description": "Find your AI coding sessions, running or past, and jump to them",
+  "icon": "command-icon.png",
+  "author": "zanetworker",
+  "categories": [
+    "Developer Tools"
+  ],
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "find-session",
+      "title": "Find Session",
+      "description": "Search running and past AI coding sessions, jump to a running one or copy its resume command",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.18.1"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "^2.0.4",
+    "@types/node": "22.13.4",
+    "@types/react": "^19.3.0",
+    "eslint": "^9.17.0",
+    "typescript": "^5.8.3"
+  },
+  "scripts": {
+    "build": "ray build",
+    "dev": "ray develop",
+    "lint": "ray lint",
+    "fix-lint": "ray lint --fix",
+    "test": "node --test src/*.test.ts"
+  }
+}

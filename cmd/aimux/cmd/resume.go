@@ -7,6 +7,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// resumeBuilderFn returns the command that resumes a session and the folder to run it in. It
+// refuses a session started from a profile that starts clean (controller.ResumeRefusal), so the
+// dry run's JSON can say profile_checked: clients rely on that to tell a checked command from an
+// older build's, which did not check.
 type resumeBuilderFn func(sessionID string, danger bool) (command, workDir string, err error)
 
 func newResumeCmd(builder resumeBuilderFn, execFn func(sessionID string, danger bool), skipPermissions bool) *cobra.Command {
@@ -33,9 +37,10 @@ func newResumeCmd(builder resumeBuilderFn, execFn func(sessionID string, danger 
 			if dryRun {
 				if jsonOutput {
 					result := map[string]any{
-						"command":  command,
-						"work_dir": workDir,
-						"dry_run":  true,
+						"command":         command,
+						"work_dir":        workDir,
+						"dry_run":         true,
+						"profile_checked": true,
 					}
 					b, _ := json.MarshalIndent(result, "", "  ")
 					_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(b))
