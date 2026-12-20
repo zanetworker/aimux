@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,9 +10,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 	"unicode"
 
 	"github.com/zanetworker/aimux/internal/diff"
+	"github.com/zanetworker/aimux/internal/discovery"
 	"github.com/zanetworker/aimux/internal/task"
 	"github.com/zanetworker/aimux/internal/task/store"
 	"github.com/zanetworker/aimux/internal/task/worktree"
@@ -366,4 +370,62 @@ func ApprovalCurrent(ctx context.Context, st *store.Store, id, clone string) (bo
 		return false, nil // no branch here
 	}
 	return tip == reviews[len(reviews)-1].Head, nil
+}
+
+// RunnerAlive says whether the runner that claimed a task at claimedAt as process pid still runs: the process is
+// there and started no later than the claim (a process that started after it reused the pid). A start time that
+// cannot be read counts as the claimer's.
+func RunnerAlive(pid int, claimedAt time.Time) bool {
+	if pid <= 0 || syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	started := discovery.ProcessStartTime(pid)
+	return started.IsZero() || !started.After(claimedAt.Add(2*time.Second)) // ps reports whole seconds
+}
+
+// AttemptAlive says whether anything of a task attempt still runs: its runner (RunnerAlive), or any process of
+// its session's group, which a command the agent started stays in whatever its command line says. Without a group
+// recorded, a process naming its session counts. When which processes run cannot be read, it is alive.
+func AttemptAlive(c store.Claim) bool {
+	// Nothing of a claim made before the machine last started runs: a pid or group with its number is another's.
+	if booted, err := bootTime(); err == nil && booted.After(c.ClaimedAt) {
+		return false
+	}
+	if RunnerAlive(c.PID, c.ClaimedAt) {
+		return true
+	}
+	if c.Group > 0 {
+		err := syscall.Kill(-c.Group, 0)
+		return err == nil || errors.Is(err, syscall.EPERM) // EPERM: there, though not ours to signal
+	}
+	if c.Session == "" {
+		return false
+	}
+	// No group recorded: a claim from an older build, or a runner killed between starting the session and
+	// recording its group. The harness names its session on its command line from the start.
+	out, err := exec.Command("ps", "-axo", "args=").Output() // #nosec G204 -- fixed arguments
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if slices.Contains(strings.Fields(line), c.Session) {
+			return true
+		}
+	}
+	return false
+}
+
+// bootTime is when the machine last started (a variable so tests can move it).
+var bootTime = func() (time.Time, error) {
+	out, _ := exec.Command("sysctl", "-n", "kern.boottime").Output() // #nosec G204 -- fixed arguments; no output does not parse
+	return parseBootTime(string(out))
+}
+
+// parseBootTime reads sysctl's kern.boottime: "{ sec = 1734567890, usec = 123456 } Wed Dec 18 ...".
+func parseBootTime(s string) (time.Time, error) {
+	var sec, usec int64
+	if _, err := fmt.Sscanf(s, "{ sec = %d, usec = %d }", &sec, &usec); err != nil {
+		return time.Time{}, fmt.Errorf("kern.boottime %q: %w", strings.TrimSpace(s), err)
+	}
+	return time.Unix(sec, usec*1000), nil
 }

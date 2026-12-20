@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,9 @@ review-empty-object) printf '{}' > .aimux-review.json ;;
 review-fifo) mkfifo .aimux-review.json ;;
 review-link) ln -s /etc/hosts .aimux-review.json ;;
 review-edit) printf '{"findings":[]}' > .aimux-review.json; printf 'package app // reviewer was here\n' > app.go; printf 'x' > reviewer-notes.txt ;;
+unignore) : > .gitignore; printf 'package app // fixed again\n' > app.go ;;
+unignorecrash) : > .gitignore; printf 'package app // half again\n' > app.go; exit 3 ;;
+group) ps -o pgid= -p $$ | tr -d ' ' > "$FAKE_GROUP"; i=0; while [ ! -e "$FAKE_GROUP.go" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; printf 'package app // fixed\n' > app.go ;;
 crash) echo "boom" >&2; exit 3 ;;
 hang) sleep 30 ;;
 stubborn) trap '' TERM; sleep 30 ;;
@@ -855,7 +859,7 @@ func TestRunNext_AReadyBranchIsReviewedOnTheReviewModel(t *testing.T) {
 		t.Errorf("the review did not run on the review model: %q", raw)
 	}
 	stdin, _ := os.ReadFile(g.args + ".stdin")
-	if !strings.Contains(string(stdin), "git diff origin/main...HEAD") || !strings.Contains(string(stdin), ".aimux-review.json") {
+	if !strings.Contains(string(stdin), "..HEAD and the code around it") || !strings.Contains(string(stdin), ".aimux-review.json") {
 		t.Errorf("the review prompt does not say how to read the change and where the verdict goes:\n%s", stdin)
 	}
 	if _, err := os.Stat(filepath.Join(fix.Worktree.Path, ".aimux-review.json")); err == nil {
@@ -1195,5 +1199,232 @@ func TestRunNext_OnStartBeforeTheSession(t *testing.T) {
 	}
 	if len(seen) != 1 || seen[0].Task.ID != tk.ID || seen[0].Attempt.Step != store.StepFix || seen[0].Attempt.Model != g.r.Model || seen[0].Attempt.Session == "" {
 		t.Errorf("OnStart saw %+v", seen)
+	}
+}
+
+// credentialPath is credentialFile for a path in a change: its own name, or any folder of credentials on its way.
+func TestCredentialPath(t *testing.T) {
+	for p, want := range map[string]bool{
+		".env": true, "services/api/.env.local": true, "certs/server.pem": true, ".ssh/config": true, "deploy/.aws/x": true,
+		"home/.config/gcloud/adc": true, "internal/gcloud/client.go": false, ".env.example": false, "app.go": false,
+	} {
+		if got := credentialPath(p); got != want {
+			t.Errorf("credentialPath(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+// A review never reads a change that touches a credential file: the diff it would read holds the file's
+// contents, which the guard cannot deny once git hands them over. The review does not run, and the task waits.
+func TestRunNext_AReviewOfAChangeTouchingACredentialDoesNotRun(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	wt := fix.Worktree.Path
+	if err := os.WriteFile(filepath.Join(wt, ".env"), []byte("TOKEN=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, wt, "add", "-f", ".env")
+	gitRun(t, wt, "commit", "-qm", "the owner's commit with a credential")
+	t.Setenv("FAKE_MODE", "review-approve")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, ".env") || g.status(t, tk.ID) != task.StatusBlocked {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked, naming the credential", res.Reason, res.Detail, err)
+	}
+	if reviews, _ := g.store.Reviews(context.Background(), tk.ID); len(reviews) != 0 {
+		t.Errorf("a review was recorded: %+v", reviews)
+	}
+}
+
+// A branch that changes nothing against main (here: its fix reverted) is never reviewed: an empty diff would be
+// approved.
+func TestRunNext_AReviewOfNoChangeDoesNotRun(t *testing.T) {
+	g, tk, fix := reviewRig(t)
+	gitRun(t, fix.Worktree.Path, "revert", "--no-edit", "HEAD")
+	t.Setenv("FAKE_MODE", "review-approve")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "changes nothing") || g.status(t, tk.ID) == task.StatusApproved {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked, never approved", res.Reason, res.Detail, err)
+	}
+}
+
+// A file of the owner's that git ignores is never committed by an attempt, even when the session takes away the
+// rule that ignored it: the files ignored when the session starts stay out of its commit, and out of the commit of
+// what a failed session left.
+func TestRunNext_TheOwnersIgnoredFilesStayOutOfTheCommit(t *testing.T) {
+	for _, mode := range []string{"unignore", "unignorecrash"} {
+		t.Run(mode, func(t *testing.T) {
+			g, _, fix := reviewRig(t)
+			t.Setenv("FAKE_MODE", "review-changes")
+			if res, err := g.r.RunNext(context.Background()); err != nil || res.Review == nil {
+				t.Fatalf("review = %s, %v", res.Reason, err)
+			}
+			wt := fix.Worktree.Path
+			if err := os.WriteFile(filepath.Join(wt, ".gitignore"), []byte("local.db\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, wt, "add", ".gitignore")
+			gitRun(t, wt, "commit", "-qm", "the owner ignores local.db")
+			if err := os.WriteFile(filepath.Join(wt, "local.db"), []byte("the owner's data"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("FAKE_MODE", mode)
+			if _, err := g.r.RunNext(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if tracked := gitRun(t, wt, "ls-tree", "-r", "--name-only", "HEAD"); strings.Contains(tracked, "local.db") {
+				t.Errorf("the owner's ignored file was committed:\n%s", tracked)
+			}
+			if _, err := os.Stat(filepath.Join(wt, "local.db")); err != nil {
+				t.Errorf("the owner's file is gone: %v", err)
+			}
+		})
+	}
+}
+
+// A claim names this runner's process, so a claim it leaves behind (killed) can be told from one it still holds.
+func TestRunNext_TheClaimNamesThisRunner(t *testing.T) {
+	g := newRig(t, "edit")
+	tk := g.add(t, 1, task.P2)
+	asked := 0
+	g.r.OnStart = func(Result) {
+		_, _ = g.store.ReleaseAbandoned(context.Background(), tk.ID, func(c store.Claim) bool { asked = c.PID; return true })
+	}
+	if _, err := g.r.RunNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if asked != os.Getpid() {
+		t.Errorf("the claim names pid %d, want this runner's %d", asked, os.Getpid())
+	}
+}
+
+// A fix made before vendors were recorded cannot be reviewed independently. Retried, it is made again from scratch:
+// the old branch is kept under another name, and the new fix starts from main, so the vendor recorded is the one
+// whose work the branch holds.
+func TestRunNext_AFixOfUnknownVendorIsMadeAgainFromMain(t *testing.T) {
+	g := newRig(t, "edit")
+	tk := g.add(t, 1, task.P2)
+	old, err := g.r.RunNext(context.Background()) // no Vendor: none recorded
+	if err != nil || old.Reason != store.EndBranchReady {
+		t.Fatalf("fix = %s, %v", old.Reason, err)
+	}
+	oldHead := gitRun(t, old.Worktree.Path, "rev-parse", "HEAD")
+	g.r.Vendor = func(m string) string { return strings.SplitN(m, ":", 2)[0] }
+	g.r.Model, g.r.ReviewModel = "vertex:claude-opus-5-5", "codex:gpt-6.3-astra" // as the command runs it
+	if res, _ := g.r.RunNext(context.Background()); res.Reason != store.EndBlocked {
+		t.Fatalf("review = %s; want blocked on the unknown fixer", res.Reason)
+	}
+	if err := g.store.Retry(context.Background(), tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_MODE", "files") // another change than the old fix's, so the two commits differ
+	t.Setenv("FAKE_FILES", "fresh.txt")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBranchReady {
+		t.Fatalf("the fresh fix = %s, %q, %v", res.Reason, res.Detail, err)
+	}
+	if kept := gitRun(t, g.clone, "branch", "--list", "task/"+tk.ID+"-legacy-*", "--format=%(objectname)"); kept != oldHead {
+		t.Errorf("the old fix is kept as %q, want %s", kept, oldHead)
+	}
+	if log := gitRun(t, res.Worktree.Path, "log", "--format=%H", "origin/main..HEAD"); strings.Contains(log, oldHead) || strings.Count(log, "\n") != 0 {
+		t.Errorf("the fresh branch holds the old fix or more than its own commit:\n%s\n%s", log, gitRun(t, res.Worktree.Path, "log", "--format=%h %s", "origin/main..HEAD"))
+	}
+	if fix, _ := g.store.LastReadyFix(context.Background(), tk.ID); fix.Vendor == "" {
+		t.Errorf("the fresh fix recorded no vendor: %+v", fix)
+	}
+}
+
+// The reviewer reads the change against the merge base resolved when the review was checked, a fixed commit: a
+// fetch of origin/main while it works (another task starting) cannot change what it reads.
+func TestRunNext_TheReviewReadsAFixedBase(t *testing.T) {
+	g, _, fix := reviewRig(t)
+	base := gitRun(t, g.clone, "merge-base", "origin/main", gitRun(t, fix.Worktree.Path, "rev-parse", "HEAD"))
+	t.Setenv("FAKE_MODE", "review-approve")
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Review == nil {
+		t.Fatalf("review = %s, %v", res.Reason, err)
+	}
+	prompt, err := os.ReadFile(g.args + ".stdin") // #nosec G304 -- the fake session's own record
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prompt), "git diff "+base+"..HEAD") || strings.Contains(string(prompt), "origin/main") {
+		t.Errorf("the review prompt does not name the fixed base %s:\n%s", base, prompt)
+	}
+}
+
+// A fix of unknown vendor is made again only from a worktree on its own branch: one the owner switched or
+// detached (commits of theirs may live only there) is left as it is, and the task waits.
+func TestRunNext_AFreshFixLeavesADetachedWorktreeAlone(t *testing.T) {
+	g := newRig(t, "edit")
+	tk := g.add(t, 1, task.P2)
+	old, err := g.r.RunNext(context.Background())
+	if err != nil || old.Reason != store.EndBranchReady {
+		t.Fatalf("fix = %s, %v", old.Reason, err)
+	}
+	g.r.Vendor = func(m string) string { return strings.SplitN(m, ":", 2)[0] }
+	g.r.Model, g.r.ReviewModel = "vertex:claude-opus-5-5", "codex:gpt-6.3-astra"
+	if res, _ := g.r.RunNext(context.Background()); res.Reason != store.EndBlocked {
+		t.Fatalf("review = %s", res.Reason)
+	}
+	_ = g.store.Retry(context.Background(), tk.ID)
+	gitRun(t, old.Worktree.Path, "checkout", "-q", "--detach")
+	gitRun(t, old.Worktree.Path, "commit", "-q", "--allow-empty", "-m", "the owner's detached work")
+	res, err := g.r.RunNext(context.Background())
+	if err != nil || res.Reason != store.EndBlocked || !strings.Contains(res.Detail, "detached") {
+		t.Fatalf("RunNext = %s, %q, %v; want blocked", res.Reason, res.Detail, err)
+	}
+	if _, err := os.Stat(old.Worktree.Path); err != nil {
+		t.Errorf("the owner's detached worktree was removed: %v", err)
+	}
+}
+
+// While its session runs, the claim names the session's process group, so a command the agent started is seen by
+// a release however it was started.
+func TestRunNext_TheClaimNamesTheSessionsGroup(t *testing.T) {
+	g := newRig(t, "group")
+	tk := g.add(t, 1, task.P2)
+	file := filepath.Join(t.TempDir(), "group")
+	t.Setenv("FAKE_GROUP", file)
+	seen := make(chan int, 1)
+	go func() {
+		defer func() { _ = os.WriteFile(file+".go", nil, 0o600) }() // let the session finish, whatever was seen
+		for i := 0; i < 100; i++ {
+			var c store.Claim
+			_, _ = g.store.ReleaseAbandoned(context.Background(), tk.ID, func(got store.Claim) bool { c = got; return true })
+			if c.Group != 0 {
+				seen <- c.Group
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		seen <- 0
+	}()
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Reason != store.EndBranchReady {
+		t.Fatalf("RunNext = %s, %q, %v", res.Reason, res.Detail, err)
+	}
+	b, err := os.ReadFile(file) // #nosec G304 -- the fake session's own record
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, got := strings.TrimSpace(string(b)), <-seen; strconv.Itoa(got) != want {
+		t.Errorf("the claim named group %d while the session ran, want the session's %s", got, want)
+	}
+}
+
+// A session whose group cannot go on the claim does not run on unseen: it is stopped at once.
+func TestRunNext_ASessionItCannotRecordIsStopped(t *testing.T) {
+	g := newRig(t, "group")
+	g.add(t, 1, task.P2)
+	file := filepath.Join(t.TempDir(), "group")
+	t.Setenv("FAKE_GROUP", file) // never released: the session would wait ten seconds if it were let run
+	g.r.OnStart = func(res Result) { // the attempt ends before its session starts, so nothing can be recorded on it
+		_ = g.store.EndAttempt(context.Background(), res.Attempt.ID, res.Attempt.Generation, store.EndCrashed)
+	}
+	began := time.Now()
+	res, _ := g.r.RunNext(context.Background())
+	if res.Reason == store.EndBranchReady || time.Since(began) > 5*time.Second {
+		t.Fatalf("RunNext = %s after %s; want the session stopped at once", res.Reason, time.Since(began).Round(time.Second))
+	}
+	// The prompt is held back until the group is recorded: a session nothing can see never gets its work.
+	if b, _ := os.ReadFile(g.args + ".stdin"); len(b) != 0 { // #nosec G304 -- the fake session's own record
+		t.Errorf("the session read its prompt before its group was recorded:\n%s", b)
 	}
 }
