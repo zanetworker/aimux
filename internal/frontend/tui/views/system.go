@@ -42,7 +42,12 @@ type SystemConfirm struct {
 }
 
 // SetConfirm shows an action awaiting the owner's answer, or (nil) closes it.
-func (v *SystemView) SetConfirm(c *SystemConfirm) { v.confirm = c }
+func (v *SystemView) SetConfirm(c *SystemConfirm) {
+	v.confirm = c
+	if v.page == "" {
+		v.offset = 0
+	}
+}
 
 // Confirm is the action awaiting the owner's answer, nil when none.
 func (v *SystemView) Confirm() *SystemConfirm { return v.confirm }
@@ -73,11 +78,7 @@ func (v *SystemView) confirmPanel() string {
 	indent := func(text string) string { return "  " + strings.ReplaceAll(text, "\n", "\n  ") }
 	var b strings.Builder
 	b.WriteString(healthTitleStyle.Render("ACTION") + "  " + c.Action.Label + "\n")
-	for _, l := range strings.Split(strings.TrimRight(c.Preview.Text, "\n"), "\n") {
-		if l != "" {
-			b.WriteString(indent(healthDimStyle.Render(wrap(l))) + "\n")
-		}
-	}
+	var prompt string
 	switch {
 	case c.Result != "" && c.Failed:
 		b.WriteString(indent(healthFailStyle.Render(wrap("Not done: "+c.Result))) + "\n  " + healthDimStyle.Render("Esc closes") + "\n")
@@ -88,9 +89,15 @@ func (v *SystemView) confirmPanel() string {
 	case c.Second:
 		b.WriteString(indent(systemWarnStyle.Render(wrap("This cannot be undone: "+c.Action.Undo+"."))) + "\n  y to go ahead · n cancels\n")
 	default:
-		b.WriteString("  y apply · n cancel\n")
+		prompt = "  y apply · n cancel\n"
 	}
-	return b.String() + "\n"
+	// Long service tables must not push the warning or outcome off screen.
+	for _, l := range strings.Split(strings.TrimRight(c.Preview.Text, "\n"), "\n") {
+		if l != "" {
+			b.WriteString(indent(healthDimStyle.Render(wrap(l))) + "\n")
+		}
+	}
+	return b.String() + prompt + "\n"
 }
 
 func NewSystemView() *SystemView { return &SystemView{now: time.Now} }
@@ -160,9 +167,9 @@ func (v *SystemView) Back() bool {
 	return true
 }
 
-// Move selects another line of the overview, down when positive; on a page it scrolls.
+// Move selects another line of the overview, down when positive; on a page or action panel it scrolls.
 func (v *SystemView) Move(lines int) {
-	if v.page != "" {
+	if v.page != "" || v.confirm != nil {
 		v.Scroll(lines)
 		return
 	}
@@ -172,7 +179,7 @@ func (v *SystemView) Move(lines int) {
 // Open acts on the selected line of the overview: an item that names a session hands it back for the caller to
 // open; anything else opens the page its details are on. On a page it does nothing.
 func (v *SystemView) Open() (session string) {
-	if v.page != "" || v.snap == nil {
+	if v.page != "" || v.snap == nil || v.confirm != nil {
 		return ""
 	}
 	o := v.overview()
@@ -201,9 +208,14 @@ func (v *SystemView) View() string {
 	if v.snap == nil {
 		return healthDimStyle.Render("  Reading this machine...")
 	}
-	body := v.overviewBody()
-	if v.page != "" {
+	var body string
+	switch {
+	case v.page != "":
 		body = v.pageBody(v.page)
+	case v.confirm != nil:
+		body = v.confirmPanel()
+	default:
+		body = v.overviewBody()
 	}
 	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
 	if v.width > 0 {
@@ -216,8 +228,9 @@ func (v *SystemView) View() string {
 		}
 	}
 	if v.page == "" && v.height > 0 {
-		// The overview scrolls only as far as it must to keep the selected line on screen.
-		v.offset = max(min(v.offset, v.cursorLine), v.cursorLine-v.height+1)
+		if v.confirm == nil {
+			v.offset = max(min(v.offset, v.cursorLine), v.cursorLine-v.height+1)
+		}
 	}
 	if v.height > 0 && len(lines) > v.height {
 		v.offset = max(0, min(v.offset, len(lines)-v.height))
@@ -238,9 +251,6 @@ func (v *SystemView) overviewBody() string {
 		controller.FindingOK: healthOKStyle.Render,
 	}
 	b.WriteString(healthTitleStyle.Render("SYSTEM") + "   " + render[o.Level](strings.Join(o.Verdict, " · ")) + "\n\n")
-	if v.confirm != nil {
-		b.WriteString(v.confirmPanel())
-	}
 	// fit cuts text to room terminal cells, whole characters at a time.
 	fit := func(text string, room int) string {
 		if room > 3 && lipgloss.Width(text) > room {

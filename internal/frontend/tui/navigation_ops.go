@@ -460,6 +460,7 @@ func (a App) promptKill() (tea.Model, tea.Cmd) {
 	default:
 		a.statusHint = fmt.Sprintf("Kill %s (PID %d)? y:confirm  n:cancel", selected.ShortProject(), selected.PID)
 	}
+	a.killPrompt = a.statusHint
 	return a, nil
 }
 

@@ -91,9 +91,11 @@ func (a App) answerSystemAction() (tea.Model, tea.Cmd) {
 	}
 	if !c.Action.Reversible && !c.Second {
 		c.Second = true
+		a.systemView.SetConfirm(c)
 		return a, nil
 	}
 	c.Busy = true
+	a.systemView.SetConfirm(c)
 	a.actionBusy++
 	act, digest, dir, seq := *a.pendingAction, c.Preview.Digest, a.ledgerDir, a.actionSeq
 	return a, func() tea.Msg {
@@ -118,6 +120,7 @@ func (a App) showSystemActionDone(msg systemActionDoneMsg) (tea.Model, tea.Cmd) 
 		a.pendingAction = nil
 		c.Busy = false
 		c.Result, c.Failed = result, msg.err != nil
+		a.systemView.SetConfirm(c)
 	} else {
 		a.statusHint = "The action finished: " + result // its panel was closed meanwhile
 	}
