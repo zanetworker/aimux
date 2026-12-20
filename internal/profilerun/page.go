@@ -19,6 +19,7 @@ import (
 
 	"github.com/zanetworker/aimux/internal/acprun"
 	claudehistory "github.com/zanetworker/aimux/internal/history"
+	"github.com/zanetworker/aimux/internal/pageref"
 )
 
 // Page models are claude-agent-acp's own model-selector values (it offers
@@ -296,7 +297,7 @@ func deltaText(ev acprun.Event) (string, bool) {
 const maxHeaderRunes = 300
 
 // Prompt is the text sent for r: the untrusted-content framing, then (when r
-// has page text) the title, URL and page inside a block whose delimiter is
+// has page text) the title, URL, resource line (resourceLine) and page inside a block whose delimiter is
 // random per prompt, so no page text can close it, then (when r.Image) the
 // attached image's framing, then the earlier questions, then the question.
 func Prompt(r AskRequest) string {
@@ -308,7 +309,7 @@ func Prompt(r AskRequest) string {
 	} else {
 		tag := pageDelimiter(r.Page + r.Title + r.URL + strings.Join(r.Prior, "\n") + r.Question)
 		b.WriteString(pageHead(tag))
-		fmt.Fprintf(&b, "<%s>\nTitle: %s\nURL: %s\n\n%s\n</%s>\n\n", tag, headerLine(r.Title), headerLine(r.URL), r.Page, tag)
+		fmt.Fprintf(&b, "<%s>\nTitle: %s\nURL: %s\n%s\n%s\n</%s>\n\n", tag, headerLine(r.Title), headerLine(r.URL), resourceLine(r.Resource), r.Page, tag)
 	}
 	if r.Image {
 		b.WriteString(imageFraming)
@@ -409,6 +410,24 @@ func pageDelimiter(content string) string {
 	}
 }
 
+// resourceOf is what url names (pageref), nil when it names nothing.
+// Sessions call it once, when they are created.
+func resourceOf(url string) *pageref.Ref {
+	if r, ok := pageref.Parse(url); ok {
+		return &r
+	}
+	return nil
+}
+
+// resourceLine is the page block's one line describing r, after the URL
+// line; "" for none. It states a fact and asks for nothing.
+func resourceLine(r *pageref.Ref) string {
+	if r == nil {
+		return ""
+	}
+	return "Current resource: " + r.Describe() + ".\n"
+}
+
 // headerLine makes a page-controlled title or URL one capped line.
 func headerLine(s string) string {
 	s = strings.Map(func(r rune) rune {
@@ -435,7 +454,7 @@ func (e *PageEngine) New(ctx context.Context, m Meta, page string) (string, erro
 	if e.pending == nil {
 		e.pending = map[string]AskRequest{}
 	}
-	e.pending[sid] = AskRequest{URL: m.URL, Title: m.Title, Page: page}
+	e.pending[sid] = AskRequest{URL: m.URL, Title: m.Title, Page: page, Resource: resourceOf(m.URL)}
 	e.mu.Unlock()
 	return sid, nil
 }

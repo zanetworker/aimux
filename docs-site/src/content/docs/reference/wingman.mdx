@@ -47,12 +47,15 @@ The wildcards miss apex hosts, the two-label names such as `github.com`. A revie
 
 In Web, the "Use this page" chip decides whether the page's text goes along with the question. With the chip on, or on a public page, the full URL and the title go too. On a private page with the chip off, the sandbox sees only the URL's origin (`https://docs.google.com`, no path, since a path can hold document ids) and no title, since a title can hold private text such as a mail subject. aimux still keeps the conversation under the full URL on your Mac, so each page (each Gmail message) has its own conversation and shows under "Earlier on this page".
 
+On a GitHub page, a session that gets the full URL also gets one line naming what the page shows, read from the URL alone: "Current resource: GitHub pull request 123 in owner/repo." (or an issue, or a repository). It sits inside the untrusted page block and asks for nothing. aimux reads it only from `https://github.com/<owner>/<repo>`, its `/pull/<n>` and `/issues/<n>` pages and other paths under a repository; any other host, a lookalike, an encoded path or a GitHub page of its own (settings, notifications and the like) gets no line. A session that sees only the origin gets no line either, so it learns no owner, repository or number. In Both, the owner, the repository and the number count as private input for the query check, so a web query that repeats them is dropped.
+
 The chip is on by default, except on private pages, where it starts off. Private pages are:
 
 - any URL that is not `http` or `https` (`file:`, `chrome:`, `data:`, `about:` and the rest), any IP-address host, any dotless host such as `http://intranet/`, `localhost`, and hosts ending in `.local`, `.internal`, `.localhost`, `.lan` or `.corp`;
 - Google Workspace: `mail.google.com`, `docs.google.com`, `drive.google.com`, `calendar.google.com`, `chat.google.com`, `meet.google.com`;
 - Slack and Atlassian: `app.slack.com` and any `*.slack.com`, `redhat.atlassian.net` and any `*.atlassian.net`;
 - Red Hat internal hosts: `source.redhat.com`, `gitlab.cee.redhat.com`, and any `*.corp.redhat.com`, `*.int.redhat.com` or `*.cee.redhat.com`;
+- GitHub: `github.com` and any `*.github.com` (`gist.github.com` and the rest), since a private repository's pull request looks like any public one from its URL;
 - Microsoft and Zoom: `outlook.office.com`, `outlook.office365.com`, `outlook.live.com`, any `*.sharepoint.com`, `teams.microsoft.com` and any `*.zoom.us`;
 - any site you marked with "Always treat this site as private", next to the chip in Web. It applies to that exact host, is kept in the browser profile's extension storage, and pressing it again removes it. If Wingman cannot read those marks when the panel opens, it says so and treats every site as private until it can.
 

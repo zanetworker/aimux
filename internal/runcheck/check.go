@@ -12,6 +12,8 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -63,6 +65,12 @@ type Private struct {
 	// but never evidence that a word is ordinary, since they can echo what
 	// the planner sent.
 	FailedOutputs []string
+	// Resource is the names of the item the run's page shows (pageref: a
+	// GitHub owner and repo) and ResourceNumber its pull request or issue
+	// number, 0 for none. A query naming either, or repeating the number on
+	// its own, is refused; a public-names phrase still clears a name.
+	Resource       []string
+	ResourceNumber int
 }
 
 // Rejection is one refused query: its position in the planner's list and why.
@@ -99,6 +107,7 @@ var (
 // byte budget, so a rejected query never uses up the budget.
 func Check(queries []string, p Private) (accepted []string, rejected []Rejection) {
 	private, keys := shingles(p), privateKeys(p)
+	resource := phrases(p.Resource)
 	cands, public := nameCandidates(privateTexts(p), evidenceTexts(p)), append(append([][]string(nil), builtinPhrases...), phrases(parseNames(strings.Join(p.PublicNames, "\n")))...)
 	total := 0
 	for i, raw := range queries {
@@ -127,13 +136,14 @@ func Check(queries []string, p Private) (accepted []string, rejected []Rejection
 			if reason == "" {
 				reason = patternReason(q)
 			}
-			if reason == "" && (seenKey(q, keys) || seenKey(dec, keys)) {
+			if reason == "" && (seenKey(q, keys) || seenKey(dec, keys) || hasNumber(q, p.ResourceNumber) || hasNumber(dec, p.ResourceNumber)) {
 				reason = ReasonIssueKey
 			}
 			if reason == "" && (overlaps(q, private) || overlaps(dec, private)) {
 				reason = ReasonOverlap
 			}
-			if reason == "" && (namesPrivate(q, cands, public) || namesPrivate(dec, cands, public)) {
+			if reason == "" && (namesPrivate(q, cands, public) || namesPrivate(dec, cands, public) ||
+				namesResource(q, resource, public) || namesResource(dec, resource, public)) {
 				reason = ReasonPrivateName
 			}
 		}
@@ -153,6 +163,46 @@ func Check(queries []string, p Private) (accepted []string, rejected []Rejection
 		total += len(q)
 	}
 	return accepted, rejected
+}
+
+// hasNumber reports n in q as a number of its own (optionally after "#"),
+// not part of a longer number, a word or a dotted version ("1.123"). 0
+// never matches.
+func hasNumber(q string, n int) bool {
+	if n <= 0 {
+		return false
+	}
+	re := regexp.MustCompile(`(?:^|[^\p{L}\p{N}_.])#?` + strconv.Itoa(n) + `(?:$|[^\p{L}\p{N}_.]|\.(?:$|\s))`)
+	return re.MatchString(q)
+}
+
+// namesResource reports whether q holds one of the resource's names as a
+// whole phrase that no single public phrase covers: one occurrence of one
+// public phrase must span the whole name, so partial phrases (even several
+// that together cover it) never clear it.
+func namesResource(q string, resource, public [][]string) bool {
+	w := words(q)
+	for _, r := range resource {
+		for i := 0; i+len(r) <= len(w); i++ {
+			if slices.Equal(w[i:i+len(r)], r) && !coveredByOne(w, i, i+len(r), public) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// coveredByOne reports whether one occurrence in w of one public phrase
+// spans all of w[from:to].
+func coveredByOne(w []string, from, to int, public [][]string) bool {
+	for _, p := range public {
+		for j := max(0, to-len(p)); j <= from && j+len(p) <= len(w); j++ {
+			if slices.Equal(w[j:j+len(p)], p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // normalize is NFKC with look-alike dots and dashes folded to ASCII and
