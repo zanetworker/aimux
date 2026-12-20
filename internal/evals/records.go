@@ -150,8 +150,8 @@ func (f Fix) Validate() error {
 		if f.CaseKey != nil {
 			bad("a pattern fix has a case_key; it answers a failure type")
 		}
-		if f.FailureType == "" {
-			bad("a pattern fix names no failure_type")
+		if !typePattern.MatchString(f.FailureType) {
+			bad("a pattern fix's failure_type %q is not a failure type id", f.FailureType)
 		}
 		if f.Status == StatusVerified || f.Status == StatusRegressed {
 			bad("status %q needs a case's replay, and a pattern fix has none", f.Status)

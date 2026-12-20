@@ -365,3 +365,41 @@ func TestWritePatterns(t *testing.T) {
 		t.Errorf("empty: %q", empty.String())
 	}
 }
+
+// More loop edges: no unreadable note when every line read; a typed error shows its type and the count starts at
+// 1; with no types, t keeps the same correction (the next answer decides it); 0 is not a listed type; a type a keep
+// promotes is offered at the next t; types --json is the list.
+func TestReviewLoop_MoreEdges(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	a, b := someCorrection("s1", now.Add(-time.Hour)), someCorrection("s2", now)
+	proposed := "new:claims_unseen_output"
+	a.FailureType = &proposed
+	if _, err := store.AppendCorrections([]evals.Correction{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	// t with no types, then y keeps a (promoting its type); on b, t lists the new type, 0 is refused.
+	if err := reviewLoop(strings.NewReader("t\ny\nt\n0\nq\n"), &out, store, controller.CorrectionList{Items: []evals.Correction{a, b}},
+		evals.FailureTypes{}, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	o := out.String()
+	for _, want := range []string{"1 of 2", "new:claims_unseen_output", "2 of 2", "invisible_output", "1 claims_unseen_output", "not a listed type"} {
+		if !strings.Contains(o, want) {
+			t.Errorf("missing %q:\n%s", want, o)
+		}
+	}
+	if strings.Contains(o, "could not be read") {
+		t.Errorf("an unreadable note with nothing unreadable:\n%s", o)
+	}
+	reviews, _, _ := store.Reviews()
+	if l := evals.LatestReviews(reviews); l[a.CaseKey].Verdict != evals.VerdictKeep || len(l) != 1 {
+		t.Errorf("reviews %+v; want only a kept", l)
+	}
+	var j strings.Builder
+	types, _ := store.FailureTypes()
+	if err := writeTypesAs(&j, types, true); err != nil || !strings.Contains(j.String(), `"claims_unseen_output"`) {
+		t.Errorf("types json: %v %s", err, j.String())
+	}
+}

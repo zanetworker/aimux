@@ -129,6 +129,11 @@ func (s Store) appendLines(path string, lines [][]byte) error {
 		}
 	}
 	for _, line := range lines {
+		if len(line) > maxLine {
+			return fmt.Errorf("a record of %d bytes is longer than the reader takes (%d)", len(line), maxLine)
+		}
+	}
+	for _, line := range lines {
 		if _, err := f.Write(append(line, '\n')); err != nil {
 			return err
 		}

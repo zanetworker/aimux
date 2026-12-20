@@ -89,3 +89,10 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - P2: failure-type overrides validated; preferences grouped together in the queue; unreadable lines said before review starts; with no types, `t` says so; read errors returned; `--json` refused; the guide says only what this release does.
 - Mutation survivors pinned: the header count, the preference label, type numbering and its bound, a kind kept after a keep.
 - Left open: P3, the partial append count on a write failure.
+
+## Evals view plan, Tasks 1-2 review round 2 (the last), fixed
+
+- P1: a proposed type is added before the keep is recorded, so a failed addition records nothing and can be retried.
+- P2: retyping a kept correction to `new:<name>` adds the type; a preference's proposed type is not added; types added during a review are offered at the next `t`; with no types, `t` keeps the same correction; `aimux evals types --json`; pattern fixes validate their type id; records longer than the reader takes are refused on write.
+- Mutation survivors pinned and checked by hand (5 of 5 caught).
+- Left open: P3, pointing unreadable-record warnings at a command that names the lines.

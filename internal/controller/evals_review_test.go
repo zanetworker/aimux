@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -164,5 +165,53 @@ func TestReviewQueue_ShowsReviewedTypeAndGroupsPreferences(t *testing.T) {
 		"s2:verify_before_concluding:preference"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("queue\n got %v\nwant %v", got, want)
+	}
+}
+
+// Promotion happens before the decision is recorded, so a failed promotion records nothing and can be retried;
+// retyping a kept correction to new:<name> promotes it; a preference's proposed type is not promoted.
+func TestReview_PromotionEdges(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store, cs := reviewFixture(t, now)
+	// A type file that cannot be written: promotion fails, and no review is recorded.
+	proposed := cs[3]
+	ft := "new:claims_unseen_output"
+	proposed.FailureType, proposed.CaseKey, proposed.SessionID = &ft, evals.CaseKey("s5", "2", 0), "s5"
+	if _, err := store.AppendCorrections([]evals.Correction{proposed}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(store.Dir, "failure-types.json"), 0o700); err != nil { // a folder where the file goes
+		t.Fatal(err)
+	}
+	if err := Review(store, proposed.CaseKey, evals.VerdictKeep, nil, nil, now); err == nil {
+		t.Fatal("a failed promotion was not reported")
+	}
+	if r, _, _ := store.Reviews(); len(r) != 0 {
+		t.Fatalf("a keep was recorded though its type was not added: %+v", r)
+	}
+	_ = os.Remove(filepath.Join(store.Dir, "failure-types.json"))
+	if err := Review(store, proposed.CaseKey, evals.VerdictKeep, nil, nil, now); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	// Retyping a kept correction to a proposed type promotes it.
+	if err := Review(store, cs[0].CaseKey, evals.VerdictKeep, nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	other := "new:skips_the_tests"
+	if err := Review(store, cs[0].CaseKey, evals.VerdictRetype, &other, nil, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// A preference with a proposed type is kept without promoting the type.
+	pref, prefType := cs[1], "new:likes_tables"
+	pref.FailureType, pref.Kind, pref.CaseKey, pref.SessionID = &prefType, evals.KindPreference, evals.CaseKey("s6", "2", 0), "s6"
+	if _, err := store.AppendCorrections([]evals.Correction{pref}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Review(store, pref.CaseKey, evals.VerdictKeep, nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	types, _ := store.FailureTypes()
+	if !types.Has("claims_unseen_output") || !types.Has("skips_the_tests") || types.Has("likes_tables") {
+		t.Errorf("types %+v", types.Types)
 	}
 }

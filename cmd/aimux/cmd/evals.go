@@ -361,7 +361,8 @@ func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.
 			retErr = fmt.Errorf("read your answer: %w", err)
 		}
 	}()
-	for i, c := range list.Items {
+	for i := 0; i < len(list.Items); i++ {
+		c := list.Items[i]
 		var b strings.Builder
 		ft := "-"
 		if c.FailureType != nil {
@@ -388,8 +389,16 @@ func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.
 		case "x":
 			err = controller.Review(store, c.CaseKey, evals.VerdictDrop, nil, nil, now())
 		case "t":
+			if fresh, err := store.FailureTypes(); err == nil {
+				for _, ft := range fresh.Types { // a keep earlier in this review may have added one
+					if !types.Has(ft.ID) {
+						types.Types = append(types.Types, ft)
+					}
+				}
+			}
 			if len(types.Types) == 0 {
 				_, _ = fmt.Fprintln(out, "  No failure types yet; keeping a correction with a proposed type (new:<name>) adds one.")
+				i-- // the same correction again
 				continue
 			}
 			for n, t := range types.Types {
@@ -430,9 +439,19 @@ func newEvalsTypesCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeTypes(cmd.OutOrStdout(), types)
+			return writeTypesAs(cmd.OutOrStdout(), types, jsonOutput)
 		},
 	}
+}
+
+// writeTypesAs prints the failure types, or the list as JSON.
+func writeTypesAs(w io.Writer, types evals.FailureTypes, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(types)
+	}
+	return writeTypes(w, types)
 }
 
 // writeTypes prints the failure types, one per line with its description, plain.

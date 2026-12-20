@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -10,11 +11,13 @@ import (
 
 // Review records one decision of the owner's on a correction: keep, drop, or retype (a new failure type, a new
 // kind, or both). The TUI's Evals view and `aimux evals review` call this; the dashboard reads only.
-// Keeping a correction whose type the detector proposed (new:<name>) adds <name> to aimux's failure-type list.
+// When the decision leaves an error kept with a type the detector proposed (new:<name>), <name> is added to aimux's
+// failure-type list first, so a failure there records nothing and the decision can simply be made again.
 func Review(store evals.Store, caseKey, verdict string, failureType, kind *string, now time.Time) error {
-	if err := store.AppendReview(evals.Review{Schema: evals.ReviewSchema, CaseKey: caseKey, Verdict: verdict,
-		FailureType: failureType, Kind: kind, At: now, By: "owner"}); err != nil {
-		return err
+	review := evals.Review{Schema: evals.ReviewSchema, CaseKey: caseKey, Verdict: verdict, FailureType: failureType,
+		Kind: kind, At: now, By: "owner"}
+	if err := review.Validate(); err != nil {
+		return fmt.Errorf("review of %s: %w", caseKey, err)
 	}
 	all, _, err := store.Corrections()
 	if err != nil {
@@ -24,21 +27,22 @@ func Review(store evals.Store, caseKey, verdict string, failureType, kind *strin
 	if err != nil {
 		return err
 	}
-	latest := evals.LatestReviews(reviews)
+	latest := evals.LatestReviews(append(reviews, review))
 	for _, c := range all {
 		if c.CaseKey != caseKey {
 			continue
 		}
-		got, ft, _ := ReviewState(c, latest)
-		if got != evals.VerdictKeep || ft == nil {
-			return nil
+		got, ft, k := ReviewState(c, latest)
+		if got == evals.VerdictKeep && ft != nil && k != evals.KindPreference {
+			if name, proposed := strings.CutPrefix(*ft, "new:"); proposed {
+				if err := store.AddFailureType(evals.FailureType{ID: name, Description: "proposed by the detector, kept " + now.Format("2006-01-02")}); err != nil {
+					return fmt.Errorf("add the proposed type %s: %w", name, err)
+				}
+			}
 		}
-		if name, proposed := strings.CutPrefix(*ft, "new:"); proposed {
-			return store.AddFailureType(evals.FailureType{ID: name, Description: "proposed by the detector, kept " + now.Format("2006-01-02")})
-		}
-		return nil
+		break
 	}
-	return nil
+	return store.AppendReview(review)
 }
 
 // ReviewState is a correction as the owner's reviews leave it: the verdict ("" while it is new), and the failure

@@ -3,6 +3,7 @@ package evals
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,5 +63,19 @@ func TestStore_FailureTypesAndFixes(t *testing.T) {
 	fixes, problems, err := s.Fixes()
 	if err != nil || len(fixes) != 1 || len(problems) != 0 {
 		t.Errorf("fixes %+v, %q, %v", fixes, problems, err)
+	}
+}
+
+// A pattern fix's failure type must be an id; a record longer than the reader takes is refused on write.
+func TestFix_PatternTypeAndLength(t *testing.T) {
+	bad := patternFix(StatusApplied)
+	bad.FailureType = "Not An Id"
+	if err := bad.Validate(); err == nil {
+		t.Error("a bad failure type accepted")
+	}
+	long := patternFix(StatusApplied)
+	long.Text = strings.Repeat("x", maxLine+1)
+	if err := (Store{Dir: t.TempDir()}).AppendFix(long); err == nil {
+		t.Error("a line the reader would skip was written")
 	}
 }
