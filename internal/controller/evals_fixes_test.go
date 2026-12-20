@@ -2,6 +2,8 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -319,5 +321,37 @@ func TestFixes_ReviewRound1(t *testing.T) {
 	}
 	if page.Projects != 1 || page.Unreadable != 1 {
 		t.Errorf("projects %d unreadable %d; want 1 and 1", page.Projects, page.Unreadable)
+	}
+}
+
+// A type in aimux's list is a type even before any correction carries it; the page counts unreadable lines of
+// corrections, fixes and notes together; a write that fails is reported as the failure, not as a change meanwhile.
+func TestFixes_KnownTypeUnreadableAndWriteError(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if err := s.AddFailureType(evals.FailureType{ID: "listed_type", Description: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadFixPage(s, "listed_type", now); err != nil {
+		t.Errorf("a listed type with no corrections: %v", err)
+	}
+	appendRaw(t, s.Dir+"/notes.jsonl", `{"schema":"note/v1","broken"}`)
+	appendRaw(t, s.Dir+"/fixes.jsonl", `{"schema":"fix/v1","broken"}`)
+	appendRaw(t, s.Dir+"/corrections.jsonl", `{"schema":"correction/v1","broken"}`)
+	page, err := ReadFixPage(s, "listed_type", now)
+	if err != nil || page.Unreadable != 3 {
+		t.Errorf("unreadable %d, err %v; want 3", page.Unreadable, err)
+	}
+	w := patternStore(t)
+	if err := w.AppendFix(proposal("p1", now.Add(-time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(w.Dir+"/fixes.jsonl", 0o400); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(w.Dir+"/fixes.jsonl", 0o600) }()
+	err = SetFixStatus(w, "p1", evals.StatusApproved, nil, nil, now)
+	if err == nil || errors.Is(err, ErrFixNotOpen) {
+		t.Errorf("a failed write: %v, want the write's own error", err)
 	}
 }

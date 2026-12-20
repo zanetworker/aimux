@@ -1,6 +1,7 @@
 package evals
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,5 +119,81 @@ func TestAppendFixIf(t *testing.T) {
 	got, problems, _ := s.Fixes()
 	if len(got) != 2 || got[1].FixID != "f3" || len(problems) != 1 {
 		t.Errorf("fixes %d, problems %q; want f1, f3 and one torn line", len(got), problems)
+	}
+}
+
+// sized is a valid fix whose JSON line is exactly n bytes.
+func sized(t *testing.T, n int) (Fix, []byte) {
+	t.Helper()
+	f := Fix{Schema: FixSchema, FixID: "big", Kind: KindPattern, FailureType: "scope_to_what_was_given",
+		Target: Target{Type: "rule", Path: "/r.md"}, Status: StatusProposed, At: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC), By: "owner"}
+	f.Text = "x"
+	base, _ := json.Marshal(f)
+	f.Text = strings.Repeat("x", n-len(base)+1)
+	line, _ := json.Marshal(f)
+	if len(line) != n {
+		t.Fatalf("built a %d-byte line, want %d", len(line), n)
+	}
+	return f, line
+}
+
+// FixHistory: valid fixes read; every other non-empty line is unreadable with its line number, its ids decoded
+// when it is whole JSON (escapes included) and its raw text when it is not; a line one byte past the reader's limit
+// is unreadable even though it is a valid fix, and a line exactly at the limit is read.
+func TestFixHistory(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	_, atLimit := sized(t, maxLine)
+	_, overLimit := sized(t, maxLine+1)
+	good := `{"schema":"fix/v1","fix_id":"g1","kind":"pattern","case_key":null,"failure_type":"scope_to_what_was_given","target":{"type":"rule","path":"/r.md"},"text":"x","status":"proposed","at":"2026-12-20T10:00:00Z","by":"owner","evidence":{"commit":null,"run_id":null}}`
+	content := strings.Join([]string{
+		good, // 1: read
+		`{"schema":"fix/v1","fix_id":"\u0070\u0031","status":"x"}`, // 2: whole JSON, not a fix
+		"",                                      // 3: blank, skipped
+		`{"schema":"fix/v1","fix_id":"p1","sta`, // 4: torn
+		string(atLimit),                         // 5: read
+		string(overLimit),                       // 6: too long
+	}, "\n") + "\n"
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir, "fixes.jsonl"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all, unreadable, err := s.FixHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 || all[0].FixID != "g1" || all[1].FixID != "big" {
+		t.Errorf("read %d fixes, want g1 and the one at the limit", len(all))
+	}
+	if len(unreadable) != 3 {
+		t.Fatalf("unreadable %+v, want lines 2, 4 and 6", unreadable)
+	}
+	u2, u4, u6 := unreadable[0], unreadable[1], unreadable[2]
+	if u2.Line != 2 || u2.FixID != "p1" || u2.Raw != "" {
+		t.Errorf("line 2: %+v, want id p1 decoded and no raw text", u2)
+	}
+	if u4.Line != 4 || u4.FixID != "" || !strings.Contains(u4.Raw, `"p1"`) {
+		t.Errorf("line 4: %+v, want the torn text kept raw", u4)
+	}
+	if u6.Line != 6 || u6.FixID != "big" {
+		t.Errorf("line 6: %+v, want the over-long line unreadable with its id", u6)
+	}
+	if _, u, _ := (Store{Dir: t.TempDir()}).FixHistory(); u != nil {
+		t.Error("no file read as unreadable lines")
+	}
+}
+
+// appendIf takes a line exactly at the reader's limit and refuses one byte more.
+func TestAppendFixIf_SizeLimit(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	always := func(map[string]Fix, []Fix, []Unreadable) bool { return true }
+	f, _ := sized(t, maxLine)
+	if wrote, err := s.AppendFixIf(f, always); err != nil || !wrote {
+		t.Errorf("a line at the limit: wrote %v, err %v", wrote, err)
+	}
+	g, _ := sized(t, maxLine+1)
+	if _, err := s.AppendFixIf(g, always); err == nil {
+		t.Error("a line past the limit was written")
 	}
 }

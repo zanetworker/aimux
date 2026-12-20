@@ -276,6 +276,10 @@ func TestFix_ProposalRules(t *testing.T) {
 			f.Hook = &Hook{Trigger: "PreToolUse Write", FalsePositives: "quotes"}
 		}, "hook"},
 		{"a change with no path", func(f *Fix) { f.Changes = []Change{{Target: Target{Type: "rule"}, Text: "x"}} }, "change"},
+		{"a change of an unknown type", func(f *Fix) { f.Changes = []Change{{Target: Target{Type: "wiki", Path: "/p"}, Text: "x"}} }, "change 1"},
+		{"a second change with no text", func(f *Fix) {
+			f.Changes = []Change{{Target: Target{Type: "rule", Path: "/a"}, Text: "x"}, {Target: Target{Type: "rule", Path: "/b"}}}
+		}, "change 2"},
 		{"applied without when", func(f *Fix) { f.Status = StatusApplied }, "applied"},
 		{"applied without what changed", func(f *Fix) { f.Status = StatusApplied; f.Applied = &Applied{At: at} }, "what changed"},
 		{"applied with what changed", func(f *Fix) { f.Status = StatusApplied; f.Applied = &Applied{At: at, What: "added the rule"} }, ""},
