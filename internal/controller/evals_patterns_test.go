@@ -265,11 +265,11 @@ func TestPatternSentence(t *testing.T) {
 		want []string
 	}{
 		{Pattern{ID: "dont_overstate", All: 41, New: 31, Fixes: []PatternFix{{At: at, Where: "/x/skills/humanizer/SKILL.md", Since: 30}}},
-			[]string{"41 corrections in the last 30 days", "10 reviewed", "Its last fix (Dec 06, humanizer) has had 30 corrections since: it is not holding"}},
+			[]string{"41 corrections in the last 30 days", "10 reviewed", "Its last fix ("+at.Local().Format("Jan 02")+", humanizer) has had 30 corrections since: the mistake keeps coming back after it"}},
 		{Pattern{ID: "verify", All: 5, New: 0, Fixes: []PatternFix{{At: at, Where: "/x/hooks/verify.py", Since: 0}}},
 			[]string{"5 corrections", "all reviewed", "no corrections since"}},
 		{Pattern{ID: "scope", All: 1, New: 1}, []string{"1 correction in", "none reviewed yet", "No fix recorded for it yet"}},
-		{Pattern{ID: PatternUntyped, All: 9, New: 9}, []string{"no type yet", "aimux evals sort"}},
+		{Pattern{ID: PatternUntyped, All: 9, New: 9}, []string{"no type yet", "Enter, then t", "aimux evals sort"}},
 	}
 	for _, c := range cases {
 		got := PatternSentence(c.p, "the last 30 days")

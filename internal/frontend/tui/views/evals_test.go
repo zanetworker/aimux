@@ -46,9 +46,9 @@ func TestEvalsView_Patterns(t *testing.T) {
 	out := newEvalsTestView(120, 30).View()
 	// Plain words: the window as a reader says it, corrections and how many wait for review, a REVIEWED progress
 	// column, and a sentence under the table about the selected row.
-	for _, want := range []string{"EVALS", "last 30 days (w)", "9 corrections", "4 to review (r)", "PATTERN", "CORRECTIONS", "REVIEWED",
+	for _, want := range []string{"EVALS", "last 30 days (w)", "9 corrections", "4 not reviewed", "PATTERN", "CORRECTIONS", "REVIEWED",
 		"3/6", "13 WEEKS", "FIX", "❯ verify_before_concluding", "applied · 1 since", "2h ago", "scope_to_what_was_given", "none",
-		"(no type yet)", "6 corrections in the last 30 days, 3 reviewed", "has had 1 correction since: it is not holding"} {
+		"(no type yet)", "6 corrections in the last 30 days, 3 reviewed", "has had 1 correction since: the mistake keeps coming back after it"} {
 		if !strings.Contains(strings.Join(strings.Fields(out), " "), want) { // the sentence may wrap
 			t.Errorf("missing %q:\n%s", want, out)
 		}
@@ -239,5 +239,19 @@ func TestEvalsView_ProposedType(t *testing.T) {
 	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{c}}, map[string]evals.Review{c.CaseKey: {By: "owner", Verdict: evals.VerdictKeep}})
 	if strings.Contains(v.View(), "(proposed)") {
 		t.Errorf("a confirmed type still marked proposed:\n%s", v.View())
+	}
+}
+
+// On a short screen the selected pattern stays visible above the sentence.
+func TestEvalsView_SelectedVisibleOnShortScreen(t *testing.T) {
+	v := newEvalsTestView(120, 9)
+	r := evalsReport()
+	for i := range 12 {
+		r.Patterns = append(r.Patterns, controller.Pattern{ID: fmt.Sprintf("type_%02d", i), Label: fmt.Sprintf("type_%02d", i), All: 1, New: 1})
+	}
+	v.SetPatterns(r)
+	v.Bottom()
+	if out := v.View(); !strings.Contains(out, "❯ type_11") {
+		t.Errorf("the selected last pattern is off a 9-line screen:\n%s", out)
 	}
 }

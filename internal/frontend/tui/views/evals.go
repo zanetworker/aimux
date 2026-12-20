@@ -62,7 +62,6 @@ func (v *EvalsView) DetailOffset() int           { return v.detail }
 func (v *EvalsView) Picking() bool               { return v.picking != nil }
 func (v *EvalsView) PatternID() string           { return v.pattern.ID }
 func (v *EvalsView) CycleWindow()                { v.window = (v.window + 1) % len(evalsWindows) }
-func (v *EvalsView) windowLabel() string         { return evalsWindows[v.window].label }
 
 // SetPatterns takes a reading of the patterns, keeping the selection on the same pattern when it is still there.
 func (v *EvalsView) SetPatterns(r controller.PatternReport) {
@@ -243,7 +242,8 @@ func (v *EvalsView) View() string {
 
 func (v *EvalsView) patternLines() []string {
 	r := v.report
-	head := fmt.Sprintf("EVALS · %s (w) · %d corrections · %d to review (r)", v.windowWords(), r.Total, r.New)
+	// The counts are the window's; r opens every correction not reviewed yet, whatever its age.
+	head := fmt.Sprintf("EVALS · %s (w) · %d corrections · %d not reviewed · r: review queue", v.windowWords(), r.Total, r.New)
 	lines := []string{healthTitleStyle.Render(head), ""}
 	if len(r.Patterns) == 0 {
 		lines = append(lines, healthDimStyle.Render("  No corrections in this window. aimux evals detect reads your finished sessions and records where you corrected the agent."))

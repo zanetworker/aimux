@@ -300,7 +300,7 @@ func PatternSentence(p Pattern, window string) string {
 	}
 	switch {
 	case p.ID == PatternUntyped:
-		b.WriteString("These have no type yet: aimux evals sort proposes one, t sets it.")
+		b.WriteString("These have no type yet: open them (Enter, then t on each) or let aimux evals sort propose one.")
 	case p.ID == PatternPreferences:
 		b.WriteString("Preferences: how you like things done, not mistakes.")
 	case len(p.Fixes) == 0:
@@ -315,7 +315,7 @@ func PatternSentence(p Pattern, window string) string {
 			if f.Since == 1 {
 				since = "correction"
 			}
-			fmt.Fprintf(&b, "Its last fix (%s, %s) has had %d %s since: it is not holding.", f.At.Local().Format("Jan 02"), where, f.Since, since)
+			fmt.Fprintf(&b, "Its last fix (%s, %s) has had %d %s since: the mistake keeps coming back after it.", f.At.Local().Format("Jan 02"), where, f.Since, since)
 		}
 	}
 	return b.String()
