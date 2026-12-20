@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/task"
 )
 
@@ -31,13 +32,23 @@ var (
 	taskSummaryLabel = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E5E7EB"))
 )
 
-// TasksView renders a table of tasks from both K8s and local sources.
+// TasksView shows the tasks from both sources: the task queue on this machine (aimux tasks) first, then the tasks
+// of the Kubernetes agents when that environment is on. The cursor runs over both; a queue task's screen shows
+// beside the list when there is room, and Enter opens it alone.
 type TasksView struct {
-	tasks    []task.Task
-	cursor   int
+	tasks    []task.Task // the Kubernetes agents' tasks
+	cursor   int         // over the queue's rows, then the Kubernetes rows
 	width    int
 	height   int
-	selected *task.Task // currently highlighted task
+	selected *task.Task // the highlighted Kubernetes task; nil on a queue row
+
+	queue   []task.Task       // this machine's task queue
+	words   map[string]string // each queue task's status word, by id
+	k8sOn   bool              // the Kubernetes section shows even when empty
+	detail  *controller.TaskDetail
+	open    bool // the selected queue task's screen fills the view
+	scroll  int  // the first line of the open screen shown
+	homeDir string
 }
 
 // NewTasksView creates a new empty TasksView.
@@ -64,8 +75,8 @@ func (v *TasksView) SetTasks(tasks []task.Task) {
 	v.tasks = sorted
 
 	// Clamp cursor.
-	if v.cursor >= len(v.tasks) {
-		v.cursor = max(0, len(v.tasks)-1)
+	if v.cursor >= v.rows() {
+		v.cursor = max(0, v.rows()-1)
 	}
 
 	// Update selected pointer.
@@ -85,12 +96,15 @@ func (v *TasksView) Selected() *task.Task {
 
 // HandleKey processes navigation keys. Returns true if the key was handled.
 func (v *TasksView) HandleKey(key string) bool {
-	if len(v.tasks) == 0 {
+	if v.open {
+		return v.scrollKey(key)
+	}
+	if v.rows() == 0 {
 		return false
 	}
 	switch key {
 	case "j", "down":
-		if v.cursor < len(v.tasks)-1 {
+		if v.cursor < v.rows()-1 {
 			v.cursor++
 			v.updateSelected()
 		}
@@ -106,15 +120,24 @@ func (v *TasksView) HandleKey(key string) bool {
 		v.updateSelected()
 		return true
 	case "G":
-		v.cursor = len(v.tasks) - 1
+		v.cursor = v.rows() - 1
 		v.updateSelected()
 		return true
 	}
 	return false
 }
 
-// View renders the full tasks table with summary line, header, and rows.
+// View renders the queue and the Kubernetes tasks, with the selected queue task's screen beside them when there
+// is room, or that screen alone once opened.
 func (v *TasksView) View() string {
+	if v.open {
+		return v.openView()
+	}
+	return v.listView()
+}
+
+// k8sTable renders the Kubernetes agents' tasks: summary line, header and rows.
+func (v *TasksView) k8sTable() string {
 	var b strings.Builder
 
 	// Summary line.
@@ -147,24 +170,11 @@ func (v *TasksView) View() string {
 		return b.String()
 	}
 
-	// Visible range (reserve 3 for summary + separator + header).
-	visibleHeight := v.height - 3
-	if visibleHeight < 1 {
-		visibleHeight = len(v.tasks)
-	}
-	start := 0
-	if v.cursor >= visibleHeight {
-		start = v.cursor - visibleHeight + 1
-	}
-	end := start + visibleHeight
-	if end > len(v.tasks) {
-		end = len(v.tasks)
-	}
-
-	for idx := start; idx < end; idx++ {
+	// Every row: listView keeps the selected one on screen.
+	for idx := range v.tasks {
 		row := v.renderRow(v.tasks[idx])
 
-		if idx == v.cursor {
+		if idx == v.cursor-len(v.queue) {
 			if lipgloss.Width(row) < v.width {
 				row += strings.Repeat(" ", v.width-lipgloss.Width(row))
 			}
@@ -216,7 +226,7 @@ func (v *TasksView) renderSummary() string {
 // renderRow renders a single task row.
 func (v *TasksView) renderRow(t task.Task) string {
 	icon := taskStatusIcon(t.Status)
-	prompt := truncate(t.Prompt, colTaskPrompt-1)
+	prompt := truncate(oneLine(t.Prompt), colTaskPrompt-1)
 	assignee := t.Assignee
 	if assignee == "" {
 		assignee = "(pending)"
@@ -312,8 +322,8 @@ func FormatTaskAge(created time.Time) string {
 
 // updateSelected sets the selected pointer based on cursor position.
 func (v *TasksView) updateSelected() {
-	if v.cursor >= 0 && v.cursor < len(v.tasks) {
-		v.selected = &v.tasks[v.cursor]
+	if i := v.cursor - len(v.queue); i >= 0 && i < len(v.tasks) {
+		v.selected = &v.tasks[i]
 	} else {
 		v.selected = nil
 	}

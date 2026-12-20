@@ -122,7 +122,7 @@ func TestEstimateTurnCost(t *testing.T) {
 			model:   "claude-sonnet-4-5",
 			tokIn:   1000,
 			tokOut:  500,
-			wantMin: 0.01,  // (1000*3 + 500*15) / 1M = 0.0105
+			wantMin: 0.01, // (1000*3 + 500*15) / 1M = 0.0105
 			wantMax: 0.012,
 		},
 		{

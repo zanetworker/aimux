@@ -121,12 +121,12 @@ type NewPickerView struct {
 // InfraHealth mirrors the provider HealthStatus for display.
 // Generic fields map to any backend (K8s, EC2, SSH, etc.).
 type InfraHealth struct {
-	Configured  bool
-	CoordOK     bool     // coordination layer (Redis, SQS, etc.)
-	CoordErr    string
-	ComputeOK   bool     // compute layer (K8s API, EC2 API, etc.)
-	ComputeErr  string
-	Workloads   []string // discovered workloads
+	Configured bool
+	CoordOK    bool // coordination layer (Redis, SQS, etc.)
+	CoordErr   string
+	ComputeOK  bool // compute layer (K8s API, EC2 API, etc.)
+	ComputeErr string
+	Workloads  []string // discovered workloads
 }
 
 // NewPickerConfig holds the parameters needed to create a NewPickerView.
@@ -134,7 +134,7 @@ type NewPickerConfig struct {
 	K8sEnabled bool
 	Providers  []ProviderSupport
 	Health     *InfraHealth     // nil when infra provider is not configured
-	RecentDirs []RecentDirEntry  // recent directories for session launcher
+	RecentDirs []RecentDirEntry // recent directories for session launcher
 }
 
 // DefaultProviderSupport returns the default support matrix.
@@ -187,7 +187,7 @@ func NewNewPickerView(cfg NewPickerConfig) *NewPickerView {
 		taskWhereOptions:    taskWhere,
 		taskProviders:       taskProviders,
 		providerSupport:     providers,
-		infraHealth:           cfg.Health,
+		infraHealth:         cfg.Health,
 	}
 }
 
@@ -665,7 +665,7 @@ func (v *NewPickerView) viewSession() string {
 	// Status / error line
 	b.WriteString("\n")
 	if v.statusMsg != "" {
-		b.WriteString(npStatusStyle.Render("  " + v.statusMsg) + "\n\n")
+		b.WriteString(npStatusStyle.Render("  "+v.statusMsg) + "\n\n")
 	}
 	b.WriteString(npHintStyle.Render("↑↓:field  ←→:option  Enter:launch  Esc:back"))
 	return b.String()
@@ -717,7 +717,7 @@ func (v *NewPickerView) viewTask() string {
 	// Status / error line
 	b.WriteString("\n")
 	if v.statusMsg != "" {
-		b.WriteString(npStatusStyle.Render("  " + v.statusMsg) + "\n\n")
+		b.WriteString(npStatusStyle.Render("  "+v.statusMsg) + "\n\n")
 	}
 	b.WriteString(npHintStyle.Render("↑↓:field  ←→:option  Enter:launch  Esc:back"))
 	return b.String()

@@ -11,8 +11,8 @@ import (
 var (
 	teamHeaderStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#7C3AED"))
 	memberStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB"))
-	agentTypeStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
-	teamMutedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
+	agentTypeStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
+	teamMutedStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
 )
 
 // TeamsView renders the teams overview.

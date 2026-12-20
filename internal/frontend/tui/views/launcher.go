@@ -1,10 +1,10 @@
 package views
 
 import (
-	"slices"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -118,34 +118,34 @@ type LauncherView struct {
 	filterText  string
 
 	// Options selection
-	models       []string
-	modelCursor  int
-	modes        []string
-	modeCursor   int
-	runtimes     []string
-	runtimeCursor int
-	executions    []string
-	executionCursor int
-	shells        []string
-	shellCursor   int
-	sessionMgrs   []string
+	models           []string
+	modelCursor      int
+	modes            []string
+	modeCursor       int
+	runtimes         []string
+	runtimeCursor    int
+	executions       []string
+	executionCursor  int
+	shells           []string
+	shellCursor      int
+	sessionMgrs      []string
 	sessionMgrCursor int
 	// The profile choice: "none" first, then the profiles that start on this machine.
 	profiles          []controller.ProfileInfo // on this machine
 	sandboxProfiles   []controller.ProfileInfo // in a sandbox environment
 	sandboxEnvs       []string
-	profileCursor     int // 0: none
+	profileCursor     int  // 0: none
 	modeChosen        bool // the owner moved the Permissions choice, so a profile no longer sets it
 	defaultModeCursor int  // where Permissions starts: the owner's default mode
-	otelEnabled   bool // toggle for OTEL tracing on spawned session
-	otelAvailable bool // true if OTEL receiver is running
-	optionField   int  // 0=model, 1=permissions, 2=environment (or runtime), 3=execution, 4=shell, 5=session, 6=otel
-	providerOpts map[string]ProviderOptions
-	defaultMode  string // configured default mode (persists across provider switches)
+	otelEnabled       bool // toggle for OTEL tracing on spawned session
+	otelAvailable     bool // true if OTEL receiver is running
+	optionField       int  // 0=model, 1=permissions, 2=environment (or runtime), 3=execution, 4=shell, 5=session, 6=otel
+	providerOpts      map[string]ProviderOptions
+	defaultMode       string // configured default mode (persists across provider switches)
 
 	// Environment selection (replaces Runtime when >1 environment configured)
-	environments []string            // named environments from config
-	envHealth    map[string]string   // env name → health status
+	environments []string          // named environments from config
+	envHealth    map[string]string // env name → health status
 	envCursor    int
 
 	// Named agent configs (from agents.yaml)
@@ -157,10 +157,10 @@ type LauncherView struct {
 
 // AgentConfigEntry is a named agent config displayed in the launcher.
 type AgentConfigEntry struct {
-	Name     string
-	Runtime  string
-	Model    string
-	Prompt   string
+	Name    string
+	Runtime string
+	Model   string
+	Prompt  string
 }
 
 // ProviderOptions holds the models and modes for a specific provider.
@@ -189,11 +189,11 @@ type LauncherConfig struct {
 	SandboxProfiles []controller.ProfileInfo
 	// SandboxEnvironments are the environments that start a session in a sandbox (runtime "remote").
 	SandboxEnvironments []string
-	DefaultMode           string   // "default", "bypass", "plan", "acceptEdits", "dontAsk"
-	RemoteAvailable       bool              // true when OpenShell backend is configured and reachable
-	Environments          []string          // named environments from config (sorted, "local" first)
-	EnvironmentHealth     map[string]string  // env name → status ("ready", "unreachable", etc.)
-	AgentConfigs          []AgentConfigEntry // named agent configs from agents.yaml
+	DefaultMode         string             // "default", "bypass", "plan", "acceptEdits", "dontAsk"
+	RemoteAvailable     bool               // true when OpenShell backend is configured and reachable
+	Environments        []string           // named environments from config (sorted, "local" first)
+	EnvironmentHealth   map[string]string  // env name → status ("ready", "unreachable", etc.)
+	AgentConfigs        []AgentConfigEntry // named agent configs from agents.yaml
 }
 
 // NewLauncherView creates a new launcher overlay. providerOpts maps provider
@@ -288,32 +288,32 @@ func NewLauncherView(recentDirs []RecentDirEntry, providerOpts map[string]Provid
 	}
 
 	return &LauncherView{
-		state:            statePickProvider,
-		providers:        providers,
-		recentDirs:       recentDirs,
-		browsePath:       home,
-		models:           models,
-		modes:            modes,
-		modeCursor:       modeCursor,
-		runtimes:         runtimes,
-		runtimeCursor:    runtimeCursor,
-		executions:       executions,
-		executionCursor:  executionCursor,
-		shells:           shells,
-		shellCursor:      0,
-		sessionMgrs:      sessionMgrs,
-		sessionMgrCursor: sessionMgrCursor,
+		state:             statePickProvider,
+		providers:         providers,
+		recentDirs:        recentDirs,
+		browsePath:        home,
+		models:            models,
+		modes:             modes,
+		modeCursor:        modeCursor,
+		runtimes:          runtimes,
+		runtimeCursor:     runtimeCursor,
+		executions:        executions,
+		executionCursor:   executionCursor,
+		shells:            shells,
+		shellCursor:       0,
+		sessionMgrs:       sessionMgrs,
+		sessionMgrCursor:  sessionMgrCursor,
 		profiles:          lCfg.Profiles,
 		sandboxProfiles:   lCfg.SandboxProfiles,
 		sandboxEnvs:       lCfg.SandboxEnvironments,
 		defaultModeCursor: modeCursor,
-		otelAvailable:    otelAvailable,
-		otelEnabled:      otelAvailable,
-		providerOpts:     providerOpts,
-		defaultMode:      lCfg.DefaultMode,
-		environments:     environments,
-		envHealth:        lCfg.EnvironmentHealth,
-		agentConfigs:     lCfg.AgentConfigs,
+		otelAvailable:     otelAvailable,
+		otelEnabled:       otelAvailable,
+		providerOpts:      providerOpts,
+		defaultMode:       lCfg.DefaultMode,
+		environments:      environments,
+		envHealth:         lCfg.EnvironmentHealth,
+		agentConfigs:      lCfg.AgentConfigs,
 	}
 }
 
@@ -622,9 +622,13 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 	case "l", "right":
 		switch l.optionField {
 		case 0:
-			if l.modelCursor < len(l.models)-1 { l.modelCursor++ }
+			if l.modelCursor < len(l.models)-1 {
+				l.modelCursor++
+			}
 		case 1:
-			if l.modeCursor < len(l.modes)-1 { l.modeCursor++ }
+			if l.modeCursor < len(l.modes)-1 {
+				l.modeCursor++
+			}
 			l.modeChosen = true
 		case optionProfile:
 			if l.profileCursor < len(l.offeredProfiles()) {
@@ -639,23 +643,35 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 					l.modeForProfile()
 				}
 			} else {
-				if l.runtimeCursor < len(l.runtimes)-1 { l.runtimeCursor++ }
+				if l.runtimeCursor < len(l.runtimes)-1 {
+					l.runtimeCursor++
+				}
 			}
 		case 3:
-			if l.executionCursor < len(l.executions)-1 { l.executionCursor++ }
+			if l.executionCursor < len(l.executions)-1 {
+				l.executionCursor++
+			}
 		case 4:
-			if l.shellCursor < len(l.shells)-1 { l.shellCursor++ }
+			if l.shellCursor < len(l.shells)-1 {
+				l.shellCursor++
+			}
 		case 5:
-			if l.sessionMgrCursor < len(l.sessionMgrs)-1 { l.sessionMgrCursor++ }
+			if l.sessionMgrCursor < len(l.sessionMgrs)-1 {
+				l.sessionMgrCursor++
+			}
 		case 6:
 			l.otelEnabled = !l.otelEnabled
 		}
 	case "h", "left":
 		switch l.optionField {
 		case 0:
-			if l.modelCursor > 0 { l.modelCursor-- }
+			if l.modelCursor > 0 {
+				l.modelCursor--
+			}
 		case 1:
-			if l.modeCursor > 0 { l.modeCursor-- }
+			if l.modeCursor > 0 {
+				l.modeCursor--
+			}
 			l.modeChosen = true
 		case optionProfile:
 			if l.profileCursor > 0 {
@@ -670,14 +686,22 @@ func (l *LauncherView) updateOptions(key string) tea.Cmd {
 					l.modeForProfile()
 				}
 			} else {
-				if l.runtimeCursor > 0 { l.runtimeCursor-- }
+				if l.runtimeCursor > 0 {
+					l.runtimeCursor--
+				}
 			}
 		case 3:
-			if l.executionCursor > 0 { l.executionCursor-- }
+			if l.executionCursor > 0 {
+				l.executionCursor--
+			}
 		case 4:
-			if l.shellCursor > 0 { l.shellCursor-- }
+			if l.shellCursor > 0 {
+				l.shellCursor--
+			}
 		case 5:
-			if l.sessionMgrCursor > 0 { l.sessionMgrCursor-- }
+			if l.sessionMgrCursor > 0 {
+				l.sessionMgrCursor--
+			}
 		case 6:
 			l.otelEnabled = !l.otelEnabled
 		}

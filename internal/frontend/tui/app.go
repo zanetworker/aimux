@@ -205,6 +205,11 @@ type App struct {
 
 	// Tasks view
 	tasksView *views.TasksView
+	// taskHome is the home the task queue is kept under; queueSeq numbers its reads and queueShown is the newest
+	// one shown, so an older read never replaces it.
+	taskHome               string
+	queueSeq, queueShown   int
+	detailSeq, detailShown int // the same for the selected task's screen
 
 	// Plugin system
 	pluginExec       *plugin.Executor
@@ -362,6 +367,7 @@ func newApp(cfg config.Config, home, launchDir string, cachedAgents []agent.Agen
 		cfg:              cfg,
 		ctrl:             ctrl,
 		launchDir:        launchDir,
+		taskHome:         home,
 		otelStore:        aimuxotel.NewSpanStore(),
 		sandboxSync:      controller.NewSandboxSync(configDir),
 		environments:     envs,
@@ -571,6 +577,11 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if a.cfg.Remote.Backend == "openshell" {
 			cmds = append(cmds, a.checkOpenShellStatus)
+		}
+		if a.currentView == viewTasks { // the queue changes while a runner works
+			a.queueSeq++
+			detail := a.readQueueDetail(a.tasksView.SelectedQueueID()) // numbers the read on a, before a is returned
+			cmds = append(cmds, a.readQueue(a.queueSeq), detail)
 		}
 		return a, tea.Batch(cmds...)
 
@@ -783,6 +794,12 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case systemHealthMsg:
 		a.systemView.SetHealth(provider.SystemHealth(msg))
 		return a, nil
+
+	case queueBoardMsg:
+		return a.applyQueue(msg)
+
+	case queueDetailMsg:
+		return a.applyDetail(msg)
 
 	case profilesMsg:
 		a.profilesView.SetProfiles(msg)
@@ -1588,7 +1605,7 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "T":
 		if a.currentView == viewAgents {
-			return a.navigateTo(viewTasks, "Tasks")
+			return a.openTasks()
 		}
 	case "B":
 		if a.currentView == viewAgents {
@@ -1718,6 +1735,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if a.currentView == viewSystem && a.systemView.Back() {
 			return a, nil
 		}
+		if a.currentView == viewTasks && a.tasksView.DetailOpen() { // back to the list, not out of the view
+			a.tasksView.CloseDetail()
+			return a, nil
+		}
 		// Let logs view handle esc for its own filter/search mode first
 		if a.currentView == viewLogs && a.logsView != nil && a.logsView.HasActiveFilter() {
 			cmd := a.logsView.Update(msg)
@@ -1725,6 +1746,12 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return a.navigateBack()
 	case "enter", " ":
+		if a.currentView == viewTasks && msg.String() == "enter" {
+			if !a.tasksView.OpenDetail() && a.tasksView.SelectedQueueID() != "" {
+				a.statusHint = "Reading the task; Enter again in a moment"
+			}
+			return a, nil
+		}
 		// Enter on the System overview opens the page an item is on, or the session it names
 		if a.currentView == viewSystem && msg.String() == "enter" {
 			if session := a.systemView.Open(); session != "" {
@@ -1916,7 +1943,12 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	case viewTasks:
 		if a.tasksView != nil {
+			before := a.tasksView.SelectedQueueID()
 			a.tasksView.HandleKey(msg.String())
+			if after := a.tasksView.SelectedQueueID(); after != before {
+				cmd := a.readQueueDetail(after)
+				return a, cmd
+			}
 		}
 	case viewWaterfall:
 		switch msg.String() {
@@ -2046,7 +2078,7 @@ func (a App) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 		a2, _ := a.navigateTo(viewTeams, "Teams")
 		return a2, a.discoverTeams
 	case "tasks":
-		return a.navigateTo(viewTasks, "Tasks")
+		return a.openTasks()
 	case "costs":
 		return a.navigateTo(viewCosts, "Costs")
 	case "plugins":

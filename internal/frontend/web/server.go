@@ -95,6 +95,10 @@ func (s *Server) SetLedgerDir(dir string) { s.ledgerDir = dir }
 type MachineReaders struct {
 	// Services is the document `aimux status --json` prints.
 	Services    func(context.Context) (any, error)
+	// TaskList is the document `aimux tasks --json` prints; TaskScreen the one `aimux tasks get <id> --json` prints,
+	// store.ErrNotFound for an unknown task.
+	TaskList   func(context.Context) (any, error)
+	TaskScreen func(context.Context, string) (any, error)
 	ProxyDoctor func(context.Context) (controller.ProxyReport, error)
 	// Engines is the document `aimux engine list --json` prints: engines, roles and subagent definitions.
 	Engines func(context.Context) (any, error)
@@ -304,6 +308,8 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/services", s.handleServices)
 	mux.HandleFunc("GET /api/proxy/doctor", s.handleProxyDoctor)
 	mux.HandleFunc("GET /api/engines", s.handleEngines)
+	mux.HandleFunc("GET /api/queue/tasks", s.handleQueueTasks)
+	mux.HandleFunc("GET /api/queue/tasks/{id}", s.handleQueueTask)
 	mux.HandleFunc("GET /api/budgets", s.handleBudgets)
 	mux.HandleFunc("GET /api/models", s.handleModels)
 	mux.HandleFunc("GET /api/agents", s.handleAgents)

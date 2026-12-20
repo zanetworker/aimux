@@ -19,7 +19,7 @@ Agent List
   t                 Open trace viewer (full screen)
   w                 Open the timeline: every model and tool call on a clock, from the ledger
   c                 Cost dashboard
-  T                 Tasks view
+  T                 Tasks: the queue on this machine, and Kubernetes agents' tasks
   S                 Sessions browser (past sessions)
   M / H             System: what is worth a look, harnesses and sandboxes, services, proxy, engines
   R                 Profiles: every profile, what each means in plain words, how to start it

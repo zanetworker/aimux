@@ -611,7 +611,7 @@ func TestShortProject(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"/Users-test-aimux", "aimux"},                               // decoded path
+		{"/Users-test-aimux", "aimux"},                                   // decoded path
 		{"/Users-azaalouk-go-src-github-com-zanetworker-aimux", "aimux"}, // long encoded path
 		{"", "(unknown)"},
 	}

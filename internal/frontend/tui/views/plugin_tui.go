@@ -11,17 +11,17 @@ import (
 )
 
 var (
-	pluginTitleStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#5F87FF")).MarginBottom(1)
+	pluginTitleStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#5F87FF")).MarginBottom(1)
 	pluginSectionStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E5E7EB")).MarginTop(1)
-	pluginDescStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Italic(true)
-	pluginChipLabel   = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
-	pluginBarFill     = lipgloss.NewStyle().Foreground(lipgloss.Color("#37A3A3"))
+	pluginDescStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Italic(true)
+	pluginChipLabel    = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
+	pluginBarFill      = lipgloss.NewStyle().Foreground(lipgloss.Color("#37A3A3"))
 	pluginBarSecondary = lipgloss.NewStyle().Foreground(lipgloss.Color("#5E40BE"))
-	pluginListTitle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E5E7EB"))
-	pluginListSub     = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
-	pluginListBody    = lipgloss.NewStyle().Foreground(lipgloss.Color("#D1D5DB"))
-	pluginTagStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#F5921B"))
-	pluginNoData      = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Italic(true)
+	pluginListTitle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E5E7EB"))
+	pluginListSub      = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
+	pluginListBody     = lipgloss.NewStyle().Foreground(lipgloss.Color("#D1D5DB"))
+	pluginTagStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#F5921B"))
+	pluginNoData       = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Italic(true)
 )
 
 // PluginTUIView renders a plugin's panels in the terminal.
@@ -396,10 +396,10 @@ func pluginRenderList(raw json.RawMessage) string {
 
 // PluginPickerView renders a simple list of available plugins for selection.
 type PluginPickerView struct {
-	plugins  []plugin.Plugin
-	cursor   int
-	width    int
-	height   int
+	plugins []plugin.Plugin
+	cursor  int
+	width   int
+	height  int
 }
 
 // NewPluginPickerView creates a picker for selecting among multiple plugins.

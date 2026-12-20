@@ -864,11 +864,11 @@ func TestTasksRetry_ReleasesATaskItsRunnerLeft(t *testing.T) {
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "s", Model: "m", RunnerPID: gone.Process.Pid}); err != nil {
+	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "0f1e2d3c-4b5a-4697-8889-aabbccddeeff", Model: "m", RunnerPID: gone.Process.Pid}); err != nil {
 		t.Fatal(err)
 	}
 	live, _ := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 38, Title: "t", Kind: task.KindBug, Priority: task.P2})
-	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "s2", Model: "m", RunnerPID: os.Getpid()}); err != nil {
+	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "1f1e2d3c-4b5a-4697-8889-aabbccddeeff", Model: "m", RunnerPID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.Close()
@@ -904,4 +904,54 @@ func taskStatus(t *testing.T, env tasksEnv, id string) task.Status {
 	}
 	defer func() { _ = st.Close() }()
 	return statusOf(context.Background(), st, id)
+}
+
+// The dashboard's queue endpoints serve the documents aimux tasks --json and aimux tasks get --json print: the
+// same functions, so a page and a terminal cannot disagree.
+func TestTaskReaders_ServeWhatTheCommandsPrint(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	ctx := context.Background()
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 37, Title: "t", Kind: task.KindBug, Priority: task.P2}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	asJSON := func(v any) string {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	printed, err := runTasks(t, env, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := taskListReader(env)(ctx)
+	var rows []map[string]any
+	if err != nil || json.Unmarshal([]byte(printed), &rows) != nil || len(rows) != 1 || asJSON(listed) != asJSON(rows) {
+		t.Fatalf("the list reader serves %s, the command prints %s (%v)", asJSON(listed), printed, err)
+	}
+	id, _ := rows[0]["id"].(string)
+	printed, err = runTasks(t, env, "get", id, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen, err := taskScreenReader(env)(ctx, id)
+	var doc map[string]any
+	if err != nil || json.Unmarshal([]byte(printed), &doc) != nil || asJSON(screen) != asJSON(doc) {
+		t.Fatalf("the screen reader serves %s, the command prints %s (%v)", asJSON(screen), printed, err)
+	}
+	if _, err := taskScreenReader(env)(ctx, "t-nope"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("an unknown task: %v, want store.ErrNotFound", err)
+	}
+	empty := env
+	empty.Home = t.TempDir()
+	if doc, err := taskListReader(empty)(ctx); err != nil || asJSON(doc) != "[]" {
+		t.Errorf("a home with no tasks: %s, %v", asJSON(doc), err)
+	}
 }

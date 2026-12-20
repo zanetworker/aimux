@@ -1,12 +1,14 @@
-package cmd
+package taskscreen
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 
-	"github.com/mattn/go-runewidth"
 	"strings"
 	"testing"
+
+	"github.com/mattn/go-runewidth"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/diff"
@@ -51,7 +53,7 @@ func screenFixture() (controller.TaskDetail, []store.Review) {
 func TestWriteTaskDetail(t *testing.T) {
 	v, reviews := screenFixture()
 	var b strings.Builder
-	if err := writeTaskDetail(&b, v, taskScreen{width: 100}); err != nil {
+	if err := WriteDetail(&b, v, Options{Width: 100}); err != nil {
 		t.Fatal(err)
 	}
 	got := b.String()
@@ -83,14 +85,14 @@ func TestWriteTaskDetail(t *testing.T) {
 
 	// Every round's findings with --rounds.
 	b.Reset()
-	_ = writeTaskDetail(&b, v, taskScreen{width: 100, allRounds: true, reviews: reviews})
+	_ = WriteDetail(&b, v, Options{Width: 100, AllRounds: true, Reviews: reviews})
 	if strings.Count(b.String(), "Findings of round") != 3 || strings.Contains(b.String(), "--rounds") {
 		t.Errorf("--rounds:\n%s", b.String())
 	}
 
 	// Colour on a terminal: the status, P1 red, places and commands cyan, the change's lines green and red.
 	b.Reset()
-	_ = writeTaskDetail(&b, v, taskScreen{width: 100, color: true})
+	_ = WriteDetail(&b, v, Options{Width: 100, Color: true})
 	for _, want := range []string{"\x1b[33mneeds you\x1b[0m", "\x1b[31mP1\x1b[0m", "\x1b[36minternal/frontend/tui/app.go:1689\x1b[0m",
 		"\x1b[32m+119\x1b[0m", "\x1b[31m−13\x1b[0m", "\x1b[36maimux tasks retry t-510a994e1bdec236\x1b[0m", "\x1b[1mWhy\x1b[0m"} {
 		if !strings.Contains(b.String(), want) {
@@ -100,13 +102,13 @@ func TestWriteTaskDetail(t *testing.T) {
 
 	// A command too long for its line goes under its label, whole; the home folder reads as ~.
 	b.Reset()
-	_ = writeTaskDetail(&b, v, taskScreen{width: 60, homeDir: "/wt"})
+	_ = WriteDetail(&b, v, Options{Width: 60, HomeDir: "/wt"})
 	if !strings.Contains(b.String(), "  Finish it yourself, then retry for a review\n    cd ~/t-510a994e1bdec236\n") ||
 		!strings.Contains(b.String(), "Worktree  ~/t-510a994e1bdec236") {
 		t.Errorf("narrow: commands should go under their labels:\n%s", b.String())
 	}
 
-	if err := writeTaskDetail(failingWriter{}, v, taskScreen{}); err == nil {
+	if err := WriteDetail(failingWriter{}, v, Options{}); err == nil {
 		t.Error("a failed write was not reported")
 	}
 }
@@ -120,7 +122,7 @@ func TestWriteTaskList(t *testing.T) {
 		{ID: "t-0000000000000001", Repo: "zanetworker/aimux", Issue: 7, Kind: "chore", Priority: "p1", Status: task.StatusPending, Prompt: "Short"},
 	}
 	var b strings.Builder
-	_ = writeTaskList(&b, tasks, nil, 72, false)
+	_ = WriteList(&b, tasks, nil, 72, false)
 	want := `ID                  ISSUE  STATUS     PRI  KIND   TITLE
 t-510a994e1bdec236  #348   needs you  p2   bug    System view: footer…
 t-0000000000000001  #7     waiting    p1   chore  Short
@@ -129,19 +131,19 @@ t-0000000000000001  #7     waiting    p1   chore  Short
 		t.Errorf("got:\n%s\nwant:\n%s", b.String(), want)
 	}
 	b.Reset()
-	_ = writeTaskList(&b, tasks, nil, 0, false)
+	_ = WriteList(&b, tasks, nil, 0, false)
 	if !strings.Contains(b.String(), "while an action preview is open\n") {
 		t.Errorf("piped output cut a title:\n%s", b.String())
 	}
 	// Tasks of more than one repository name it.
 	tasks[1].Repo = "zanetworker/other"
 	b.Reset()
-	_ = writeTaskList(&b, tasks, nil, 0, false)
+	_ = WriteList(&b, tasks, nil, 0, false)
 	if !strings.Contains(b.String(), "zanetworker/aimux#348") || !strings.Contains(b.String(), "zanetworker/other#7") {
 		t.Errorf("two repositories:\n%s", b.String())
 	}
 	b.Reset()
-	_ = writeTaskList(&b, tasks[:1], nil, 120, true)
+	_ = WriteList(&b, tasks[:1], nil, 120, true)
 	if !strings.Contains(b.String(), "\x1b[33mneeds you\x1b[0m  p2") {
 		t.Errorf("coloured status misaligned or missing:\n%q", b.String())
 	}
@@ -157,7 +159,7 @@ func TestWriteTaskList_Narrow(t *testing.T) {
 		{ID: "t-0000000000000001", Repo: "zanetworker/other", Issue: 7, Kind: "chore", Priority: "p1", Status: task.StatusInProgress, Prompt: "Short"},
 	}
 	var b strings.Builder
-	if err := writeTaskList(&b, tasks, nil, 80, false); err != nil {
+	if err := WriteList(&b, tasks, nil, 80, false); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(b.String(), "KIND") || !strings.Contains(b.String(), "TITLE") {
@@ -169,20 +171,20 @@ func TestWriteTaskList_Narrow(t *testing.T) {
 		}
 	}
 	b.Reset()
-	_ = writeTaskList(&b, tasks, nil, 30, false)
+	_ = WriteList(&b, tasks, nil, 30, false)
 	if !strings.Contains(b.String(), "while an action preview is open") {
 		t.Errorf("30 columns: want the title whole rather than a sliver:\n%s", b.String())
 	}
 	defer func(was bool) { runewidth.DefaultCondition.EastAsianWidth = was }(runewidth.DefaultCondition.EastAsianWidth)
 	runewidth.DefaultCondition.EastAsianWidth = true // … takes two columns
 	b.Reset()
-	_ = writeTaskList(&b, tasks[:1], nil, 70, false)
+	_ = WriteList(&b, tasks[:1], nil, 70, false)
 	for _, line := range strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n") {
 		if w := runewidth.StringWidth(line); w > 70 {
 			t.Errorf("a two-column ellipsis: line of %d columns at 70:\n%s", w, line)
 		}
 	}
-	if err := writeTaskList(failingWriter{}, tasks, nil, 0, false); err == nil {
+	if err := WriteList(failingWriter{}, tasks, nil, 0, false); err == nil {
 		t.Error("a failed write was not reported")
 	}
 }
@@ -196,7 +198,7 @@ func TestWriteTaskDetail_NoCommitRecorded(t *testing.T) {
 	v, _ := screenFixture()
 	v.Rounds[0].Fix.Commit = ""
 	var b strings.Builder
-	_ = writeTaskDetail(&b, v, taskScreen{width: 100})
+	_ = WriteDetail(&b, v, Options{Width: 100})
 	if !strings.Contains(b.String(), "1  claude-opus-5-5 · no commit recorded · $0.84") {
 		t.Errorf("got:\n%s", b.String())
 	}
@@ -207,7 +209,7 @@ func TestWriteTaskDetail_RoundsAlignWithColour(t *testing.T) {
 	v, _ := screenFixture()
 	v.Rounds[0].Fix.Commit, v.Rounds[0].Fix.Model = "", ""
 	var b strings.Builder
-	_ = writeTaskDetail(&b, v, taskScreen{width: 120, color: true})
+	_ = WriteDetail(&b, v, Options{Width: 120, Color: true})
 	plain := ansi.ReplaceAllString(b.String(), "")
 	var at []int
 	for _, line := range strings.Split(plain, "\n") {
@@ -234,11 +236,85 @@ func TestWriteTaskDetail_OutsideTextAndUnknownStats(t *testing.T) {
 	v.Open[0].Summary = "finding \x1b[31mred"
 	v.Branch.StatErr = errors.New("no origin/main")
 	var b strings.Builder
-	_ = writeTaskDetail(&b, v, taskScreen{width: 100})
+	_ = WriteDetail(&b, v, Options{Width: 100})
 	if strings.ContainsRune(b.String(), '\x1b') || strings.ContainsRune(b.String(), '\x07') {
 		t.Errorf("control characters reached the terminal: %q", b.String())
 	}
 	if !strings.Contains(b.String(), "what it changes is unknown here") || strings.Contains(b.String(), "0 commits") {
 		t.Errorf("unknown stats:\n%s", b.String())
+	}
+}
+
+// The issue's first four lines show; a fifth brings the command for the rest, for an issue that has a number.
+func TestWriteDetail_TheIssueIsCutAtFourLines(t *testing.T) {
+	v, _ := screenFixture()
+	render := func(lines, issue int) string {
+		t.Helper()
+		d := v
+		parts := make([]string, lines)
+		for i := range parts {
+			parts[i] = fmt.Sprintf("line%d", i+1)
+		}
+		d.Task.Description, d.Task.Issue = strings.Join(parts, "\n"), issue
+		var b strings.Builder
+		_ = WriteDetail(&b, d, Options{Width: 100})
+		return b.String()
+	}
+	if out := render(4, 348); !strings.Contains(out, "line4") || strings.Contains(out, "the rest") {
+		t.Errorf("four lines: all shown, no hint:\n%s", out)
+	}
+	out := render(5, 348)
+	if !strings.Contains(out, "line4") || strings.Contains(out, "line5") || !strings.Contains(out, "(the rest: gh issue view 348 -R zanetworker/aimux)") {
+		t.Errorf("five lines: four shown and the hint:\n%s", out)
+	}
+	if out := render(5, 0); strings.Contains(out, "the rest") {
+		t.Errorf("an issue with no number has no command for the rest:\n%s", out)
+	}
+}
+
+// Piped (width 0), text is never wrapped; on a narrow terminal it wraps at no fewer than minTitle columns.
+func TestWriteDetail_Wrapping(t *testing.T) {
+	v, _ := screenFixture()
+	v.Why = strings.Repeat("word ", 40)
+	var piped strings.Builder
+	_ = WriteDetail(&piped, v, Options{})
+	if !strings.Contains(piped.String(), strings.TrimSpace(v.Why)) {
+		t.Errorf("piped output wrapped the why:\n%s", piped.String())
+	}
+	var narrow strings.Builder
+	_ = WriteDetail(&narrow, v, Options{Width: 10})
+	widest := 0
+	for _, line := range strings.Split(narrow.String(), "\n") {
+		if !strings.HasPrefix(line, "  word") {
+			continue
+		}
+		if len(line) > 2+minTitle {
+			t.Errorf("a why line at width 10 is %d columns, over %d: %q", len(line), 2+minTitle, line)
+		}
+		widest = max(widest, len(line))
+	}
+	if widest < 2+minTitle-4 { // "word" lines fill to within one word of minTitle
+		t.Errorf("at width 10 the why wrapped narrower than minTitle: widest line %d columns", widest)
+	}
+}
+
+// The branch line: what it changes on main, and whether it moved since the commit its last review read.
+func TestWriteDetail_TheBranch(t *testing.T) {
+	v, _ := screenFixture()
+	v.Branch.Exists, v.Branch.Tip, v.Reviewed = true, "bbbbbbbbbbbbbbbb", "aaaaaaaaaaaaaaaa"
+	v.Branch.Stat.Commits, v.Branch.Stat.Files, v.Branch.Stat.Insertions, v.Branch.Stat.Deletions = 2, 1, 5, 3
+	var b strings.Builder
+	_ = WriteDetail(&b, v, Options{Width: 120})
+	out := b.String()
+	for _, want := range []string{"2 commits on main · 1 file, +5 −3", "tip bbbbbbbbbbbb, moved since the last review read aaaaaaaaaaaa"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	v.Reviewed = v.Branch.Tip
+	b.Reset()
+	_ = WriteDetail(&b, v, Options{Width: 120})
+	if !strings.Contains(b.String(), "tip bbbbbbbbbbbb, the commit the last review read") {
+		t.Errorf("at the reviewed commit:\n%s", b.String())
 	}
 }
