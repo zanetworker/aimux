@@ -175,6 +175,25 @@ func taskScreenReader(env tasksEnv) func(context.Context, string) (any, error) {
 	}
 }
 
+// TaskDiffReader reads a task's change with its findings for the dashboard (controller.ReadTaskDiff), or with a
+// file that file's patch with its findings placed; the change is read in the clone cwd is in.
+func TaskDiffReader(home, cwd string) func(ctx context.Context, id, file string) (any, error) {
+	env := defaultTasksEnv()
+	env.Home, env.Cwd = home, cwd
+	return taskDiffReader(env)
+}
+
+func taskDiffReader(env tasksEnv) func(ctx context.Context, id, file string) (any, error) {
+	return func(ctx context.Context, id, file string) (any, error) {
+		place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin)
+		d, err := controller.ReadTaskDiff(ctx, env.Home, place, id)
+		if err != nil || file == "" {
+			return d, err
+		}
+		return controller.ReadTaskFilePatch(ctx, place, d, file)
+	}
+}
+
 func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) error {
 	if !homeOK(env) {
 		return errNoHome

@@ -3,7 +3,10 @@ package tui
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +15,7 @@ import (
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/task"
 	"github.com/zanetworker/aimux/internal/task/store"
+	"github.com/zanetworker/aimux/internal/task/worktree"
 )
 
 // seedQueue puts three tasks in the queue under home: one ready for review, one that needs the owner, one waiting.
@@ -147,5 +151,138 @@ func TestTasksQueue_AReadForAnotherTaskIsDropped(t *testing.T) {
 	h.press("enter")
 	if !h.app.tasksView.DetailOpen() {
 		t.Error("the selected task's screen was lost: Enter opens nothing")
+	}
+}
+
+// gitForTests is git, found before any harness empties PATH.
+var gitForTests, _ = exec.LookPath("git")
+
+// diffClone makes the clone a task diff is read from: origin on GitHub, main, and the task's branch changing a.go
+// with a review at its tip that found two things on it, one on a line the change shows. Its commits have fixed
+// dates, so their ids, which the screens show, are the same on every run.
+func diffClone(t *testing.T, home string) string {
+	t.Helper()
+	gitPath := gitForTests
+	if gitPath == "" {
+		t.Fatal("git is not installed, and a task's diff is read with it")
+	}
+	clone := filepath.Join(t.TempDir(), "aimux")
+	if err := os.MkdirAll(clone, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(gitPath)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(gitPath, args...) // #nosec G204 -- fixed test commands
+		cmd.Dir = clone
+		cmd.Env = append(worktree.CleanGitEnv(os.Environ()), "GIT_AUTHOR_DATE=2026-12-18T09:00:00Z", "GIT_COMMITTER_DATE=2026-12-18T09:00:00Z")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(text string) {
+		if err := os.WriteFile(filepath.Join(clone, "a.go"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.email", "t@example.com")
+	git("config", "user.name", "t")
+	git("remote", "add", "origin", "https://github.com/zanetworker/aimux.git")
+	write("package app\n\nfunc one() {}\n\nfunc two() {}\n")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+	ctx := context.Background()
+	dir, _ := controller.TaskPaths(home, "")
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 348, Title: "System view: footer says Esc:back", Kind: task.KindBug, Priority: task.P1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	id := "t-0000000000000348"
+	db, err := sql.Open("sqlite", filepath.Join(dir, store.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE task SET id = ?, created_at = ? WHERE id = ?`, id, time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC).UnixNano(), tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE event SET task = ? WHERE task = ?`, id, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	git("checkout", "-q", "-b", "task/"+id)
+	write("package app\n\nfunc one() {}\n\nfunc two() { panic(\"todo\") }\n")
+	git("commit", "-qam", "fix")
+	tip := git("rev-parse", "HEAD")
+	git("checkout", "-q", "main")
+	if st, err = store.Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	n := store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}, Session: "0f1e2d3c-4b5a-4697-8889-aabbccddeeff", Model: "vertex:claude-opus-5-5"}
+	_, a, _ := st.ClaimNext(ctx, n)
+	_ = st.EndFix(ctx, a.ID, a.Generation, tip)
+	n.Step, n.Model = store.StepReview, "codex:gpt-6.3-astra"
+	_, r, _ := st.ClaimNext(ctx, n)
+	if _, err := st.EndReview(ctx, r.ID, r.Generation, tip, []store.Finding{
+		{Severity: "P1", File: "a.go", Line: 5, Summary: "two() panics: the task asks for the footer to change, not this"},
+		{Severity: "P2", File: "a.go", Line: 40, Summary: "a line the change does not show"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return clone
+}
+
+// TestScreen_TaskDiff: d on a task shows its change's files with their findings; Enter opens a file with each
+// finding's severity at its line, n shows the next one's summary; Esc goes back a step at a time.
+func TestScreen_TaskDiff(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	h.app.launchDir = diffClone(t, h.home)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("T"))
+	h.settle(h.press("d"))
+	h.golden("taskdiff-files-120x30")
+	h.settle(h.press("enter"))
+	h.settle(h.press("n"))
+	h.golden("taskdiff-file-120x30")
+	h.settle(h.press("esc"))
+	if !strings.Contains(h.screen(), "a.go") || strings.Contains(h.screen(), "panic") {
+		t.Errorf("Esc in a file did not go back to the files:\n%s", h.screen())
+	}
+	h.settle(h.press("esc"))
+	if !strings.Contains(h.screen(), "On this machine") {
+		t.Errorf("Esc on the files did not go back to the Tasks view (view %d):\n%s", h.app.currentView, h.screen())
+	}
+}
+
+// A patch read for a file the owner has left is dropped: it never opens over what they went to.
+func TestTaskDiff_APatchForAFileLeftIsDropped(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	h.app.launchDir = diffClone(t, h.home)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("T"))
+	h.settle(h.press("d"))
+	d := h.app.taskDiffView.Diff()
+	h.press("enter")                                                                                                    // asks for a.go; the read is not run
+	h.send(taskPatchMsg{task: d.ID, head: d.Head, file: "other.go", patch: controller.TaskFilePatch{Path: "other.go"}}) // an earlier ask
+	if h.app.taskDiffView.InFile() {
+		t.Error("a patch read for another file than the one asked for last opened")
+	}
+	h.send(taskPatchMsg{task: d.ID, head: d.Head, file: "a.go", err: errors.New("git diff: the disk is full")})
+	if h.app.taskDiffView.InFile() || !strings.Contains(h.screen(), "the disk is full") {
+		t.Errorf("a failed read of the file asked for does not say why:\n%s", h.screen())
+	}
+	h.send(taskPatchMsg{task: d.ID, head: d.Head, file: "a.go", patch: controller.TaskFilePatch{Path: "a.go"}})
+	if !h.app.taskDiffView.InFile() {
+		t.Error("the patch asked for did not open")
 	}
 }

@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │                   / _` | | '  \ || \ \ /
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯                   \__,_|_|_|_|_\_,_/_\_\
  Agents > Tasks                                                                         Permission alerts need `aimux remote hooks install`
- ❯ j/k nav  Enter open  g/G top/bottom  :new:launch  Esc back
+ ❯ j/k nav  Enter open  d diff  g/G top/bottom  :new:launch  Esc back
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  On this machine · 1 need you                                  │ System view: footer says Esc:back while an action preview is open
   STATUS                PRI ISSUE  TITLE                       │ zanetworker/aimux#348 · bug · p1 · ready for review · added Dec 18
@@ -31,4 +31,4 @@
                                                                │     aimux tasks drop t-0000000000000348
 
 
- j/k:nav  Enter:open  g/G:top/bottom  :new:launch  Esc:back
+ j/k:nav  Enter:open  d:diff  g/G:top/bottom  :new:launch  Esc:back

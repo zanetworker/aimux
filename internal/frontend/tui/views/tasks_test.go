@@ -350,8 +350,8 @@ func TestView_SummaryLine(t *testing.T) {
 	})
 
 	output := v.View()
-	if !strings.Contains(output, "Tasks") {
-		t.Error("summary should contain 'Tasks' label")
+	if !strings.Contains(output, "Kubernetes (agents)") || strings.Count(output, "Kubernetes (agents)") != 1 {
+		t.Error("the Kubernetes section should be titled once, with its counts")
 	}
 	if !strings.Contains(output, "2 running") {
 		t.Error("summary should show '2 running'")

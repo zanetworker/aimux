@@ -981,7 +981,10 @@ func (p *PreviewPane) IsDiffExpanded() bool {
 }
 
 // styleDiffLine applies syntax highlighting to a diff line.
-func (p *PreviewPane) styleDiffLine(line string) string {
+func (p *PreviewPane) styleDiffLine(line string) string { return diffLineStyle(line) }
+
+// diffLineStyle colours a line of a patch: added green, removed red, hunk headers cyan, file headers bold.
+func diffLineStyle(line string) string {
 	if strings.HasPrefix(line, "+") {
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E")).Render(line)
 	}

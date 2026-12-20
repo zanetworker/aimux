@@ -56,6 +56,7 @@ const (
 	viewSystem
 	viewWaterfall
 	viewProfiles
+	viewTaskDiff
 )
 
 // tickMsg triggers periodic refresh.
@@ -204,7 +205,8 @@ type App struct {
 	launcherView   *views.LauncherView
 
 	// Tasks view
-	tasksView *views.TasksView
+	tasksView    *views.TasksView
+	taskDiffView *views.TaskDiffView
 	// taskHome is the home the task queue is kept under; queueSeq numbers its reads and queueShown is the newest
 	// one shown, so an older read never replaces it.
 	taskHome               string
@@ -354,6 +356,7 @@ func newApp(cfg config.Config, home, launchDir string, cachedAgents []agent.Agen
 		profilesView:     views.NewProfilesView(),
 		waterfallView:    views.NewWaterfallView(),
 		tasksView:        views.NewTasksView(),
+		taskDiffView:     views.NewTaskDiffView(),
 		layout:           NewLayout(0, 0),
 		orchestrator:     orch,
 		activity:         newLocalActivity(providers, home),
@@ -800,6 +803,12 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case queueDetailMsg:
 		return a.applyDetail(msg)
+
+	case taskDiffMsg:
+		return a.openTaskDiff(msg)
+
+	case taskPatchMsg:
+		return a.openTaskPatch(msg)
 
 	case profilesMsg:
 		a.profilesView.SetProfiles(msg)
@@ -1685,6 +1694,14 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a.openProfiles()
 		}
 	case "d":
+		if a.currentView == viewTasks && !a.tasksView.DetailOpen() {
+			if id := a.tasksView.SelectedQueueID(); id != "" {
+				a.statusHint = "Reading the change…"
+				return a, a.readTaskDiff(id)
+			}
+			a.statusHint = "d shows the change of a task on this machine"
+			return a, nil
+		}
 		if a.currentView == viewAgents && a.previewPane != nil && !a.previewShown() {
 			a.statusHint = "The diff opens in the preview, shown from 100 columns wide"
 			return a, nil
@@ -1739,6 +1756,12 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.tasksView.CloseDetail()
 			return a, nil
 		}
+		if a.currentView == viewTaskDiff { // a file back to the files, the files back to the Tasks view
+			if a.taskDiffView.Back() {
+				return a, nil
+			}
+			return a.openTasks()
+		}
 		// Let logs view handle esc for its own filter/search mode first
 		if a.currentView == viewLogs && a.logsView != nil && a.logsView.HasActiveFilter() {
 			cmd := a.logsView.Update(msg)
@@ -1746,6 +1769,14 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return a.navigateBack()
 	case "enter", " ":
+		if a.currentView == viewTaskDiff && msg.String() == "enter" {
+			if file := a.taskDiffView.Picked(); file != "" {
+				a.taskDiffView.Want(file)
+				return a, a.readTaskPatch(a.taskDiffView.Diff(), file)
+			}
+			a.taskDiffView.HandleKey("enter")
+			return a, nil
+		}
 		if a.currentView == viewTasks && msg.String() == "enter" {
 			if !a.tasksView.OpenDetail() && a.tasksView.SelectedQueueID() != "" {
 				a.statusHint = "Reading the task; Enter again in a moment"
@@ -1941,6 +1972,8 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case viewStarred:
 		cmd := a.starredView.Update(msg)
 		return a, cmd
+	case viewTaskDiff:
+		a.taskDiffView.HandleKey(msg.String())
 	case viewTasks:
 		if a.tasksView != nil {
 			before := a.tasksView.SelectedQueueID()

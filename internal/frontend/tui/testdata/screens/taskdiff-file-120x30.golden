@@ -1,0 +1,30 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > Task diff                                                 Permission alerts need `aimux remote hooks install`
+ ❯ j/k scroll  n/N next/previous  finding  Esc files
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ a.go · 1 finding · 1 more on lines this patch does not show
+    diff --git a/a.go b/a.go
+    index 18f279d..c67f99e 100644
+    --- a/a.go
+    +++ b/a.go
+    @@ -2,4 +2,4 @@ package app
+
+     func one() {}
+
+    -func two() {}
+P1▌ +func two() { panic("todo") }
+      ╰ two() panics: the task asks for the footer to change, not this
+
+ On lines this patch does not show
+ P2  a.go:40
+     a line the change does not show
+
+
+
+
+
+
+ j/k:scroll  n/N:next/previous finding  Esc:files

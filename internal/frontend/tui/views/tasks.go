@@ -28,8 +28,6 @@ var (
 	taskPendingStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")) // dim
 	taskFailedStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")) // red
 
-	// Summary line styles.
-	taskSummaryLabel = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E5E7EB"))
 )
 
 // TasksView shows the tasks from both sources: the task queue on this machine (aimux tasks) first, then the tasks
@@ -141,9 +139,6 @@ func (v *TasksView) k8sTable() string {
 	var b strings.Builder
 
 	// Summary line.
-	b.WriteString(v.renderSummary())
-	b.WriteString("\n")
-
 	// Separator.
 	sep := lipgloss.NewStyle().Foreground(lipgloss.Color("#374151")).
 		Render(strings.Repeat("\u2500", v.width))
@@ -205,7 +200,7 @@ func (v *TasksView) renderSummary() string {
 	}
 
 	parts := []string{
-		taskSummaryLabel.Render(" Tasks"),
+		sectionStyle.Render(" Kubernetes (agents)"),
 	}
 	if running > 0 {
 		parts = append(parts, taskActiveStyle.Render(fmt.Sprintf("\u25cf %d running", running)))

@@ -52,7 +52,7 @@ type TaskRound struct {
 // TaskFinding is an open finding with the command that shows its file's change.
 type TaskFinding struct {
 	store.Finding
-	Show string
+	Show string `json:"show,omitempty"`
 }
 
 // TaskCommand is a labelled command the owner can run.
