@@ -1,57 +1,57 @@
 ---
-title: MLflow Integration
-description: Export agent traces with annotations to MLflow for evaluation and monitoring.
+title: MLflow integration
+description: Send agent traces and your turn labels to MLflow for evaluation, regression checks and judge calibration.
 ---
 
-Export agent traces with human annotations from aimux to MLflow for evaluation, regression detection, and judge calibration.
+import { Steps } from '@astrojs/starlight/components';
 
-## Prerequisites
+Labeled traces are evaluation data. Export them to MLflow and each session becomes a trace in your experiment, with every turn's model, tokens, cost and your label attached. You need MLflow 3.6 or later (`pip install "mlflow>=3.6"`, Python 3.10+).
 
-- aimux installed
-- MLflow 3.6+ (`pip install mlflow>=3.6`)
-- Python 3.10+
+## Set up
 
-## Quick Start
+<Steps>
 
-### 1. Start MLflow
+1. Start MLflow:
 
-```bash
-mlflow server --host 127.0.0.1 --port 5000
-```
+   ```bash
+   mlflow server --host 127.0.0.1 --port 5000
+   ```
 
-### 2. Configure aimux
+2. Point aimux at it in `~/.aimux/config.yaml`. MLflow's OTLP endpoint refuses traces without an experiment, so `experiment_id` is required; aimux sends it as the `x-mlflow-experiment-id` header.
 
-Add the MLflow endpoint to `~/.aimux/config.yaml`:
+   ```yaml
+   export:
+     endpoint: "localhost:5000"
+     insecure: true
+     mlflow:
+       experiment_id: "1"
+   ```
 
-```yaml
-export:
-  endpoint: "localhost:5000"
-  insecure: true
-```
+   `export.headers` adds any other HTTP headers your endpoint needs.
 
-### 3. Annotate and Export
+3. Open a trace in aimux, label turns with `a` (GOOD, BAD, WASTE) and add notes with `N`, then run `:export-otel`.
 
-In aimux, open a trace and annotate turns: press `a` to cycle GOOD, BAD and WASTE. Add notes with `N`. Then export with `:export-otel`.
+</Steps>
 
-### 4. View in MLflow
+## Find the traces in MLflow
 
-Open `http://localhost:5000`. Navigate to your experiment's Traces tab to see session spans with turn-level attributes including token counts, cost, model, and your annotations.
+Open `http://localhost:5000`, choose your experiment and open its **Traces** tab. Each turn is a span; your labels arrive as feedback.
 
-## Span Attribute Reference
+## What each span carries
 
-| Attribute | Type | Description |
+| Attribute | Type | Holds |
 |-----------|------|-------------|
-| `aimux.session_id` | string | Session identifier |
-| `aimux.provider` | string | Provider name (claude, codex) |
-| `aimux.turn.number` | int | Turn number within the session |
-| `aimux.feedback.value` | string | Human annotation: good, bad, wasteful |
-| `aimux.feedback.rationale` | string | Free-text note explaining the label |
-| `gen_ai.request.model` | string | Model used for this turn |
-| `gen_ai.usage.input_tokens` | int64 | Input token count |
-| `gen_ai.usage.output_tokens` | int64 | Output token count |
-| `gen_ai.usage.cost` | float64 | Estimated cost in USD |
-| `tool.name` | string | Tool/function name (on tool call spans) |
+| `aimux.session_id` | string | session id |
+| `aimux.provider` | string | claude or codex |
+| `aimux.turn.number` | int | turn number in the session |
+| `aimux.feedback.value` | string | your label: good, bad, wasteful |
+| `aimux.feedback.rationale` | string | your note |
+| `gen_ai.request.model` | string | model of the turn |
+| `gen_ai.usage.input_tokens` | int64 | input tokens |
+| `gen_ai.usage.output_tokens` | int64 | output tokens |
+| `gen_ai.usage.cost` | float64 | estimated cost in USD |
+| `tool.name` | string | tool name, on tool call spans |
 
-## Other OTEL Backends
+## Use another OTEL backend
 
-Works with any OTLP/HTTP-compatible backend (Jaeger, Grafana Tempo, Datadog via OTEL collector). Just change the `export.endpoint` in your config.
+Any OTLP/HTTP backend works: Jaeger, Grafana Tempo, or Datadog through an OTEL collector. Change `export.endpoint` to its address. More on labels and export in [Tracing](/guides/tracing/).

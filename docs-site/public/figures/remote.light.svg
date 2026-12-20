@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 270" width="1020" height="270" role="img" aria-labelledby="t d">
+<title id="t">Reaching your sessions from your phone</title>
+<desc id="d">The iPhone app or phone web client reaches aimux remote serve on your Mac through tailscale serve, and aimux continues or types into your Claude Code sessions.</desc>
+<metadata>animated-figure 1</metadata>
+<style>
+.r-ground{fill:#FAFAF9} .s-ground{stroke:#FAFAF9} .fl-ground{flood-color:#FAFAF9}
+.r-outline{fill:#1A1A1A} .s-outline{stroke:#1A1A1A} .fl-outline{flood-color:#1A1A1A}
+.r-body{fill:#F0EFEE} .s-body{stroke:#F0EFEE} .fl-body{flood-color:#F0EFEE}
+.r-face{fill:#FFFFFF} .s-face{stroke:#FFFFFF} .fl-face{flood-color:#FFFFFF}
+.r-accent{fill:#D42020} .s-accent{stroke:#D42020} .fl-accent{flood-color:#D42020}
+.r-accent_tint{fill:#F9E2E2} .s-accent_tint{stroke:#F9E2E2} .fl-accent_tint{flood-color:#F9E2E2}
+.r-accent_text{fill:#A01818} .s-accent_text{stroke:#A01818} .fl-accent_text{flood-color:#A01818}
+.r-result{fill:#FFCC17} .s-result{stroke:#FFCC17} .fl-result{flood-color:#FFCC17}
+.r-ink_on_result{fill:#1A1A1A} .s-ink_on_result{stroke:#1A1A1A} .fl-ink_on_result{flood-color:#1A1A1A}
+.r-muted_line{fill:#8C8C8C} .s-muted_line{stroke:#8C8C8C} .fl-muted_line{flood-color:#8C8C8C}
+.r-muted_text{fill:#6A6A6A} .s-muted_text{stroke:#6A6A6A} .fl-muted_text{flood-color:#6A6A6A}
+text{font-family:'Red Hat Text', Arial, sans-serif} .disp{font-family:'Red Hat Display', Arial, sans-serif;font-weight:700} .mono{font-family:'Red Hat Mono', ui-monospace, Menlo, monospace} .o{stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round} .hair{stroke-width:1.2} .wire{stroke-width:1.2;stroke-dasharray:2 5;fill:none} .lane{stroke-width:2;stroke-dasharray:6 6;fill:none}
+@keyframes a0{0%,23.0%{opacity:1}23.01%,100%{opacity:0}}
+.a0{animation:a0 9.0s infinite;opacity:0}
+@keyframes a1{0%,31.04%{opacity:0}31.05%,46.0%{opacity:1}46.01%,100%{opacity:0}}
+.a1{animation:a1 9.0s infinite;opacity:0}
+@keyframes a2{0%,54.04%{opacity:0}54.05%,69.0%{opacity:1}69.01%,100%{opacity:0}}
+.a2{animation:a2 9.0s infinite;opacity:0}
+@keyframes a3{0%,77.04%{opacity:0}77.05%,92.0%{opacity:1}92.01%,100%{opacity:0}}
+.a3{animation:a3 9.0s infinite;opacity:0}
+@keyframes pk{0.0%,23.0%{transform:translate(248px,135.0px)}31.05%,46.0%{transform:translate(292px,135.0px)}54.05%,69.0%{transform:translate(532px,135.0px)}77.05%,92.0%{transform:translate(772px,135.0px)}96.0%{opacity:1}100%{transform:translate(772px,135.0px);opacity:0}}
+.pk{animation:pk 9.0s infinite linear}
+@media (prefers-reduced-motion: reduce){*{animation:none!important} .a0{opacity:1} .pk{opacity:0}}
+</style>
+<defs></defs>
+<rect class="r-body" width="1020" height="270" rx="16"/>
+<rect class="r-ground s-muted_line hair" x="12" y="12" width="996" height="246" rx="12"/>
+<path class="s-muted_line hair" d="M12 52H1008"/>
+<g class="r-muted_line"><circle cx="34" cy="32" r="5"/><circle cx="52" cy="32" r="5"/><circle cx="70" cy="32" r="5"/></g>
+<text class="mono r-outline" x="90" y="37" font-size="13">remote access</text>
+<circle class="r-accent" cx="840.5" cy="32" r="4"/>
+<text class="mono r-muted_text" x="980" y="36" font-size="10.5" letter-spacing="1.2" text-anchor="end">ILLUSTRATIVE FLOW</text>
+<path class="s-muted_line hair" d="M12 218H1008"/>
+<text class="r-muted_text" x="32" y="246" font-size="12">Only devices you paired get in, and only over your tailnet.</text>
+<path class="wire s-muted_text" d="M248 135.0H292"/>
+<path class="wire s-muted_text" d="M488 135.0H532"/>
+<path class="wire s-muted_text" d="M728 135.0H772"/>
+<rect class="r-ground s-muted_line hair" x="52" y="96" width="196" height="78" rx="9"/>
+<rect class="a0 r-accent_tint s-accent" stroke-width="1.6" x="52" y="96" width="196" height="78" rx="9"/>
+<text class="mono r-outline" x="70" y="129" font-size="15" font-weight="600">phone</text>
+<text class="r-muted_text" x="70" y="152" font-size="12.5">app or web client</text>
+<rect class="r-ground s-muted_line hair" x="292" y="96" width="196" height="78" rx="9"/>
+<rect class="a1 r-accent_tint s-accent" stroke-width="1.6" x="292" y="96" width="196" height="78" rx="9"/>
+<text class="mono r-outline" x="310" y="129" font-size="15" font-weight="600">tailscale</text>
+<text class="r-muted_text" x="310" y="152" font-size="12.5">tailscale serve</text>
+<rect class="r-ground s-muted_line hair" x="532" y="96" width="196" height="78" rx="9"/>
+<rect class="a2 r-accent_tint s-accent" stroke-width="1.6" x="532" y="96" width="196" height="78" rx="9"/>
+<text class="mono r-outline" x="550" y="129" font-size="15" font-weight="600">remote serve</text>
+<text class="r-muted_text" x="550" y="152" font-size="12.5">your Mac, :7382</text>
+<rect class="r-ground s-muted_line hair" x="772" y="96" width="196" height="78" rx="9"/>
+<rect class="a3 r-accent_tint s-accent" stroke-width="1.6" x="772" y="96" width="196" height="78" rx="9"/>
+<text class="mono r-outline" x="790" y="129" font-size="15" font-weight="600">Claude Code</text>
+<text class="r-muted_text" x="790" y="152" font-size="12.5">your sessions</text>
+<circle class="pk r-accent s-ground" stroke-width="2" r="5"/>
+</svg>

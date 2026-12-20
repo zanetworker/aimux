@@ -1,0 +1,149 @@
+---
+title: Plugins reference
+description: The plugin.yaml schema, the JSON each panel type expects, and how aimux runs plugin commands.
+---
+
+The short version is the [Plugins guide](/guides/plugins/). This page holds every detail.
+
+## plugin.yaml Schema
+
+```yaml
+name: string          # Unique plugin identifier (required)
+tab: string           # Display name in the tab bar
+command: string       # Shell command to execute (required, ~ expanded)
+cache_seconds: int    # Cache TTL in seconds (default: 30)
+panels:               # List of panels to render (required, at least 1)
+  - id: string        # Must match a top-level key in the JSON output
+    type: string      # metric-row | table | bar-chart | list
+    title: string     # Panel heading
+    description: string  # Explanatory text below the heading (optional)
+    sortable: bool    # Enable column sorting for tables (optional)
+    expandable: bool  # Enable expand/collapse for lists (optional)
+    width: string     # "half" to render two panels side-by-side (optional)
+```
+
+Two consecutive panels with `width: "half"` are rendered side-by-side.
+
+## JSON Output Contract
+
+The command must print a single JSON object to stdout. Each top-level key must match a panel `id` from the manifest. The value's shape depends on the panel type.
+
+### metric-row
+
+Horizontal row of metric chips.
+
+```json
+{
+  "items": [
+    {"label": "Users", "value": 1200, "color": "teal"},
+    {"label": "Errors", "value": 3, "color": "accent"}
+  ]
+}
+```
+
+Colors: `green`, `accent` (red), `orange`, `purple`, `teal`, `fg-3` (gray).
+
+### table
+
+Columnar data table with optional sorting.
+
+```json
+{
+  "columns": ["Name", "Score", "Status"],
+  "rows": [
+    {"cells": ["Alice", 95, "Active"], "color": "green"},
+    {"cells": ["Bob", 87, "Idle"]}
+  ]
+}
+```
+
+`color` on a row tints non-header cells. Omit for default text color.
+
+### bar-chart
+
+Horizontal bar chart with optional secondary values and legend.
+
+```json
+{
+  "items": [
+    {"label": "Bash", "value": 100, "secondary": 5, "legend": ["tokens", "calls"]},
+    {"label": "Read", "value": 50, "secondary": 12}
+  ]
+}
+```
+
+Primary bars render in teal, secondary in purple. `legend` on the first item adds a key below the chart.
+
+### list
+
+Expandable item list with tags.
+
+```json
+{
+  "items": [
+    {
+      "title": "High token usage",
+      "subtitle": "344k tokens in 21 calls",
+      "body": "The Edit tool is consuming 34% of context. Consider smaller edits.",
+      "tags": ["action needed"]
+    }
+  ]
+}
+```
+
+Tag colors: `action needed`/`needs review` = red, `low sample`/`monitor` = orange, `approved` = green, `pending` = orange.
+
+## Auto-Detect (Built-in Plugins)
+
+Built-in plugins use `AutoDetect` paths to conditionally appear. If none of the marker files exist on disk, the plugin is hidden.
+
+```go
+// internal/plugin/builtin.go
+AutoDetect: []string{
+    "~/.claude/skill-usage.jsonl",
+    "~/.claude/skill-effectiveness.jsonl",
+},
+```
+
+User plugins in `~/.aimux/plugins/` are always visible (no auto-detect).
+
+## Built-in Plugins
+
+**Skill Dashboard** tracks Claude Code skill usage, correction rates, trigger breakdown, learning funnel, and combo analysis. Auto-detected from `~/.claude/skill-*.jsonl` files.
+
+## TUI Usage
+
+Press **P** from the agents view to open the plugin picker. If only one plugin is registered, it opens directly. Navigation:
+
+| Key | Action |
+|-----|--------|
+| `j/k` | Scroll up/down |
+| `d/u` | Page down/up (10 lines) |
+| `r` | Refresh (re-execute command) |
+| `Esc` | Back to agents |
+
+The `:plugins` command also opens the picker.
+
+## Web API
+
+```
+GET /api/plugins              # List all registered plugins and their panels
+GET /api/plugins/{name}/data  # Execute plugin command and return JSON
+```
+
+The web UI renders plugins as tabs with auto-refresh. The "Generate Insights" button sends panel data to the LLM insight endpoint for AI-powered analysis. It needs `sessions.api_key` and uses `sessions.title_model` (default `haiku`). Each insight's token use is recorded in `~/.aimux/data/usage.jsonl` under the label `insight`, next to session naming's `naming` lines.
+
+## Execution Model
+
+1. The executor runs the command via `sh -c` with a 10-second timeout
+2. stdout is parsed as JSON
+3. Results are cached for `cache_seconds`
+4. On cache miss (or `r` refresh in TUI), the command runs again
+
+Commands can be any language (Python, bash, Go binary, etc.) as long as they output valid JSON.
+
+## Data Directory
+
+Plugins that collect data over time should write to `~/.aimux/data/<plugin-name>/`. This directory persists across reboots (unlike `/tmp/`). The context-dashboard plugin uses `~/.aimux/data/context/` for its tracker files.
+
+`aimux collect` writes one `<session-id>.json` tracker file there for each session that has at least one tool call. A session with no events for 30 minutes is compacted: its running totals are saved to `~/.aimux/data/context/.state/<session-id>.json` and its spans are dropped from memory, so the collector holds only sessions that are still active. When the session resumes, or the collector restarts after a normal shutdown, new calls add to those saved totals instead of replacing them. A collector that is killed outright (`SIGKILL`) loses each active session's calls since its last compaction; tracker files already written stay on disk. Compaction is about these files and the collector's own totals; the telemetry the collector keeps for the TUI and dashboard to read is a separate, size-bounded buffer and may still hold an idle session's recent events.

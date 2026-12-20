@@ -1,0 +1,11 @@
+kind: pipeline
+title: A session's life in aimux
+desc: Start an agent, follow every turn it takes, label the turns that were good or wasted, and export the labels as evaluation data.
+alt: Run an agent, trace each turn, label it good, bad or waste, and export the labels to MLflow, OpenTelemetry or JSONL
+header: one session
+caption: Labels become evaluation data built from real runs.
+stages:
+  - {label: run, sub: aimux spawn}
+  - {label: trace, sub: "tools, diffs, cost"}
+  - {label: label, sub: "good, bad, waste"}
+  - {label: export, sub: "MLflow, OTLP, JSONL"}

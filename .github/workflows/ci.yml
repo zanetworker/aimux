@@ -5,16 +5,23 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
 
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.25'
       - name: Build web frontend
@@ -22,18 +29,21 @@ jobs:
           npm i -g pnpm && cd web && pnpm install --frozen-lockfile && pnpm build
           mkdir -p ../internal/frontend/web/dist
           cp -r dist/* ../internal/frontend/web/dist/
-      - uses: golangci/golangci-lint-action@v7
+      - uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7
         with:
           version: v2.11.4
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.25'
       - name: Build web frontend
@@ -43,4 +53,53 @@ jobs:
           cp -r dist/* ../internal/frontend/web/dist/
       - run: go build ./...
       - run: go vet ./...
-      - run: go test ./... -timeout 300s
+      - run: go test ./... -timeout 300s -coverprofile=coverage.out
+      - name: Vulnerability scan (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      # Non-blocking until the existing eslint findings in web/ are fixed.
+      - name: Lint web (eslint)
+        run: cd web && npm run lint
+        continue-on-error: true
+      # Each audit is its own non-blocking step, so a finding in one never skips the other.
+      # web is audited from pnpm-lock.yaml, the lockfile its build installs.
+      - name: Vulnerability scan (web, pnpm audit)
+        run: cd web && pnpm audit --audit-level=high
+        continue-on-error: true
+      - name: Vulnerability scan (docs-site, npm audit)
+        run: cd docs-site && npm audit --audit-level=high
+        continue-on-error: true
+
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+      - name: Test the docs check
+        run: python3 -m pip install --quiet pytest==8.3.5 && python3 -m pytest docs-site/scripts -q
+      - run: npm ci
+        working-directory: docs-site
+      - run: npm run build
+        working-directory: docs-site
+      - name: Check links and guide style
+        run: python3 scripts/check_docs.py dist src/content/docs
+        working-directory: docs-site
+
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs: [lint, test, docs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a job failed or was cancelled (skipped counts as passed)
+        run: |
+          if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "true" ]; then
+            exit 1
+          fi

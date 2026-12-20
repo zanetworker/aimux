@@ -8,16 +8,16 @@ aimux reads its configuration from these files:
 | File | What it holds |
 |---|---|
 | `~/.aimux/config.yaml` | The settings on this page: providers, runtimes, sessions, remote access and the rest |
-| `~/.config/aimux/clients.yaml` | Each local client's scope: its socket, profiles and limits (see [Client scopes](/guides/remote-access/#client-scopes)) |
-| `~/.config/aimux/profiles/` | Your own profiles, one file each (see [Profiles](/guides/profiles/#where-they-live)) |
+| `~/.config/aimux/clients.yaml` | Each local client's scope: its socket, profiles and limits (see [Client scopes](/reference/remote-access/#client-scopes)) |
+| `~/.config/aimux/profiles/` | Your own profiles, one file each (see [Profiles](/reference/profiles/#where-they-live)) |
 | `~/.config/aimux/servers.yaml` | Every MCP server and built-in source (`local-notes`, `cli`, `http-openapi`): how to start or reach it, its secrets as references; grants nothing. When it exists, it and `tool-sets.yaml` are the registry and `tool-sources.yaml` is not read (see [Servers](/guides/servers/)) |
 | `~/.config/aimux/tool-sets.yaml` | The reviewed tool sets, each naming a server in `servers.yaml`; approvals of HTTP servers are bound to the server's identity, other source types to their address or folder (see [Servers](/guides/servers/)) |
-| `~/.config/aimux/tool-sources.yaml` | The older single file of tool sources and sets, read until `aimux servers migrate` splits it (see [Tool sources](/guides/wingman/#tool-sources)) |
-| `~/.config/aimux/deciders.yaml` | The decider Auto uses to pick a mode (see [Auto](/guides/remote-access/#auto-routing-a-question-to-a-mode)) |
+| `~/.config/aimux/tool-sources.yaml` | The older single file of tool sources and sets, read until `aimux servers migrate` splits it (see Tool sources) |
+| `~/.config/aimux/deciders.yaml` | The decider Auto uses to pick a mode (see [Auto](/reference/remote-access/#auto-routing-a-question-to-a-mode)) |
 
-aimux also writes state you approve but do not edit by hand: `~/.aimux/tools/pins.json`, the pinned tools (see [Pinned tools](/guides/wingman/#pinned-tools)), written by `aimux tools approve`.
+aimux also writes state you approve but do not edit by hand: `~/.aimux/tools/pins.json`, the pinned tools (see Pinned tools), written by `aimux tools approve`.
 
-Every setting in `~/.aimux/config.yaml` is optional. Defaults are shown below.
+Every setting in `~/.aimux/config.yaml` is optional. Defaults are shown below. The file's `parts:` section, which says which background services aimux manages (the inference proxy, its engines, roles and budgets, the MCP proxy, the collector), is described in [Parts and Their Settings](/guides/parts/).
 
 ## Full Example
 
@@ -159,7 +159,7 @@ aimux has six orthogonal configuration axes:
 | `shell` | string | `$SHELL` | WHICH shell for agent sessions. Falls back to `$SHELL`, then `/bin/sh` |
 | `execution` | string | `"local"` | WHERE tools run: `"local"` or `"hybrid"` |
 | `session_manager` | string | `"tmux"` | Where a session starts: `tmux`, or `iterm` for a pane of the iTerm2 window aimux runs in. `direct` is no longer accepted |
-| `default_mode` | string | none | The permission mode a session starts in when none is asked for: `plan`, `acceptEdits`, `dontAsk` or `bypass` (skip permission prompts). Left out, each agent starts in its own default. It applies to `aimux spawn`, to local and container launches from the TUI launcher, and to resuming from the TUI (the launcher's resume, the Sessions view and the Starred list, unless you set the mode there with `B`). The dashboard's launch dialog, remote sandbox launches and a session started from a sandbox profile (`aimux spawn --profile research`; pass `--mode` there) do not read it. `aimux resume` on the command line has its own setting, `resume.skip_permissions`. A session started from a profile that starts clean (`base`) never takes it, and is not resumed from the TUI or the command line (see [Profiles](/guides/profiles/#resuming-a-session-that-started-clean)) |
+| `default_mode` | string | none | The permission mode a session starts in when none is asked for: `plan`, `acceptEdits`, `dontAsk` or `bypass` (skip permission prompts). Left out, each agent starts in its own default. It applies to `aimux spawn`, to local and container launches from the TUI launcher, and to resuming from the TUI (the launcher's resume, the Sessions view and the Starred list, unless you set the mode there with `B`). The dashboard's launch dialog, remote sandbox launches and a session started from a sandbox profile (`aimux spawn --profile research`; pass `--mode` there) do not read it. `aimux resume` on the command line has its own setting, `resume.skip_permissions`. A session started from a profile that starts clean (`base`) never takes it, and is not resumed from the TUI or the command line (see [Profiles](/reference/profiles/#resuming-a-session-that-started-clean)) |
 
 ## Resume
 
@@ -176,7 +176,7 @@ aimux has six orthogonal configuration axes:
 | `naming_daily_limit` | int | `20` | Sessions named automatically per local day; **Update summary** is not limited |
 | `api_key` | string | env var | API key for naming (overrides `ANTHROPIC_API_KEY`); without a key, `claude -p` in safe mode with your Claude Code login is used |
 
-At most 500 characters per session go to Anthropic for an automatic name (1,200 for Update summary). See [Finding sessions](/guides/remote-access/#finding-sessions) for the sources, privacy and cost details.
+At most 500 characters per session go to Anthropic for an automatic name (1,200 for Update summary). See [Finding sessions](/reference/remote-access/#finding-sessions) for the sources, privacy and cost details.
 
 ## Notifications
 
@@ -297,7 +297,7 @@ See [Kubernetes Quickstart](/advanced/k8s-quickstart/) for full setup guide.
 
 ## Remote Access
 
-Settings for `aimux remote serve`, under the `remote_access` key (separate from `remote`, which configures remote agent backends). See [Remote Access](/guides/remote-access/) for setup and the API. Which profiles each local client may use, its socket and its limits are not set here but in `~/.config/aimux/clients.yaml` ([client scopes](/guides/remote-access/#client-scopes)); profiles are files in `$AIMUX_PROFILE_DIR` or `~/.config/aimux/profiles` ([Profiles](/guides/profiles/)).
+Settings for `aimux remote serve`, under the `remote_access` key (separate from `remote`, which configures remote agent backends). See [Remote Access](/guides/remote-access/) for setup and the API. Which profiles each local client may use, its socket and its limits are not set here but in `~/.config/aimux/clients.yaml` ([client scopes](/reference/remote-access/#client-scopes)); profiles are files in `$AIMUX_PROFILE_DIR` or `~/.config/aimux/profiles` ([Profiles](/guides/profiles/)).
 
 ```yaml
 remote_access:
@@ -312,12 +312,14 @@ remote_access:
 | `adapter` | string | `npx -y @agentclientprotocol/claude-agent-acp` | ACP adapter command for Claude sessions |
 | `max_runs` | int | `2` | Sessions running at once; each is a full agent process |
 | `approval_timeout` | duration | `10m` | Unanswered permission requests are denied after this |
-| `device_login` | bool | `true` | Only devices paired with `aimux remote pair` may use the API, logged in with Face ID or Touch ID (see [Device login](/guides/remote-access/#device-login)); `false` admits any device of an allowed login, and `remote serve` then starts only with `--unsafe-no-device-login` or `--local-only` |
+| `device_login` | bool | `true` | Only devices paired with `aimux remote pair` may use the API, logged in with Face ID or Touch ID (see [Device login](/reference/remote-access/#device-login)); `false` admits any device of an allowed login, and `remote serve` then starts only with `--unsafe-no-device-login` or `--local-only` |
 | `step_up_legacy` | bool | `false` | Also require a fresh login (under 60 seconds old, from a Secure Enclave iPhone) for new sessions started without a profile, which run on the Mac like the `coding` profile. Sessions under a `runs: host` profile always need it |
-| `terminal_input.enabled` | bool | `false` | Type phone messages into Claude Code sessions open in iTerm2 (see [Typing into terminal sessions](/guides/remote-access/#typing-into-terminal-sessions)) |
+| `terminal_input.enabled` | bool | `false` | Type phone messages into Claude Code sessions open in iTerm2 (see [Typing into terminal sessions](/reference/remote-access/#typing-into-terminal-sessions)) |
 | `terminal_input.allow_while_in_use` | bool | `false` | Type even into the session you are using on the Mac; for testing at the Mac only |
 | `terminal_input.allow_slash_commands` | bool | `false` | Let a phone message start with `/` (a slash command); a leading `!` is always refused |
 | `terminal_input.keep_drafts` | bool | `false` | Keep a draft you left in the input box: a phone message is then refused (`409 draft_in_box`) instead of replacing it. Claude Code's grey suggestion is always typed over |
+| `links.jira_base` | string | none | Web address clients link Jira keys in replies to (`https://issues.example.com`); nothing is linked unless it is an `http` or `https` address |
+| `links.jira_projects` | list | empty | Project keys whose issue keys become links (`[WID, OPS]`); a key of another project is never linked |
 | `hostnames` | list | detected from `tailscale status` | `Host` names the API accepts for tailnet requests (this machine's tailnet names); others are refused. A `GET /healthz` this Mac sends straight to `127.0.0.1` is answered with a loopback `Host` whatever this lists |
 | `push.ntfy.topic` | string | off | ntfy topic that gets an alert for each permission request; on when set |
 | `push.ntfy.server` | string | `https://ntfy.sh` | ntfy server (2.16 or later also takes the alert back once the request is settled) |
@@ -326,7 +328,7 @@ remote_access:
 | `push.apns.key_file` | path | off | Apple token signing key (`.p8`, P-256) for the aimux iPhone app; `~/` is expanded |
 | `push.apns.key_id`, `push.apns.team_id`, `push.apns.topic` | string | none | The key's id, your Apple team id and the app's bundle id; all four `apns` fields or none |
 
-See [Approval notifications](/guides/remote-access/#approval-notifications) for setting up the phone.
+See [Approval notifications](/reference/remote-access/#approval-notifications) for setting up the phone.
 
 ## API Endpoints
 
@@ -373,6 +375,17 @@ The web dashboard exposes a REST API on `http://127.0.0.1:<port>`. All endpoints
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/costs` | Cost breakdown by project |
+| `GET` | `/api/meter` | The ledger's model calls, as `aimux cost --json` prints them (`since`, `by`, `session`; see [Cost Tracking](/guides/cost-tracking/)) |
+| `GET` | `/api/timeline` | One session's calls from the ledger, as `aimux timeline --json` (`session`, `by`, `turn`) |
+| `GET` | `/api/findings` | What is worth a look, as `aimux findings --json` (`since`) |
+| `GET` | `/api/models` | The models aimux knows of, as `aimux models --json` |
+| `GET` | `/api/budgets` | Each budgeted engine's spend in its period (see [Budgets](/guides/parts/#budgets)) |
+| `GET` | `/api/engines` | The engines, roles and subagents, as `aimux engine list --json` |
+| `GET` | `/api/services` | The background services, as `aimux status --json` |
+| `GET` | `/api/proxy/doctor` | The model proxy's diagnosis, as `aimux model proxy doctor --json` without the shell check |
+| `GET` | `/api/system/overview` | The System overview: verdict, what needs you, a line per page |
+| `GET` | `/api/actions` | The actions offered for items that need you |
+| `POST` | `/api/actions/{id}` | Preview or apply one action, as `aimux findings --fix <id>` does |
 | `GET` | `/api/health` | Basic health check |
 | `GET` | `/api/health/providers` | Provider health: enabled status and binary availability |
 

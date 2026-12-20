@@ -1,0 +1,19 @@
+kind: flow
+title: How aimux works
+desc: Claude Code and Codex write session files as they work. aimux reads those files, read-only, and shows the same sessions in the terminal UI, the web dashboard and on your phone.
+alt: Claude Code and Codex write session files; aimux reads them and shows every session in the terminal UI, the web dashboard and on your phone
+header: aimux
+caption: aimux only reads what your agents already write. Nothing to install in them.
+nodes:
+  - {id: claude, label: Claude Code, sub: "~/.claude/projects"}
+  - {id: codex, label: Codex, sub: "~/.codex/sessions"}
+  - {id: aimux, label: aimux, sub: "discover, trace, cost"}
+  - {id: tui, label: terminal UI, sub: aimux}
+  - {id: web, label: dashboard, sub: aimux web}
+  - {id: phone, label: phone, sub: aimux remote serve}
+edges:
+  - {from: claude, to: aimux}
+  - {from: codex, to: aimux}
+  - {from: aimux, to: tui}
+  - {from: aimux, to: web}
+  - {from: aimux, to: phone}

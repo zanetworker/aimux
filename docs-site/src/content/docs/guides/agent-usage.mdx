@@ -1,174 +1,71 @@
 ---
-title: Agent Usage
-description: Using aimux from AI coding agents and scripts
+title: Agent usage
+description: Let your own coding agents and scripts drive aimux through JSON output, the CLI contract and an MCP server.
 ---
 
-aimux supports structured output for consumption by AI coding agents (Claude Code, Codex) and scripts.
+import { Steps } from '@astrojs/starlight/components';
 
-## Introspection
+Your agents can use aimux too: list sessions, search old work, start other agents, read what a session spent. Every command speaks JSON, and `aimux mcp serve` gives the same powers as MCP tools.
 
-Call once per session to learn the full CLI contract:
+## Start
 
-```bash
-aimux agent-context
-```
+<Steps>
 
-Returns every command, flag, type, default, and valid enum as JSON. Agents use this to avoid guessing flag names or values.
+1. Have the agent read the whole CLI contract once per session:
 
-## Structured Output
+   ```bash
+   aimux agent-context
+   ```
 
-Add `--json` for machine-parseable JSON output:
+   It returns every command, flag, type, default and valid value as JSON, so the agent never guesses a flag.
 
-```bash
-aimux agents --json
-aimux sessions --list --json
-aimux version --json
-aimux spawn claude --dry-run --json
-aimux resume <id> --dry-run --json
-aimux jump <id> --json
-aimux profile list --json
-aimux feedback "message" --json
-```
+2. Add `--json` to any command it runs:
 
-`aimux findings --fix <id>` is the exception: it shows what an action would do and asks before doing it, in text, and refuses `--json`. An agent passes `--yes` only on the owner's say-so; it acts on the owner's machine.
+   ```bash
+   aimux agents --json
+   aimux sessions --list --json --fields id,project,cost --limit 20
+   aimux spawn claude --dir ./myproject --dry-run --json
+   ```
 
-Exceptions: `aimux chat --json` prints one JSON event per line (JSON Lines) as the reply streams. `aimux mcp proxy status --json` prints the proxy's status object (each server with `lastOK`, when it last answered a call, and `errorPast`, whether its last error is past); a stopped proxy is `{"running":false}` with exit 0, while a missing or invalid status answer exits 1 with plain text on stderr and nothing on stdout. The other MCP proxy commands (`mcp proxy refresh`, `serve`, `config`) and `remote serve` print text: a per-server report, a startup line, or setup instructions. `aimux browser install`, `setup`, `verify` and `host` print text even with `--json`: install and setup print what they wrote, verify prints one line per check. The v2 nouns print one JSON document with `schema_version` under `--json`: `aimux tools status|diff|approve|add|remove`, `aimux sandbox status`, `aimux router status|test`, `aimux setup` and `aimux doctor`. Their notes and `Next:` hints go to stderr, so stdout stays parseable.
+3. Or add aimux as an MCP server to the agent:
 
-## Exit Codes
+   ```bash
+   aimux mcp serve
+   ```
+
+</Steps>
+
+## Read the exit code
 
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
 | 1 | General error |
-| 2 | Usage error (bad flags, missing args) |
-| 3 | Not found (no sessions, no agents) |
+| 2 | Usage error |
+| 3 | Not found |
 | 4 | Config error |
 
-`aimux chat`, `aimux jump`, `aimux remote serve`, `aimux mcp proxy`, `aimux browser`, `aimux cost`, `aimux timeline`, `aimux findings` and the v2 `aimux profile` commands (`list`, `show`, `check`, `migrate`) return 1 for every failure, including missing arguments, an unknown session or profile and a bad setting. `aimux profile check` also returns 1 when a profile widens its parent, has an invalid sandbox name, or names a role whose profile does not check (including a `planner` that is not a sandbox profile without web, or a `writer` that is not an `acp` profile without tools or web, even when that profile checks on its own); `aimux profile list` shows a profile that does not resolve with digest `-`, prints the reason on stderr and still exits 0. `aimux servers discover <name> --json` prints `{"server", "findings": [{"name", "kind", "where"}], "suggestions"}` (no `schema_version` yet); a finding's `kind` is `config_ref`, `dotenv_key`, `source_read`, `note` (the file limit stopped the scan) or `note_truncated` (that file was read only to 1 MiB; `name` is empty). The same holds for `aimux tools`, `aimux servers`, `aimux sandbox`, `aimux router`, `aimux setup`, `aimux doctor`, `aimux engine`, `aimux enable` and `aimux disable` (usage errors return 1, not 2). `aimux setup --check` returns 1 when `--apply` would change something, and an `aimux engine` or part command that was asked to apply returns 1 when the file was changed and the service was not, saying which; with `--no-apply` a successful edit returns 0, since changing only the file is what was asked. Status commands (`tools status`, `sandbox status`, `router status`) exit 0 even when something needs attention and say so on stderr; `aimux doctor` exits 1 only when a check fails (warnings exit 0); `aimux tools approve` exits 1 when it skipped a tool; `aimux router test` exits 1 on an invalid router config.
+Many newer commands, such as `aimux cost`, `aimux timeline` and `aimux doctor`, return 1 for every failure. With `--json`, errors go to stderr as JSON with the valid values, so stdout stays parseable.
 
-## Non-Interactive Mode
-
-When stdin is not a TTY (piped or called by an agent), `aimux sessions` automatically behaves as `aimux sessions --list` instead of launching the interactive picker.
-
-## Field Selection
-
-Use `--fields` to select specific output columns:
-
-```bash
-aimux sessions --list --json --fields id,project,cost
-aimux agents --json --fields pid,provider,status
-```
-
-Session fields worth knowing: `title` (the `.meta.json` title, if any), `title_by` (`owner` when you wrote it, otherwise aimux generated it), `custom_title` (the name given with Claude Code's `/rename`), `ai_title` (the name Claude Code gave the session), `first_prompt` (the first prompt), `last_prompt` (the last message the person typed: not tool results, hook feedback, notifications, messages from other sessions or image placeholders), `project` (rebuilt from Claude's folder name) and `cwd` (the working directory recorded in the session, exact where `project` can be ambiguous).
-
-## Bounded Output
-
-Use `--limit` to control result count. When results are truncated, JSON output includes a hint:
-
-```json
-{"sessions": [...], "count": 10, "total": 142, "truncated": true, "hint": "use --limit to control result count"}
-```
-
-## Dry Run
-
-Preview commands before executing:
-
-```bash
-aimux spawn claude --dir ./myproject --dry-run --json
-aimux resume <id> --dry-run --json
-```
-
-## Profiles
-
-Save named configuration bundles for reuse. These are v1 profiles; `aimux profile list --json` now lists the v2 [profiles](/guides/profiles/), and `aimux profile migrate` converts the saved ones:
-
-```bash
-aimux profile save work --provider claude --model opus --dir ~/project
-aimux profile migrate            # write it as a v2 profile
-aimux spawn --profile work
-aimux profile get work --json
-aimux profile delete work
-```
-
-`aimux spawn --profile <name>` starts a session from a v2 [profile](/guides/profiles/#starting-a-session-from-a-profile). A profile that runs in a sandbox (`research`) starts in a fresh sandbox of its own, attached to the terminal that typed the command: it needs one (an agent or script gets an error, and `--json` works only with `--dry-run`, whose plan adds `runs: sandbox` and `sandbox`), it is not placed in tmux or iTerm2, and it is in the ledger from its first model call. What follows is about profiles that run on the host. A profile that pins no agent (`coding`, `base`) runs under the provider you type, or Claude Code when you type none: `aimux spawn codex --profile coding`. A flag that contradicts the profile (another provider, another model than the one it pins) is refused, not applied over it. `--dry-run --json` adds `profile`, `profile_digest`, `harness`, `session_id`, `extra_args` and `not_enforced` to the plan, and a real launch with `--json` answers with `profile` and `session_id`, the id the session is recorded under in the ledger. `session_id` is in the answer of every `aimux spawn` of an agent that takes a session id at start (Claude Code), with or without a profile, for a launch on this machine (not a container or remote runtime), and the session is in the ledger from that moment as started by aimux; a Codex launch has none and is not recorded at launch. Codex runs `coding` and is refused `base`, which needs a clean start.
-
-## Delivery Targets
-
-Route spawn output to different sinks:
-
-```bash
-aimux spawn claude --json --deliver=file:./result.json
-aimux spawn claude --json --deliver=webhook:https://hooks.example.com/agents
-```
-
-Valid schemes: `stdout` (default), `file:<path>`, `webhook:<url>`.
-
-## Waiting for Completion
-
-Block until a spawned agent session finishes:
+## Start an agent and wait for it
 
 ```bash
 aimux spawn claude --dir ./project --wait --json
+aimux spawn claude --json --deliver=file:./result.json
 ```
 
-For a profile that runs on the host, or no profile, where `aimux spawn` starts a session depends on who is asking. Typed at a terminal with none of `--json`, `--wait` or `--deliver`, it starts in that terminal (`--session here`). An agent or script, which passes one of those flags or has no terminal, gets a detached tmux session as before, so nothing here changes for automation. `--session tmux` forces the tmux session from a terminal.
+`--wait` blocks until the session ends and returns its duration, so the agent needs no polling loop. `--deliver` sends the answer to `stdout`, `file:<path>` or `webhook:<url>`. From a script, the session starts in a detached tmux session. Preview any launch or resume with `--dry-run --json`.
 
-`--mode` sets the permission mode in aimux's own words, the same for every agent: `plan`, `acceptEdits`, `dontAsk`, `bypass` (what each becomes for Claude Code and for Codex is in [Permission modes](/guides/launch-modes/#permission-modes)). An agent's own flags are not passed through, and a word that is not a mode is refused. With none, `default_mode` from the config applies, except to a profile that starts clean.
+## Search past sessions over MCP
 
-`--wait` follows the session's tmux session. With `--session iterm` the session starts in a pane of the iTerm2 window, there is no tmux session (`tmux_session` is empty in the JSON answer, and the text answer says "in a pane of this window"), and `--wait` is refused before anything starts.
+`aimux mcp serve` offers `search_sessions`, `list_sessions`, `get_session`, `continue_session` and `create_virtual_session`. They share the ranked index of `aimux sessions` (`~/.aimux/search.db`), with semantic ranking when `OPENAI_API_KEY` is set. When piped, `aimux sessions` lists instead of opening its picker.
 
-Returns duration on completion. Eliminates the need for agents to write polling loops.
+## Read what a session spent
 
-## Feedback
+Two more MCP tools read the ledger the model proxy keeps. `get_usage` answers what `aimux cost --json` prints, by session, model, day, role, tool or subagent. `get_session_timeline` answers what `aimux timeline --json` prints, call by call, per agent, or as spans. They hold names, counts and timings, never what a session said.
 
-Report CLI friction for maintainer review:
+## Ask before acting on the owner's machine
 
-```bash
-aimux feedback "the --limit flag silently ignores values over 100"
-```
+`aimux findings --fix <id>` shows what a fix would do and asks first, in text; it refuses `--json`. An agent passes `--yes` only when the owner says so. To report friction with the CLI, run `aimux feedback "<message>"`; it writes to `~/.aimux/feedback.jsonl`.
 
-Writes to `~/.aimux/feedback.jsonl`.
-
-## Error Messages
-
-Errors include valid values when applicable:
-
-```bash
-$ aimux spawn gpt
-Error: invalid provider "gpt" (must be one of: claude, codex)
-```
-
-With `--json`, errors go to stderr as structured JSON (except `aimux chat`, whose `--json` covers the event stream; its errors stay plain text):
-
-```json
-{"error": "invalid provider \"gpt\"", "code": 2, "valid_values": ["claude", "codex"]}
-```
-
-## Session Search over MCP
-
-`aimux mcp serve` exposes session search, transcript reading and resume as MCP tools over stdio. It shares the ranked index with `aimux sessions` (`~/.aimux/search.db`). Each tool call picks up changed session files and embeds them in the background, so calls don't wait for them; only a new query's own embedding calls the API (cached after the first time). New content matches by keyword at once and usually joins semantic ranking within seconds. If more than 20 sessions changed at once, they are not embedded automatically; run `aimux sessions index` to catch up. If the embedding API is unreachable, the work stays queued and the next tool call retries it, even if no files changed. One-shot CLI searches (`aimux sessions "query" --list`) embed inline instead, since the process exits right after answering. One exception: when the index was written by a newer aimux build (several builds can share the file, one per open session), an older build uses it as it is without refreshing and logs a note once, and `aimux sessions index` refuses to rebuild it; update `aimux` to bring that build's search up to date.
-
-Two more tools read the ledger, the record the model proxy keeps of sessions that go through it. They answer with what their commands print as JSON, and hold names, ids, counts and timings, never what a session said:
-
-- `get_usage` (`since`, `by`, `session_id`): what sessions spent, as `aimux cost --json` prints it. `by` is `session`, `model`, `day` or `role` for model calls and tokens, `tool` for tool calls per tool and MCP server, `subagent` for subagent runs by kind and what they did.
-- `get_session_timeline` (`session_id`, `by`): one session as `aimux timeline --json` prints it. `by` is `call` (every model call with the tool calls it asked for), `agent` (summed per agent as a tree) or `span` (every call with its start, end and depth, the data the timeline screens draw). A failed model call carries `http_status` and `limit` (and in `span`, `reason` in words); a model call also carries `asked` (when another model answered), `request_id`, `ttfb_ms`, `request_bytes`, `sent_bytes`, `images` and `upload_ms` when known (and in `span`, `request`, those three in words).
-
-Both take `limit` (default 200, at most 1000): a longer list is cut, `get_session_timeline` keeping the latest calls and `get_usage` the largest rows, and the answer counts what was left out (`entries_omitted`, `rows_omitted`, `runs_omitted`). Totals always cover everything.
-
-A Claude Code session started with `aimux spawn --profile` on this machine is in the ledger from its start (one in a sandbox, from its first model call), so `get_session_timeline` answers it (with `session.profile`) before it has made a call. `get_session_timeline` answers a session that is not in the ledger with an error, and so does `get_usage` grouped by `subagent`; `get_usage` in the other groupings answers it with an empty report. A start of an id that names several sessions, a grouping that does not exist and a time span that cannot be read each come back as an error that says what to send instead.
-
-`list_sessions` and `get_session` use the session catalog, the same one the phone clients see:
-
-- `list_sessions` prints one line per session, newest first: `` - `<id>` <last active> · **<title>** · <directory> · <provider> · <state> ``. The title follows the one title rule (your title, `/rename`, aimux's generated title, Claude Code's name, then the first message). The state is `idle` or `open_in_terminal`; `open_in_terminal` means a process holds the session, which is usually a terminal but can also be aimux's own remote adapter while the phone runs a turn. Sessions whose transcript only aimux's archive still has (`~/.aimux/archive`) come from the search index as `unknown · archived`, under the same visibility rule; if the index cannot be read, the list says so and shows the rest, and if finding them takes more than 20 pages of 100 index rows, it stops and says older ones may be missing. Subagents never show. Automated sessions and aimux's own analyzer sessions show only with `include_automated`, except sessions started from the phone. `days`, `project_filter` and `limit` apply after that; `limit` 0 or below means 200. A session with no recorded activity time uses its transcript's modified time.
-- `get_session` still reads the transcript through the search index. For a session the catalog knows, it shows the same title in full and adds `**Provider:**` and `**State:**` lines to its header; an archive-only session keeps the index's title and has neither line.
-
-`search_sessions`, `continue_session` and `create_virtual_session` read the search index as before.
-
-## Configuration
-
-Add to `~/.aimux/config.yaml`:
-
-```yaml
-resume:
-  skip_permissions: true    # pass --dangerously-skip-permissions with `aimux resume` (the web dashboard asks per resume)
-```
+Every exception, field and MCP tool argument: [Agent usage reference](/reference/agent-usage/).

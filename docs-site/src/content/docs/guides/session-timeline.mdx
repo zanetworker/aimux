@@ -1,20 +1,21 @@
 ---
-title: Session Timeline
-description: What happened in a session, call by call or summed per agent, read from the ledger.
+title: Session timeline
+description: See what happened in a session, call by call or summed per agent, read from the ledger.
 ---
 
-`aimux timeline <session>` shows one session from the ledger: every model call, and under each the tool calls its answer asked for. `<session>` is the session's id or the start of it.
+When a session is slow, expensive or failing, the timeline shows why: every model call, the tool calls each answer asked for, how long each took and how it ended. It reads the ledger the model proxy keeps, so it covers sessions that go through the proxy, and it never holds a prompt, answer, command or file path.
+
+## Start
 
 ```bash
 aimux timeline ab0d9df9              # every call, in order
-aimux timeline ab0d9df9 --by agent   # the session summed per agent, as a tree
+aimux timeline ab0d9df9 --by agent   # summed per agent, as a tree
 aimux timeline ab0d9df9 --json       # either view as JSON
-aimux timeline ab0d9df9 --by span --json   # every call with its start and end, as the waterfall draws it
 ```
 
-It reads what the model proxy recorded, so it covers sessions that go through the proxy. It shows names, counts, timings and outcomes. It never shows a prompt, an answer, a command or a file path: the ledger holds none.
+`ab0d9df9` is the session's id or the start of it. In the TUI, press `w` on a session; in the [web dashboard](/guides/web-dashboard/), open a session and choose **Timeline**.
 
-## Every call, in order
+## Read every call in order
 
 ```text
 Session ab0d9df9-e400-407c-8182-0078c82d4962 · claude-code 2.1.332 · host · 2026-11-28 13:49 to 13:50
@@ -28,36 +29,29 @@ TIME      AGENT         WHAT                         OUTCOME  TOOK       TOKENS 
 13:50:01  a5cc4826e23…  claude-haiku-5-5 · medium    ok       1.4s       71.4k in, 0 cached, 80 out       seen
 ```
 
-The first line is the session: its id, harness and version, where it runs, and, when aimux started it, `started by aimux spawn` (or `tui`, or `dashboard`, for the launchers), with `profile <name>` before it when it was started from one (`--json`: `session.launcher`). Such a session is listed from the moment it starts, before any call has passed the proxy, when its agent takes a session id at start (Claude Code) and it runs on this machine; a session in a sandbox is recorded from its first model call, with its sandbox and profile; a Codex launch from a profile has no line until the proxy sees its first call, and that line names no profile. With `--json` these are `session.profile` and `session.profile_digest`.
+The first line names the session, its harness, where it runs, and `started by aimux spawn` (or `tui`, `dashboard`) with its profile when aimux started it. A Claude Code session aimux starts on this machine is listed before its first call; one in a sandbox from its first model call.
 
-| Column | Meaning |
-|---|---|
-| `AGENT` | `root` is the session's main conversation, an id is a subagent, `background` is the harness's own side work |
-| `WHAT` | the model that answered, with `reasoned` when the answer held reasoning, else the effort; or, indented, a tool, with its MCP server before it |
-| `TOOK` | a model call's duration; a tool call's when the harness reported one, else `not known`. The collector (`aimux collect`) records it from the session's telemetry, with a subagent's kind |
-| `LEARNED` | `seen`: the model proxy carried it. `reported`: the harness said so |
+- `AGENT`: `root` is the main conversation, an id is a subagent, `background` is the harness's own side work.
+- `WHAT`: the model that answered, with `reasoned` or the effort; indented, a tool, with its MCP server first.
+- `TOOK`: a tool call's time is `not known` unless the harness reported it; the collector (`aimux collect`) records it from telemetry.
+- `LEARNED`: `seen` means the proxy carried it, `reported` means the harness said so.
 
-A tool call is listed under the model call that asked for it, even when its result came back later. Under the table it says how many tool calls a model asked for that never came back, and whether the proxy has no record of the session's calls.
+Below the table, aimux counts tool calls that never came back.
 
-## Per agent
+## Sum it per agent
 
 ```text
 AGENT            KIND             MODEL CALLS  REASONED   IN      CACHED  OUT  TOOLS  FAILED  TOOL TIME
 root             -                8            3 of 6     149.0k  531.9k  646  7      1       4.2s (1 of 7)
   a5cc4826e23…   general-purpose  2            0 of 2     79.2k   71.4k   102  1      0       not known
 session                           8            3 of 6     149.0k  531.9k  646  7      1       4.2s (1 of 7)
-
-root
-  models: claude-sonnet-5-5 ×6
-  tools: Bash ×2 (1 failed), Agent ×1, Read ×1, aimux: list_sessions ×1
-  MCP servers: aimux ×1
 ```
 
-The session is the parent. Each subagent is under the agent that started it, and a row's figures include the agents under it. `REASONED` counts the answers that reasoned out of those that show it; answers from an engine that does not show it are named apart as `not known`. A subagent marked `*` had no stated parent and is placed under `root`.
+Each subagent sits under the agent that started it, and a row includes the agents under it. A `*` marks a subagent with no stated parent, placed under `root`.
 
-## On a clock, in the TUI
+## Watch it on a clock
 
-Press `w` on a session in `aimux` to open its timeline as a waterfall: the agents with their totals, then one row per call with a bar where it ran.
+`w` in the TUI and the dashboard's **Timeline** tab draw the same waterfall: the agents with their totals, then a bar per call where it ran.
 
 ```text
   Turn 130 of 130 · 19:28:17 · 2.0m · following         ├──────────────────────────────────────────────┤
@@ -65,17 +59,12 @@ Press `w` on a session in `aimux` to open its timeline as a waterfall: the agent
  root       Skill                                 29ms         █
  root     codex:gpt-6.2-sol                      20.4s         ████████
  root       Bash                                 25.5s                 ██████████
- root     codex:gpt-6.2-sol                      35.6s                           ██████████████
 ```
 
-A bar is how long a call took; calls that ran at the same time sit over the same stretch. A tool call is indented under the model call that asked for it, and a subagent's calls under its agent. A call nobody timed is a single `·` where its result came back. Failures are red and say why: a model call by what the engine answered (`429 rate limited (short-term limit)`, `429 plan limit reached`, `529 overloaded`, `401 login refused`, `404 not found`, `context too long`, `client hung up`), a tool call by its class (`ShellError`). A model call nobody answered is named by the model asked for. A session with one or two model calls gets a line over the table saying what it is (`1 model call, failed: 429 rate limited (short-term limit)`), since a bar or two tell nothing alone.
+It opens on the latest turn and follows it, refreshing every 2 seconds. In the TUI, `[` and `]` step through turns, `0` shows the whole session, `j`/`k` move, and `Enter` opens the trace at that call's turn; the dashboard has `‹ turn`, `turn ›`, `whole session` and **Show in Trace**.
 
-It opens on the latest turn and follows it while the session runs, refreshing every 2 seconds. `[` and `]` step through turns (stepping away stops the following, stepping back onto the latest resumes it), `0` shows the whole session on one axis, `j`/`k` move the cursor, `Enter` opens the session's trace on the turn that call belongs to (found by time: the last turn that began at or before the call), and the line at the bottom gives the selected call's id, what asked for it, the engine, the model asked for when another answered, why it failed, the time to its first byte, what the request sent (`request 50.1 MB, 178 images, uploaded in 27.4s`), the engine's request id and its tokens. When the calls run past the screen, a line says how many are above and below (`↓ 30 more below`). One turn at a time is the default because an hour between two turns would flatten every bar.
+Failures are red and say why: `429 rate limited (short-term limit)`, `429 plan limit reached`, `529 overloaded`, `401 login refused`, `404 not found`, `context too long`, `client hung up`, or a tool's error class such as `ShellError`. Select a call to see its engine, time to first byte, tokens and what the request sent (`request 50.1 MB, 178 images, uploaded in 27.4s`). A late first byte after a long upload is the request's size, not the model: pasted images are sent again with every call.
 
-## On a clock, in the dashboard
+## Get it from other tools
 
-Open a session in the dashboard and choose the **Timeline** tab, beside Trace. It draws the same waterfall from the same data: the agents table, then a bar per call, model calls in blue, tool calls in green, failures in red. It follows the latest turn, refreshing every 2 seconds; `‹ turn` and `turn ›` step through turns and `whole session` puts everything on one axis. Failures say why, as in the TUI, and a session with one or two model calls gets the same line over the table. A first byte that comes late after a long upload is the request's size, not the model: images pasted into a conversation are sent again with every call. `upload_ms` is left out when the model proxy did not time the upload: the Codex engine sends its own requests, and an upstream that answers before reading the whole request (a refused login, say) leaves it unfinished. Clicking a row shows the call's id, what asked for it, the engine, the model asked for when another answered, why it failed, the time to its first byte, what the request sent, the request id and its tokens, and **Show in Trace**, which opens the Trace tab at the turn the call falls in (the last turn that started at or before it, the rule the TUI's `Enter` follows). Where each bar sits is worked out by the server (`left` and `width`, as fractions of the window), the same placement the TUI rounds to columns, so the two screens cannot disagree.
-
-## From the dashboard and from other tools
-
-Agents get the same reports from the `get_session_timeline` tool of `aimux mcp serve`. With `by` set to `span` the tool, the command (`--by span --json`) and the endpoint (`&by=span`) give every call with its start, end and depth (`aimux.waterfall/1`), and for a model call `engine`, `asked` (another model answered), `reason`, `http_status`, `limit`, `request_id`, `ttfb_ms`, `request_bytes`, `sent_bytes` (when it went compressed), `images` and `upload_ms` (the call-by-call report carries the same fields except `reason`), plus `request`, those three in words, the same data the waterfalls draw. The endpoint also takes `turn` (a turn, `latest` when left out, `all`) and adds a `window` with each span placed in it. The dashboard's server gives them at `GET /api/timeline?session=<id>` and `GET /api/timeline?session=<id>&by=agent`, from the same functions. The JSON carries a `version` (`aimux.timeline/1` for the calls, `aimux.profile/1` per agent) and full ids: the session and each agent in both, and each call in the call-by-call report (the per-agent one holds counts). A note or a judgment can be attached to one and found again. `incomplete` is true when the ledger had lines that could not be read, so the report may be short.
+Agents get the same reports from the `get_session_timeline` tool of `aimux mcp serve`; the dashboard serves them at `GET /api/timeline?session=<id>` (with `&by=agent` or `&by=span`, and `&turn=`). `--by span --json` gives every call with its start, end, depth and, for a model call, why it failed and what it sent (`aimux.waterfall/1`). `incomplete` is true when the ledger had lines it could not read. Field by field: [Agent usage reference](/reference/agent-usage/#session-search-over-mcp).
