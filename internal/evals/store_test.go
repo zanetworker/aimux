@@ -87,3 +87,36 @@ func TestStore_ReviewRound(t *testing.T) {
 	}
 	again()
 }
+
+// AppendFixIf writes only when the check passes against the fixes on file, under the fixes lock, and ends a torn
+// last line before writing.
+func TestAppendFixIf(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	fix := func(id string) Fix {
+		return Fix{Schema: FixSchema, FixID: id, Kind: KindPattern, FailureType: "scope_to_what_was_given",
+			Target: Target{Type: "rule", Path: "/r.md"}, Text: "x", Status: StatusProposed, At: at, By: "owner"}
+	}
+	wrote, err := s.AppendFixIf(fix("f1"), func(latest map[string]Fix, all []Fix) bool { return len(all) == 0 })
+	if err != nil || !wrote {
+		t.Fatalf("first: wrote %v, err %v", wrote, err)
+	}
+	wrote, err = s.AppendFixIf(fix("f2"), func(latest map[string]Fix, all []Fix) bool { return len(all) == 0 })
+	if err != nil || wrote {
+		t.Fatalf("a failing check wrote: %v, %v", wrote, err)
+	}
+	if _, err := s.AppendFixIf(Fix{FixID: "bad"}, func(map[string]Fix, []Fix) bool { return true }); err == nil {
+		t.Error("an invalid fix was accepted")
+	}
+	f, _ := os.OpenFile(filepath.Join(s.Dir, "fixes.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	_, _ = f.WriteString(`{"schema":"fix/v1","torn`)
+	_ = f.Close()
+	wrote, err = s.AppendFixIf(fix("f3"), func(latest map[string]Fix, all []Fix) bool { _, ok := latest["f1"]; return ok })
+	if err != nil || !wrote {
+		t.Fatalf("after a tear: wrote %v, err %v", wrote, err)
+	}
+	got, problems, _ := s.Fixes()
+	if len(got) != 2 || got[1].FixID != "f3" || len(problems) != 1 {
+		t.Errorf("fixes %d, problems %q; want f1, f3 and one torn line", len(got), problems)
+	}
+}

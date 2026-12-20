@@ -1,0 +1,230 @@
+package controller
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/evals"
+)
+
+const fixType = "scope_to_what_was_given"
+
+func proposal(id string, at time.Time) evals.Fix {
+	return evals.Fix{Schema: evals.FixSchema, FixID: id, Kind: evals.KindPattern, FailureType: fixType,
+		Target: evals.Target{Type: "rule", Path: "/h/.claude/rules/scope.md"}, Text: "say what was given",
+		Status: evals.StatusProposed, At: at, By: evals.ByPropose, Why: "spans projects", Cases: []string{"aaaaaaaaaaaa"}}
+}
+
+// A proposed or approved fix is open; a later fix naming it in supersedes closes it; applied and dropped fixes are
+// not open; another type's fix is not this type's.
+func TestOpenFix(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	p1 := proposal("p1", at)
+	if got, ok := OpenFix([]evals.Fix{p1}, fixType); !ok || got.FixID != "p1" {
+		t.Fatalf("a proposed fix is not open: %v %v", got.FixID, ok)
+	}
+	p2 := proposal("p2", at.Add(time.Hour))
+	p2.Supersedes = "p1"
+	if got, ok := OpenFix([]evals.Fix{p1, p2}, fixType); !ok || got.FixID != "p2" {
+		t.Errorf("after a revision: open %q, want p2", got.FixID)
+	}
+	approved := p2
+	approved.Status, approved.At = evals.StatusApproved, at.Add(2*time.Hour)
+	if got, ok := OpenFix([]evals.Fix{p1, p2, approved}, fixType); !ok || got.Status != evals.StatusApproved {
+		t.Errorf("an approved fix is not open: %+v", got)
+	}
+	dropped := p2
+	dropped.Status = evals.StatusDropped
+	if _, ok := OpenFix([]evals.Fix{p1, p2, dropped}, fixType); ok {
+		t.Error("a dropped fix is open")
+	}
+	if _, ok := OpenFix([]evals.Fix{p1}, "another_type"); ok {
+		t.Error("another type's fix is open for this type")
+	}
+}
+
+// The fix page: kept and unreviewed corrections counted apart, dropped ones left out, projects over both; past
+// applied fixes with corrections since as the FIX column counts them; notes no draft carried yet; the open fix.
+func TestReadFixPage(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	var cs []evals.Correction
+	for i, p := range []string{"a", "a", "b", "c", "c", "d", "e"} {
+		c := corr("s"+string(rune('0'+i)), fixType, evals.KindError, now.Add(-time.Duration(i+1)*time.Hour))
+		c.Project = "/x/" + p
+		cs = append(cs, c)
+	}
+	if _, err := s.AppendCorrections(cs); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs[:5] {
+		if err := Review(s, c.CaseKey, evals.VerdictKeep, nil, nil, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Review(s, cs[5].CaseKey, evals.VerdictDrop, nil, nil, now); err != nil { // project d: dropped
+		t.Fatal(err)
+	}
+	// cs[6] (project e) stays unreviewed.
+	old := evals.Fix{Schema: evals.FixSchema, FixID: "m1", Kind: evals.KindPattern, FailureType: fixType,
+		Target: evals.Target{Type: "skill", Path: "/h/s/humanizer/SKILL.md"}, Text: "x", Status: evals.StatusApplied,
+		At: now.Add(-3*time.Hour - 30*time.Minute), By: "cl"}
+	open := proposal("p1", now.Add(-time.Minute))
+	open.Notes = []string{"n1"}
+	for _, f := range []evals.Fix{old, open} {
+		if err := s.AppendFix(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"n1", "n2"} {
+		if err := s.AppendNote(evals.Note{Schema: evals.NoteSchema, NoteID: id, FailureType: fixType, Text: "note " + id, At: now, By: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := ReadFixPage(s, fixType, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Kept != 5 || page.Unreviewed != 1 || page.Projects != 4 {
+		t.Errorf("kept %d unreviewed %d projects %d; want 5, 1, 4 (a, b, c, e)", page.Kept, page.Unreviewed, page.Projects)
+	}
+	// Corrections after the migrated fix (3h30m ago): those 1h, 2h and 3h ago, not dropped.
+	if len(page.Past) != 1 || page.Past[0].Since != 3 || page.Past[0].TargetType != "skill" {
+		t.Errorf("past %+v; want one skill fix with 3 since", page.Past)
+	}
+	if len(page.Notes) != 2 || len(page.Uncarried) != 1 || page.Uncarried[0].NoteID != "n2" {
+		t.Errorf("notes %d, uncarried %+v; want n2 alone uncarried", len(page.Notes), page.Uncarried)
+	}
+	if page.Open == nil || page.Open.FixID != "p1" {
+		t.Errorf("open %+v, want p1", page.Open)
+	}
+	if _, err := ReadFixPage(s, "not_a_type_here", now); err == nil {
+		t.Error("an unknown type read as a page")
+	}
+}
+
+// A note is trimmed; an empty one or one for an unknown type is refused.
+func TestAddNote(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{corr("s1", fixType, evals.KindError, now)}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := AddNote(s, fixType, "  a hook, not a skill  ", now)
+	if err != nil || n.Text != "a hook, not a skill" || n.NoteID == "" || n.By != "owner" {
+		t.Fatalf("note %+v, err %v", n, err)
+	}
+	if _, err := AddNote(s, fixType, "   ", now); err == nil {
+		t.Error("an empty note was kept")
+	}
+	if _, err := AddNote(s, "not_a_type_here", "x", now); err == nil {
+		t.Error("a note for an unknown type was kept")
+	}
+	notes, _, _ := s.Notes()
+	if len(notes) != 1 {
+		t.Errorf("%d notes on file, want 1", len(notes))
+	}
+}
+
+// Status changes follow proposed → approved → applied (or dropped from either), repeat the whole proposal, and
+// refuse anything else: a skipped step, a closed fix, an unknown id, applied without evidence, or applied at a
+// time in the future or before the approval.
+func TestSetFixStatus(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	commit := "abc1234"
+	setup := func(t *testing.T) evals.Store {
+		s := patternStore(t)
+		if err := s.AppendFix(proposal("p1", now.Add(-2*time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	t.Run("the path through", func(t *testing.T) {
+		s := setup(t)
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetFixStatus(s, "p1", evals.StatusApplied, &evals.Applied{At: now.Add(-30 * time.Minute), What: "added the rule"}, nil, now); err != nil {
+			t.Fatal(err)
+		}
+		all, _, _ := s.Fixes()
+		last := evals.LatestFixes(all)["p1"]
+		if last.Status != evals.StatusApplied || last.Text != "say what was given" || last.Why != "spans projects" || len(last.Cases) != 1 || last.By != "owner" {
+			t.Errorf("applied line lost the proposal: %+v", last)
+		}
+	})
+	t.Run("a commit as evidence", func(t *testing.T) {
+		s := setup(t)
+		_ = SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now.Add(-time.Hour))
+		if err := SetFixStatus(s, "p1", evals.StatusApplied, &evals.Applied{At: now}, &commit, now); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("refused", func(t *testing.T) {
+		s := setup(t)
+		for name, err := range map[string]error{
+			"proposed to applied": SetFixStatus(s, "p1", evals.StatusApplied, &evals.Applied{At: now, What: "x"}, nil, now),
+			"unknown id":          SetFixStatus(s, "nope", evals.StatusApproved, nil, nil, now),
+			"verified":            SetFixStatus(s, "p1", evals.StatusVerified, nil, nil, now),
+		} {
+			if err == nil {
+				t.Errorf("%s was accepted", name)
+			}
+		}
+		_ = SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now.Add(-time.Hour))
+		for name, err := range map[string]error{
+			"applied without evidence": SetFixStatus(s, "p1", evals.StatusApplied, &evals.Applied{At: now}, nil, now),
+			"applied with no time":     SetFixStatus(s, "p1", evals.StatusApplied, nil, nil, now),
+			"applied in the future":    SetFixStatus(s, "p1", evals.StatusApplied, &evals.Applied{At: now.Add(time.Minute), What: "x"}, nil, now),
+			"applied before approval":  SetFixStatus(s, "p1", evals.StatusApplied, &evals.Applied{At: now.Add(-90 * time.Minute), What: "x"}, nil, now),
+		} {
+			if err == nil {
+				t.Errorf("%s was accepted", name)
+			}
+		}
+		if err := SetFixStatus(s, "p1", evals.StatusDropped, nil, nil, now); err != nil {
+			t.Fatalf("dropping an approved fix: %v", err)
+		}
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err == nil || !strings.Contains(err.Error(), "not open") {
+			t.Errorf("a dropped fix was approved: %v", err)
+		}
+	})
+	t.Run("a superseded fix is closed", func(t *testing.T) {
+		s := setup(t)
+		p2 := proposal("p2", now.Add(-time.Hour))
+		p2.Supersedes = "p1"
+		if err := s.AppendFix(p2); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err == nil {
+			t.Error("a superseded draft was approved")
+		}
+	})
+}
+
+// The FIX column counts from when a fix took effect, not from when its applied line was written.
+func TestPatterns_CountsFromAppliedAt(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{
+		corr("s1", fixType, evals.KindError, now.Add(-5*time.Hour)),
+		corr("s2", fixType, evals.KindError, now.Add(-2*time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := proposal("p1", now.Add(-time.Hour)) // the line is written an hour ago ...
+	f.Status = evals.StatusApplied
+	f.Applied = &evals.Applied{At: now.Add(-6 * time.Hour), What: "x"} // ... but the change took effect six hours ago
+	if err := s.AppendFix(f); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Patterns(s, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := patternByID(r, fixType)
+	if len(p.Fixes) != 1 || p.Fixes[0].Since != 2 || !p.Fixes[0].At.Equal(now.Add(-6*time.Hour)) {
+		t.Errorf("fixes %+v; want one counted from six hours ago, 2 since", p.Fixes)
+	}
+}

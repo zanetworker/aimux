@@ -142,13 +142,14 @@ func Patterns(store evals.Store, window time.Duration, now time.Time) (PatternRe
 		if f.Kind != evals.KindPattern || f.Status != evals.StatusApplied || p == nil {
 			continue
 		}
+		at := effectiveAt(f)
 		since := 0
 		for _, r := range rows {
-			if r.verdict != evals.VerdictDrop && patternOf(r.c) == f.FailureType && r.c.CapturedAt.After(f.At) {
+			if r.verdict != evals.VerdictDrop && patternOf(r.c) == f.FailureType && r.c.CapturedAt.After(at) {
 				since++
 			}
 		}
-		p.Fixes = append(p.Fixes, PatternFix{At: f.At, Where: f.Target.Path, Since: since})
+		p.Fixes = append(p.Fixes, PatternFix{At: at, Where: f.Target.Path, Since: since})
 	}
 	for _, p := range byID {
 		if p.All == 0 && sum(p.Weeks[:]) == 0 {

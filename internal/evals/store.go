@@ -384,20 +384,47 @@ func (s Store) AppendReviewIf(r Review, ok func(latest map[string]Review) bool) 
 	if err != nil {
 		return false, err
 	}
+	return s.appendIf(s.reviewsPath(), line, func(f io.ReaderAt) bool {
+		reviews, _ := ReadLines[Review](io.NewSectionReader(f, 0, 1<<62))
+		return ok(LatestReviews(reviews))
+	})
+}
+
+// AppendFixIf appends f only when ok holds for the fixes on file (each fix at its latest line, and every line),
+// checked and written under the fixes file's lock, the lock every fix write takes. It says whether it wrote.
+func (s Store) AppendFixIf(f Fix, ok func(latest map[string]Fix, all []Fix) bool) (bool, error) {
+	if err := f.Validate(); err != nil {
+		return false, fmt.Errorf("fix %s: %w", f.FixID, err)
+	}
+	line, err := json.Marshal(f)
+	if err != nil {
+		return false, err
+	}
+	return s.appendIf(s.fixesPath(), line, func(r io.ReaderAt) bool {
+		all, _ := ReadLines[Fix](io.NewSectionReader(r, 0, 1<<62))
+		return ok(LatestFixes(all), all)
+	})
+}
+
+// appendIf appends line to path only when ok holds for the file as it stands, under the file's lock; a torn last
+// line is ended first.
+func (s Store) appendIf(path string, line []byte, ok func(io.ReaderAt) bool) (bool, error) {
+	if len(line) > maxLine {
+		return false, fmt.Errorf("a record of %d bytes is longer than the reader takes (%d)", len(line), maxLine)
+	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return false, err
 	}
-	f, err := os.OpenFile(s.reviewsPath(), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600) // #nosec G304 -- a file of the store
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600) // #nosec G304 -- a file of the store
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = f.Close() }()
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor
-		return false, fmt.Errorf("lock reviews.jsonl: %w", err)
+		return false, fmt.Errorf("lock %s: %w", filepath.Base(path), err)
 	}
 	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }() // #nosec G115 -- a file descriptor
-	reviews, _ := ReadLines[Review](io.NewSectionReader(f, 0, 1<<62))
-	if !ok(LatestReviews(reviews)) {
+	if !ok(f) {
 		return false, nil
 	}
 	if st, err := f.Stat(); err == nil && st.Size() > 0 {
