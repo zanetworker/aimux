@@ -34,6 +34,36 @@ func TestParse_Supported(t *testing.T) {
 	}
 }
 
+// A valid owner and repo always name the repository, even when what follows
+// is not a pull request or issue number (creation pages, malformed numbers):
+// dropping the reference would leave the repo's name unprotected.
+func TestParse_RepoPagesWithoutANumber(t *testing.T) {
+	want := Ref{Site: "github", Kind: "repo", Owner: "acme", Repo: "widgets"}
+	for _, u := range []string{
+		"https://github.com/acme/widgets/issues/new",
+		"https://github.com/acme/widgets/issues/new/choose",
+		"https://github.com/acme/widgets/pull/new/feature-branch",
+		"https://github.com/acme/widgets/pull/0",
+		"https://github.com/acme/widgets/pull/-1",
+		"https://github.com/acme/widgets/pull/0123",
+		"https://github.com/acme/widgets/pull/1000000001",
+		"https://github.com/acme/widgets/issues/99999999999999999999999",
+		"https://github.com/acme/widgets/pull/abc",
+		"https://github.com/acme/widgets/pull/123abc",
+		"https://github.com/acme/widgets/pull/+123",
+		"https://github.com/acme/widgets/issues/1e3",
+		"https://github.com/acme/widgets/pull",
+		"https://github.com/acme/widgets/pull/",
+		"https://github.com/acme/widgets/pulls/123",
+		"https://github.com/acme/widgets/issue/45",
+	} {
+		got, ok := Parse(u)
+		if !ok || got != want {
+			t.Errorf("Parse(%q) = %+v, %v; want %+v, true", u, got, ok, want)
+		}
+	}
+}
+
 func TestParse_Rejected(t *testing.T) {
 	cases := map[string]string{ //nolint:gosec // G101: hostile URLs on purpose (userinfo with a fake password); none is a real credential
 		// scheme
@@ -61,6 +91,7 @@ func TestParse_Rejected(t *testing.T) {
 		"userinfo on github":  "https://user:pw@github.com/acme/widgets",
 		"user only":           "https://user@github.com/acme/widgets",
 		"ip":                  "https://140.82.112.3/acme/widgets",
+		"unicode digits":      "https://github.com/acme/widgets/pull/١٢٣", // non-ASCII path
 		// reserved top-level routes and too-short paths
 		"root":          "https://github.com/",
 		"owner only":    "https://github.com/acme",
@@ -105,20 +136,6 @@ func TestParse_Rejected(t *testing.T) {
 		"backslash":           "https://github.com/acme\\widgets",
 		"space":               "https://github.com/acme/wid gets",
 		// numbers
-		"zero":                "https://github.com/acme/widgets/pull/0",
-		"negative":            "https://github.com/acme/widgets/pull/-1",
-		"leading zero":        "https://github.com/acme/widgets/pull/0123",
-		"huge":                "https://github.com/acme/widgets/pull/1000000001",
-		"overflow":            "https://github.com/acme/widgets/issues/99999999999999999999999",
-		"not a number":        "https://github.com/acme/widgets/pull/abc",
-		"number junk":         "https://github.com/acme/widgets/pull/123abc",
-		"number plus":         "https://github.com/acme/widgets/pull/+123",
-		"number exponent":     "https://github.com/acme/widgets/issues/1e3",
-		"unicode digits":      "https://github.com/acme/widgets/pull/١٢٣",
-		"pull no number":      "https://github.com/acme/widgets/pull",
-		"pull trailing slash": "https://github.com/acme/widgets/pull/",
-		"pulls alias":         "https://github.com/acme/widgets/pulls/123",
-		"issue singular":      "https://github.com/acme/widgets/issue/45",
 		// size
 		"too long": "https://github.com/acme/widgets/tree/" + strings.Repeat("x", 4096),
 	}
@@ -153,8 +170,6 @@ func TestParse_Boundaries(t *testing.T) {
 	}
 	rejected := []string{
 		pad(2049),
-		"https://github.com/acme/widgets/pull/1000000001",
-		"https://github.com/acme/widgets/pull/12:",
 		"https://github.com/" + strings.Repeat("z", 40) + "/r",
 		"https://github.com/o/" + strings.Repeat("Z", 101),
 		"https://github.com/ac@me/widgets", // '@' sits just below 'A'
@@ -170,6 +185,16 @@ func TestParse_Boundaries(t *testing.T) {
 	for _, u := range rejected {
 		if r, ok := Parse(u); ok {
 			t.Errorf("Parse(%q) = %+v, want rejected", u, r)
+		}
+	}
+	// Past the number limit, or a digit run with a character just above '9':
+	// no pull request, but still the repository.
+	for _, u := range []string{
+		"https://github.com/acme/widgets/pull/1000000001",
+		"https://github.com/acme/widgets/pull/12:",
+	} {
+		if r, ok := Parse(u); !ok || r.Kind != "repo" || r.Number != 0 {
+			t.Errorf("Parse(%q) = %+v, %v; want the repository without a number", u, r, ok)
 		}
 	}
 	if r, _ := Parse("https://github.com/acme/widgets/issues/1909"); r.Number != 1909 {

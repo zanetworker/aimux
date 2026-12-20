@@ -81,28 +81,18 @@ func Parse(rawURL string) (Ref, bool) {
 	}
 	switch segs[2] {
 	case "pull", "issues":
-		if segs[2] == "issues" && len(segs) == 3 {
-			return ref, true // the issue list
-		}
 		if len(segs) < 4 {
-			return Ref{}, false
+			return ref, true // the issue list, or no number
 		}
 		n, ok := number(segs[3])
 		if !ok {
-			return Ref{}, false
+			return ref, true // issues/new, pull/new/<branch>, a malformed number: still this repository
 		}
 		ref.Kind, ref.Number = "pull", n
 		if segs[2] == "issues" {
 			ref.Kind = "issue"
 		}
 		return ref, true
-	case "pulls":
-		if len(segs) == 3 {
-			return ref, true // the pull request list
-		}
-		return Ref{}, false // /pulls/N is not a pull request's canonical form
-	case "issue":
-		return Ref{}, false // not a GitHub route: ambiguous
 	}
 	return ref, true
 }
