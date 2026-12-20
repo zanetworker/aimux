@@ -1,9 +1,9 @@
 ---
-title: Servers and Secrets
-description: Find which secrets an MCP server needs before aimux runs it
+title: Servers and secrets
+description: Find the secrets an MCP server needs, keep servers apart from the tool sets sandboxes may use, and see how approvals follow a server.
 ---
 
-aimux is gaining one list of every MCP server it knows, with each server's secrets written as references (a Keychain item, a file, a command or an environment variable), never as values. This page grows with that work; today it covers the first step.
+aimux is building one list of every MCP server it knows, with each server's secrets written as references (a Keychain item, a file, a command or an environment variable), never as values. Today that covers three things: finding a server's secrets, the two files that split servers from tool sets, and how approvals follow a server.
 
 ## Find the secrets a server needs
 
@@ -17,21 +17,21 @@ aimux servers discover mermaid -- mcp-mermaid -t streamable
 `discover` never shows or keeps a value. It looks at:
 
 - `${NAME}` references in the command you give after `--`;
-- names defined in `<cwd>/.env` and `<cwd>/../.env` (values are never shown or kept; their syntax is checked, so a `.env` the resolver would refuse, such as one with an unquoted value followed by ` #` or text after a closing quote, gets Keychain suggestions for all its names instead of `file` ones, since one such line makes the resolver refuse the whole file);
-- environment reads in the server's source under `<cwd>` (`os.getenv`, `os.environ`, `os.Getenv`, `process.env`), at most 2,000 files and the first 1 MiB of each (a note says when either limit cut the scan).
+- names defined in `<cwd>/.env` and `<cwd>/../.env` (their syntax is checked too);
+- environment reads in the server's source under `<cwd>` (`os.getenv`, `os.environ`, `os.Getenv`, `process.env`), at most 2,000 files and the first 1 MiB of each, with a note when a limit cut the scan.
 
-It prints one line per finding and a suggested reference for each name: a `file` reference when a `.env` defines it and the resolver would accept that whole file (a regular file you own, mode 0600 or stricter, at most 64 KiB, `NAME=value` lines only), otherwise the field `env.<NAME>` of the Keychain item `aimux/<server>`. With `--json` the findings carry a `kind`: `config_ref`, `dotenv_key`, `source_read`, `note` (the 2,000-file limit stopped the scan) or `note_truncated` (that file was read only to 1 MiB). Pick one per name; the resolver that reads them comes next.
+For each name it suggests a reference. You get a `file` reference when a `.env` defines it and the resolver would accept that whole file: a regular file you own, mode 0600 or stricter, at most 64 KiB, `NAME=value` lines only. A `.env` with even one line the resolver would refuse (an unquoted value followed by ` #`, text after a closing quote) gets Keychain suggestions for all its names. Otherwise you get the field `env.<NAME>` of the Keychain item `aimux/<server>`.
 
-## Two files: servers and tool sets
+With `--json` each finding carries a `kind`: `config_ref`, `dotenv_key`, `source_read`, `note` (the 2,000-file limit stopped the scan) or `note_truncated` (that file was read only to 1 MiB).
 
-The tool gateway used to read one file, `~/.config/aimux/tool-sources.yaml`, for both what a source is and which of its tools sandboxes may use. Those are now two files with two jobs:
+## Keep servers and tool sets in two files
 
 | File | Says | Grants a sandbox anything? |
 |---|---|---|
-| `~/.config/aimux/servers.yaml` | every server: how to start it (`command`, `cwd`) or reach it (`url`), and its secrets as references | No |
-| `~/.config/aimux/tool-sets.yaml` | the reviewed tool sets: a `server` and its exact `tools` | Yes, for the profiles that name the set |
+| `~/.config/aimux/servers.yaml` | how to start or reach each server, its secrets as references | No |
+| `~/.config/aimux/tool-sets.yaml` | reviewed tool sets: a `server` and its exact `tools` | Yes, for profiles that name the set |
 
-Only servers a set names reach the sandbox gateway. A set may also name a built-in source in `servers.yaml` (`type: local-notes`, `cli` or `http-openapi`):
+Only servers a set names reach the sandbox gateway, so a write-capable server you use from Claude Code is never offered to a sandbox by being listed. A set must name an HTTP server or a built-in source (`type: local-notes`, `cli` or `http-openapi`); a stdio server cannot back one. The sandbox gateway never resolves a secret reference: references are for the host only.
 
 ```yaml
 # servers.yaml
@@ -56,14 +56,44 @@ sets:
     tools: [gh_pr_list]
 ```
 
-Then approve the set as before: `aimux tools approve gh:readonly`. A server no set names stays local, so a write-capable server you use from Claude Code is never offered to a sandbox by being listed. A set must name an HTTP server or a built-in source; a stdio server cannot back a sandbox set. The sandbox gateway never resolves a `servers.yaml` secret reference: it reaches set servers by their `url` and runs built-in sources itself, and the references are only for the host.
+Then approve the set as before: `aimux tools approve gh:readonly`.
 
-Run `aimux servers migrate` once to split your existing file: it writes both files from `tool-sources.yaml` (comments kept) and keeps the old file as `tool-sources.yaml.migrated`. An existing `tool-sets.yaml` (yours, or one a crashed run left) is kept aside as `tool-sets.yaml.before-migrate`, or `.before-migrate.1` and so on when that name is taken, never overwritten, and put back if writing either new file fails (unless another `tool-sets.yaml` appeared meanwhile: then yours stays in its backup and the error names it). If someone else creates `servers.yaml` meanwhile, it is left alone and the sets are rolled back; if someone edits the `servers.yaml` this run wrote before the failure, it is kept together with the `tool-sets.yaml` written with it, and the error asks you to check both. Moving a file aside needs a filesystem with an atomic no-replace rename (APFS, ext4, XFS and most local filesystems); without one, the migration refuses and moves nothing. It refuses when `servers.yaml` already exists, and exits 1 while `aimux tools add`, `remove` or `approve --add-to-set` holds the same lock (try again when it finishes). While a migration runs, `aimux tools add`, `remove` and `approve --add-to-set` refuse and ask you to try again. Server names do not change, so approved tools stay approved. Until you migrate, `tool-sources.yaml` is still read (with one note per process). Once the new files exist, `aimux tools approve --add-to-set` writes to `tool-sets.yaml`; `aimux tools add` and `remove` refuse, and you edit `servers.yaml` and `tool-sets.yaml` directly for now.
+## Split your existing file once
+
+Before these two files, one file, `~/.config/aimux/tool-sources.yaml`, held both. Split it with:
+
+```sh
+aimux servers migrate
+```
+
+It writes both files (comments kept) and keeps the old one as `tool-sources.yaml.migrated`. Server names do not change, so approved tools stay approved. Until you migrate, `tool-sources.yaml` is still read.
+
+- It refuses when `servers.yaml` already exists, and needs a filesystem with an atomic no-replace rename (APFS, ext4, XFS and most local filesystems).
+- An existing `tool-sets.yaml` is kept aside as `tool-sets.yaml.before-migrate` (or `.before-migrate.1` and so on), never overwritten, and put back if writing fails. If another `tool-sets.yaml` appeared meanwhile, yours stays in its backup and the error names it.
+- If someone creates `servers.yaml` meanwhile, it is left alone and the sets are rolled back. If someone edits the `servers.yaml` this run wrote before a failure, it is kept with its `tool-sets.yaml` and the error asks you to check both.
+- `migrate` and `aimux tools add`, `remove` and `approve --add-to-set` share one lock: whichever runs second exits and asks you to try again.
+
+After migrating, `aimux tools approve --add-to-set` writes to `tool-sets.yaml`; `aimux tools add` and `remove` refuse, and you edit the two files directly.
 
 ## Approvals follow the server, not its URL
 
-An approved tool of an HTTP server in `servers.yaml` records the server's identity (other source types keep recording their address or folder): a digest of its transport, `url`, the names of its secrets (never where they come from or their values) and, for a server aimux starts, its `command` and arguments, `cwd` and the content of the executable `command` runs. The url's scheme and host compare case-insensitively (an IPv6 zone keeps its case). Change any of these (for a remote server: its url or secret names; for one aimux starts, once its sets are no longer held, also the command, args, cwd or a new binary at the same path) and the server's tools become `source_changed` in `aimux tools status`: the sandbox gateway, as soon as it applies the reloaded snapshot (within a minute, or at the next work turn), stops serving the server and holds its tools until you run `aimux tools approve` again. The registry hashes the executable on disk, so a replaced binary is noticed at the next reload (within a minute) with no YAML edit. Tools approved before `servers.yaml`, which recorded the URL, still count as approved while the URL is exactly the same as written (the identity compares scheme and host case-insensitively, the old URL pins do not); the next approve rewrites them to the identity. The local proxy is not affected.
+An approved tool of an HTTP server in `servers.yaml` records the server's identity (other source types keep recording their address or folder). The identity is a digest of its transport, `url`, the names of its secrets (never their source or values) and, for a server aimux starts, its `command`, arguments, `cwd` and the content of the executable. The url's scheme and host compare case-insensitively (an IPv6 zone keeps its case).
 
-A set cannot name a server whose command picks its version at each start: `go run`, `npx` or `pnpm dlx` of a package without an exact `@<version>`, or `uvx` without `==<version>` (or `@<version>`), for the tool, or the package `uvx --from` names in its place, and every `--with` (`-w`) or `--package`; `uvx --with-requirements` and `--with-editable` name no version to check, so they float too; `@latest`, ranges (`@^2.4.0`, `>=1.2`) and wildcards (`==1.*`) count as no version. `aimux tools status` warns that such a set is skipped, with `floating command; pin a version or a built binary` (in `--json`, under `registry_errors`). For a server aimux starts, a bare program name such as `uvx` is looked up only on the server's own `env: PATH`, so give an absolute path or set `PATH`; a relative program needs an absolute `cwd`. A set whose program cannot be found or is not a regular executable file is skipped the same way with an `identity:` error. These checks run for a server aimux starts even while its sets are held, so the reason you see is the first one to fix. A server no set names may float.
+Change any of these and the server's tools become `source_changed` in `aimux tools status`. Once the gateway applies the reloaded snapshot (within a minute, or at the next work turn), it stops serving the server until you run `aimux tools approve` again. A replaced binary at the same path is noticed at the next reload with no YAML edit. For a server aimux starts, the command, args, cwd and binary count only once its sets are no longer held (below).
 
-For now a set naming a server aimux starts (`command` and `url`) is held, even with a pinned version or a built binary: `managed server: approval waits until aimux runs it and can tie the listing to the process it started`. The gateway reaches such a server by its url only, so it cannot tell whether the process answering is the one you approved. The hold lifts when aimux's supervisor runs these servers and records the identity each process was started under; a server you start by hand (its port taken when aimux tries) stays held.
+Tools approved before `servers.yaml` recorded the URL. They still count while the URL is exactly as written (no case folding), and the next approve rewrites them to the identity. The local proxy is not affected.
+
+## Pin a server's version
+
+A set cannot name a server whose command picks its version at each start. `aimux tools status` warns that such a set is skipped with `floating command; pin a version or a built binary` (under `registry_errors` in `--json`). Floating means:
+
+- `go run`, `npx` or `pnpm dlx` of a package without an exact `@<version>`;
+- `uvx` without `==<version>` (or `@<version>`) for the tool, the package `uvx --from` names, and every `--with` (`-w`) or `--package`;
+- `uvx --with-requirements` and `--with-editable`, which name no version to check;
+- `@latest`, ranges (`@^2.4.0`, `>=1.2`) and wildcards (`==1.*`).
+
+For a server aimux starts, a bare program name such as `uvx` is looked up only on the server's own `env: PATH`, so give an absolute path or set `PATH`; a relative program needs an absolute `cwd`. A program that cannot be found or is not a regular executable file skips the set with an `identity:` error. These checks run even while the server's sets are held, so the reason you see is the first one to fix. A server no set names may float.
+
+## Servers aimux starts are held for now
+
+A set naming a server aimux starts (`command` and `url`) is held, even with a pinned version or a built binary: `managed server: approval waits until aimux runs it and can tie the listing to the process it started`. The gateway reaches such a server by its url only, so it cannot tell whether the process answering is the one you approved. The hold lifts when aimux's supervisor runs these servers and records the identity each process started under; a server you start by hand (its port taken when aimux tries) stays held.

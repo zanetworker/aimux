@@ -1,247 +1,66 @@
 ---
-title: Cost Tracking
-description: Per-agent and per-turn cost estimation with model-aware pricing.
+title: Cost tracking
+description: See what each session and model call cost, priced at list prices from the record the model proxy keeps.
 ---
 
-## How It Works
+import { Steps } from '@astrojs/starlight/components';
 
-aimux tracks token usage (input, output, cache read, cache write) per agent and calculates cost using per-million-token pricing. Costs appear on agent cards, in the trace view per turn, and in the stats bar as a total.
+When several agents run at once, you want to know which one is spending. aimux puts a cost on every agent and turn: from the ledger for sessions that went through the model proxy, and from the session's transcript for the rest.
 
-An agent whose session passed the model proxy shows what the ledger says it cost: each of its model calls priced on its own at list prices, the way `aimux cost` prices them (read every 15 seconds, off the screen's thread). This is the figure on the TUI's agent rows, its header and cost view (`c`), and the dashboard's cards, stats bar and `GET /api/costs` (`cost_floor` per project). A cost marked `≥` is a floor: part of it was priced at the cheap end of a guess (cache writes whose lifetime was not recorded) or had no price. The ledger holds only the calls that passed the proxy, so a session that also ran before the proxy recorded it, or while its ledger was off, shows what passed through and can read low without a `≥`. A session that talked to its provider directly is not in the ledger and keeps the estimate its transcript gives, which can run high when several transcripts count the same usage. An OpenShell sandbox listed from the gateway is a row for the sandbox, not for one session. When the ledger records sessions in that sandbox (their turns went through the model proxy's sandbox entrance, which writes the sandbox's name on each session line), the row shows their spend over the sandbox's life: every call of each session that started in it at or after its creation time, the time its age counts from. A sandbox deleted and created again under the same name starts again from zero, and a row with no creation time counts every session recorded under the name. A session that is also listed as a row of its own is counted on that row and not again in the sandbox's. A sandbox the ledger holds nothing for (its calls went through OpenShell's own providers, and aimux holds no transcript for it) shows `--`, and any total that includes it is a floor (`≥`). Its transcript can still appear in the trace view, read through the gateway, but the cost is not priced from it. A session two processes hold, or a sandbox listed twice, is counted once in a total, on the dashboard as in the TUI: each ledger cost carries the key it is counted by (`CostKey`, `costKey` in `GET /api/agents`: the session's id, or `sandbox:<name>` for a sandbox row), and the dashboard's stats bar and group subtotals count each key once. A sandbox row's trace shows one session's turns beside the row's cost, which is the whole sandbox's, so the figure is labelled as such: `sandbox total` in the TUI's trace summary, `Sandbox total` in the dashboard's side panel. A ledger session whose calls all have no price shows `≥$0.00`. The totals are still those of the agents on screen; a session that has ended leaves them, except that a listed sandbox's row keeps counting the ended sessions recorded in it. In the agent payloads, `CostFromLedger` (`costFromLedger` in `GET /api/agents`) says the cost is the ledger's and `CostFloor` (`costFloor`) that it is a floor; `CostUnknown` (`costUnknown`) says nothing measured it; `CostKey` (`costKey`) is the key a total counts it once by, empty for a cost the ledger did not give.
+## Start
 
-## Supported Models
+<Steps>
 
-| Model | Input ($/M) | Output ($/M) | Cache Read | Cache Write |
-|-------|-------------|--------------|------------|-------------|
-| claude-opus-4-6 | $15.00 | $75.00 | $1.50 | $18.75 |
-| claude-sonnet-4-5 | $3.00 | $15.00 | $0.30 | $3.75 |
-| claude-haiku-3-5 | $0.80 | $4.00 | $0.08 | $1.00 |
-| o3 | $2.00 | $8.00 | - | - |
-| o4-mini | $1.10 | $4.40 | - | - |
+1. Point a shell at the model proxy, so its sessions' calls are recorded:
 
-Short aliases: `opus` = claude-opus-4-6, `sonnet` = claude-sonnet-4-5, `haiku` = claude-haiku-3-5.
+   ```bash
+   eval "$(aimux model proxy env)"
+   ```
 
-Pricing data in the table above last verified: 2026-02-28. The table in the code (`internal/cost/tracker.go`)
-is newer than this page for Claude models; `aimux models` says which models have a price.
+2. Start a session from that shell and work as usual.
 
-### OpenAI models through Codex
+3. See what it spent:
 
-At OpenAI's Standard API rates ([pricing page](https://developers.openai.com/api/docs/pricing)), in USD per
-million tokens. A session names these with `codex:` in front; the price is the same.
+   ```bash
+   aimux cost
+   ```
 
-| Model | Input | Cached input | Output |
-|-------|-------|--------------|--------|
-| gpt-6.3-astra | $8.00 | $0.40 | $40.00 |
-| gpt-6.2-astra | $8.00 | $0.40 | $40.00 |
-| gpt-6.2-sol | $2.00 | $0.10 | $10.00 |
-| gpt-6.1-sol | $2.00 | $0.10 | $10.00 |
-| gpt-6.1-terra | $1.00 | $0.05 | $5.00 |
-| gpt-6-astra | $10.00 | $1.00 | $50.00 |
-| gpt-6-sol | $2.00 | $0.20 | $10.00 |
-| gpt-6-luna | $0.10 | $0.01 | $0.50 |
-| gpt-5.6-sol | $4.00 | $0.40 | $20.00 |
-| gpt-5.6-terra | $2.00 | $0.20 | $12.00 |
-| gpt-5.6-luna | $0.20 | $0.02 | $1.20 |
+</Steps>
 
-- A single request whose input passes 272,000 tokens, cached input included, is priced whole at twice the input
-  and cached rates and one and a half times the output rate. That applies where one request is priced: every
-  call in the ledger. A Codex session the proxy never saw shows its transcript's estimate, priced from its token
-  totals at the standard rates, so such a session with requests that long reads lower than the API would charge.
-- Codex on a ChatGPT login is not billed by the token. For those sessions the figure is what the same tokens
-  would cost on the API, not what you paid.
-- The Fast, Batch and Ultrafast tiers and OpenAI's cache-write rates are not applied. `codex-auto-review` and
-  `gpt-reserve` are not on OpenAI's page and have no price.
-- `gpt-5.6-sol` is at the promotional rate OpenAI lists until November 30, 2026.
+## Costs show where you already look
 
-## TUI
+The TUI shows a cost on each agent row and in the header; `c` opens the cost view by project, and `$` in the trace view shows the cost of each turn. The dashboard shows the same figures on its cards, in the stats bar and per turn in the trace panel.
 
-Press `$` to toggle cost-per-turn display in the trace view. The cost dashboard shows per-project breakdowns.
+A cost marked `≥` is a floor: some calls had no price or were priced at the cheap end of a guess. `--` means nothing measured it, such as a sandbox whose calls went through OpenShell's own providers.
 
-## Web Dashboard
-
-Agent cards and the list view show CPU%, memory, token counts, and cost. The stats bar header shows aggregate totals. The trace panel shows per-turn cost when expanded.
-
-## Unknown Models
-
-A model not in the pricing table is never priced as free: in a session the ledger holds, its calls make the cost a floor (`≥`, and `≥$0.00` when no call of the session has a price), and `aimux cost` names it under the table. A transcript estimate for such a session shows `$0.00`. To add a model's prices, submit a PR to `internal/cost/tracker.go`.
-
-## Which models there are: `aimux models`
-
-`aimux models` is the one list of the models aimux knows of. Nothing in it is kept by hand: each column is
-read from where the fact already lives. A model is listed when Codex lists it for use, when you named it in the
-settings, when it answered a call in the last 7 days, or when a session's status line reported its window. A
-Claude model that nothing on this machine has used is not listed, though a session can still name it.
+## Sum the ledger with `aimux cost`
 
 ```bash
-aimux models           # the table
-aimux models --json    # the same as JSON (the dashboard serves it at /api/models)
-```
-
-| Column | Where it comes from |
-|---|---|
-| `MODEL` | Codex's own list of its models (`~/.codex/models_cache.json`), less the ones Codex hides there (a reserve, its own review model), the models you named in `parts.inference-proxy.models`, every model that answered a call in the last 7 days, and every Claude model a status line reported a window for (kept until the file is deleted, whatever its calls). `(default)` marks the model a plain Codex session uses. |
-| `ENGINE` | The engine in front of the model's name, or `anthropic` for a Claude model. `(off)` when the running model proxy does not answer with it. |
-| `WINDOW` | The tokens of conversation the model takes. A Codex model's comes from Codex's list. A Claude model's is the one a session on it last reported (below); `not known` until one has. A model on a Vertex engine takes the one reported for its own route, else the one reported for the same Claude model (of the same release, for a dated name), shown as `the same Claude model, from a session`. |
-| `PRICED` | Whether aimux's price table has the model. With `no`, its calls and tokens are counted and no cost is put on them. |
-| `YOUR NAMES` | Your names for it in the settings, and in brackets the kinds of work that use it. |
-| `CALLS 7D`, `LAST` | How many calls it answered in the last 7 days and when last, from the ledger. |
-
-Claude Code decides a Claude model's window itself and writes it to no file, but it tells its status line each
-session's window and how much of it is used. A status line that asks aimux for the route can hand that on:
-
-```bash
-aimux model proxy route --json --model <id> --session <id> --window <tokens> --used <tokens>
-```
-
-aimux keeps the last window seen per model, and how full each session was, in `~/.aimux/windows.json`. A model on
-a Vertex engine (`vertex:claude-opus-5-5`) is the same Claude model on Google's servers, so it takes the window
-reported for that Claude model (`window from` reads `the same Claude model, from a session`) and the `/model`
-picker can offer it; one whose Claude model no session has reported yet stays out of the picker until one does.
-If Vertex holds less than that, the session is told its prompt is too long, which Claude Code answers by
-compacting. The
-claude-hud fork (branch `report-window` and later) does this on every draw for a session in a shell that goes through the proxy. `aimux models` then
-shows the window as a number, a row for a variant such as `claude-opus-5-5[1m]`, and under the table the sessions
-seen in the last hour, the fullest first:
-
-```text
-SESSION   MODEL                USED    WINDOW  FULL  LEFT    SEEN
-146917eb  claude-fable-5-2     150.0k  200.0k  75%   50.0k   12:43
-```
-
-A session in a shell that does not go through the proxy, or with another status line, reports nothing and is
-not in that table.
-
-A new model needs no step from you for its window: Codex rewrites its list when it runs, and the next
-`aimux model proxy env` and `aimux models` read it. What the list cannot fix is said under the table: a model you
-named that Codex no longer lists, an engine that is off, and, at the top, a default Codex model missing from
-Codex's list or a settings file that could not be read.
-
-## What your sessions spent: `aimux cost`
-
-`aimux cost` reads the ledger, the record the model proxy writes of every model call, and sums it.
-
-```bash
-aimux cost                      # the last 24 hours, by session
+aimux cost                          # the last 24 hours, by session
 aimux cost --by model --since 7d
-aimux cost --by day --since all
-aimux cost --by role --since 7d
-aimux cost --by tool --since 7d  # tool calls instead of model calls
-aimux cost --by subagent --since 7d  # subagent runs: their kind and what they did
-aimux cost --session 0b61f1d5   # one session: its id, or the start of it
+aimux cost --by role --since 7d     # main, subagent, background
+aimux cost --by tool --since 7d     # tool calls instead of model calls
+aimux cost --session 0b61f1d5
 ```
 
 ```text
-Model calls in the last 24h
-
 SESSION   ASKED AS           SERVED             CALLS  FAILED  IN      CACHED  OUT     COST
 0b61f1d5  claude-sonnet-5-5  codex:gpt-6.2-sol  212    3       41.2k   1.4M    18.1k   $3.42
-220431f5  -                  mystery-1          5      0       ~900    0       ~185    unpriced
-total                                           217    3       ~42.1k  ~1.4M   ~18.2k  ≥$3.42
-
-COST: list prices in USD; calls on a plan (ChatGPT, a Claude subscription) are not billed per token
-≥ 5 calls have no price (mystery-1): COST counts the priced calls only
-~ usage was estimated for some of these calls
 ```
 
-| Column | Meaning |
-|---|---|
-| `SERVED` | The model that answered |
-| `ENGINE` | With `--by model`, in place of `SERVED`: the engine that served the row's model: `codex`, `anthropic`, or the name of a named upstream. In the JSON a row has `engines` when its calls named one; `total` and rows written before engines were recorded do not |
-| `ASKED AS` | The names the client used when they differ from it. A side call or subagent that named a model its shell could not reach, and was answered by Codex, shows here; `-` means it got what it asked for. A main conversation that names a model the proxy's Codex engine would have to stand in for is refused rather than answered, so it adds nothing here; lines written before that rule still show the earlier substitutions |
-| `CALLS`, `FAILED` | Model calls, and how many did not end in an answer |
-| `IN`, `CACHED`, `OUT` | Input tokens not read from a cache (those written to one included), input tokens read from a cache, output tokens. A leading `~` on a row's counts means the usage of some of its calls was estimated |
-| `COST` | What the calls cost at public list prices, in USD. Each call is priced on its own: its ordinary input, its cache reads and its cache writes each at their own rate, and a long-prompt rate chosen from that call alone. `≥` means some of the row's calls have a model with no price, so the figure counts only the priced ones (the models are named under the table); `unpriced` means none has one; `~` means some usage was estimated. `≥` also marks a row where an answered call's usage never arrived (`usage_unknown` in the JSON). Cache writes are priced by their lifetime: a five-minute write at 1.25 times the input rate, a one-hour write at twice it (Claude Code writes both). The model proxy records the split when the answer gives it (Anthropic and Vertex do). Writes it has no split for, including every call recorded before it kept one, are priced at the five-minute rate, so the figure is a floor and the row shows `≥` (`price_floor` in the JSON). A call that ended before its final usage arrived is priced on what did arrive and also shows `≥` (`partial`). A call whose answer consulted Claude Code's advisor (`/advisor`: a stronger model advises the session's model inside the same request) includes the advisor's tokens, priced at the advisor model's rates; the API reports them apart from the session model's, and the proxy keeps them apart on the ledger line (`aimux.advisor.*`). Advisor calls on a model with no price, or on two models in one answer, leave the row a floor (`≥`). A call that failed after the engine read its prompt is priced too: it was billed. A call paid by a plan (ChatGPT for Codex, a Claude subscription) is not billed per token, so for it COST is what it would have cost at list prices. In the JSON: `cost_usd` and `unpriced` per row, `unpriced_models` on the report |
+Costs are list prices in USD. A call paid by a plan (ChatGPT for Codex, a Claude subscription) is not billed per token, so its cost is what it would have cost on the API. Only calls that passed the model proxy are counted.
 
-What it counts and what it does not:
+## List the models with `aimux models`
 
-- It counts model calls that passed the model proxy. A session that talks to its provider directly has no model calls in the ledger, so it is not here; a Claude Code session started with `aimux spawn --profile` still has its session line, with no calls under it. The costs on agent cards and in the dashboard, described above, take this ledger's pricing for a session it holds, else the session's transcript estimate; a discovered sandbox shows the spend of the sessions recorded in it since it was created, ended sessions included for as long as the sandbox is listed, and one with none recorded is unknown (`--`) and makes any total that includes it a floor (`≥`).
-- Under the table it says what the ledger could not show: calls whose answer carried no token figures (counted as requests, their tokens in no sum; `no_usage` in the JSON), calls with no session (counted in a `(no session)` row and in the total: they happened and were paid for), lines written by another version of aimux, lines that are not whole, and lines missing from a writer. When any of the last three applies it adds `totals are incomplete`.
-- With no ledger yet it says so and names the command that makes the model proxy write one.
+`aimux models` shows each model aimux knows of: its engine, its context window, whether it has a price, and how many calls it answered in the last 7 days. A model with no price is never counted as free: its calls make the cost a floor and are named under the table.
 
-With `--by role` the rows are the kinds of work a call was: `main` (a session's main conversation), `subagent` (a subagent's own conversation) `background` (a call the harness makes outside any conversation) and `aimux` (a call aimux makes for itself, such as naming a session or, with evals, reading a finished session for corrections; it goes through the model proxy and names its feature, so what aimux itself costs you is its own row). The role is decided when the call arrives, from the request's own marks: a subagent's calls carry its id, and a main conversation names its session in the request. The model plays no part, so a session you moved to a small model is still `main`. A call recorded before roles were written is read by the same rule from what its line does hold, so nothing is left unlabelled. A request does not say which kind of subagent sent it, so all subagents are one row.
+## Let `aimux findings` tell you what to look at
 
-The dashboard's server gives the same report at `GET /api/meter`, from the same function, so the two cannot disagree. It takes `since` (a duration such as `90m` or `24h`, a number of days as `7d`, or `all`; `24h` when left out), `by` (`session`, `model`, `day` or `role`; `session` when left out; or `tool` or `subagent`, which answer with the reports described below) and `session` (an id or the start of one), and answers with the JSON `aimux cost --json` prints. A value it cannot read is a 400 with an `error` saying what to send. The dashboard's [System tab](/guides/web-dashboard/#system) shows it under Model calls; the figures in the dashboard's header still count from transcripts.
+`aimux findings` reads the ledger and this machine's state and lists what is worth a look, each with what to do: a tool that fails often, calls that never came back, services that need attention.
 
-`--json` prints the same report with whole session ids. Each row has `asked`, the names the client used, and `models`, the models that answered; with `--by model` the row's key is the served model and `models` is left out. `files` is how many ledger files were read.
-
-A shortened id given to `--session` must fit one session; when it fits more, the command says so and stops. Every failure exits 1, a bad flag value included.
-
-
-### What the ledger holds
-
-Beside each model call, the model proxy records the session it belongs to, each subagent the session started (and which agent started it), and each tool call whose result came back to the model: the tool's name, the MCP server it belongs to, whether the harness marked it as failed, and which agent made it. It reads these from the requests it already carries, so nothing is installed in Claude Code for it.
-
-A line holds names, ids, counts, timings and outcomes. It never holds a prompt, an answer, a command, a file path, or what a tool was given or gave back. Each line also says how it was learned: `seen` when the proxy carried the call itself.
-
-`aimux cost` counts model calls by the same rules, those with no session included (a `(no session)` row by session). The rules are in `docs/ledger-identity.md` in the repository.
-
-### Tool calls: `aimux cost --by tool`
-
-```text
-Tool calls in the last 7d
-
-TOOL           SERVER  CALLS  FAILED  TIME  TIMED
-Bash           -       41     3       1.6m  40 of 41
-list_sessions  aimux   7      0       -     0 of 7
-total                  48     3       1.6m  40 of 48
+```bash
+aimux findings --since 7d
+aimux findings --fix service:model-proxy:older-build   # preview, then apply
 ```
 
-A row is one tool; an MCP tool is listed with its server. `FAILED` is the calls the harness marked as failed. `TIME` sums the calls whose duration is known and `TIMED` says how many those are: the duration is reported by the harness, so calls have none until the collector records it. Under the table it says how many calls a model asked for that never came back, and what the ledger could not show. `--since`, `--session` and `--json` work as they do for model calls, and the dashboard serves the same report at `GET /api/meter?by=tool`.
-
-Tool calls are recorded from the model proxy build that added them (`aimux upgrade model-proxy`); earlier sessions have none. The first run builds an index, `~/.aimux/ledger/index-v<N>.db`, from the ledger's files. It can be deleted at any time and is built again.
-
-
-### Subagent runs: `aimux cost --by subagent`
-
-```text
-Subagent runs in the last 7d
-
-KIND             DID                    RUNS  MODEL CALLS  TOOL CALLS  TOKENS
-general-purpose  gathers                12    96           140         4.2M
-general-purpose  asked to change files  3     41           77          1.9M
-Explore          reads                  2     9            14          310.0k
-total                                   17    146          231         6.4M
-```
-
-A run is one subagent of one session. `KIND` is the kind the harness gave it (`unknown` until something reports it), and `DID` is read from the tools it used:
-
-| DID | The run used |
-|---|---|
-| `asked to change files` | Edit, Write, MultiEdit or NotebookEdit, and at least one did not fail |
-| `gathers` | WebSearch, WebFetch or an MCP tool, and no write that succeeded |
-| `runs commands` | Bash, and nothing from the rows above |
-| `reads` | tool calls are recorded, and none is from the rows above |
-| `no tools recorded` | the ledger holds none of its tool calls |
-
-The label says what a run used, not what it achieved. `--json` adds every run with its session and agent ids.
-
-## What is worth a look: `aimux findings`
-
-The tables above answer a question you already have. `aimux findings` raises the ones you did not ask: it reads the ledger and this machine's state and lists what is worth a look, each with what to do about it.
-
-```text
-Worth a look, from the last 7d
-
-! 1 tool fails often
-    Bash  8 of 20 failed (40%)
-    do: aimux timeline 0b61f1d5-full   (the session with most of the failures)
-
-  where tool time goes
-    Bash      54.1m over 228 calls, 14.2s each
-    WebFetch  3.2m over 29 calls, 6.6s each
-    do: aimux cost --by tool
-```
-
-| Finding | When it appears | What to do |
-|---|---|---|
-| Services need attention | `aimux status` lists something under NEEDS ATTENTION | the command it names |
-| Sandboxes are in Error | the OpenShell gateway lists one in Error (not one being deleted) | look at why with `openshell sandbox get`, or delete it |
-| Tools fail often | a tool with 5 calls or more failed in a fifth of them or more | open the session with most of the failures |
-| Calls never came back | a model asked for a tool and went on without its result | open the session; often an interrupt or a crash |
-| MCP servers had no calls | a server in Claude Code's config was never called in the sessions the ledger saw, once it covers a week | a note, not a warning: a session outside the proxy may use it. If none does, removing it saves context in every session |
-| Where tool time goes | always, when durations are known | see the tools table |
-| What subagents spent | always, when subagents ran | runs that only read or gather are candidates for a cheaper model |
-
-A line marked `!` can break or cost now; the rest is good to know. It says only what the record shows: a server is called unused against the days the ledger covers, and not at all before it covers a week. `--since` sets how far back to look (`7d` when left out), `--json` prints the report (a services row has `ref`, the ID of the service problem it repeats, so the System overview shows it once), and the dashboard's server gives it at `GET /api/findings`. It exits 0 whether or not there are findings.
-
-An item on the System overview's "needs you" list that aimux can do something about has an action: a service `aimux upgrade` moves (the model proxy, the MCP proxy, the collector) on an older build is upgraded (as `aimux upgrade <service>` does; the previous build is kept, and put back if the new one does not answer), while remote serve and the tool gateway on an older build get no action and their item's fix names the command that updates them, a service's job still under its former name is moved (as `aimux setup --apply` does; not undone once it worked), and a sandbox in Error can be deleted (`sandboxes:<name>`, as `openshell -g <gateway> sandbox delete <name>` does, on the active gateway; the preview names the sandbox's id and gateway, so one recreated under its name, or a switch of gateway, is not deleted on an old preview, and only a sandbox still in Error is deleted). Restarting a sandbox's gateway is not offered: OpenShell has no command for it, so the item says what to do instead. `aimux findings --fix <id>` takes the action's id (`service:model-proxy:older-build/upgrade`) or, when the item has one action, the item's (`service:model-proxy:older-build`): it shows what the action would do (the command's own dry run), asks `Apply? [y/N]` (and, for an action that cannot be undone, asks again naming what cannot be undone), does it only if what it would do has not changed since you saw it, and writes an `action` line to the ledger with how it ended. `--yes` answers for you. An unknown id lists the actions there are now.
+Price tables, pricing rules, every column and every finding: [Cost tracking reference](/reference/cost-tracking/).

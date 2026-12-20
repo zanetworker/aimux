@@ -1,0 +1,32 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-20T12:48:46.391Z",
+        "reason": "matches blog-concept/src/styles/global.css, which the user asked the aimux docs to follow"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-20T12:48:46.400Z",
+        "reason": "matches blog-concept/src/styles/global.css, which the user asked the aimux docs to follow"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "geist",
+        "createdAt": "2026-12-20T13:26:16.577Z",
+        "reason": "docs follow the live blog-concept global.css (Geist), which the user asked for; DESIGN.md lists Red Hat"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-20T13:26:16.586Z",
+        "reason": "docs follow the live blog-concept global.css (Geist), which the user asked for; DESIGN.md lists Red Hat"
+      }
+    ]
+  }
+}

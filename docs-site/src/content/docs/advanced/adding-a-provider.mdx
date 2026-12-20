@@ -32,6 +32,8 @@ import (
 	"os/exec"
 
 	"github.com/zanetworker/aimux/internal/agent"
+	"github.com/zanetworker/aimux/internal/subagent"
+	"github.com/zanetworker/aimux/internal/trace"
 )
 
 type Aider struct{}
@@ -56,6 +58,11 @@ func (a *Aider) SpawnArgs() SpawnArgs {
 		Modes:  []string{"default"},
 	}
 }
+
+func (a *Aider) ParseTrace(filePath string) ([]trace.Turn, error) { return nil, nil }
+func (a *Aider) OTELEnv(endpoint string) string                  { return "" }
+func (a *Aider) OTELServiceName() string                         { return "aider" }
+func (a *Aider) SubagentAttrKeys() subagent.AttrKeys             { return subagent.AttrKeys{} }
 ```
 
 **2. Register in `internal/provider/registry.go` -- add to the local list in `NewRegistry()`:**
@@ -64,14 +71,10 @@ func (a *Aider) SpawnArgs() SpawnArgs {
 r := &Registry{local: []Provider{claude, &Codex{}, &Aider{}}, cfg: cfg} // <-- add &Aider{}
 ```
 
-**3. Add to `internal/config/config.go` -- add to `Default()` providers map:**
+**3. Add to `internal/config/config.go` -- add to `SupportedProviders` (which `Default()` turns into the enabled providers map):**
 
 ```go
-Providers: map[string]ProviderConfig{
-	"claude": {Enabled: true},
-	"codex":  {Enabled: true},
-	"aider":  {Enabled: true},  // <-- add this
-},
+var SupportedProviders = []string{"claude", "codex", "aider"} // <-- add "aider"
 ```
 
 **4. Add tests (see Testing Checklist below).**
@@ -99,6 +102,10 @@ type Provider interface {
 	RecentDirs(max int) []RecentDir
 	SpawnCommand(dir, model, mode string) *exec.Cmd
 	SpawnArgs() SpawnArgs
+	ParseTrace(filePath string) ([]trace.Turn, error)
+	OTELEnv(endpoint string) string
+	OTELServiceName() string
+	SubagentAttrKeys() subagent.AttrKeys
 }
 ```
 
@@ -111,7 +118,7 @@ Returns a unique lowercase identifier for this provider. Used as a key everywher
 **Rules:**
 - Must be unique across all providers
 - Must be lowercase, no spaces
-- Must match the key you add to `config.go` `Default()`
+- Must match the name you add to `SupportedProviders` in `config.go`
 
 ```go
 func (a *Aider) Name() string { return "aider" }
@@ -222,10 +229,6 @@ func (a *Aider) FindSessionFile(ag agent.Agent) string {
 	if ag.WorkingDir == "" {
 		return ""
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
 	// Aider stores chat history in .aider.chat.history.md in the project dir
 	candidate := filepath.Join(ag.WorkingDir, ".aider.chat.history.md")
 	if _, err := os.Stat(candidate); err == nil {
@@ -317,6 +320,24 @@ func (a *Aider) SpawnArgs() SpawnArgs {
 }
 ```
 
+aimux's own permission words, used by `default_mode`, `aimux spawn --mode` and the Claude and Codex launcher rows, are `provider.Modes` (`default`, `plan`, `acceptEdits`, `bypass`, `dontAsk`); the launcher offers whatever your `SpawnArgs().Modes` lists. To map them to your agent's flags, implement the optional `ModeArgs(mode string) ([]string, error)` (`provider.ModeMapper`, see `modes.go`) and return an error wrapping `ErrModeUnsupported` for a mode your agent lacks: the launcher and dashboard (`controller.CheckedLaunchSpec`) then refuse that mode instead of starting the agent with no flag. `aimux spawn --mode` checks through `provider.ModeArgsFor`, which needs a case for your provider name. A provider without `ModeArgs` accepts every mode.
+
+### `ParseTrace(filePath string) ([]trace.Turn, error)`
+
+Parses the file `FindSessionFile` returned into the shared `trace.Turn` type (`internal/trace/`) for the trace viewer and preview. Each provider owns its own log format. Return `nil, nil` for a stub.
+
+### `OTELEnv(endpoint string) string`
+
+Returns the shell environment prefix that turns on your agent's OpenTelemetry export to `endpoint` (aimux's receiver), used when a launch has tracing on. Return `""` if the agent has no OTEL support.
+
+### `OTELServiceName() string`
+
+The `service.name` your agent puts in its OTEL resource attributes (`"claude-code"`, `"codex-cli"`), so spans can be matched to your provider.
+
+### `SubagentAttrKeys() subagent.AttrKeys`
+
+The OTEL attribute names your agent uses for subagent identity (ID, type, parent ID). Return `subagent.AttrKeys{}` if it has no subagents, as Codex does.
+
 ## Registration
 
 Two files need a one-line change each:
@@ -331,16 +352,12 @@ r := &Registry{local: []Provider{claude, &Codex{}, &Aider{}}, cfg: cfg} // <-- a
 
 The registry is the only place providers are built: the TUI (`Enabled()`, which honours `providers.<name>.enabled`), the CLI, the web dashboard and the orchestrator (`Local()`), and lookups by name (`ByName()`) all take them from it. A test (`TestNoProviderConstructionOutsideRegistry`) fails if code outside `internal/provider` builds a provider itself. `aimux remote serve` lists every registered provider that also implements `remoteapi.Store` and `provider.LiveSource`.
 
-### 2. `internal/config/config.go` -- `Default()`
+### 2. `internal/config/config.go` -- `SupportedProviders`
 
-Add your provider to the default config so it is enabled out of the box:
+Add your provider to `SupportedProviders`; `Default()` enables every name in it out of the box:
 
 ```go
-Providers: map[string]ProviderConfig{
-	"claude": {Enabled: true},
-	"codex":  {Enabled: true},
-	"aider":  {Enabled: true},  // <-- add here
-},
+var SupportedProviders = []string{"claude", "codex", "aider"} // <-- add "aider"
 ```
 
 Users can disable it in `~/.aimux/config.yaml`:
@@ -402,11 +419,11 @@ The pricing map uses per-million-token rates in USD. `Calculate()` normalizes mo
 
 ## Testing Checklist
 
-Every provider needs these tests. See `internal/provider/stubs_test.go` and `internal/provider/claude_test.go` for the patterns.
+Every provider needs these tests. See `internal/provider/claude_test.go` and `internal/provider/codex_test.go` for the patterns.
 
 ### Required Tests
 
-**1. Compile-time interface check** (in your test file or stubs_test.go):
+**1. Compile-time interface check** (in your test file):
 
 ```go
 var _ Provider = (*Aider)(nil)
@@ -563,7 +580,8 @@ import (
 	"time"
 
 	"github.com/zanetworker/aimux/internal/agent"
-	"github.com/zanetworker/aimux/internal/cost"
+	"github.com/zanetworker/aimux/internal/subagent"
+	"github.com/zanetworker/aimux/internal/trace"
 )
 
 // Aider is a Provider implementation for the aider AI pair programming tool.
@@ -761,6 +779,17 @@ func (a *Aider) SpawnArgs() SpawnArgs {
 	}
 }
 
+// ParseTrace: aider's chat history is Markdown; parsing it into turns is left out here.
+func (a *Aider) ParseTrace(filePath string) ([]trace.Turn, error) { return nil, nil }
+
+// OTELEnv returns "" because aider has no OTEL export.
+func (a *Aider) OTELEnv(endpoint string) string { return "" }
+
+func (a *Aider) OTELServiceName() string { return "aider" }
+
+// SubagentAttrKeys returns zero keys: aider has no subagents.
+func (a *Aider) SubagentAttrKeys() subagent.AttrKeys { return subagent.AttrKeys{} }
+
 // extractFlag extracts the value following a CLI flag from a command string.
 func extractFlag(args, flag string) string {
 	fields := strings.Fields(args)
@@ -783,10 +812,10 @@ r := &Registry{local: []Provider{claude, &Codex{}, &Aider{}}, cfg: cfg}
 
 ### Step 3: Register in `internal/config/config.go`
 
-In `Default()`, add to the providers map:
+Add it to `SupportedProviders`:
 
 ```go
-"aider": {Enabled: true},
+var SupportedProviders = []string{"claude", "codex", "aider"}
 ```
 
 ### Step 4: Add cost tracking in `internal/cost/tracker.go`

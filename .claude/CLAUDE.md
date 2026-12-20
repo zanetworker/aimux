@@ -50,7 +50,7 @@ Before committing or pushing ANY code:
 
 Never push code that hasn't been built and tested. Never claim work is done without running the test suite.
 
-6. Update documentation: every new feature, config option, keybinding, API endpoint, or UX change MUST include updates to the relevant docs-site page(s) in `docs-site/src/content/docs/`. If a new guide page is needed, add it to the sidebar in `astro.config.mjs`. Rebuild with `cd docs-site && npm run build` to verify.
+6. Update documentation: every new feature, config option, keybinding, API endpoint, or UX change MUST include updates to the relevant docs-site page(s) in `docs-site/src/content/docs/`. Follow `docs-site/STYLE.md` (guide vs reference, voice, figures, home page) and run `python3 scripts/check_docs.py dist src/content/docs` after the build. If a new guide page is needed, add it to the sidebar in `astro.config.mjs`. Rebuild with `cd docs-site && npm run build` to verify.
 
 ## Three-Tier Testing Policy
 
@@ -124,7 +124,7 @@ internal/
     converter.go                # OTEL span -> trace.Turn bridge
     exporter.go                 # trace.Turn -> OTLP/HTTP export
   provider/
-    provider.go                 # Provider interface (10 methods)
+    provider.go                 # Provider interface (12 methods)
     registry.go                 # Registry: the one place providers are built (NewRegistry(home, cfg)); Local() is Claude then Codex whatever the config (CLI, web dashboard, orchestrator), Enabled() adds K8s when active and keeps cfg.IsProviderEnabled ones (TUI), ByName(name); Claude's paths come from home; TestNoProviderConstructionOutsideRegistry fails on a provider struct literal or New constructor outside internal/provider (tests excepted)
     claude.go                   # Claude: full discovery, PTY embed, JSONL parsing
     codex.go                    # Codex: full discovery, tmux mirror, JSONL parsing
@@ -198,7 +198,7 @@ internal/
 
 ## Key Patterns
 
-- **Provider interface**: All agent types implement `provider.Provider` with 10 methods: Name, Discover, ResumeCommand, CanEmbed, FindSessionFile, RecentDirs, SpawnCommand, SpawnArgs, ParseTrace, OTELEnv. Adding a provider = one Go file + register in `provider.NewRegistry` (`internal/provider/registry.go`).
+- **Provider interface**: All agent types implement `provider.Provider` with 12 methods: Name, Discover, ResumeCommand, CanEmbed, FindSessionFile, RecentDirs, SpawnCommand, SpawnArgs, ParseTrace, OTELEnv, OTELServiceName, SubagentAttrKeys. Adding a provider = one Go file + register in `provider.NewRegistry` (`internal/provider/registry.go`).
 - **SessionBackend interface**: `terminal.SessionBackend` (Read/Write/Resize/Close/Alive) with two implementations: direct PTY (Claude) and tmux mirror (Codex/Gemini). `DirectRenderer` optional interface skips VT emulator for tmux.
 - **Trace parsing**: Each provider owns its parser via `ParseTrace`. Shared types in `internal/trace/`. LogsView receives a `TraceParser` function from app.go.
 - **OTEL dual mode**: File-based parsing for display (full responses). OTEL receiver (port 4318) collects live telemetry for export. `parserForProvider` checks file first, falls back to OTEL for new sessions. Trace header shows [FILE] (otel:N). Claude Code sends events via OTEL logs protocol (no response text -- Anthropic privacy design). Export to MLflow via `e` → `o` in split view or `:export-otel`.
@@ -403,7 +403,7 @@ Not yet wired into `app.go` startup (the `LoadProject` function exists but isn't
 
 ## Provider Architecture
 
-All agent types implement `provider.Provider` (11 methods). This interface must remain the ONLY coupling point between the core system and individual agent backends. Current providers are local CLI agents (Claude, Codex, Gemini), but future providers include remote backends (Kubernetes pods, SSH hosts, cloud APIs).
+All agent types implement `provider.Provider` (12 methods). This interface must remain the ONLY coupling point between the core system and individual agent backends. Current providers are local CLI agents (Claude, Codex, Gemini), but future providers include remote backends (Kubernetes pods, SSH hosts, cloud APIs).
 
 **Provider design rules:**
 1. **Interface is the contract.** Never type-assert to a concrete provider (e.g., `p.(*Claude)`) outside the provider package itself. All provider-specific logic stays inside the provider's own file.
@@ -470,7 +470,7 @@ make install                            # Build and copy to /usr/local/bin
 ## Adding a New Provider
 
 See `docs/adding-a-provider.md` for the full guide. Summary:
-1. Create `internal/provider/yourprovider.go` implementing all 10 Provider interface methods
+1. Create `internal/provider/yourprovider.go` implementing all 12 Provider interface methods
 2. Register in `provider/registry.go` `NewRegistry()` and `config/config.go` `Default()`
 3. Add model pricing to `cost/tracker.go`
 4. Add tests (compile-time interface check + all methods)

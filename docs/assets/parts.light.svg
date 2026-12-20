@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1248 432" width="1248" height="432" role="img" aria-labelledby="t d">
+<title id="t">The parts of aimux</title>
+<desc id="d">Claude Code and Codex reach three local services. The inference proxy answers model calls with the engine you name, the MCP proxy runs your MCP servers once for every session, and the collector receives telemetry. The proxy and the collector write every call to the ledger, which the terminal UI, the dashboard and your phone read.</desc>
+<metadata>animated-figure 1</metadata>
+<style>
+.r-ground{fill:#FAFAF9} .s-ground{stroke:#FAFAF9} .fl-ground{flood-color:#FAFAF9}
+.r-outline{fill:#1A1A1A} .s-outline{stroke:#1A1A1A} .fl-outline{flood-color:#1A1A1A}
+.r-body{fill:#F0EFEE} .s-body{stroke:#F0EFEE} .fl-body{flood-color:#F0EFEE}
+.r-face{fill:#FFFFFF} .s-face{stroke:#FFFFFF} .fl-face{flood-color:#FFFFFF}
+.r-accent{fill:#D42020} .s-accent{stroke:#D42020} .fl-accent{flood-color:#D42020}
+.r-accent_tint{fill:#F9E2E2} .s-accent_tint{stroke:#F9E2E2} .fl-accent_tint{flood-color:#F9E2E2}
+.r-accent_text{fill:#A01818} .s-accent_text{stroke:#A01818} .fl-accent_text{flood-color:#A01818}
+.r-result{fill:#FFCC17} .s-result{stroke:#FFCC17} .fl-result{flood-color:#FFCC17}
+.r-ink_on_result{fill:#1A1A1A} .s-ink_on_result{stroke:#1A1A1A} .fl-ink_on_result{flood-color:#1A1A1A}
+.r-muted_line{fill:#8C8C8C} .s-muted_line{stroke:#8C8C8C} .fl-muted_line{flood-color:#8C8C8C}
+.r-muted_text{fill:#6A6A6A} .s-muted_text{stroke:#6A6A6A} .fl-muted_text{flood-color:#6A6A6A}
+text{font-family:'Red Hat Text', Arial, sans-serif} .disp{font-family:'Red Hat Display', Arial, sans-serif;font-weight:700} .mono{font-family:'Red Hat Mono', ui-monospace, Menlo, monospace} .o{stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round} .hair{stroke-width:1.2} .wire{stroke-width:1.2;stroke-dasharray:2 5;fill:none} .lane{stroke-width:2;stroke-dasharray:6 6;fill:none}
+@keyframes c0{0%,23.0%{opacity:1}23.01%,100%{opacity:0}}
+.c0{animation:c0 9.0s infinite;opacity:0}
+@keyframes c1{0%,22.99%{opacity:0}23.0%,46.0%{opacity:1}46.01%,100%{opacity:0}}
+.c1{animation:c1 9.0s infinite;opacity:0}
+@keyframes c2{0%,45.99%{opacity:0}46.0%,69.0%{opacity:1}69.01%,100%{opacity:0}}
+.c2{animation:c2 9.0s infinite;opacity:0}
+@keyframes c3{0%,68.99%{opacity:0}69.0%,92.0%{opacity:1}92.01%,100%{opacity:0}}
+.c3{animation:c3 9.0s infinite;opacity:0}
+@keyframes e0{0.0%{opacity:1;transform:translate(248px,216.0px)}3.98%{opacity:1;transform:translate(308.0px,216.0px)}9.82%{opacity:1;transform:translate(308.0px,128.0px)}13.8%{opacity:1;transform:translate(368px,128.0px)}23.0%{opacity:1;transform:translate(368px,128.0px)}23.01%,100%{opacity:0;transform:translate(368px,128.0px)}}
+.e0{animation:e0 9.0s infinite linear;opacity:0}
+@keyframes e1{0.0%{opacity:1;transform:translate(248px,216.0px)}6.9%{opacity:1;transform:translate(308.0px,216.0px)}6.9%{opacity:1;transform:translate(308.0px,216.0px)}13.8%{opacity:1;transform:translate(368px,216.0px)}23.0%{opacity:1;transform:translate(368px,216.0px)}23.01%,100%{opacity:0;transform:translate(368px,216.0px)}}
+.e1{animation:e1 9.0s infinite linear;opacity:0}
+@keyframes e2{0.0%{opacity:1;transform:translate(248px,216.0px)}3.98%{opacity:1;transform:translate(308.0px,216.0px)}9.82%{opacity:1;transform:translate(308.0px,304.0px)}13.8%{opacity:1;transform:translate(368px,304.0px)}23.0%{opacity:1;transform:translate(368px,304.0px)}23.01%,100%{opacity:0;transform:translate(368px,304.0px)}}
+.e2{animation:e2 9.0s infinite linear;opacity:0}
+@keyframes e3{0%,22.99%{opacity:0;transform:translate(564px,128.0px)}23.0%{opacity:1;transform:translate(564px,128.0px)}26.45%{opacity:1;transform:translate(594.0px,128.0px)}26.45%{opacity:1;transform:translate(594.0px,128.0px)}36.8%{opacity:1;transform:translate(684px,128.0px)}46.0%{opacity:1;transform:translate(684px,128.0px)}46.01%,100%{opacity:0;transform:translate(684px,128.0px)}}
+.e3{animation:e3 9.0s infinite linear;opacity:0}
+@keyframes e4{0%,22.99%{opacity:0;transform:translate(564px,216.0px)}23.0%{opacity:1;transform:translate(564px,216.0px)}29.9%{opacity:1;transform:translate(624.0px,216.0px)}29.9%{opacity:1;transform:translate(624.0px,216.0px)}36.8%{opacity:1;transform:translate(684px,216.0px)}46.0%{opacity:1;transform:translate(684px,216.0px)}46.01%,100%{opacity:0;transform:translate(684px,216.0px)}}
+.e4{animation:e4 9.0s infinite linear;opacity:0}
+@keyframes e5{0%,22.99%{opacity:0;transform:translate(564px,128.0px)}23.0%{opacity:1;transform:translate(564px,128.0px)}24.4%{opacity:1;transform:translate(594.0px,128.0px)}32.6%{opacity:1;transform:translate(594.0px,304.0px)}36.8%{opacity:1;transform:translate(684px,304.0px)}46.0%{opacity:1;transform:translate(684px,304.0px)}46.01%,100%{opacity:0;transform:translate(684px,304.0px)}}
+.e5{animation:e5 9.0s infinite linear;opacity:0}
+@keyframes e6{0%,22.99%{opacity:0;transform:translate(564px,304.0px)}23.0%{opacity:1;transform:translate(564px,304.0px)}33.35%{opacity:1;transform:translate(654.0px,304.0px)}33.35%{opacity:1;transform:translate(654.0px,304.0px)}36.8%{opacity:1;transform:translate(684px,304.0px)}46.0%{opacity:1;transform:translate(684px,304.0px)}46.01%,100%{opacity:0;transform:translate(684px,304.0px)}}
+.e6{animation:e6 9.0s infinite linear;opacity:0}
+@keyframes e7{0%,45.99%{opacity:0;transform:translate(880px,304.0px)}46.0%{opacity:1;transform:translate(880px,304.0px)}49.98%{opacity:1;transform:translate(940.0px,304.0px)}55.82%{opacity:1;transform:translate(940.0px,216.0px)}59.8%{opacity:1;transform:translate(1000px,216.0px)}69.0%{opacity:1;transform:translate(1000px,216.0px)}69.01%,100%{opacity:0;transform:translate(1000px,216.0px)}}
+.e7{animation:e7 9.0s infinite linear;opacity:0}
+@media (prefers-reduced-motion: reduce){*{animation:none!important} .pk{opacity:0} .c0{opacity:0}}
+</style>
+<defs></defs>
+<rect class="r-body" width="1248" height="432" rx="16"/>
+<rect class="r-ground s-muted_line hair" x="12" y="12" width="1224" height="408" rx="12"/>
+<path class="s-muted_line hair" d="M12 52H1236"/>
+<g class="r-muted_line"><circle cx="34" cy="32" r="5"/><circle cx="52" cy="32" r="5"/><circle cx="70" cy="32" r="5"/></g>
+<text class="mono r-outline" x="90" y="37" font-size="13">aimux on your machine</text>
+<circle class="r-accent" cx="1068.5" cy="32" r="4"/>
+<text class="mono r-muted_text" x="1208" y="36" font-size="10.5" letter-spacing="1.2" text-anchor="end">ILLUSTRATIVE FLOW</text>
+<path class="s-muted_line hair" d="M12 380H1236"/>
+<text class="r-muted_text" x="32" y="408" font-size="12">Each part is a local service you turn on with aimux setup and check with aimux status.</text>
+<defs><marker id="fa" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path class="r-muted_text" d="M0 0L10 5L0 10Z"/></marker></defs>
+<path class="wire s-muted_text" d="M248 216.0L308.0 216.0L308.0 128.0L368 128.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M248 216.0L308.0 216.0L308.0 216.0L368 216.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M248 216.0L308.0 216.0L308.0 304.0L368 304.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M564 128.0L594.0 128.0L594.0 128.0L684 128.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M564 216.0L624.0 216.0L624.0 216.0L684 216.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M564 128.0L594.0 128.0L594.0 304.0L684 304.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M564 304.0L654.0 304.0L654.0 304.0L684 304.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M880 304.0L940.0 304.0L940.0 216.0L1000 216.0" marker-end="url(#fa)"/>
+<rect class="r-ground s-muted_line hair" x="52" y="184.0" width="196" height="64" rx="9"/>
+<rect class="c0 r-accent_tint s-accent" stroke-width="1.6" x="52" y="184.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="70" y="217.0" font-size="15" font-weight="600">your agents</text>
+<text class="r-muted_text" x="70" y="240.0" font-size="12.5">Claude Code, Codex</text>
+<rect class="r-ground s-muted_line hair" x="368" y="96.0" width="196" height="64" rx="9"/>
+<rect class="c1 r-accent_tint s-accent" stroke-width="1.6" x="368" y="96.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="386" y="129.0" font-size="15" font-weight="600">inference proxy</text>
+<text class="r-muted_text" x="386" y="152.0" font-size="12.5">:7385</text>
+<rect class="r-ground s-muted_line hair" x="368" y="184.0" width="196" height="64" rx="9"/>
+<rect class="c1 r-accent_tint s-accent" stroke-width="1.6" x="368" y="184.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="386" y="217.0" font-size="15" font-weight="600">MCP proxy</text>
+<text class="r-muted_text" x="386" y="240.0" font-size="12.5">:7381</text>
+<rect class="r-ground s-muted_line hair" x="368" y="272.0" width="196" height="64" rx="9"/>
+<rect class="c1 r-accent_tint s-accent" stroke-width="1.6" x="368" y="272.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="386" y="305.0" font-size="15" font-weight="600">collector</text>
+<text class="r-muted_text" x="386" y="328.0" font-size="12.5">OTLP :4318</text>
+<rect class="r-ground s-muted_line hair" x="684" y="96.0" width="196" height="64" rx="9"/>
+<rect class="c2 r-accent_tint s-accent" stroke-width="1.6" x="684" y="96.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="702" y="129.0" font-size="15" font-weight="600">engines</text>
+<text class="r-muted_text" x="702" y="152.0" font-size="12.5">Codex, Anthropic, Vertex</text>
+<rect class="r-ground s-muted_line hair" x="684" y="184.0" width="196" height="64" rx="9"/>
+<rect class="c2 r-accent_tint s-accent" stroke-width="1.6" x="684" y="184.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="702" y="217.0" font-size="15" font-weight="600">MCP servers</text>
+<text class="r-muted_text" x="702" y="240.0" font-size="12.5">one copy each</text>
+<rect class="r-ground s-muted_line hair" x="684" y="272.0" width="196" height="64" rx="9"/>
+<rect class="c2 r-accent_tint s-accent" stroke-width="1.6" x="684" y="272.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="702" y="305.0" font-size="15" font-weight="600">ledger</text>
+<text class="r-muted_text" x="702" y="328.0" font-size="12.5">every call, priced</text>
+<rect class="r-ground s-muted_line hair" x="1000" y="184.0" width="196" height="64" rx="9"/>
+<rect class="c3 r-accent_tint s-accent" stroke-width="1.6" x="1000" y="184.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="1018" y="217.0" font-size="15" font-weight="600">aimux</text>
+<text class="r-muted_text" x="1018" y="240.0" font-size="12.5">terminal, web, phone</text>
+<circle class="pk e0 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e1 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e2 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e3 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e4 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e5 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e6 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e7 r-accent s-ground" stroke-width="2" r="5"/>
+</svg>

@@ -809,7 +809,12 @@ func (v *LogsView) renderStats() string {
 		parts = append(parts, strings.Join(toolParts, " "))
 	}
 
-	return "  " + statsStyle.Render(" "+strings.Join(parts, " | ")+" ")
+	w := v.width
+	if w < 20 {
+		w = 80
+	}
+	// Cut to the pane, so in the split view the line never runs into the session pane's header.
+	return ansi.Truncate("  "+statsStyle.Render(" "+strings.Join(parts, " | ")+" "), w, "...")
 }
 
 // --- Turn rendering ---
@@ -903,21 +908,20 @@ func (v *LogsView) renderTurn(t TraceTurn, selected, expanded bool) []string {
 				filePath = "..." + filePath[len(filePath)-innerW+13:]
 			}
 
+			// Every diff line is cut to the pane, so in the split view the trace never runs into the
+			// live session beside it.
 			if isWrite {
-				lines = append(lines, "    "+toolNameStyle.Render("Wr")+" "+diffAddStyle.Render(filePath)+" "+dimStyle.Render("(new file)"))
+				lines = append(lines, ansi.Truncate("    "+toolNameStyle.Render("Wr")+" "+diffAddStyle.Render(shownText(filePath))+" "+dimStyle.Render("(new file)"), w, "..."))
 				for _, dl := range strings.Split(a.Content, "\n") {
-					dl = strings.TrimRight(dl, "\r")
-					lines = append(lines, "    "+diffAddStyle.Render("+ "+dl))
+					lines = append(lines, diffLine(diffAddStyle, "+ ", dl, w))
 				}
 			} else {
-				lines = append(lines, "    "+toolNameStyle.Render("Ed")+" "+dimStyle.Render(filePath))
+				lines = append(lines, ansi.Truncate("    "+toolNameStyle.Render("Ed")+" "+dimStyle.Render(shownText(filePath)), w, "..."))
 				for _, dl := range strings.Split(a.OldString, "\n") {
-					dl = strings.TrimRight(dl, "\r")
-					lines = append(lines, "    "+diffRemoveStyle.Render("- "+dl))
+					lines = append(lines, diffLine(diffRemoveStyle, "- ", dl, w))
 				}
 				for _, dl := range strings.Split(a.NewString, "\n") {
-					dl = strings.TrimRight(dl, "\r")
-					lines = append(lines, "    "+diffAddStyle.Render("+ "+dl))
+					lines = append(lines, diffLine(diffAddStyle, "+ ", dl, w))
 				}
 			}
 			lines = append(lines, "") // spacer between files
@@ -953,6 +957,14 @@ func (v *LogsView) renderTurn(t TraceTurn, selected, expanded bool) []string {
 	return lines
 }
 
+// diffLine renders one line of an edit's diff for a pane w columns wide: tabs become four spaces
+// (a terminal would expand them past the pane), other control characters and escape codes from the
+// transcript are dropped as shownText drops them, and the line is cut at the pane's edge.
+func diffLine(style lipgloss.Style, prefix, text string, w int) string {
+	text = shownText(strings.ReplaceAll(strings.TrimRight(text, "\r"), "\t", "    "))
+	return ansi.Truncate("    "+style.Render(prefix+text), w, "...")
+}
+
 func (v *LogsView) renderTurnHeader(t TraceTurn, selected, expanded bool, w int) string {
 	arrow := "▸"
 	if expanded {
@@ -966,31 +978,37 @@ func (v *LogsView) renderTurnHeader(t TraceTurn, selected, expanded bool, w int)
 		num += dimStyle.Render(fmt.Sprintf(" [%s]", t.Subagent.Type))
 	}
 
-	var meta []string
+	// Each part has a rank: when the header does not fit the pane, the highest rank goes first
+	// (the action bar, then tokens, duration and time); cost and the label (rank 0) always stay.
+	type metaPart struct {
+		text string
+		rank int
+	}
+	var parts []metaPart
 	if !t.Timestamp.IsZero() {
-		meta = append(meta, t.Timestamp.Format("15:04"))
+		parts = append(parts, metaPart{t.Timestamp.Format("15:04"), 2})
 	}
 
 	// Cost
 	if t.CostUSD > 0 {
-		meta = append(meta, costStyle.Render(fmt.Sprintf("$%.2f", t.CostUSD)))
+		parts = append(parts, metaPart{costStyle.Render(fmt.Sprintf("$%.2f", t.CostUSD)), 0})
 	}
 
 	// Duration
 	dur := t.Duration()
 	if dur > 0 {
-		meta = append(meta, dimStyle.Render(fmt.Sprintf("+%ds", int(dur.Seconds()))))
+		parts = append(parts, metaPart{dimStyle.Render(fmt.Sprintf("+%ds", int(dur.Seconds()))), 3})
 	}
 
 	if t.TokensIn > 0 || t.TokensOut > 0 {
-		meta = append(meta, fmt.Sprintf("%s/%s tok",
-			formatTokenCount(t.TokensIn), formatTokenCount(t.TokensOut)))
+		parts = append(parts, metaPart{fmt.Sprintf("%s/%s tok",
+			formatTokenCount(t.TokensIn), formatTokenCount(t.TokensOut)), 4})
 	}
 
 	// Action bar: colored blocks showing tool types used
 	if len(t.Actions) > 0 {
 		bar := renderActionBar(t.Actions)
-		meta = append(meta, bar)
+		parts = append(parts, metaPart{bar, 5})
 	}
 
 	// Annotation badge + note
@@ -1004,7 +1022,34 @@ func (v *LogsView) renderTurnHeader(t TraceTurn, selected, expanded bool, w int)
 			}
 			badge += " " + noteStyle.Render("\""+truncNote+"\"")
 		}
-		meta = append(meta, badge)
+		parts = append(parts, metaPart{badge, 0})
+	}
+
+	join := func() string {
+		var texts []string
+		for _, p := range parts {
+			texts = append(texts, p.text)
+		}
+		if len(texts) == 0 {
+			return ""
+		}
+		return turnMetaStyle.Render(" ") + strings.Join(texts, turnMetaStyle.Render(" "))
+	}
+	for lipgloss.Width(num+join()) > w {
+		drop := -1
+		for i, p := range parts {
+			if p.rank > 0 && (drop < 0 || p.rank > parts[drop].rank) {
+				drop = i
+			}
+		}
+		if drop < 0 {
+			break
+		}
+		parts = append(parts[:drop], parts[drop+1:]...)
+	}
+	var meta []string
+	for _, p := range parts {
+		meta = append(meta, p.text)
 	}
 
 	metaStr := ""
@@ -1033,6 +1078,8 @@ func (v *LogsView) renderTurnHeader(t TraceTurn, selected, expanded bool, w int)
 		line += " " + turnRuleStyle.Render(strings.Repeat("─", w-lineW-2))
 	}
 
+	// What still does not fit (a long subagent label, a pane narrower than cost and label) is cut.
+	line = ansi.Truncate(line, w, "")
 	if selected {
 		return turnSelectedBg.Render(padRight(line, w))
 	}

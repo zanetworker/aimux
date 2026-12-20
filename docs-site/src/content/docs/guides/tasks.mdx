@@ -1,60 +1,41 @@
 ---
-title: Tasks Integration
-description: Google Tasks integration for task-driven agent launches.
+title: Tasks
+description: Launch an agent from a Google Tasks item, with the task's title and notes as its prompt.
 ---
 
-## Overview
+Keep your work in Google Tasks and start an agent on a task in one click. aimux puts the task's title and notes into the agent's prompt and marks the task as started.
 
-aimux integrates with Google Tasks to enable task-driven agent workflows. View your task lists, launch agents with task context, and track progress.
-
-## Setup
-
-Configure the tasks backend in `~/.aimux/config.yaml`:
+## Set up
 
 ```yaml
+# ~/.aimux/config.yaml
 tasks:
-  backend: "auto"        # "auto", "mcp", or "api"
+  backend: "auto"        # "auto", "gws", or "mcp"
+  mcp_endpoint: ""       # MCP server URL, for the mcp backend (and auto without gws)
   default_list: ""       # default task list ID
-  prompt_template: "Work on the following task: {title}\n\nDetails: {notes}\n\nAdditional instructions: {user_prompt}\n\nWhen done, summarize what you did."
 ```
 
-### Backends
+| Backend | Uses |
+|---------|------|
+| `auto` | `gws` when it is on your `PATH`, else the MCP server at `mcp_endpoint` |
+| `gws` | The `gws` (Google Workspace) CLI |
+| `mcp` | The MCP server at `mcp_endpoint` |
 
-| Backend | Description |
-|---------|-------------|
-| `auto` | Tries MCP first, falls back to Google Workspace API |
-| `mcp` | Uses an MCP server endpoint for task operations |
-| `api` | Uses Google Workspace API directly |
+With no backend available, the tasks panel is unavailable.
 
-## Web Dashboard
+## Launch an agent from a task
 
-Click the **Tasks** button in the header to open the tasks panel. Features:
+1. Click **Tasks** in the dashboard header.
+2. Click **Launch** on a task, pick provider and directory, and add instructions if you like.
+3. The agent starts with the task in its prompt, and a "Session started by aimux" note is added to the task.
 
-- View task lists and tasks
-- See task status (needs action / completed)
-- Launch an agent directly from a task
-- Complete or reopen tasks
+The panel also completes and reopens tasks.
 
-### Task-Driven Launch
-
-1. Click "Launch" on a task in the tasks panel
-2. Select provider, directory, and model
-3. The task title and notes are injected into the agent prompt using the configured template
-4. A "Session started by aimux" note is automatically added to the task
-
-## Prompt Template
-
-Customize how task context is passed to agents:
+## Shape the prompt
 
 ```yaml
 tasks:
   prompt_template: "Task: {title}\n\nDetails:\n{notes}\n\nUser input: {user_prompt}"
 ```
 
-Available placeholders:
-
-| Placeholder | Description |
-|-------------|-------------|
-| `{title}` | Task title |
-| `{notes}` | Task notes/description |
-| `{user_prompt}` | Additional user instructions from the launch dialog |
+`{title}` and `{notes}` come from the task, `{user_prompt}` from the launch dialog. The default is `Work on the following task: {title}\n\nDetails: {notes}\n\nAdditional instructions: {user_prompt}\n\nWhen done, summarize what you did.`

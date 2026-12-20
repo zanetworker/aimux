@@ -1,67 +1,225 @@
-/* aimux dark theme (Starlight default is dark) */
+/* aimux docs: the graphite look of adelzaalouk.me. Quiet neutrals; red is the one accent
+   (links, the active page, the primary button). Depth comes from surface lightness and
+   hairlines, never shadows or colored borders. */
+
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/GeistMono-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
-  --sl-color-accent-low: #3b1010;
-  --sl-color-accent: #FF3131;
-  --sl-color-accent-high: #FF6B6B;
-  --sl-color-white: #e6e6e6;
-  --sl-color-gray-1: #d4d4d4;
-  --sl-color-gray-2: #a6a6a6;
-  --sl-color-gray-3: #666666;
-  --sl-color-gray-4: #404040;
-  --sl-color-gray-5: #1a1a1a;
-  --sl-color-gray-6: #0d0d0d;
-  --sl-color-black: #000000;
-  --sl-color-bg-nav: #0d0d0d;
-  --sl-color-bg-sidebar: #0d0d0d;
-  --sl-color-hairline-light: #1a1a1a;
-  --sl-color-hairline-shade: #0d0d0d;
-  --sl-font: 'Inter', system-ui, -apple-system, sans-serif;
-  --sl-font-mono: 'SF Mono', 'Fira Code', monospace;
+  --sl-font: 'Geist', system-ui, -apple-system, sans-serif;
+  --sl-font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --sl-color-accent-low: #2a0d0d;
+  --sl-color-accent: #ff3131;
+  --sl-color-accent-high: #ff4d4d;
+
+  --sl-color-white: #f0f0f0;
+  --sl-color-gray-1: #d9d9d9;
+  --sl-color-gray-2: #b8b8b8;
+  --sl-color-gray-3: #8a8a8a;
+  --sl-color-gray-4: #333333;
+  --sl-color-gray-5: #181818;
+  --sl-color-gray-6: #111111;
+  --sl-color-black: #0a0a0a;
+
+  --sl-color-bg-nav: #0a0a0a;
+  --sl-color-bg-sidebar: #0a0a0a;
+  --sl-color-hairline-light: #222222;
+  --sl-color-hairline: #1a1a1a;
+  --sl-color-hairline-shade: #111111;
+
+  --sl-content-width: 46rem;
+  --sl-text-body: 1rem;
+  --sl-line-height: 1.7;
 }
 
-/* aimux light theme */
 :root[data-theme='light'] {
-  --sl-color-accent-low: #FCE3E3;
-  --sl-color-accent: #EE0000;
-  --sl-color-accent-high: #A60000;
-  --sl-color-white: #151515;
-  --sl-color-gray-1: #4D4D4D;
-  --sl-color-gray-2: #6B6B6B;
-  --sl-color-gray-3: #8A8A8A;
-  --sl-color-gray-4: #D4D4D4;
-  --sl-color-gray-5: #F5F5F5;
-  --sl-color-gray-6: #FFFFFF;
-  --sl-color-black: #FFFFFF;
-  --sl-color-bg-nav: #FFFFFF;
-  --sl-color-bg-sidebar: #FFFFFF;
-  --sl-color-hairline-light: #D4D4D4;
-  --sl-color-hairline-shade: #E0E0E0;
+  --sl-color-accent-low: #fde8e8;
+  --sl-color-accent: #d40000;
+  --sl-color-accent-high: #8f0000;
+
+  --sl-color-white: #121212;
+  --sl-color-gray-1: #2b2b2b;
+  --sl-color-gray-2: #4d4d4d;
+  --sl-color-gray-3: #6b6b6b;
+  --sl-color-gray-4: #d9d9d9;
+  --sl-color-gray-5: #efefef;
+  --sl-color-gray-6: #f7f7f7;
+  --sl-color-black: #ffffff;
+
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-sidebar: #ffffff;
+  --sl-color-hairline-light: #e3e3e3;
+  --sl-color-hairline: #ececec;
+  --sl-color-hairline-shade: #f2f2f2;
 }
 
-/* Code blocks: accent top border, better spacing, let syntax highlighter control colors */
-pre {
-  border: 1px solid var(--sl-color-hairline-light) !important;
-  border-top: 3px solid var(--sl-color-accent) !important;
-  border-radius: 6px !important;
-  padding: 1.25rem 1.5rem !important;
-  line-height: 1.65 !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+/* Headings: weight 600, tight tracking, sentence case. */
+.sl-markdown-content :is(h1, h2, h3, h4),
+h1#_top {
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
 
-/* Inline code: accent-tinted, distinct from surrounding text */
-:not(pre) > code {
+.sl-markdown-content h2 {
+  margin-top: 2.75rem;
+  padding-top: 0;
+  border: 0;
+}
+
+/* Code blocks: a calm well with a hairline, no accent bar, no shadow. */
+.expressive-code .frame,
+.sl-markdown-content pre {
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+.expressive-code {
+  --ec-brdRad: 10px;
+  --ec-frm-shdCol: transparent;
+}
+
+/* Inline code: neutral chip, readable, not shouting in the accent color. */
+.sl-markdown-content :not(pre) > code {
   background: var(--sl-color-gray-5);
-  color: var(--sl-color-accent-high);
-  padding: 0.2em 0.45em;
-  border-radius: 4px;
+  color: var(--sl-color-gray-1);
+  padding: 0.15em 0.4em;
+  border-radius: 6px;
   border: 1px solid var(--sl-color-hairline-light);
-  font-weight: 500;
   font-size: 0.875em;
 }
 
-/* Shiki dual-theme: dark mode uses CSS variables for proper syntax colors */
-:root[data-theme='dark'] .astro-code,
-:root[data-theme='dark'] .astro-code span {
-  color: var(--shiki-dark) !important;
-  background-color: var(--shiki-dark-bg) !important;
+/* Tables: hairlines only, bold first column so rows scan. */
+.sl-markdown-content table {
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sl-markdown-content :is(th, td) {
+  border-color: var(--sl-color-hairline-light);
+}
+
+.sl-markdown-content td:first-child {
+  font-weight: 500;
+  color: var(--sl-color-white);
+}
+
+/* Figures: diagrams and screenshots sit in a quiet frame, never shrunk to unreadable. */
+.sl-markdown-content figure {
+  margin: 2rem 0;
+}
+
+.sl-markdown-content .frame-img {
+  border: 1px solid var(--sl-color-hairline-light);
+  border-radius: 12px;
+}
+
+.sl-markdown-content figcaption {
+  color: var(--sl-color-gray-3);
+  font-size: 0.875rem;
+  margin-top: 0.75rem;
+  text-align: center;
+}
+
+/* Theme-aware images: <img class="only-dark"> / <img class="only-light">. */
+:root[data-theme='light'] .only-dark,
+:root[data-theme='dark'] .only-light {
+  display: none;
+}
+
+/* Cards: surface lightness and a hairline, lighter on hover, never lifted. */
+.card {
+  border: 1px solid var(--sl-color-hairline-light) !important;
+  border-radius: 12px !important;
+  background: var(--sl-color-gray-6) !important;
+  box-shadow: none !important;
+}
+
+.card .icon {
+  color: var(--sl-color-gray-2) !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+/* Asides: a hairline box; the type shows in the title color, not a thick side bar. */
+.starlight-aside {
+  border: 1px solid var(--sl-color-hairline-light);
+  border-radius: 10px;
+  background: var(--sl-color-gray-6);
+}
+
+/* Splash hero: one calm statement. */
+.hero {
+  padding-block: 3rem 1.5rem;
+}
+
+.hero h1 {
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.hero .tagline {
+  color: var(--sl-color-gray-2);
+  max-width: 36rem;
+}
+
+/* Sidebar: the current page in the accent, everything else quiet. */
+.sidebar-content a[aria-current='page'] {
+  background: transparent;
+  color: var(--sl-color-accent-high);
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--sl-color-accent);
+}
+
+:root[data-theme='light'] .sidebar-content a[aria-current='page'] {
+  color: var(--sl-color-accent);
+}
+
+/* The site title stays in the text color; the mark carries the brand. */
+.site-title {
+  color: var(--sl-color-white) !important;
+  font-weight: 600;
+}
+
+/* Primary button: the one red fill on the page, white text. */
+.sl-link-button.primary {
+  background: var(--sl-color-accent) !important;
+  border-color: var(--sl-color-accent) !important;
+  color: #ffffff !important;
+}
+
+/* Three cards sit in one row on wide screens. */
+@media (min-width: 64rem) {
+  .card-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.hero {
+  padding-block: 3.5rem 0.5rem;
+  text-align: center;
+}
+
+.hero .stack {
+  align-items: center;
+}
+
+.hero .tagline {
+  margin-inline: auto;
+}
+
+.hero .copy {
+  align-items: center;
+  text-align: center;
 }

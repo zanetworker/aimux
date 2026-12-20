@@ -1,0 +1,11 @@
+kind: pipeline
+title: Reaching your sessions from your phone
+desc: The iPhone app or phone web client reaches aimux remote serve on your Mac through tailscale serve, and aimux continues or types into your Claude Code sessions.
+alt: Your phone reaches aimux remote serve on your Mac through tailscale, which continues your Claude Code sessions
+header: remote access
+caption: Only devices you paired get in, and only over your tailnet.
+stages:
+  - {label: phone, sub: "app or web client"}
+  - {label: tailscale, sub: tailscale serve}
+  - {label: remote serve, sub: "your Mac, :7382"}
+  - {label: Claude Code, sub: your sessions}
