@@ -499,3 +499,22 @@ func TestReviewLoop_KindAndNewType(t *testing.T) {
 		t.Errorf("the choices are not offered:\n%s", out.String())
 	}
 }
+
+// A new type name that is not an id is refused with the reason, and the same correction is asked again.
+func TestReviewLoop_BadNewTypeName(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	a := someCorrection("s1", now)
+	if _, err := store.AppendCorrections([]evals.Correction{a}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := reviewLoop(strings.NewReader("t\nn\nBad Name\ny\n"), &out, store, controller.CorrectionList{Items: []evals.Correction{a}},
+		evals.FailureTypes{}, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	if !strings.Contains(out.String(), "not a failure type id") || strings.Count(out.String(), "1 of 1") != 2 || len(reviews) != 1 || reviews[0].Verdict != evals.VerdictKeep {
+		t.Errorf("reviews %+v; output:\n%s", reviews, out.String())
+	}
+}
