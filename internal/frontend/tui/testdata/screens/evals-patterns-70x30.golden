@@ -2,15 +2,15 @@
  Agents > Evals   Permission alerts need `aimux remote hooks install`
  ❯ j/k move  Enter open  r review  w window  Esc back
 ──────────────────────────────────────────────────────────────────────
-EVALS   4 corrections · 4 new · window 30d (w)
+EVALS · the last 30 days (w) · 4 corrections · 4 to review (r)
 
-  PATTERN                   ALL  NEW  LAST     FIX
-❯ verify_before_concluding    2    2  1h ago   none
-  scope_to_what_was_given     1    1  2d ago   none
-  (no type yet)               1    1  3h ago   -
-
-
-
+  PATTERN                  CORRECTIONS  REVIEWED  FIX
+❯ verify_before_concluding           2       0/2  none
+  scope_to_what_was_given            1       0/1  none
+  (no type yet)                      1       0/1  -
+ ────────────────────────────────────────────────────────────────────
+ 2 corrections in the last 30 days, none reviewed yet. No fix
+ recorded for it yet.
 
 
 

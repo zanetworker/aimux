@@ -44,9 +44,12 @@ func newEvalsTestView(w, h int) *EvalsView {
 // The front page: totals and window, one row per pattern with its counts, week strip, age and fix line.
 func TestEvalsView_Patterns(t *testing.T) {
 	out := newEvalsTestView(120, 30).View()
-	for _, want := range []string{"EVALS", "9 corrections · 4 new", "window 30d", "PATTERN", "13 WEEKS", "FIX",
-		"❯ verify_before_concluding", "applied · 1 since", "2h ago", "scope_to_what_was_given", "none", "(no type yet)"} {
-		if !strings.Contains(out, want) {
+	// Plain words: the window as a reader says it, corrections and how many wait for review, a REVIEWED progress
+	// column, and a sentence under the table about the selected row.
+	for _, want := range []string{"EVALS", "last 30 days (w)", "9 corrections", "4 to review (r)", "PATTERN", "CORRECTIONS", "REVIEWED",
+		"3/6", "13 WEEKS", "FIX", "❯ verify_before_concluding", "applied · 1 since", "2h ago", "scope_to_what_was_given", "none",
+		"(no type yet)", "6 corrections in the last 30 days, 3 reviewed", "has had 1 correction since: it is not holding"} {
+		if !strings.Contains(strings.Join(strings.Fields(out), " "), want) { // the sentence may wrap
 			t.Errorf("missing %q:\n%s", want, out)
 		}
 	}
@@ -141,10 +144,10 @@ func TestEvalsView_Window(t *testing.T) {
 	want := []struct {
 		label  string
 		window time.Duration
-	}{{"90d", 90 * 24 * time.Hour}, {"all", 0}, {"7d", 7 * 24 * time.Hour}, {"30d", 30 * 24 * time.Hour}}
+	}{{"last 90 days", 90 * 24 * time.Hour}, {"all time", 0}, {"last 7 days", 7 * 24 * time.Hour}, {"last 30 days", 30 * 24 * time.Hour}}
 	for _, w := range want {
 		v.CycleWindow()
-		if v.Window() != w.window || !strings.Contains(v.View(), "window "+w.label) {
+		if v.Window() != w.window || !strings.Contains(v.View(), w.label+" (w)") {
 			t.Errorf("after w: %v, header %q", v.Window(), strings.SplitN(v.View(), "\n", 2)[0])
 		}
 	}

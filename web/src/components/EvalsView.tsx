@@ -17,7 +17,7 @@ export function EvalsView() {
       <div style={{ maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 20 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
           <span style={{ fontSize: 16, fontWeight: 600 }}>Evals</span>
-          {report.data && <span style={{ color: 'var(--fg-2)' }}>{report.data.total} corrections · {report.data.new} new</span>}
+          {report.data && <span style={{ color: 'var(--fg-2)' }}>{report.data.total} corrections · {report.data.new} to review</span>}
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }} role="group" aria-label="Window">
             {windows.map(w => (
               <button key={w} type="button" aria-pressed={since === w} onClick={() => setSince(w)} style={chip(since === w)}>{w}</button>
@@ -40,15 +40,15 @@ function Patterns({ report, error, at, open }: { report: PatternReport | null; e
         <Note>No corrections in this window. <code>aimux evals detect</code> reads your finished sessions and records where you corrected the agent.</Note>
       )}
       {report && report.patterns.length > 0 && (
-        <Table head={['Pattern', 'All', 'New', '13 weeks', 'Last', 'Fix']} right={[1, 2]}>
+        <Table head={['Pattern', 'Corrections', 'Reviewed', '13 weeks', 'Last', 'Fix']} right={[1, 2]}>
           {report.patterns.map(p => (
             <tr key={p.id} style={{ ...row, cursor: 'pointer' }} onClick={() => open(p.id)}>
               <td style={cell}><button type="button" style={rowButton} onClick={e => { e.stopPropagation(); open(p.id); }}>{p.label}</button></td>
               <td style={{ ...cell, textAlign: 'right' }}>{p.all}</td>
-              <td style={{ ...cell, textAlign: 'right' }}>{p.new}</td>
+              <td style={{ ...cell, textAlign: 'right', color: p.new > 0 ? 'var(--orange)' : 'var(--green)' }}>{p.all - p.new}/{p.all}</td>
               <td style={{ ...cell, ...mono, whiteSpace: 'pre' }}>{weekStrip(p.weeks)}</td>
               <td style={{ ...cell, ...mono, whiteSpace: 'nowrap' }}>{lastSeen(p.newest, at)}</td>
-              <td style={{ ...cell, color: 'var(--fg-2)' }}>{fixLine(p)}</td>
+              <td style={{ ...cell, color: p.fixes && p.fixes.length > 0 ? (p.fixes[0].since > 0 ? 'var(--accent)' : 'var(--green)') : 'var(--fg-3)' }}>{fixLine(p)}</td>
             </tr>
           ))}
         </Table>
