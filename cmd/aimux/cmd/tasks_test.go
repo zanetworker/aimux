@@ -864,11 +864,11 @@ func TestTasksRetry_ReleasesATaskItsRunnerLeft(t *testing.T) {
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "s", Model: "m", RunnerPID: gone.Process.Pid}); err != nil {
+	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: tk.ID, Model: "m", RunnerPID: gone.Process.Pid}); err != nil {
 		t.Fatal(err)
 	}
 	live, _ := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 38, Title: "t", Kind: task.KindBug, Priority: task.P2})
-	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "s2", Model: "m", RunnerPID: os.Getpid()}); err != nil {
+	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: live.ID, Model: "m", RunnerPID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.Close()

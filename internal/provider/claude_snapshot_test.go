@@ -2,6 +2,7 @@ package provider
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 // With a snapshot, discovery takes start times and parents from it and
 // runs no per-process ps.
 func TestClaudeDiscover_SnapshotFactsInsteadOfPs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	savedStart, savedParent := getProcessStartTime, discovery.GetParentPID
 	defer func() { getProcessStartTime, discovery.GetParentPID = savedStart, savedParent }()
 	getProcessStartTime = func(pid int) time.Time {
@@ -52,5 +54,41 @@ func TestClaudeDiscover_SnapshotFactsInsteadOfPs(t *testing.T) {
 	wd, _ := os.Getwd()
 	if got := byPID[me].WorkingDir; got == "" {
 		t.Errorf("working dir not resolved (want about %q)", wd)
+	}
+}
+
+func TestClaudeMatchSessionFileUsesResolvedStart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	projects := filepath.Join(home, ".claude", "projects")
+	dir := filepath.Join(projects, "-project")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	closest, newest := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "b.jsonl")
+	for path, ts := range map[string]time.Time{closest: start, newest: start.Add(time.Hour)} {
+		if err := os.WriteFile(path, []byte(`{"timestamp":"`+ts.Format(time.RFC3339)+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		start    time.Time
+		assigned map[string]bool
+		want     string
+	}{
+		{start, map[string]bool{}, closest},
+		{time.Time{}, map[string]bool{}, newest},
+		{start, map[string]bool{closest: true}, newest},
+		{start, map[string]bool{closest: true, newest: true}, ""},
+	} {
+		a := agent.Agent{WorkingDir: "/project", StartTime: tc.start}
+		new(Claude).matchSessionFile(&a, projects, tc.assigned)
+		if a.SessionFile != tc.want || (tc.want != "" && !tc.assigned[tc.want]) {
+			t.Errorf("start %v: got %q, assigned %v, want %q", tc.start, a.SessionFile, tc.assigned, tc.want)
+		}
 	}
 }
