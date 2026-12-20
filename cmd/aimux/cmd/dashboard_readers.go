@@ -89,6 +89,13 @@ func SystemReader(home, version, cwd string) func(context.Context) controller.Sy
 		snap := controller.SystemSnapshot{At: time.Now()}
 		var reads sync.WaitGroup
 		reads.Go(func() {
+			list, err := readCorrections(ctx, home, systemFindingsWindow, snap.At)
+			snap.Corrections = list
+			if err != nil {
+				snap.CorrectionsErr = err.Error()
+			}
+		})
+		reads.Go(func() {
 			report, err := findings(ctx, time.Now().Add(-systemFindingsWindow))
 			snap.Findings = report
 			if err != nil {

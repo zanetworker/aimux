@@ -1423,6 +1423,34 @@ func (s *Server) handleFindings(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the findings", read)
 }
 
+// handleCorrections serves the corrections detection recorded: what `aimux evals corrections --json` prints.
+// Query: since (a duration, a number of days as 7d, or all; 7d when left out).
+func (s *Server) handleCorrections(w http.ResponseWriter, r *http.Request) {
+	since := r.URL.Query().Get("since")
+	if since == "" {
+		since = "7d"
+	}
+	now := time.Now()
+	opts, err := controller.ParseMeterOptions(since, "", "", now)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	window := time.Duration(0)
+	if !opts.Since.IsZero() {
+		window = now.Sub(opts.Since)
+	}
+	var read func(context.Context) (controller.CorrectionList, error)
+	if s.machine.Corrections != nil {
+		read = func(ctx context.Context) (controller.CorrectionList, error) {
+			return s.machine.Corrections(ctx, window)
+		}
+	}
+	writeMachine(w, r, "the corrections", read)
+}
+
 // handleSystemOverview serves the System tab's first screen: controller.SystemOverview over one reading of the
 // machine, the same reading and the same answer as the TUI's System view.
 func (s *Server) handleSystemOverview(w http.ResponseWriter, r *http.Request) {

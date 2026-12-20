@@ -105,6 +105,9 @@ type MachineReaders struct {
 	Budgets func(context.Context) (any, error)
 	// Findings is the report `aimux findings --json` prints: what is worth a look since a time, and what to do.
 	Findings func(context.Context, time.Time) (controller.FindingsReport, error)
+	// Corrections are the corrections detection recorded within a window (0 is every one): what `aimux evals
+	// corrections --json` prints, and the System tab's Evals page.
+	Corrections func(context.Context, time.Duration) (controller.CorrectionList, error)
 	// System is one reading of the whole machine, the one the TUI's System view shows; the overview is made from it.
 	System func(context.Context) controller.SystemSnapshot
 	// Actions carry out what the overview's items offer (cmd.ActionRunners), and LedgerDir is where each
@@ -293,6 +296,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/meter", s.handleMeter)
 	mux.HandleFunc("GET /api/timeline", s.handleTimeline)
 	mux.HandleFunc("GET /api/findings", s.handleFindings)
+	mux.HandleFunc("GET /api/evals/corrections", s.handleCorrections)
 	mux.HandleFunc("GET /api/system/overview", s.handleSystemOverview)
 	mux.HandleFunc("GET /api/actions", s.handleActions)
 	mux.HandleFunc("POST /api/actions/{id...}", s.handleAction)

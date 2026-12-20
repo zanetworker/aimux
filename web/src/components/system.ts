@@ -227,7 +227,7 @@ export function applyBody(a: ActionInfo, p: ActionPreview, undoConfirmed: boolea
 export interface OverviewPage { id: string; key: string; name: string; line: string; level: string; window: string; }
 export interface OverviewDoc { verdict: string[]; level: string; needs_you: OverviewItem[]; pages: OverviewPage[]; }
 
-// pageForKey is the page a pressed key opens ("1" to "6"), or null; keys typed into a field never count.
+// pageForKey is the page a pressed key opens ("1" to "7"), or null; keys typed into a field never count.
 export function pageForKey(doc: OverviewDoc | null, key: string, typing: boolean): string | null {
   if (typing || !doc) return null;
   return doc.pages.find(p => p.key === key)?.id ?? null;
@@ -237,4 +237,18 @@ export function pageForKey(doc: OverviewDoc | null, key: string, typing: boolean
 // System tab; anything else, fallback.
 export function tabFromHash(hash: string, fallback: string): string {
   return hash === '#system' ? 'system' : fallback;
+}
+
+// A correction as GET /api/evals/corrections gives it: the fields the Evals page shows.
+export interface Correction {
+  case_key: string; session_id: string; project?: string; captured_at: string; kind: string; failure_type?: string | null;
+  correction: { text?: string }; // what you said (Go's Said field)
+}
+export interface CorrectionList { items: Correction[]; unreadable: number; }
+
+// correctionType is the TYPE column, worded as the TUI's Evals page words it: the failure type, "-" for an error
+// without one, "(preference)" for a preference.
+export function correctionType(c: { kind: string; failure_type?: string | null }): string {
+  if (c.kind !== 'error') return '(preference)';
+  return c.failure_type || '-';
 }

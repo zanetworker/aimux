@@ -416,6 +416,7 @@ func createWebServer(port int) *web.Server {
 		Engines:     cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
 		Budgets:     cmd.BudgetsReader(home),
 		Findings:    cmd.FindingsReader(home, version),
+		Corrections: cmd.CorrectionsReader(home),
 		System:      cmd.SystemReader(home, version, cwd),
 		Actions:     cmd.ActionRunners(home, version),
 		LedgerDir:   filepath.Join(home, ".aimux", "ledger"),

@@ -62,3 +62,23 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 ## Incident: a test ran a real detection
 
 `TestEvalsDetect_RefusesBadFlags` ran the `detect` command. When a mutation of the `--limit` check (the pre-push gate's, and a by-hand check) let `--limit 0` through, the command used the real home, proved the real proxy with the real key and ran detection with no limit over the last 7 days: 709 sessions read, 175 corrections from 50 sessions, about 100 Sonnet calls on the Claude plan (list price about $10). Fixed: the flags are checked by `detectFlags`, which the test calls directly; no test runs the command.
+## PR B: corrections on the System screens
+
+- Page 7 (Evals) on the TUI System view and the dashboard's System tab, over `controller.Corrections`; `GET /api/evals/corrections?since=` (handler and smoke tests).
+- Verified in a browser against this branch's binary with a temporary home and two seeded corrections: the overview line, key 7, the table.
+- Caught while checking: the Go `Said` field is serialized as `correction`, so the dashboard reads `correction.text`.
+
+## PR B review round 1, fixed
+
+- P1: correction text, project and failure type are made plain before the TUI draws them (escape sequences cannot reach the terminal).
+- P2: the overview warns when correction lines cannot be read (none read is not "none recorded"); both readers refuse an unknown home instead of reading the working folder's `.aimux`; dashboard rows keyed by case key, ages from the fetch time.
+- Left open (P2/P3): the corrections read does not observe the System reader's deadline; on terminals under about 90 columns the WHAT YOU SAID column is cut; the smoke test does not configure a corrections reader.
+
+## PR B review round 2 (the last), fixed without a third round
+
+- P1 (pre-existing, cheap): the CLI table strips control characters; `--json` is unchanged.
+- P2: no test calls the full `SystemReader`, which reads the real proxy key and config; the corrections read is tested alone (`readCorrections`).
+- Mutation gate: the page's unreadable note and `clipRunes` at exactly its length, caught by hand.
+- Left open: P1 on access. The dashboard trusts any local account on loopback for every endpoint, and `/api/history` already serves full transcripts; owner-only access is a dashboard-wide change, not this endpoint's. P2: the corrections read does not observe the System reader's deadline; narrow terminals cut the WHAT YOU SAID column. P3: the smoke test does not configure a corrections reader.
+- From CodeRabbit on #416, fixed: the corrections are read to the side with the caller's deadline (a stalled store costs the corrections, not the System screen); "no readable corrections" when lines could not be read (TUI and dashboard); the shared window parser refuses non-positive day counts (`-200000d` wrapped into a positive window). Still open: narrow terminals.
+- Gate on the parser: the 36500-day ceiling pinned; `n >= 0` is equivalent (a 0-day window is refused by `back <= 0`).

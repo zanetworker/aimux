@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/zanetworker/aimux/internal/controller"
@@ -239,11 +240,11 @@ func writeCorrections(w io.Writer, list controller.CorrectionList, asJSON bool) 
 					kind = *c.FailureType
 				}
 			}
-			said := []rune(c.Said.Text)
+			said := []rune(plainText(c.Said.Text))
 			if len(said) > 70 {
 				said = append(said[:69], '…')
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.CapturedAt.Local().Format("Jan 02 15:04"), c.Project, kind, string(said))
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.CapturedAt.Local().Format("Jan 02 15:04"), plainText(c.Project), plainText(kind), string(said))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -258,4 +259,48 @@ func writeCorrections(w io.Writer, list controller.CorrectionList, asJSON bool) 
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// CorrectionsReader is the dashboard's reader of the corrections detection recorded under home, within a window
+// (0 is every one): the list aimux evals corrections prints.
+func CorrectionsReader(home string) func(context.Context, time.Duration) (controller.CorrectionList, error) {
+	return func(ctx context.Context, window time.Duration) (controller.CorrectionList, error) {
+		return readCorrections(ctx, home, window, time.Now())
+	}
+}
+
+// readCorrections is the owner's corrections within a window; with no known home it reads nothing, never a
+// relative .aimux in the working folder.
+// The file is read to the side, as the ledger is: a store that stalls costs the corrections, not the caller's
+// deadline.
+func readCorrections(ctx context.Context, home string, window time.Duration, now time.Time) (controller.CorrectionList, error) {
+	empty := controller.CorrectionList{Items: []evals.Correction{}}
+	if home == "" {
+		return empty, errors.New("the home folder is not known, so the corrections cannot be found")
+	}
+	type read struct {
+		list controller.CorrectionList
+		err  error
+	}
+	done := make(chan read, 1)
+	go func() {
+		list, err := controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, now)
+		done <- read{list, err}
+	}()
+	select {
+	case r := <-done:
+		return r.list, r.err
+	case <-ctx.Done():
+		return empty, errors.New("the corrections took too long to read")
+	}
+}
+
+// plainText drops control characters (escape sequences start with one), so recorded text cannot drive the terminal.
+func plainText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }

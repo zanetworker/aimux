@@ -39,6 +39,14 @@ types come from continuous learning's list (`~/.claude/cl-failure-clusters.json`
 that fits none may propose a new one (`new:<name>`); a type the model names that is in neither form is dropped, and
 the command says so.
 
+## Seeing them
+
+The corrections of the last 7 days are on the System screens: press `M` in the TUI or open the dashboard's System tab,
+then `7` (Evals). Each row says when, which project, the failure type (`(preference)` for a preference) and what you
+said; `aimux evals corrections` prints the same list, `--json` for scripts. Lines of the file that cannot be
+read as a correction are counted and turn the overview's Evals line into a warning. Recorded text is shown with
+terminal control characters removed; `--json` gives each record as it is.
+
 ## What it costs
 
 The detector's calls go through your installed model proxy as aimux's own work, so they are counted like any other

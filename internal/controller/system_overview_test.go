@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"github.com/zanetworker/aimux/internal/evals"
 	"slices"
 	"strings"
 	"testing"
@@ -77,7 +78,7 @@ func TestSystemOverview(t *testing.T) {
 			t.Errorf("page %s has no line or no window: %+v", p.ID, p)
 		}
 	}
-	if got := strings.Join(ids, " "); got != "findings services proxy engines calls machine" {
+	if got := strings.Join(ids, " "); got != "findings services proxy engines calls machine evals" {
 		t.Errorf("pages %q", got)
 	}
 	page := func(id string) OverviewPage {
@@ -303,5 +304,57 @@ func TestSystemOverview_NotInstalledIsNotCounted(t *testing.T) {
 		if p.ID == PageServices && !strings.HasPrefix(p.Line, "2 ok, 1 need a look") {
 			t.Errorf("with one degraded: %q; want 2 ok, 1 need a look", p.Line)
 		}
+	}
+}
+
+// The seventh page holds the corrections detection recorded: its line says how many in the last week and the newest,
+// says when none were found, and says when they could not be read.
+func TestSystemOverview_EvalsPage(t *testing.T) {
+	at := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
+	evalsPage := func(s SystemSnapshot) OverviewPage {
+		t.Helper()
+		o := SystemOverview(s)
+		i := slices.IndexFunc(o.Pages, func(p OverviewPage) bool { return p.ID == PageEvals })
+		if i < 0 {
+			t.Fatalf("no evals page in %+v", o.Pages)
+		}
+		return o.Pages[i]
+	}
+	turn, ft := "3", "invisible_output"
+	c := evals.Correction{SessionID: "s", TurnID: &turn, Project: "research", Kind: evals.KindError, FailureType: &ft, CapturedAt: at}
+	pref := c
+	pref.Kind, pref.FailureType, pref.Project = evals.KindPreference, nil, "blog"
+
+	p := evalsPage(SystemSnapshot{At: at, Corrections: CorrectionList{Items: []evals.Correction{c, pref}}})
+	if p.Key != "7" || p.Name != "Evals" || p.Window != "last 7 days" || p.Level != FindingNote ||
+		!strings.Contains(p.Line, "2 corrections") || !strings.Contains(p.Line, "research") || !strings.Contains(p.Line, "invisible_output") {
+		t.Errorf("two corrections: %+v", p)
+	}
+	if p := evalsPage(SystemSnapshot{At: at, Corrections: CorrectionList{Items: []evals.Correction{pref}}}); !strings.Contains(p.Line, "1 correction ") ||
+		!strings.Contains(p.Line, "preference") {
+		t.Errorf("one preference: %+v", p)
+	}
+	if p := evalsPage(SystemSnapshot{At: at}); p.Level != FindingOK || !strings.Contains(p.Line, "No corrections") {
+		t.Errorf("none: %+v", p)
+	}
+	if p := evalsPage(SystemSnapshot{At: at, CorrectionsErr: "permission denied"}); p.Level != FindingWarn || !strings.Contains(p.Line, "permission denied") {
+		t.Errorf("unreadable: %+v", p)
+	}
+}
+
+// Lines of the corrections file that could not be read are said, with a warning: none read is not "none recorded",
+// and a count beside unreadable lines is a floor.
+func TestSystemOverview_EvalsPage_Unreadable(t *testing.T) {
+	page := func(list CorrectionList) OverviewPage {
+		o := SystemOverview(SystemSnapshot{Corrections: list})
+		return o.Pages[slices.IndexFunc(o.Pages, func(p OverviewPage) bool { return p.ID == PageEvals })]
+	}
+	if p := page(CorrectionList{Unreadable: 2}); p.Level != FindingWarn || !strings.Contains(p.Line, "2 lines could not be read") || strings.Contains(p.Line, "No corrections") {
+		t.Errorf("none readable: %+v", p)
+	}
+	turn := "1"
+	one := evals.Correction{SessionID: "s", TurnID: &turn, Project: "aimux", Kind: evals.KindPreference}
+	if p := page(CorrectionList{Items: []evals.Correction{one}, Unreadable: 1}); p.Level != FindingWarn || !strings.Contains(p.Line, "1 correction") || !strings.Contains(p.Line, "1 line could not be read") {
+		t.Errorf("some readable: %+v", p)
 	}
 }

@@ -1956,7 +1956,7 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.systemView.Scroll(10)
 		case "u":
 			a.systemView.Scroll(-10)
-		case "1", "2", "3", "4", "5", "6":
+		case "1", "2", "3", "4", "5", "6", "7":
 			a.systemView.OpenPage(k)
 		case "r":
 			a.statusHint = "Reading this machine..."

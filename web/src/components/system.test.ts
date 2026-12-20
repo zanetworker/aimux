@@ -1,7 +1,7 @@
 // Run: node --test web/src/components/*.test.ts (Node 22 strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, applyBody, tabFromHash, meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc, budgetLevel } from './system.ts';
+import { actionFor, applyBody, tabFromHash, meterNotes, activityText, ago, buildNumber, engineWords, isCommand, noFindings, pageForKey, shortDuration, shortTokens, toolNotes, toolTime, verdictLine, type OverviewDoc, budgetLevel, correctionType } from './system.ts';
 
 test('token counts are shortened to what a table can hold', () => {
   assert.equal(shortTokens(0), '0');
@@ -146,4 +146,11 @@ test('budgetLevel', () => {
   assert.equal(budgetLevel('warn'), 'warn');
   assert.equal(budgetLevel('reached'), 'fail');
   assert.equal(budgetLevel('something new'), 'ok');
+});
+
+test('a correction shows its failure type, "-" for an error without one, and "(preference)" for a preference', () => {
+  assert.equal(correctionType({ kind: 'error', failure_type: 'invisible_output' }), 'invisible_output');
+  assert.equal(correctionType({ kind: 'error', failure_type: null }), '-');
+  assert.equal(correctionType({ kind: 'error' }), '-');
+  assert.equal(correctionType({ kind: 'preference', failure_type: 'ignored' }), '(preference)');
 });

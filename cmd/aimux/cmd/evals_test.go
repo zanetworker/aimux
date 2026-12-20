@@ -2,12 +2,15 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/evals"
@@ -144,5 +147,99 @@ func TestDetectFlags(t *testing.T) {
 	window, idle, err := detectFlags("all", "30m", 1) // exactly 1 is allowed
 	if err != nil || window != 0 || idle != 30*time.Minute {
 		t.Errorf("all, 30m, 1: %v %v %v", window, idle, err)
+	}
+}
+
+// The System screens read the last week's corrections through readCorrections (the System reader's own call),
+// tested alone: the full SystemReader reads the real proxy key and config, which no test may touch.
+func TestReadCorrections_LastWeek(t *testing.T) {
+	home := t.TempDir()
+	store := evals.Store{Dir: evals.DefaultStoreDir(home)}
+	if _, err := store.AppendCorrections([]evals.Correction{someCorrection("s1", time.Now().Add(-time.Hour)),
+		someCorrection("s2", time.Now().Add(-30*24*time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readCorrections(t.Context(), home, systemFindingsWindow, time.Now())
+	if err != nil || len(got.Items) != 1 || got.Items[0].SessionID != "s1" {
+		t.Fatalf("corrections %+v, err %v; want the one from the last week", got, err)
+	}
+}
+
+// The dashboard's corrections come from the same store the CLI reads, through the same controller function.
+func TestCorrectionsReader(t *testing.T) {
+	home := t.TempDir()
+	if _, err := (evals.Store{Dir: evals.DefaultStoreDir(home)}).AppendCorrections([]evals.Correction{someCorrection("s1", time.Now().Add(-time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := CorrectionsReader(home)(t.Context(), 24*time.Hour)
+	if err != nil || len(got.Items) != 1 || got.Items[0].SessionID != "s1" {
+		t.Fatalf("got %+v, err %v", got, err)
+	}
+}
+
+// With no known home, nothing is read from a relative .aimux in the working folder.
+func TestCorrectionsReaders_NoHome(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	if _, err := (evals.Store{Dir: evals.DefaultStoreDir("")}).AppendCorrections([]evals.Correction{someCorrection("local", time.Now())}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := CorrectionsReader("")(t.Context(), 0); err == nil || len(got.Items) != 0 {
+		t.Errorf("dashboard reader with no home: %+v, %v; want an error and nothing read", got, err)
+	}
+	if got, err := readCorrections(t.Context(), "", 0, time.Now()); err == nil || len(got.Items) != 0 {
+		t.Errorf("System screens with no home: %+v, %v", got, err)
+	}
+}
+
+// The table prints no terminal control sequence a recorded correction may hold; --json keeps the record as it is.
+func TestWriteCorrections_Plain(t *testing.T) {
+	c := someCorrection("s1", time.Now())
+	c.Project, c.Said.Text = "pro\x1b]0;x\aject", "said \x1b[31mthis\x07"
+	var b strings.Builder
+	if err := writeCorrections(&b, controller.CorrectionList{Items: []evals.Correction{c}}, false); err != nil {
+		t.Fatal(err)
+	}
+	controls := strings.ContainsFunc(strings.ReplaceAll(b.String(), "\n", ""), unicode.IsControl)
+	if out := b.String(); controls || !strings.Contains(out, "this") || !strings.Contains(out, "ject") {
+		t.Errorf("table: %q", out)
+	}
+	var j strings.Builder
+	if err := writeCorrections(&j, controller.CorrectionList{Items: []evals.Correction{c}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(j.String(), `\u001b[31m`) {
+		t.Errorf("--json changed the record: %s", j.String())
+	}
+}
+
+// A store that stalls (here a named pipe no one writes) costs the corrections, not the caller's deadline; a normal
+// read still returns its corrections.
+func TestReadCorrections_HonoursTheDeadline(t *testing.T) {
+	home := t.TempDir()
+	dir := evals.DefaultStoreDir(home)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "corrections.jsonl"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := CorrectionsReader(home)(ctx, 0)
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("a stalled store: err %v after %v; want an error at the deadline", err, time.Since(start))
+	}
+	// Unblock the pipe so its reader ends.
+	if w, err := os.OpenFile(filepath.Join(dir, "corrections.jsonl"), os.O_WRONLY, 0); err == nil { // #nosec G304 -- the test's own pipe
+		_ = w.Close()
+	}
+	ok := t.TempDir()
+	if _, err := (evals.Store{Dir: evals.DefaultStoreDir(ok)}).AppendCorrections([]evals.Correction{someCorrection("s1", time.Now())}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := CorrectionsReader(ok)(t.Context(), 0); err != nil || len(got.Items) != 1 {
+		t.Errorf("a normal read: %+v, %v", got, err)
 	}
 }
