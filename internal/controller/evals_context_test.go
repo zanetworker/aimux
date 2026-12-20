@@ -1,0 +1,123 @@
+package controller
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/evals"
+	"github.com/zanetworker/aimux/internal/harness"
+	"github.com/zanetworker/aimux/internal/provider"
+)
+
+// contextTranscript: turn 1 asks, turn 2's answer is corrected in turn 3, the agent answers turn 3.
+const contextTranscript = `{"type":"user","promptSource":"typed","timestamp":"2026-12-19T10:00:00Z","message":{"role":"user","content":"start"}}
+{"type":"assistant","timestamp":"2026-12-19T10:00:01Z","message":{"content":[{"type":"text","text":"ok"}]}}
+{"type":"user","promptSource":"typed","timestamp":"2026-12-19T10:01:00Z","message":{"role":"user","content":"will there be a TUI for it?"}}
+{"type":"assistant","timestamp":"2026-12-19T10:01:02Z","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"/x/a.md"}},{"type":"tool_use","id":"b","name":"Grep","input":{"pattern":"tui"}}]}}
+{"type":"user","timestamp":"2026-12-19T10:01:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"x"},{"type":"tool_result","tool_use_id":"b","content":"y"}]}}
+{"type":"assistant","timestamp":"2026-12-19T10:01:04Z","message":{"content":[{"type":"tool_use","id":"c","name":"Read","input":{"file_path":"/x/b.md"}}]}}
+{"type":"user","timestamp":"2026-12-19T10:01:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"c","content":"z"}]}}
+{"type":"assistant","timestamp":"2026-12-19T10:01:06Z","message":{"content":[{"type":"text","text":"## Review\nUse /review-fixes.\n\n- inside Claude Code"}]}}
+{"type":"user","promptSource":"typed","timestamp":"2026-12-19T10:02:00Z","message":{"role":"user","content":"but in the tui will I see the corrections?"}}
+{"type":"assistant","timestamp":"2026-12-19T10:02:03Z","message":{"content":[{"type":"text","text":"You are right, the TUI shows them."}]}}
+`
+
+func contextCorrection(turn *string) evals.Correction {
+	return evals.Correction{Schema: evals.CorrectionSchema, SessionID: "0a1b2c3d-1111-2222-3333-444455556666", TurnID: turn,
+		Request: "will there be a TUI", WrongResponse: evals.Excerpt{Excerpt: "Use /review-fixes."},
+		Said: evals.Said{Form: evals.FormWritten, Text: "but in the tui will I see the corrections?"}, CapturedAt: time.Now()}
+}
+
+func writeContextTranscript(t *testing.T, dir, project, id, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, project), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, project, id+".jsonl"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The context of a correction read from its transcript: what was asked and answered in the corrected turn (Markdown
+// kept), the tools that turn used, counted by name in first-use order, what the owner said, and how the agent
+// answered it.
+func TestReadCorrectionContext(t *testing.T) {
+	projects := t.TempDir()
+	c := contextCorrection(ptr("2"))
+	writeContextTranscript(t, projects, "-x-aimux", c.SessionID, contextTranscript)
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, t.TempDir())
+	got := ReadCorrectionContext(c, open)
+	if !got.Found || got.Missing != "" {
+		t.Fatalf("not found: %+v", got)
+	}
+	if got.Asked != "will there be a TUI for it?" || got.Answer != "## Review\nUse /review-fixes.\n\n- inside Claude Code" {
+		t.Errorf("asked %q, answer %q", got.Asked, got.Answer)
+	}
+	if strings.Join(got.Tools, ", ") != "Read ×2, Grep" {
+		t.Errorf("tools %q, want Read ×2, Grep", got.Tools)
+	}
+	if got.YouSaid != "but in the tui will I see the corrections?" || got.Then != "You are right, the TUI shows them." {
+		t.Errorf("said %q, then %q", got.YouSaid, got.Then)
+	}
+}
+
+// Without a turn id, without a transcript, or with a turn past the transcript's end, the stored excerpts are shown
+// and the context says why.
+func TestReadCorrectionContext_Fallbacks(t *testing.T) {
+	projects := t.TempDir()
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, t.TempDir())
+	for name, tc := range map[string]struct {
+		turn    *string
+		write   bool
+		missing string
+	}{
+		"no turn id":   {nil, true, "migrated without a turn"},
+		"no file":      {ptr("2"), false, "transcript is gone"},
+		"turn too far": {ptr("9"), true, "turn 9"},
+		"not a number": {ptr("x"), true, "turn x"},
+	} {
+		c := contextCorrection(tc.turn)
+		if tc.write {
+			writeContextTranscript(t, projects, "-x-aimux", c.SessionID, contextTranscript)
+		} else {
+			_ = os.RemoveAll(filepath.Join(projects, "-x-aimux"))
+		}
+		got := ReadCorrectionContext(c, open)
+		if got.Found || !strings.Contains(got.Missing, tc.missing) || got.Answer != "Use /review-fixes." || got.Asked != "will there be a TUI" ||
+			got.YouSaid != c.Said.Text {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// The opener finds a transcript in the harness's store first, then in aimux's archive (the projects layout), and
+// refuses a session id that could name a path.
+func TestTranscriptOpener(t *testing.T) {
+	projects, archive := t.TempDir(), t.TempDir()
+	id := "0a1b2c3d-1111-2222-3333-444455556666"
+	writeContextTranscript(t, archive, "-x-old", id, "archived")
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, archive)
+	r, err := open(id)
+	if err != nil {
+		t.Fatalf("archived transcript: %v", err)
+	}
+	_ = r.Close()
+	writeContextTranscript(t, projects, "-x-new", id, "live")
+	r, _ = open(id)
+	b := make([]byte, 4)
+	_, _ = r.Read(b)
+	_ = r.Close()
+	if string(b) != "live" {
+		t.Errorf("read %q, want the store's transcript before the archive's", b)
+	}
+	for _, bad := range []string{"../etc/passwd", "a/b", "", "*"} {
+		if _, err := open(bad); err == nil {
+			t.Errorf("session id %q was opened", bad)
+		}
+	}
+}
+
+func ptr(s string) *string { return &s }

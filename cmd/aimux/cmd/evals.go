@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zanetworker/aimux/internal/config"
+	"github.com/zanetworker/aimux/internal/harness"
 	"github.com/zanetworker/aimux/internal/keyring"
+	"github.com/zanetworker/aimux/internal/provider"
 	"io"
 	"os"
 	"path/filepath"
@@ -346,7 +349,7 @@ func newEvalsReviewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return reviewLoop(cmd.InOrStdin(), cmd.OutOrStdout(), store, queue, types, time.Now)
+			return reviewLoopWith(cmd.InOrStdin(), cmd.OutOrStdout(), store, queue, types, time.Now, CorrectionContext(home))
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "all", "Corrections captured within this window (90m, 24h, 7d), or all (every undecided one)")
@@ -355,7 +358,13 @@ func newEvalsReviewCmd() *cobra.Command {
 
 // reviewLoop asks for a decision on each correction of list in turn and records it through controller.Review. Every
 // text it shows is made plain first.
-func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.CorrectionList, types evals.FailureTypes, now func() time.Time) (retErr error) {
+func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.CorrectionList, types evals.FailureTypes, now func() time.Time) error {
+	return reviewLoopWith(in, out, store, list, types, now, nil)
+}
+
+// reviewLoopWith is reviewLoop with each correction's context read by context (nil: the stored excerpts).
+func reviewLoopWith(in io.Reader, out io.Writer, store evals.Store, list controller.CorrectionList, types evals.FailureTypes, now func() time.Time,
+	context func(evals.Correction) controller.CorrectionContext) (retErr error) {
 	if list.Unreadable > 0 {
 		_, _ = fmt.Fprintf(out, "%d lines could not be read and are not shown (aimux evals corrections says which).\n", list.Unreadable)
 	}
@@ -378,19 +387,11 @@ func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.
 	}()
 	for i := 0; i < len(list.Items); i++ {
 		c := list.Items[i]
-		var b strings.Builder
-		ft := "-"
-		if c.FailureType != nil {
-			ft = *c.FailureType
+		ctx := controller.CorrectionContext{Asked: c.Request, Answer: c.WrongResponse.Excerpt, YouSaid: c.Said.Text}
+		if context != nil {
+			ctx = context(c)
 		}
-		if c.Kind == evals.KindPreference {
-			ft = "(preference)"
-		}
-		fmt.Fprintf(&b, "\n%d of %d · %s · %s · %s\n", i+1, len(list.Items), c.CapturedAt.Local().Format("Jan 02 15:04"), plainText(c.Project), plainText(ft))
-		fmt.Fprintf(&b, "  YOU ASKED   %s\n", plainText(controller.SaidText(c.Request)))
-		fmt.Fprintf(&b, "  AGENT SAID  %s\n", plainText(c.WrongResponse.Excerpt))
-		fmt.Fprintf(&b, "  YOU SAID    %s\n", plainText(controller.SaidText(c.Said.Text)))
-		if _, err := io.WriteString(out, b.String()); err != nil {
+		if err := writeReviewItem(out, i+1, len(list.Items), c, ctx); err != nil {
 			return err
 		}
 		answer, ok := ask("y keep · x drop · t type · s skip · q quit: ")
@@ -673,4 +674,73 @@ func writeSortReport(w io.Writer, r controller.SortReport, asJSON bool) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// reviewAnswerLines is how many lines of the agent's answer the review prints before cutting it.
+const reviewAnswerLines = 60
+
+// writeReviewItem prints one correction for review: its header, then its context in sections (what was asked, the
+// agent's answer with the tools that turn used, what the owner said, how the agent answered), the answer's lines kept
+// and cut after reviewAnswerLines with a count.
+func writeReviewItem(w io.Writer, i, n int, c evals.Correction, ctx controller.CorrectionContext) error {
+	ft := "-"
+	if c.FailureType != nil {
+		ft = *c.FailureType
+	}
+	if c.Kind == evals.KindPreference {
+		ft = "(preference)"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n%d of %d · %s · %s · %s\n", i, n, c.CapturedAt.Local().Format("Jan 02 15:04"), plainText(c.Project), plainText(ft))
+	if ctx.Missing != "" {
+		fmt.Fprintf(&b, "  (%s)\n", plainText(ctx.Missing))
+	}
+	lines := func(text string, limit int) {
+		all := strings.Split(strings.TrimRight(text, "\n"), "\n")
+		for j, l := range all {
+			if limit > 0 && j == limit {
+				fmt.Fprintf(&b, "  (%d more lines)\n", len(all)-limit)
+				return
+			}
+			if strings.TrimSpace(l) == "" {
+				b.WriteString("\n")
+				continue
+			}
+			b.WriteString("  " + plainText(l) + "\n")
+		}
+	}
+	answered := "── THE AGENT ANSWERED"
+	if ctx.Turn > 0 {
+		answered += fmt.Sprintf(" · turn %d", ctx.Turn)
+	}
+	if len(ctx.Tools) > 0 {
+		answered += " · " + strings.Join(ctx.Tools, ", ")
+	}
+	b.WriteString("── YOU ASKED\n")
+	lines(controller.SaidText(ctx.Asked), 0)
+	b.WriteString(answered + "\n")
+	lines(ctx.Answer, reviewAnswerLines)
+	b.WriteString("── YOU SAID\n")
+	lines(controller.SaidText(ctx.YouSaid), 0)
+	if ctx.Then != "" {
+		b.WriteString("── THEN THE AGENT\n")
+		lines(ctx.Then, 0)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// CorrectionContext reads a correction's context from the transcripts of every harness whose provider keeps them,
+// then from aimux's archive; the TUI and the CLI review share it.
+func CorrectionContext(home string) func(evals.Correction) controller.CorrectionContext {
+	var stores []harness.SessionStore
+	for _, p := range provider.NewRegistry(home, config.Config{}).Local() {
+		if s, ok := p.(harness.SessionStore); ok {
+			stores = append(stores, s)
+		}
+	}
+	open := controller.TranscriptOpener(stores, filepath.Join(home, ".aimux", "archive"))
+	return func(c evals.Correction) controller.CorrectionContext {
+		return controller.ReadCorrectionContext(c, open)
+	}
 }

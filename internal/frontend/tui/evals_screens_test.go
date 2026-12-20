@@ -246,3 +246,52 @@ func TestEvals_KeyIsDiscoverable(t *testing.T) {
 		t.Errorf("the help overlay does not name E:\n%s", h.screen())
 	}
 }
+
+// Enter on a correction opens it to read, with the context the reader gives for it; y keeps it and moves to the
+// next correction of the pattern, whose own context is read; Esc returns to the list.
+func TestScreen_EvalsReading(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	reader, store := evalsFixture(t)
+	reader.Context = func(c evals.Correction) controller.CorrectionContext {
+		return controller.CorrectionContext{Found: true, Turn: 2, Asked: "run the suite (" + c.SessionID + ")", Tools: []string{"Bash ×2"},
+			Answer: "## Result\nAll tests pass.", YouSaid: c.Said.Text, Then: "You are right."}
+	}
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("enter"))
+	h.settle(h.press("enter"))
+	screen := h.screen()
+	for _, want := range []string{"1 of 2", "run the suite (s1)", "THE AGENT ANSWERED · turn 2 · Bash ×2", "You are right.", "IS THIS A verify_before_concluding MISTAKE?"} {
+		if !strings.Contains(screen, want) {
+			t.Fatalf("missing %q:\n%s", want, screen)
+		}
+	}
+	h.golden("evals-read-120x30")
+	h.settle(h.press("y"))
+	reviews, _, _ := store.Reviews()
+	if len(reviews) != 1 || reviews[0].Verdict != evals.VerdictKeep {
+		t.Fatalf("reviews %+v", reviews)
+	}
+	if screen := h.screen(); !strings.Contains(screen, "2 of 2") || !strings.Contains(screen, "run the suite (s2)") {
+		t.Errorf("after y, not on the next correction with its context:\n%s", screen)
+	}
+	h.settle(h.press("esc"))
+	if screen := h.screen(); strings.Contains(screen, "THE AGENT ANSWERED") || !strings.Contains(screen, "verify_before_concluding") {
+		t.Errorf("Esc did not return to the list:\n%s", screen)
+	}
+}
+
+// A reader with no transcript access still opens a correction, on its stored excerpts, and says so.
+func TestEvals_ReadingWithoutTranscripts(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	reader, _ := evalsFixture(t)
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("enter"))
+	h.settle(h.press("enter"))
+	if screen := h.screen(); !strings.Contains(screen, "All tests pass, the branch is ready.") || !strings.Contains(screen, "transcripts are not read") {
+		t.Errorf("without transcripts:\n%s", screen)
+	}
+}

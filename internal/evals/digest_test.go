@@ -123,3 +123,34 @@ func TestRedact_ProxyAddressKeyOfAnyShape(t *testing.T) {
 		t.Errorf("redact = %q", got)
 	}
 }
+
+// The reading turns are the detector's turns (the same numbers) kept for a person to read: line breaks kept, much
+// longer text before it is cut, and secrets still replaced.
+func TestReadingTurns(t *testing.T) {
+	turns, err := ReadingTurns(strings.NewReader(transcript))
+	if err != nil || len(turns) != 3 || turns[1].N != 2 || turns[1].User != "I don't see them" {
+		t.Fatalf("turns %+v, err %v", turns, err)
+	}
+	long := strings.Repeat("y", 5000)
+	fake := "gh" + "p_" + strings.Repeat("b", 36)
+	src := `{"type":"user","promptSource":"typed","message":{"content":"q"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"## Heading\nline one\n\n- item ` + fake + `\n` + long + `"}]}}`
+	turns, _ = ReadingTurns(strings.NewReader(src))
+	r := turns[0].Replies[0]
+	if !strings.HasPrefix(r, "## Heading\nline one\n\n- item ") || !strings.Contains(r, long) {
+		t.Errorf("reply lost its lines or was cut: %q", r[:60])
+	}
+	if strings.Contains(r, fake) || !strings.Contains(r, "[redacted]") {
+		t.Error("a secret was kept")
+	}
+	huge := strings.Repeat("z", readingReply+500)
+	turns, _ = ReadingTurns(strings.NewReader(`{"type":"user","promptSource":"typed","message":{"content":"q"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"` + huge + `"}]}}`))
+	if n := len([]rune(turns[0].Replies[0])); n != readingReply+3 {
+		t.Errorf("a reply past the reading limit is %d runes, want %d (cut, with ...)", n, readingReply+3)
+	}
+	// The detector's digest is unchanged: still folded and clipped.
+	if d := DigestTurns(strings.NewReader(src)); strings.Contains(d[0].Replies[0], "\n") {
+		t.Error("the detector's digest now keeps line breaks")
+	}
+}

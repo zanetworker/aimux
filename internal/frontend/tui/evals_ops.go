@@ -19,6 +19,9 @@ type EvalsReader struct {
 	Review      func(keys []string, verdict string, failureType, kind *string) error
 	Types       func() ([]string, error)
 	Now         func() time.Time // the clock ages are told by
+	// Context reads a correction's context from its transcript; nil when this build cannot open transcripts, and
+	// a correction is then read on its stored excerpts.
+	Context func(c evals.Correction) controller.CorrectionContext
 }
 
 // EvalsReaderOver is the reader of one store, on the given clock (time.Now for the owner's).
@@ -87,6 +90,30 @@ type evalsTypesMsg struct {
 
 type evalsReviewedMsg struct{ err error }
 
+type evalsContextMsg struct {
+	key string
+	ctx controller.CorrectionContext
+}
+
+// readContext reads the open correction's context off the UI thread, when it is not read yet.
+func (a App) readContext() tea.Cmd {
+	key, need := a.evalsView.NeedsContext()
+	if !need || a.evalsReader == nil {
+		return nil
+	}
+	c, ok := a.evalsView.Correction(key)
+	if !ok {
+		return nil
+	}
+	read := a.evalsReader.Context
+	if read == nil {
+		missing := controller.CorrectionContext{Missing: "transcripts are not read in this build: the stored excerpts only",
+			Asked: c.Request, Answer: c.WrongResponse.Excerpt, YouSaid: c.Said.Text}
+		return func() tea.Msg { return evalsContextMsg{key, missing} }
+	}
+	return func() tea.Msg { return evalsContextMsg{key, read(c)} }
+}
+
 // openEvals opens the Evals view on the patterns and reads them.
 func (a App) openEvals() (tea.Model, tea.Cmd) {
 	if a.evalsReader == nil {
@@ -138,7 +165,10 @@ func (a App) evalsMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			(m.level == views.EvalsQueue || (m.id == a.evalsView.PatternID() && m.window == a.evalsView.Window()))
 		if current {
 			a.evalsView.SetCorrections(m.list, m.reviews)
+			return a, a.readContext()
 		}
+	case evalsContextMsg:
+		a.evalsView.SetContext(m.key, m.ctx)
 	case evalsTypesMsg:
 		if m.err != nil {
 			a.statusHint = "Could not read the failure types: " + m.err.Error()
@@ -152,6 +182,11 @@ func (a App) evalsMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.evalsView.ClearMarks()
+		// Reading a pattern, a decided correction stays in the list, so the next one is opened; the queue drops it
+		// by itself.
+		if a.evalsView.Reading() && a.evalsView.Level() == views.EvalsPattern {
+			a.evalsView.Move(1)
+		}
 		return a, a.readEvals()
 	}
 	return a, nil
@@ -193,6 +228,24 @@ func (a App) evalsKey(k string) (tea.Model, tea.Cmd, bool) {
 		}
 		return a, nil, true
 	}
+	if v.Reading() {
+		switch k {
+		case "j", "down":
+			v.Move(1)
+			return a, a.readContext(), true
+		case "k", "up":
+			v.Move(-1)
+			return a, a.readContext(), true
+		case "J", "pgdown", " ":
+			v.ScrollDetail(5)
+			return a, nil, true
+		case "K", "pgup":
+			v.ScrollDetail(-5)
+			return a, nil, true
+		case "enter", "w", "r", "g", "G", "home", "end":
+			return a, nil, true // the reading page has no list to move in or reopen
+		}
+	}
 	switch k {
 	case "j", "down":
 		v.Move(1)
@@ -219,6 +272,9 @@ func (a App) evalsKey(k string) (tea.Model, tea.Cmd, bool) {
 	case "enter":
 		if _, ok := v.OpenSelected(); ok {
 			return a, a.readEvals(), true
+		}
+		if _, ok := v.StartReading(); ok {
+			return a, a.readContext(), true
 		}
 	case " ":
 		v.ToggleMark()

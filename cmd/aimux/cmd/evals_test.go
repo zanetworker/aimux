@@ -558,3 +558,36 @@ func TestSortEdges(t *testing.T) {
 		t.Errorf("nothing left, nothing typed:\n%s", b.String())
 	}
 }
+
+// The review prints a correction with its context in sections, the answer's lines kept and long answers cut with a
+// count; without the transcript it prints the stored excerpts and says why.
+func TestWriteReviewItem(t *testing.T) {
+	turn := "315"
+	ft := "dont_overstate_or_assume_facts"
+	c := evals.Correction{Project: "aimux", TurnID: &turn, FailureType: &ft, Kind: evals.KindError,
+		CapturedAt: time.Date(2026, 12, 19, 22, 31, 0, 0, time.UTC), Request: "q", WrongResponse: evals.Excerpt{Excerpt: "short"}, Said: evals.Said{Text: "s"}}
+	var b strings.Builder
+	ctx := controller.CorrectionContext{Found: true, Turn: 315, Asked: "will there be a TUI?", Tools: []string{"Bash ×2"},
+		Answer: "Yes.\n\n- the TUI\n- the CLI", YouSaid: "but in the tui?", Then: "You are right."}
+	if err := writeReviewItem(&b, 1, 43, c, ctx); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{"1 of 43", "dont_overstate_or_assume_facts", "── YOU ASKED", "  will there be a TUI?",
+		"── THE AGENT ANSWERED · turn 315 · Bash ×2", "  Yes.\n\n  - the TUI\n  - the CLI\n", "── YOU SAID", "  but in the tui?", "── THEN THE AGENT", "  You are right."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	b.Reset()
+	ctx.Answer = strings.Repeat("line\n", 100)
+	_ = writeReviewItem(&b, 1, 1, c, ctx)
+	if strings.Count(b.String(), "  line\n") != reviewAnswerLines || !strings.Contains(b.String(), "(40 more lines)") {
+		t.Errorf("a long answer was not cut at %d lines with a count:\n%s", reviewAnswerLines, b.String())
+	}
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, c, controller.CorrectionContext{Missing: "the session's transcript is gone: the stored excerpts only", Asked: "q", Answer: "short", YouSaid: "s"})
+	if !strings.Contains(b.String(), "transcript is gone") || !strings.Contains(b.String(), "  short") || strings.Contains(b.String(), "THEN THE AGENT") {
+		t.Errorf("without context:\n%s", b.String())
+	}
+}

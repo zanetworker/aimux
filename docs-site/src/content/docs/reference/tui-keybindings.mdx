@@ -134,10 +134,16 @@ a 13-week strip, the newest, and the latest applied fix with how many correction
 pattern: its corrections on top, the selected one whole below (what you asked, what the agent said, what you said).
 `r` opens the review queue, every correction no decision covers yet, one pattern at a time.
 
+Enter on a correction opens it to **read**, full screen, with its context from the session's transcript (or from
+aimux's archive once Claude Code has deleted it): what you asked, the agent's whole answer rendered as Markdown with
+the tools that turn used, what you said, and how the agent answered you, ending in the question you decide. `y`, `x`
+and `t` decide and move to the next correction; `j`/`k` move without deciding; `J`/`K` scroll; Esc returns to the
+list. A correction whose transcript is gone (or one migrated without a turn) shows its stored excerpts and says so.
+
 | Key | Patterns | A pattern or the queue |
 |---|---|---|
 | `j`/`k`, PgUp/PgDn, `g`/`G` | Move | Move |
-| `Enter` | Open the pattern | Pick the highlighted type, while choosing one |
+| `Enter` | Open the pattern | Read the selected correction full screen; pick the highlighted type, while choosing one |
 | `J`/`K` | | Scroll the selected correction |
 | `y` / `x` | | Keep / drop the selected correction, or every marked one |
 | `t` | | Change the type (choose from aimux's list) |

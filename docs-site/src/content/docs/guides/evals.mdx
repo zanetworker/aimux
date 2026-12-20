@@ -51,7 +51,10 @@ terminal control characters removed; `--json` gives each record as it is.
 ## The Evals view
 
 In the TUI, `E` (or `:evals`) opens your corrections patterns first, with each correction readable whole and
-reviewed in place (`y` keep, `x` drop, `t` type, space to mark several). See the
+reviewed in place (`y` keep, `x` drop, `t` type, space to mark several). Enter on a correction opens it to read
+with its context from the session's transcript: what you asked, the agent's whole answer with the tools it used,
+what you said and how the agent answered you, so you judge it on what happened, not on a one-line excerpt.
+`aimux evals review` prints the same context in the terminal. See the
 [TUI keybindings](/reference/tui-keybindings/#evals-view) for every key.
 
 ## Patterns

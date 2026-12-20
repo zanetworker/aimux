@@ -351,3 +351,104 @@ func TestEvalsView_EmptyPatternAndSentenceWidth(t *testing.T) {
 		}
 	}
 }
+
+func readingView(t *testing.T) (*EvalsView, []evals.Correction) {
+	t.Helper()
+	v := newEvalsTestView(100, 40)
+	if _, ok := v.OpenSelected(); !ok {
+		t.Fatal("no pattern opened")
+	}
+	items := []evals.Correction{evalsCorrection(1, "but did you run it?"), evalsCorrection(2, "second"), evalsCorrection(3, "third")}
+	v.SetCorrections(controller.CorrectionList{Items: items}, nil)
+	return v, items
+}
+
+// Enter opens the selected correction to read: its stored excerpts at once, while the transcript is read, then the
+// context in sections (what was asked, the agent's whole answer as Markdown with the tools the turn used, what the
+// owner said, how the agent answered), ending in the question the owner decides.
+func TestEvalsView_Reading(t *testing.T) {
+	v, items := readingView(t)
+	key, ok := v.StartReading()
+	if !ok || key != items[0].CaseKey || !v.Reading() {
+		t.Fatalf("StartReading: %q %v", key, ok)
+	}
+	out := v.View()
+	for _, want := range []string{"1 of 3", "Reading the transcript", "All tests pass, the branch is ready."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("before the context, missing %q:\n%s", want, out)
+		}
+	}
+	v.SetContext("another-key", controller.CorrectionContext{Found: true, Asked: "WRONG"})
+	if strings.Contains(v.View(), "WRONG") {
+		t.Error("a context read for another correction was shown")
+	}
+	v.SetContext(key, controller.CorrectionContext{Found: true, Turn: 2, Asked: "run the suite", Tools: []string{"Bash ×2", "Read"},
+		Answer: "## Result\nAll tests pass, the branch is ready.\n\n- go test ./...", YouSaid: "but did you run it?", Then: "You are right, I did not."})
+	out = v.View()
+	flat := strings.Join(strings.Fields(out), " ")
+	for _, want := range []string{"YOU ASKED", "run the suite", "THE AGENT ANSWERED · turn 2 · Bash ×2, Read", "Result", "go test ./...",
+		"YOU SAID", "but did you run it?", "THEN THE AGENT", "You are right, I did not.", "IS THIS A verify_before_concluding MISTAKE?",
+		"y keep", "x drop"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "## Result") {
+		t.Errorf("the answer's Markdown was not rendered:\n%s", out)
+	}
+	// Moving reads the next one: the context is cleared until its own arrives.
+	v.Move(1)
+	if v.ReadingKey() != items[1].CaseKey || strings.Contains(v.View(), "You are right, I did not.") {
+		t.Errorf("after j: key %q, old context still shown", v.ReadingKey())
+	}
+	if !v.Back() || v.Reading() || v.Level() != EvalsPattern {
+		t.Errorf("Esc did not return to the list: reading %v, level %q", v.Reading(), v.Level())
+	}
+}
+
+// Without the transcript the stored excerpts stay, with why; a long answer scrolls with J and K; no line is wider
+// than the screen.
+func TestEvalsView_ReadingMissingAndScroll(t *testing.T) {
+	v, items := readingView(t)
+	key, _ := v.StartReading()
+	v.SetContext(key, controller.CorrectionContext{Missing: "the session's transcript is gone: the stored excerpts only",
+		Asked: items[0].Request, Answer: items[0].WrongResponse.Excerpt, YouSaid: items[0].Said.Text})
+	if out := v.View(); !strings.Contains(out, "transcript is gone") || !strings.Contains(out, "All tests pass") {
+		t.Errorf("missing context:\n%s", out)
+	}
+	long := strings.Repeat("a long line of the answer that wraps over the width of the screen ", 120)
+	v.SetContext(key, controller.CorrectionContext{Found: true, Turn: 2, Asked: "q", Answer: long, YouSaid: "s"})
+	top := v.View()
+	v.ScrollDetail(3)
+	if v.View() == top {
+		t.Error("J did not scroll the reading page")
+	}
+	for _, l := range strings.Split(top, "\n") {
+		if lipgloss.Width(l) > 100 {
+			t.Errorf("a line %d wide on a 100-column screen", lipgloss.Width(l))
+		}
+	}
+	if !strings.Contains(strings.Join(strings.Fields(top), " "), "a long line of the answer that wraps over the width") {
+		t.Error("the answer was cut instead of wrapped")
+	}
+}
+
+// Reading is only for a list of corrections: on the patterns there is nothing to read.
+func TestEvalsView_ReadingNeedsACorrection(t *testing.T) {
+	v := newEvalsTestView(100, 40)
+	if _, ok := v.StartReading(); ok || v.Reading() {
+		t.Error("reading started on the patterns")
+	}
+}
+
+// A heading and the line under it stay two lines.
+func TestEvalsView_ReadingKeepsLines(t *testing.T) {
+	v, _ := readingView(t)
+	key, _ := v.StartReading()
+	v.SetContext(key, controller.CorrectionContext{Found: true, Asked: "q", Answer: "## Result\nAll tests pass.", YouSaid: "s"})
+	for _, l := range strings.Split(v.View(), "\n") {
+		if strings.Contains(l, "Result") && strings.Contains(l, "All tests pass") {
+			t.Errorf("heading and text on one line: %q", l)
+		}
+	}
+}

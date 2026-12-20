@@ -336,8 +336,9 @@ const (
 	healthKeysHint           = "Esc:back  :health to refresh"
 	pluginKeysHint           = "j/k:scroll  d/u:page  r:refresh  Esc:back"
 	evalsPatternsKeysHint    = "j/k:move  Enter:open  r:review  w:window  Esc:back"
-	evalsCorrectionsKeysHint = "j/k:move  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back"
+	evalsCorrectionsKeysHint = "j/k:move  Enter:read  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back"
 	evalsPickKeysHint        = "j/k:move  Enter:pick  Esc:cancel"
+	evalsReadingKeysHint     = "y:keep  x:drop  t:type  j/k:next/previous  J/K:scroll  s:session  Esc:list"
 	systemOverviewKeysHint   = "j/k:move  Enter:open  a:act  1-7:page  r:refresh  Esc:back"
 	systemPageKeysHint       = "j/k:scroll  d/u:page  1-7:page  r:refresh  Esc:overview"
 	profilesKeysHint         = "j/k:move  r:refresh  Esc:back"
@@ -391,6 +392,8 @@ func (a App) viewKeysHint() string {
 		switch {
 		case a.evalsView.Picking():
 			return evalsPickKeysHint
+		case a.evalsView.Reading():
+			return evalsReadingKeysHint
 		case a.evalsView.Level() == views.EvalsPatterns:
 			return evalsPatternsKeysHint
 		}

@@ -70,7 +70,7 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
-		app.SetEvalsReader(tui.EvalsReaderOver(evals.Store{Dir: evals.DefaultStoreDir(home)}, time.Now))
+		app.SetEvalsReader(evalsReader(home))
 		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
 		cwd, _ := os.Getwd()
 		go cmd.NeedsYouWatcher(home, version, cwd, "")(context.Background()) // no dashboard here: the note says where to look
@@ -108,7 +108,7 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
-		app.SetEvalsReader(tui.EvalsReaderOver(evals.Store{Dir: evals.DefaultStoreDir(home)}, time.Now))
+		app.SetEvalsReader(evalsReader(home))
 		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
 		cwd, _ := os.Getwd()
 		go cmd.NeedsYouWatcher(home, version, cwd, fmt.Sprintf("http://127.0.0.1:%d/#system", port))(context.Background())
@@ -675,4 +675,12 @@ func sandboxSessionCommand(profile, mode string, dryRun bool) []string {
 		argv = append(argv, "--dry-run")
 	}
 	return argv
+}
+
+// evalsReader is the Evals view's reader of the owner's store, with corrections' context read as the CLI review
+// reads it.
+func evalsReader(home string) tui.EvalsReader {
+	r := tui.EvalsReaderOver(evals.Store{Dir: evals.DefaultStoreDir(home)}, time.Now)
+	r.Context = cmd.CorrectionContext(home)
+	return r
 }
