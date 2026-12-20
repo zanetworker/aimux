@@ -71,3 +71,13 @@ func TestSort_NoList(t *testing.T) {
 		t.Error("an answer with no types list was accepted")
 	}
 }
+
+// A model that writes "null" (or "none") as a string means null: not placeable, set aside, never an unknown type.
+func TestSort_NullAsAString(t *testing.T) {
+	items := sortItems()
+	reply := `{"types":[{"case_key":"` + items[0].CaseKey + `","type":"null"},{"case_key":"` + items[1].CaseKey + `","type":"None"}]}`
+	got, problems, _, err := sortOn(t, reply)
+	if err != nil || len(problems) != 0 || len(got) != 2 || got[0].Type != "" || got[1].Type != "" {
+		t.Errorf("got %+v, problems %q, err %v; want both answered as not placeable", got, problems, err)
+	}
+}
