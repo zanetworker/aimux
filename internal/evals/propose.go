@@ -100,7 +100,10 @@ func Propose(ctx context.Context, m Model, model string, in ProposeInput) (*Prop
 	if err := json.Unmarshal([]byte(reply.Text[start:end+1]), &answer); err != nil {
 		return nil, "", fmt.Errorf("the proposer's answer is not the expected JSON: %w", err)
 	}
-	if answer.Decline != nil && answer.Target == nil {
+	if answer.Decline != nil && answer.Target != nil {
+		return nil, "", errors.New("the proposer's answer both proposes and declines")
+	}
+	if answer.Decline != nil {
 		return nil, strings.TrimSpace(*answer.Decline), nil
 	}
 	if answer.Target == nil {
@@ -116,13 +119,18 @@ func Propose(ctx context.Context, m Model, model string, in ProposeInput) (*Prop
 
 // checkProposal refuses a proposal aimux should not record.
 func checkProposal(p *Proposal, in ProposeInput) error {
+	for _, c := range p.Changes {
+		if c.Target.Type == "hook" {
+			return errors.New("a hook goes in as the main target, with its trigger, condition and false positives")
+		}
+	}
 	targets := append([]Change{{Target: p.Target, Text: p.Text}}, p.Changes...)
 	for _, c := range targets {
 		if !targetTypes[c.Target.Type] {
 			return fmt.Errorf("target type %q, want rule, skill, hook, tool or knowledge", c.Target.Type)
 		}
 		if strings.TrimSpace(c.Text) == "" {
-			return fmt.Errorf("the change to %s has no text", c.Target.Path)
+			return fmt.Errorf("the change to %q has no text", c.Target.Path)
 		}
 		if err := insideRoots(c.Target.Path, in.Roots); err != nil {
 			return err
@@ -150,33 +158,46 @@ func checkProposal(p *Proposal, in ProposeInput) error {
 	return nil
 }
 
-// insideRoots checks that path is absolute and, symlinks resolved, inside one of the roots.
+// insideRoots checks that path is absolute, in its plain form (no "..", no doubled or trailing separators, so what
+// is checked is what is written), and, symlinks resolved, inside one of the roots. A link that cannot be resolved
+// (dangling, a loop) is refused, never let through as written.
 func insideRoots(path string, roots []string) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("path %q is not absolute", path)
 	}
-	resolved := resolveExisting(filepath.Clean(path))
+	if filepath.Clean(path) != path {
+		return fmt.Errorf("path %q is not in its plain form", path)
+	}
+	resolved, err := resolveExisting(path)
+	if err != nil {
+		return fmt.Errorf("path %q cannot be resolved: %w", path, err)
+	}
 	for _, root := range roots {
-		r := resolveExisting(filepath.Clean(root))
+		r, err := resolveExisting(filepath.Clean(root))
+		if err != nil {
+			continue
+		}
 		if rel, err := filepath.Rel(r, resolved); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s is outside the places a fix may land", path)
+	return fmt.Errorf("%q is outside the places a fix may land", path)
 }
 
-// resolveExisting resolves symlinks in the longest part of path that exists, keeping the rest as written.
-func resolveExisting(path string) string {
+// resolveExisting resolves symlinks in the longest part of path that exists, keeping the rest as written; an
+// existing part that cannot be resolved is an error.
+func resolveExisting(path string) (string, error) {
 	rest := ""
 	for p := path; ; p = filepath.Dir(p) {
 		if _, err := os.Lstat(p); err == nil {
-			if r, err := filepath.EvalSymlinks(p); err == nil {
-				return filepath.Join(r, rest)
+			r, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				return "", err
 			}
-			return path
+			return filepath.Join(r, rest), nil
 		}
 		if filepath.Dir(p) == p {
-			return path
+			return path, nil
 		}
 		rest = filepath.Join(filepath.Base(p), rest)
 	}
@@ -206,20 +227,21 @@ func proposePrompt(in ProposeInput, fence string) (string, string) {
 		` or, when the evidence is too thin, {"decline":"what you would need"}.` + "\n")
 
 	s := in.Summary
+	data := func(text string, limit int) string { return clip(strings.ReplaceAll(text, fence, ""), limit) }
 	var p strings.Builder
 	fmt.Fprintf(&p, "FAILURE TYPE %s: %s\n", in.Type.ID, clip(in.Type.Description, 300))
 	fmt.Fprintf(&p, "%d kept corrections, %d since the last applied fix.\n", s.Kept, s.SinceLastFix)
-	fmt.Fprintf(&p, "Projects: %s\n", counts(s.Projects))
-	fmt.Fprintf(&p, "Skills in use: %s; no skill known: %d\n", counts(s.Skills), s.NoSkills)
+	// Everything below comes from transcripts, the owner's files or past model answers: data, inside the fence.
+	fmt.Fprintf(&p, "\nDATA FENCE: %s\n", fence)
+	fmt.Fprintf(&p, "Projects: %s\n", data(counts(s.Projects), 2000))
+	fmt.Fprintf(&p, "Skills in use: %s; no skill known: %d\n", data(counts(s.Skills), 2000), s.NoSkills)
 	p.WriteString("Past fixes, newest first:\n")
 	if len(s.Past) == 0 {
 		p.WriteString("- none\n")
 	}
 	for _, f := range s.Past {
-		fmt.Fprintf(&p, "- %s %s %s: %d corrections since\n", f.At.Format("2006-01-02"), f.Type, f.Path, f.Since)
+		fmt.Fprintf(&p, "- %s %s %s: %d corrections since\n", f.At.Format("2006-01-02"), f.Type, data(f.Path, 300), f.Since)
 	}
-	data := func(text string, limit int) string { return clip(strings.ReplaceAll(text, fence, ""), limit) }
-	fmt.Fprintf(&p, "\nDATA FENCE: %s\n", fence)
 	for _, f := range s.Past {
 		fmt.Fprintf(&p, "PAST FIX %s %s: %s\n", f.Type, f.Path, data(f.Text, proposePastCut))
 	}
@@ -232,9 +254,15 @@ func proposePrompt(in ProposeInput, fence string) (string, string) {
 			data(e.Project, 100), data(strings.Join(e.Skills, ", "), 200), after, data(e.Asked, proposeTextCut),
 			data(e.AgentSaid, proposeTextCut), data(e.OwnerSaid, proposeTextCut))
 	}
-	if in.Open != nil {
-		fmt.Fprintf(&p, "\nTHE DRAFT BEING REVISED: %s %s: %s\nWHY: %s\n", in.Open.Target.Type, in.Open.Target.Path,
-			data(in.Open.Text, proposeTextCut), data(in.Open.Why, proposeTextCut))
+	if o := in.Open; o != nil {
+		fmt.Fprintf(&p, "\nTHE DRAFT BEING REVISED: %s %s: %s\nWHY: %s\nCASES: %s\n", o.Target.Type, data(o.Target.Path, 300),
+			data(o.Text, proposeTextCut), data(o.Why, proposeTextCut), data(strings.Join(o.Cases, ", "), 1000))
+		if h := o.Hook; h != nil {
+			fmt.Fprintf(&p, "HOOK: trigger %s; checks %s; false positives %s\n", data(h.Trigger, 300), data(h.Condition, 300), data(h.FalsePositives, 300))
+		}
+		for _, c := range o.Changes {
+			fmt.Fprintf(&p, "ALSO: %s %s: %s\n", c.Target.Type, data(c.Target.Path, 300), data(c.Text, proposeTextCut))
+		}
 	}
 	for _, n := range in.Notes {
 		fmt.Fprintf(&p, "\nOWNER'S NOTE: %s\n", data(n.Text, proposeNoteCut))

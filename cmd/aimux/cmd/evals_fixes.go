@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -249,14 +250,24 @@ func newEvalsProposeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
-			proxy, err := proveDetectProxy(cmd.Context(), home, keyring.Stored(modelproxy.KeyService).Lookup)
+			key := keyring.Stored(modelproxy.KeyService).Lookup
+			proxy, err := proveDetectProxy(cmd.Context(), home, key)
 			if err != nil {
+				return err
+			}
+			// Gathering the inputs reads transcripts and can take a while: the proxy is proven again right before
+			// the call, so the corrections never go to a listener that took its place meanwhile.
+			reprove := func(ctx context.Context) error {
+				again, err := proveDetectProxy(ctx, home, key)
+				if err == nil && again != proxy {
+					err = fmt.Errorf("the model proxy moved from %s to %s while the proposal was prepared", proxy, again)
+				}
 				return err
 			}
 			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "propose"}
 			res, err := controller.ProposeFix(cmd.Context(), controller.ProposeOptions{Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
 				Type: args[0], Model: client, ModelName: model, Skills: controller.TurnSkills(transcriptOpener(home)),
-				Roots: setupRoots(home), Now: time.Now})
+				Roots: setupRoots(home), Now: time.Now, BeforeCall: reprove})
 			if err != nil {
 				return err
 			}

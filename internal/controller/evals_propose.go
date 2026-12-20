@@ -30,6 +30,9 @@ type ProposeOptions struct {
 	Skills    func(session string, turn *string) []string
 	Roots     []string
 	Now       func() time.Time
+	// BeforeCall runs right before the model call, after every input is gathered (the caller proves its proxy
+	// again there); an error stops the proposal.
+	BeforeCall func(context.Context) error
 }
 
 // ProposeResult is the fix written, or the model's words when it declined.
@@ -46,6 +49,12 @@ func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
 	if err != nil {
 		return ProposeResult{}, err
 	}
+	if _, reviewProblems, err := o.Store.Reviews(); err != nil {
+		return ProposeResult{}, err
+	} else if len(reviewProblems) > 0 {
+		return ProposeResult{}, fmt.Errorf("%d lines of your review decisions cannot be read; one may be a later drop, so nothing is proposed "+
+			"until they are repaired", len(reviewProblems))
+	}
 	if !knownType(o.Store, rows, o.Type) {
 		return ProposeResult{}, fmt.Errorf("%q is not a failure type", o.Type)
 	}
@@ -53,9 +62,18 @@ func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
 	if err != nil {
 		return ProposeResult{}, err
 	}
-	if u, bad := naming(unreadable, "", o.Type); bad {
+	var open *evals.Fix
+	if f, ok := OpenFix(fixes, o.Type); ok {
+		open = &f
+	}
+	openID := ""
+	if open != nil {
+		openID = open.FixID
+	}
+	if u, bad := naming(unreadable, openID, o.Type); bad {
 		return ProposeResult{}, fmt.Errorf("line %d of fixes.jsonl may be about %s and cannot be read; remove or repair it first", u.Line, o.Type)
 	}
+	linesOfType := countOfType(fixes, o.Type)
 	notes, _, err := o.Store.Notes()
 	if err != nil {
 		return ProposeResult{}, err
@@ -67,10 +85,6 @@ func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
 				ft = t
 			}
 		}
-	}
-	var open *evals.Fix
-	if f, ok := OpenFix(fixes, o.Type); ok {
-		open = &f
 	}
 	carried := map[string]bool{}
 	for _, f := range fixes {
@@ -87,6 +101,11 @@ func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
 	in := proposeInput(rows, ft, fixes, open, fresh, o.Skills, o.Roots)
 	if in.Summary.Kept == 0 {
 		return ProposeResult{}, fmt.Errorf("none of its corrections is kept yet: review some first (E, Enter, y)")
+	}
+	if o.BeforeCall != nil {
+		if err := o.BeforeCall(ctx); err != nil {
+			return ProposeResult{}, err
+		}
 	}
 	p, declined, err := evals.Propose(ctx, o.Model, o.ModelName, in)
 	if err != nil {
@@ -106,7 +125,10 @@ func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
 		fix.Supersedes, startedFrom = open.FixID, open.FixID
 	}
 	wrote, err := o.Store.AppendFixIf(fix, func(_ map[string]evals.Fix, all []evals.Fix, unreadable []evals.Unreadable) bool {
-		if _, bad := naming(unreadable, "", o.Type); bad {
+		if _, bad := naming(unreadable, openID, o.Type); bad {
+			return false
+		}
+		if countOfType(all, o.Type) != linesOfType { // anything written for the type meanwhile, even a draft since closed
 			return false
 		}
 		now, isOpen := OpenFix(all, o.Type)
@@ -184,15 +206,21 @@ func proposeInput(rows []reviewed, ft evals.FailureType, fixes []evals.Fix, open
 			return ex[i].CapturedAt.After(ex[j].CapturedAt)
 		})
 	}
-	// Corrections after the last fix first, across every project; then one from each project in turn.
+	// Corrections after the last fix first, one from each project in turn; then the rest the same way. Each project's
+	// list has its post-fix corrections first, so the first pass takes only those.
 	var examples []evals.Example
 	taken := map[string]int{}
-	for _, p := range projects {
-		for _, e := range byProject[p] {
-			if e.AfterLastFix && len(examples) < maxExamples {
-				examples = append(examples, e)
+	for len(examples) < maxExamples {
+		added := false
+		for _, p := range projects {
+			if taken[p] < len(byProject[p]) && byProject[p][taken[p]].AfterLastFix && len(examples) < maxExamples {
+				examples = append(examples, byProject[p][taken[p]])
 				taken[p]++
+				added = true
 			}
+		}
+		if !added {
+			break
 		}
 	}
 	for len(examples) < maxExamples {
@@ -215,4 +243,15 @@ func proposeInput(rows []reviewed, ft evals.FailureType, fixes []evals.Fix, open
 		return examples[i].CapturedAt.After(examples[j].CapturedAt)
 	})
 	return evals.ProposeInput{Type: ft, Summary: s, Examples: examples, Open: open, Notes: notes, Order: targetOrder, Roots: roots}
+}
+
+// countOfType is how many fix lines are about the failure type.
+func countOfType(fixes []evals.Fix, failureType string) int {
+	n := 0
+	for _, f := range fixes {
+		if f.FailureType == failureType {
+			n++
+		}
+	}
+	return n
 }

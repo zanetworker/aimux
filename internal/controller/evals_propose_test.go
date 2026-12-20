@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -248,5 +249,74 @@ func TestProposeFix_UnreadableHistory(t *testing.T) {
 	}
 	if callCount(calls) != before {
 		t.Error("the model was called despite the broken line")
+	}
+}
+
+// An unreadable line in the reviews may be a later drop, so nothing is proposed; a torn line naming the open fix's id
+// stops a revision; the proxy is proven again right before the call, and a failed proof stops it.
+func TestProposeFix_Round1(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	t.Run("unreadable reviews", func(t *testing.T) {
+		s, cs := keptStore(t, now, "a")
+		appendRaw(t, filepath.Join(s.Dir, "reviews.jsonl"), `{"schema":"review/v1","case_key":"`+cs[0].CaseKey+`","verdict":"dr`)
+		client, calls := proposerScript(t, `{"decline":"x"}`, "")
+		_, err := ProposeFix(t.Context(), ProposeOptions{Store: s, Type: fixType, Model: client, Roots: []string{root}, Now: func() time.Time { return now }})
+		if err == nil || !strings.Contains(err.Error(), "review") || callCount(calls) != 0 {
+			t.Errorf("err %v, calls %d", err, callCount(calls))
+		}
+	})
+	t.Run("torn line with the open fix's id", func(t *testing.T) {
+		s, cs := keptStore(t, now, "a")
+		open := proposal("p1", now.Add(-time.Hour))
+		open.Cases = []string{cs[0].CaseKey}
+		_ = s.AppendFix(open)
+		appendRaw(t, filepath.Join(s.Dir, "fixes.jsonl"), `{"schema":"fix/v1","fix_id":"p1","kind":"pat`)
+		client, calls := proposerScript(t, `{"decline":"x"}`, "")
+		_, err := ProposeFix(t.Context(), ProposeOptions{Store: s, Type: fixType, Model: client, Roots: []string{root}, Now: func() time.Time { return now }})
+		if err == nil || callCount(calls) != 0 {
+			t.Errorf("err %v, calls %d; want a refusal before the call", err, callCount(calls))
+		}
+	})
+	t.Run("proof before the call", func(t *testing.T) {
+		s, _ := keptStore(t, now, "a")
+		client, calls := proposerScript(t, `{"decline":"x"}`, "")
+		proved := 0
+		o := ProposeOptions{Store: s, Type: fixType, Model: client, Roots: []string{root}, Now: func() time.Time { return now },
+			BeforeCall: func(context.Context) error { proved++; return nil }}
+		if _, err := ProposeFix(t.Context(), o); err != nil || proved != 1 || callCount(calls) != 1 {
+			t.Errorf("err %v, proved %d, calls %d", err, proved, callCount(calls))
+		}
+		o.BeforeCall = func(context.Context) error { return errors.New("the proxy moved") }
+		if _, err := ProposeFix(t.Context(), o); err == nil || callCount(calls) != 1 {
+			t.Errorf("a failed proof: err %v, calls %d", err, callCount(calls))
+		}
+	})
+}
+
+// Examples after the last fix are spread across projects too when they alone pass the cap.
+func TestProposeInput_PostFixSpread(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	var rows []reviewed
+	for i := range 40 {
+		p := "a"
+		if i%10 == 9 {
+			p = "b" // 4 of 40 in b
+		}
+		c := corr(fmt.Sprintf("k%02d", i), fixType, evals.KindError, now.Add(-time.Duration(i+1)*time.Minute))
+		c.Project = "/x/" + p
+		rows = append(rows, reviewed{c, evals.VerdictKeep})
+	}
+	last := proposal("m1", now.Add(-24*time.Hour)) // every correction comes after it
+	last.Status, last.Applied = evals.StatusApplied, &evals.Applied{At: last.At, What: "x"}
+	in := proposeInput(rows, evals.FailureType{ID: fixType}, []evals.Fix{last}, nil, nil, nil, nil)
+	b := 0
+	for _, e := range in.Examples {
+		if e.Project == "/x/b" {
+			b++
+		}
+	}
+	if len(in.Examples) != 30 || b != 4 {
+		t.Errorf("%d examples, %d from b; want 30 with all 4 of b", len(in.Examples), b)
 	}
 }
