@@ -371,7 +371,7 @@ func TestSystemOverview_EvalsWaiting(t *testing.T) {
 		return evals.Correction{SessionID: "s", TurnID: &turn, Project: "aimux", Kind: evals.KindError, CapturedAt: now.AddDate(0, 0, -days)}
 	}
 	waiting := SystemSnapshot{At: now, EvalsQueue: CorrectionList{Items: []evals.Correction{c(2), c(9), c(12)}}}
-	if p := page(waiting); !strings.Contains(p.Line, "2 corrections waiting since Dec 08") {
+	if p := page(waiting); !strings.Contains(p.Line, "2 corrections waiting since "+c(12).CapturedAt.Local().Format("Jan 02")) { // the local day
 		t.Errorf("line %q", p.Line)
 	}
 	fresh := SystemSnapshot{At: now, EvalsQueue: CorrectionList{Items: []evals.Correction{c(2), c(7)}}}

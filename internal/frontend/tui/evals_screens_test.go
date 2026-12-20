@@ -193,3 +193,21 @@ func TestScreen_EvalsPatternsNarrow(t *testing.T) {
 	}
 	h.golden("evals-patterns-70x30")
 }
+
+// A reading that arrives after the owner has moved to another pattern (or window) is not shown under it.
+func TestEvals_StaleReadingIgnored(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	reader, _ := evalsFixture(t)
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("enter")) // the first pattern, verify_before_concluding
+	before := h.screen()
+	turn := "2"
+	stray := evals.Correction{SessionID: "zz", TurnID: &turn, CaseKey: evals.CaseKey("zz", turn, 0), Said: evals.Said{Text: "from another pattern"}, Kind: evals.KindError}
+	h.settle(h.send(evalsCorrectionsMsg{level: "pattern", id: "scope_to_what_was_given", window: 30 * 24 * time.Hour,
+		list: controller.CorrectionList{Items: []evals.Correction{stray}}}))
+	if strings.Contains(h.screen(), "from another pattern") || h.screen() != before {
+		t.Errorf("a reading for another pattern was shown:\n%s", h.screen())
+	}
+}

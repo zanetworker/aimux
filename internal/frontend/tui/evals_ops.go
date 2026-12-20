@@ -68,6 +68,8 @@ type evalsPatternsMsg struct {
 
 type evalsCorrectionsMsg struct {
 	level   string
+	id      string        // the pattern it was read for ("" for the queue)
+	window  time.Duration // the window it was read for
 	list    controller.CorrectionList
 	reviews map[string]evals.Review
 	err     error
@@ -101,12 +103,12 @@ func (a App) readEvals() tea.Cmd {
 	case views.EvalsPattern:
 		cmds = append(cmds, func() tea.Msg {
 			list, reviews, err := r.Corrections(id, window)
-			return evalsCorrectionsMsg{views.EvalsPattern, list, reviews, err}
+			return evalsCorrectionsMsg{level: views.EvalsPattern, id: id, window: window, list: list, reviews: reviews, err: err}
 		})
 	case views.EvalsQueue:
 		cmds = append(cmds, func() tea.Msg {
 			list, err := r.Queue(0) // every undecided correction, whatever its age: what the reminder counts
-			return evalsCorrectionsMsg{views.EvalsQueue, list, nil, err}
+			return evalsCorrectionsMsg{level: views.EvalsQueue, list: list, err: err}
 		})
 	}
 	return tea.Batch(cmds...)
@@ -126,7 +128,10 @@ func (a App) evalsMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.statusHint = "Could not read the corrections: " + m.err.Error()
 			return a, nil
 		}
-		if m.level == a.evalsView.Level() {
+		// A reading the owner has moved on from (another pattern, another window) is dropped.
+		current := m.level == a.evalsView.Level() &&
+			(m.level == views.EvalsQueue || (m.id == a.evalsView.PatternID() && m.window == a.evalsView.Window()))
+		if current {
 			a.evalsView.SetCorrections(m.list, m.reviews)
 		}
 	case evalsTypesMsg:

@@ -256,3 +256,25 @@ func TestDetectCorrections_SkipsWhatIsHeld(t *testing.T) {
 		t.Errorf("%d corrections; want the held one only", len(all))
 	}
 }
+
+// Two findings from the same message of yours (an error and a preference) are both kept: the words check is against
+// what the store already held, not between findings of the same reading.
+func TestDetectCorrections_KeepsTwoFindingsOfOneMessage(t *testing.T) {
+	now := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
+	projects := t.TempDir()
+	writeTranscript(t, projects, "aaaa1111-done", typedSession, now.Add(-2*time.Hour))
+	dir := t.TempDir()
+	answer := `{\"corrections\":[{\"turn\":2,\"corrected_turn\":1,\"kind\":\"error\",\"failure_type\":null},{\"turn\":2,\"corrected_turn\":1,\"kind\":\"preference\",\"failure_type\":null}]}`
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"type\":\"result\",\"is_error\":false,\"result\":\"" + answer + "\"}'\n"
+	bin := filepath.Join(dir, "claude")
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- an executable test script
+		t.Fatal(err)
+	}
+	client := &llm.Client{Primary: &llm.CLI{Bin: bin, Timeout: 30 * time.Second}, Label: "detect", Record: func(cost.Usage) error { return nil }}
+	store := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	report, err := DetectCorrections(t.Context(), DetectOptions{ProjectsDir: projects, Store: store, Model: client, ModelName: "sonnet",
+		IdleFor: 30 * time.Minute, Since: 7 * 24 * time.Hour, Limit: 5, Now: func() time.Time { return now }})
+	if err != nil || report.Found != 2 || report.Added != 2 {
+		t.Errorf("report %+v, %v; want both findings added", report, err)
+	}
+}

@@ -196,7 +196,7 @@ func TestPatternWording(t *testing.T) {
 		at   time.Time
 		want string
 	}{{now.Add(-30 * time.Second), "now"}, {now.Add(-5 * time.Minute), "5m ago"}, {now.Add(-2 * time.Hour), "2h ago"},
-		{now.Add(-3 * 24 * time.Hour), "3d ago"}, {now.Add(-9 * 24 * time.Hour), "Dec 11"}, {time.Time{}, "-"}} {
+		{now.Add(-3 * 24 * time.Hour), "3d ago"}, {now.Add(-9 * 24 * time.Hour), now.Add(-9 * 24 * time.Hour).Local().Format("Jan 02")}, {time.Time{}, "-"}} { // a date is the local day
 		if got := Ago(c.at, now); got != c.want {
 			t.Errorf("Ago(%v) = %q, want %q", now.Sub(c.at), got, c.want)
 		}

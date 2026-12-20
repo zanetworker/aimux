@@ -43,7 +43,7 @@ function Patterns({ report, error, at, open }: { report: PatternReport | null; e
         <Table head={['Pattern', 'All', 'New', '13 weeks', 'Last', 'Fix']} right={[1, 2]}>
           {report.patterns.map(p => (
             <tr key={p.id} style={{ ...row, cursor: 'pointer' }} onClick={() => open(p.id)}>
-              <td style={cell}>{p.label}</td>
+              <td style={cell}><button type="button" style={rowButton} onClick={e => { e.stopPropagation(); open(p.id); }}>{p.label}</button></td>
               <td style={{ ...cell, textAlign: 'right' }}>{p.all}</td>
               <td style={{ ...cell, textAlign: 'right' }}>{p.new}</td>
               <td style={{ ...cell, ...mono, whiteSpace: 'pre' }}>{weekStrip(p.weeks)}</td>
@@ -72,7 +72,9 @@ function OnePattern({ id, since, back }: { id: string; since: string; back: () =
         <Table head={['When', 'Project', 'What you said', '']}>
           {items.map(c => (
             <tr key={c.case_key} style={{ ...row, cursor: 'pointer', background: c === chosen ? 'var(--bg-2)' : undefined }} onClick={() => setSelected(c.case_key)}>
-              <td style={{ ...cell, ...mono, whiteSpace: 'nowrap' }}>{ago(c.captured_at, list.at)}</td>
+              <td style={{ ...cell, ...mono, whiteSpace: 'nowrap' }}>
+                <button type="button" aria-pressed={c === chosen} style={rowButton} onClick={e => { e.stopPropagation(); setSelected(c.case_key); }}>{ago(c.captured_at, list.at)}</button>
+              </td>
               <td style={cell}>{c.project || '-'}</td>
               <td style={{ ...cell, maxWidth: 560, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{saidText(c.correction.text)}</td>
               <td style={{ ...cell, color: 'var(--fg-3)' }}>{statusOf(c.case_key, list.data?.reviews)}</td>
@@ -98,3 +100,6 @@ const chip = (on: boolean): CSSProperties => ({
   background: on ? 'var(--bg-2)' : 'transparent', border: '1px solid var(--border)', borderRadius: 4, padding: '3px 10px',
   color: 'var(--fg)', fontSize: 12, cursor: 'pointer',
 });
+// rowButton makes a row's first cell reachable with the keyboard (Tab, Enter) while looking like the cell's text;
+// the browser's focus ring shows which row has focus.
+const rowButton: CSSProperties = { background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' };

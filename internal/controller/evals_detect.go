@@ -105,11 +105,12 @@ func DetectCorrections(ctx context.Context, o DetectOptions) (DetectReport, erro
 			report.Failures = append(report.Failures, fmt.Sprintf("%s: %v", c.id, err))
 			continue
 		}
+		// Checked against what the store held before this reading only: two findings of one message (an error and a
+		// preference) are distinct corrections with their own keys.
 		fresh := found[:0:0]
 		for _, c := range found {
 			if !held[heldKey(c)] {
 				fresh = append(fresh, c)
-				held[heldKey(c)] = true
 			}
 		}
 		added, err := o.Store.AppendCorrections(fresh)
