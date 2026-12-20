@@ -92,18 +92,32 @@ func (m *Manager) Create(ctx context.Context, taskID, branch string) (Worktree, 
 	if _, err := m.git(ctx, m.Clone, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
 		return Worktree{}, err
 	}
+	// From the add to the marker nothing is cut short by Ctrl+C: a worktree added but not marked could never be told
+	// from the owner's, and its branch would stop the next attempt making it.
+	ctx = context.WithoutCancel(ctx)
 	if _, err := m.git(ctx, m.Clone, "worktree", "add", "-q", "-b", branch, p, "origin/main"); err != nil {
+		return Worktree{}, err
+	}
+	unmade := func(err error) (Worktree, error) {
+		_, _ = m.git(ctx, m.Clone, "worktree", "remove", "--force", p)
+		_, _ = m.git(ctx, m.Clone, "branch", "-D", branch)
 		return Worktree{}, err
 	}
 	admin, err := m.git(ctx, p, "rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return Worktree{}, err
+		return unmade(err)
+	}
+	if afterAdd != nil {
+		afterAdd(admin)
 	}
 	if err := os.WriteFile(filepath.Join(admin, markerFile), []byte(taskID), 0o600); err != nil {
-		return Worktree{}, fmt.Errorf("mark worktree %s as aimux's: %w", p, err)
+		return unmade(fmt.Errorf("mark worktree %s as aimux's: %w", p, err))
 	}
 	return Worktree{Path: p, Branch: branch}, nil
 }
+
+// afterAdd, in tests only, runs between the add and the marker, with the worktree's admin folder.
+var afterAdd func(admin string)
 
 // CreateAt adds a detached worktree for id at commit, which this clone must already have: a disposable checkout
 // of exactly one commit, such as the one a review reads. Discard removes it whatever it holds.

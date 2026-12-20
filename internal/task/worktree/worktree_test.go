@@ -426,3 +426,36 @@ func TestDiscard_NeverTouchesAWorktreeAimuxDidNotMake(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }
+
+// Once git has added the worktree, Ctrl+C does not cut its making short: it is marked as aimux's, so the next
+// attempt opens it rather than refusing a checkout it cannot tell from the owner's.
+func TestCreate_FinishesOnceAddedThoughCancelled(t *testing.T) {
+	m, _ := manager(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	afterAdd = func(string) { cancel() }
+	t.Cleanup(func() { afterAdd = nil })
+	wt, err := m.Create(ctx, "t-348", "task/348")
+	if err != nil {
+		t.Fatalf("Create, cancelled after the add: %v", err)
+	}
+	if _, err := m.Open(context.Background(), "t-348"); err != nil || wt.Path == "" {
+		t.Errorf("the worktree is not aimux's: %v", err)
+	}
+}
+
+// A worktree that could not be marked is taken out again, branch and all: left, it could never be told from the
+// owner's, and the branch would stop the next attempt making it.
+func TestCreate_AWorktreeItCannotMarkIsTakenOut(t *testing.T) {
+	m, clone := manager(t)
+	afterAdd = func(admin string) { _ = os.Mkdir(filepath.Join(admin, markerFile), 0o700) } // a folder where the marker goes
+	t.Cleanup(func() { afterAdd = nil })
+	if _, err := m.Create(context.Background(), "t-349", "task/349"); err == nil {
+		t.Fatal("Create succeeded without its marker")
+	}
+	if _, err := os.Stat(filepath.Join(m.Root, "t-349")); !os.IsNotExist(err) {
+		t.Errorf("the unmarked worktree is still there: %v", err)
+	}
+	if got := run(t, clone, "git", "branch", "--list", "task/349"); got != "" {
+		t.Errorf("its branch is still there: %q", got)
+	}
+}

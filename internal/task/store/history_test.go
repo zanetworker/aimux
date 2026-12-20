@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/zanetworker/aimux/internal/task"
@@ -89,4 +90,118 @@ func TestDrop(t *testing.T) {
 	if err := s.Drop(ctx, "t-none"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown task: %v", err)
 	}
+}
+
+// A claim names the runner that holds it; one whose runner is gone (killed, the machine restarted) is released by
+// ReleaseAbandoned: its attempt ends crashed, saying why, and the task goes back to its queue. A runner still
+// there keeps its claim, and a task no runner holds is not released.
+func TestReleaseAbandoned(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	tk, _ := s.Add(ctx, bug(1))
+	n := next
+	n.RunnerPID = 4242
+	if _, _, err := s.ClaimNext(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	var asked int
+	alive := func(c Claim) bool { asked = c.PID; return true } // the attempt still runs
+	if released, err := s.ReleaseAbandoned(ctx, tk.ID, alive); err != nil || released || asked != 4242 {
+		t.Fatalf("a live runner: released %v, %v, asked about %d", released, err, asked)
+	}
+	dead := func(Claim) bool { return false } // nothing of the attempt runs
+	if released, err := s.ReleaseAbandoned(ctx, tk.ID, dead); err != nil || !released {
+		t.Fatalf("a gone runner: released %v, %v", released, err)
+	}
+	if got, _ := s.List(ctx, Filter{Status: task.StatusPending}); len(got) != 1 {
+		t.Errorf("after the release: %+v, want the task waiting again", got)
+	}
+	h, _ := s.History(ctx, tk.ID)
+	if len(h) != 1 || h[0].EndReason != EndCrashed || !strings.Contains(h[0].Detail, "runner") {
+		t.Errorf("the attempt = %+v, want it ended crashed, saying its runner went away", h)
+	}
+	if released, err := s.ReleaseAbandoned(ctx, tk.ID, dead); !errors.Is(err, ErrStale) || released {
+		t.Errorf("a task no runner holds: %v, %v; want ErrStale", released, err)
+	}
+	if _, err := s.ReleaseAbandoned(ctx, "t-none", dead); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unknown task: %v, want ErrNotFound", err)
+	}
+	// A claim from a build that recorded no runner is weighed by its session alone: what alive is asked.
+	if err := s.Drop(ctx, tk.ID); err != nil { // so the next claim takes the new task
+		t.Fatal(err)
+	}
+	old, _ := s.Add(ctx, bug(2))
+	if _, _, err := s.ClaimNext(ctx, next); err != nil { // RunnerPID 0
+		t.Fatal(err)
+	}
+	var gotPID int
+	var gotSession string
+	if released, _ := s.ReleaseAbandoned(ctx, old.ID, func(c Claim) bool { gotPID, gotSession = c.PID, c.Session; return true }); released ||
+		gotPID != 0 || gotSession != next.Session {
+		t.Errorf("a claim with no runner recorded: released %v, asked about pid %d session %q", released, gotPID, gotSession)
+	}
+	if released, err := s.ReleaseAbandoned(ctx, old.ID, dead); err != nil || !released {
+		t.Errorf("a claim with no runner recorded, nothing running: %v, %v; want released", released, err)
+	}
+}
+
+// SetGroup records the process group of an attempt's running session, which ReleaseAbandoned hands to alive; an
+// attempt that has ended takes none.
+func TestSetGroup(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	tk, _ := s.Add(ctx, bug(1))
+	_, a, err := s.ClaimNext(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGroup(ctx, a.ID, 5151); err != nil {
+		t.Fatal(err)
+	}
+	var got Claim
+	if _, err := s.ReleaseAbandoned(ctx, tk.ID, func(c Claim) bool { got = c; return true }); err != nil || got.Group != 5151 || got.Session != next.Session {
+		t.Errorf("the claim alive was asked about = %+v, %v; want group 5151", got, err)
+	}
+	if err := s.EndAttempt(ctx, a.ID, a.Generation, EndCrashed); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGroup(ctx, a.ID, 6161); !errors.Is(err, ErrStale) {
+		t.Errorf("SetGroup on an ended attempt = %v, want ErrStale", err)
+	}
+}
+
+// A session that registers its group while a release is deciding is not released on the claim read before it.
+func TestReleaseAbandoned_AGroupRecordedMeanwhileKeepsTheClaim(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	tk, _ := s.Add(ctx, bug(1))
+	_, a, err := s.ClaimNext(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released, err := s.ReleaseAbandoned(ctx, tk.ID, func(Claim) bool {
+		_ = s.SetGroup(ctx, a.ID, 4343) // the session starts and records its group
+		return false                    // on what was read before, nothing runs
+	})
+	if released {
+		t.Errorf("released on a claim that changed meanwhile (%v)", err)
+	}
+	if got := s.mustStatus(t, tk.ID); got != task.StatusClaimed {
+		t.Errorf("the task is %s, want still running", got)
+	}
+}
+
+func (s *Store) mustStatus(t *testing.T, id string) task.Status {
+	t.Helper()
+	all, err := s.List(context.Background(), Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range all {
+		if x.ID == id {
+			return x.Status
+		}
+	}
+	t.Fatalf("no task %s", id)
+	return ""
 }

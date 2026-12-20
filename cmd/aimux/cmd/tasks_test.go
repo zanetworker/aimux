@@ -849,3 +849,59 @@ func TestTimeoutWords(t *testing.T) {
 		}
 	}
 }
+
+// retry on a task whose runner is gone (killed mid-session) releases it back to its queue; one whose runner still
+// runs is left alone.
+func TestTasksRetry_ReleasesATaskItsRunnerLeft(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tk, _ := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 37, Title: "t", Kind: task.KindBug, Priority: task.P2})
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "s", Model: "m", RunnerPID: gone.Process.Pid}); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := st.Add(ctx, store.NewTask{Repo: "zanetworker/aimux", Issue: 38, Title: "t", Kind: task.KindBug, Priority: task.P2})
+	if _, _, err := st.ClaimNext(ctx, store.Next{Repo: tk.Repo, Kinds: []task.Kind{task.KindBug}, Session: "s2", Model: "m", RunnerPID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	// Nothing proves a run has ended (a command its agent started may outlive both), so a release is the owner's
+	// word: a plain retry only says how.
+	if _, err := runTasks(t, env, "retry", tk.ID); err == nil || !strings.Contains(err.Error(), "aimux tasks retry --abandoned "+tk.ID) {
+		t.Fatalf("a plain retry of a running task: %v; want the --abandoned hint", err)
+	}
+	if got := taskStatus(t, env, tk.ID); got != task.StatusClaimed {
+		t.Fatalf("a plain retry changed the task to %s", got)
+	}
+	out, err := runTasks(t, env, "retry", "--abandoned", tk.ID)
+	if err != nil || !strings.Contains(out, "released") || !strings.Contains(out, "waiting") {
+		t.Fatalf("retry --abandoned of a task whose runner is gone = %q, %v", out, err)
+	}
+	if _, err := runTasks(t, env, "retry", "--abandoned", live.ID); err == nil || !strings.Contains(err.Error(), "still runs") {
+		t.Errorf("retry --abandoned of a task its runner still holds: %v", err)
+	}
+	// --abandoned is only for a running task: on one that waits it would quietly retry what still needs you.
+	if _, err := runTasks(t, env, "retry", "--abandoned", tk.ID); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("retry --abandoned of a waiting task: %v; want refused", err)
+	}
+	if _, err := runTasks(t, env, "retry", "--abandoned", live.ID+"x"); err == nil {
+		t.Error("retry --abandoned of an unknown task succeeded")
+	}
+}
+
+func taskStatus(t *testing.T, env tasksEnv, id string) task.Status {
+	t.Helper()
+	st, err := openTaskStore(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	return statusOf(context.Background(), st, id)
+}

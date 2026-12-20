@@ -98,6 +98,8 @@ var migrations = []string{
 	 ALTER TABLE review ADD COLUMN head TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE attempt ADD COLUMN detail TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE review ADD COLUMN stop TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE attempt ADD COLUMN runner_pid INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE attempt ADD COLUMN session_group INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Open opens the store in dir, creating the folder and the file (owner-only) when there is none, and applies

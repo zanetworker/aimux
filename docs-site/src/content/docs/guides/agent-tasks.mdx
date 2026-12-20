@@ -134,11 +134,13 @@ Ready for review: commit 4a19aef40d95 on task/t-5288ea92fbb6b35c
 
 A crashed session, or one past its timeout, leaves the task waiting, and the next `aimux tasks start` tries it again in the same worktree. What the failed session changed is committed at once, as its own commit, so the next session's work reads apart from it. The command then exits 1, so a script can tell.
 
-Before a fix runs, its worktree must hold no changes but credential files: anything else is yours, and the task waits for you rather than commit it. A fix that goes back after a review must also start from the branch that holds the reviewed fix.
+Before a fix runs, its worktree must hold no changes but credential files: anything else is yours, and the task waits for you rather than commit it. A fix that goes back after a review must also start from the branch that holds the reviewed fix. Files git ignores when a session starts (a local database, a config of yours) are never committed by it, even if the session takes away the rule that ignored them.
+
+A task a runner was killed on (Ctrl+C that did not get through, a closed terminal, a restart) stays running: `aimux tasks retry --abandoned <task>` releases it back to its queue, once you have made sure nothing of it still runs. It refuses while the runner that claimed it runs, or anything of its session's process group: a claim records that group when the session starts, so a command the agent started counts however it was started, unless it left that group on purpose (a daemon that starts a session of its own): check for those yourself. A plain `retry` on a running task only says how, and `--abandoned` on a task that is not running is refused.
 
 ## Reviews
 
-When a task's branch is ready and the `review` role is set, the next `aimux tasks start` reviews it. The reviewer reads the change with `git diff origin/main...HEAD`, and writes its findings, each tagged P0 to P3:
+When a task's branch is ready and the `review` role is set, the next `aimux tasks start` reviews it. The reviewer reads the change with `git diff <base>..HEAD`, where `<base>` is the commit `main` and the branch share, worked out once when the review starts, and writes its findings, each tagged P0 to P3:
 
 | Severity | Means | Effect |
 |---|---|---|
@@ -150,13 +152,13 @@ When a task's branch is ready and the `review` role is set, the next `aimux task
 A review with no P0 or P1 makes the task ready to merge. One with a P0 or P1 sends it back: the next fix session reads those findings in its prompt. That goes on while reviews keep finding P0 or P1 problems; P2 and P3 findings never keep it going. It stops, and the task needs you, when:
 
 - **stuck**: a P0 or P1 the last fix was asked to fix comes back in the next review (the same file, within 20 lines), since more rounds would not help;
-- **ceiling**: ten rounds, whatever they find. This also bounds what a task can cost: at the rounds seen so far (under $1 a fix, under $1 a review), ten rounds stay under about $15.
+- **ceiling**: ten rounds, whatever they find. That limits how long a task runs, not what it spends: no round has a price cap. The rounds seen so far cost under $1 a fix and under $1 a review.
 
 `aimux tasks get` says which, under Why.
 
 While a session runs, `aimux tasks start` says what it is running, the model and where, with the commands to follow it (`aimux timeline <session>`) and stop it (Ctrl+C), then a line every minute, so a long session is not taken for a hang.
 
-The reviewer works in a disposable checkout of the task's branch as it is when the review starts, which aimux deletes afterwards: nothing it does reaches the task's worktree or any file of yours. Its verdict is about that commit (`aimux tasks get` shows which): if the branch moves while it reviews, the verdict does not count. Its model must be another vendor's than the model that made the fix, as recorded when the fix ran, so changing your settings later does not change who the fixer was. The branch must still hold the ready fix, or the review does not run. A fix made before aimux recorded vendors has none to compare: `aimux tasks retry` then has the fix made again, rather than reviewed by a model that might be its own vendor's. A review that writes no findings list, or a file that is not a plain one, is not taken as a verdict: the review is tried again.
+The reviewer works in a disposable checkout of the task's branch as it is when the review starts, which aimux deletes afterwards: nothing it does reaches the task's worktree or any file of yours. Its verdict is about that commit (`aimux tasks get` shows which): if the branch moves while it reviews, the verdict does not count. Its model must be another vendor's than the model that made the fix, as recorded when the fix ran, so changing your settings later does not change who the fixer was. The branch must still hold the ready fix, or the review does not run. A fix made before aimux recorded vendors has none to compare: `aimux tasks retry` then has the fix made again from `main`, rather than reviewed by a model that might be its own vendor's; its old branch is kept as `task/<task>-legacy-<n>`, and a worktree holding changes of yours, or switched off its branch, stops it. The reviewer reads the change against the commit the branch and `origin/main` share (their merge base), worked out once when the review starts, so a fetch while it works does not change what it sees. A review does not run on a change that touches a credential file (its contents would reach the reviewer through git) or on a branch that changes nothing against `main`: the task waits for you, saying which. A review that writes no findings list, or a file that is not a plain one, is not taken as a verdict: the review is tried again.
 
 Every review records the model that made it, so you can later compare how reviewers differ.
 

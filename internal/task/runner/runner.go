@@ -80,6 +80,18 @@ func credentialFile(name string) bool {
 		strings.HasPrefix(name, "id_rsa") || strings.HasPrefix(name, "id_ed25519") || strings.HasPrefix(name, "id_ecdsa")
 }
 
+// credentialPath reports whether a path in a change (slash-separated, from the repository's root) is a credential:
+// its file name is one, or a folder on its way holds nothing but credentials.
+func credentialPath(p string) bool {
+	parts := strings.Split(p, "/")
+	for i, part := range parts[:len(parts)-1] {
+		if slices.Contains(credentialDirs, part) || (part == "gcloud" && i > 0 && parts[i-1] == ".config") {
+			return true
+		}
+	}
+	return credentialFile(parts[len(parts)-1])
+}
+
 // credentialFiles lists the credential files and folders in the worktree at dir, outside git's own folder, and
 // the root .env whether or not one exists yet.
 func credentialFiles(dir string) ([]string, error) {
@@ -165,11 +177,13 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 	session := uuid.NewString()
 	// A waiting fix first; then, when the runner reviews, a branch waiting for its review.
 	step, model := store.StepFix, r.Model
-	res.Task, res.Attempt, err = r.Store.ClaimNext(ctx, store.Next{Repo: r.Repo, Kinds: fixKinds, Session: session, Model: model, Vendor: r.vendorOf(model)})
+	// The claim names this process, so one it leaves behind (killed, the machine restarted) can be released.
+	res.Task, res.Attempt, err = r.Store.ClaimNext(ctx, store.Next{Repo: r.Repo, Kinds: fixKinds, Session: session, Model: model, Vendor: r.vendorOf(model),
+		RunnerPID: os.Getpid()})
 	if errors.Is(err, store.ErrNotFound) && r.ReviewModel != "" {
 		step, model = store.StepReview, r.ReviewModel
 		res.Task, res.Attempt, err = r.Store.ClaimNext(ctx, store.Next{Repo: r.Repo, Kinds: fixKinds, Session: session, Model: model,
-			Vendor: r.vendorOf(model), Step: step})
+			Vendor: r.vendorOf(model), Step: step, RunnerPID: os.Getpid()})
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		return Result{}, ErrNoTask
@@ -221,6 +235,27 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 		if _, err := git(lookup, r.Worktrees.Clone, "merge-base", "--is-ancestor", fix.Head, reviewed); err != nil {
 			return finish(store.EndBlocked, "the task's branch no longer holds its ready fix ("+fix.Head[:min(12, len(fix.Head))]+"); put it back, then: aimux tasks retry "+res.Task.ID)
 		}
+		// What the reviewer would read: the change against main. None at all would be approved for nothing; one
+		// that touches a credential file would hand the reviewer its contents through git, which the guard cannot
+		// deny. Neither is reviewed. With renames split, a renamed or deleted credential is listed by its own name.
+		// The base is resolved once, to a commit: a fetch of origin/main while the reviewer works (another task
+		// starting) cannot change what it reads, or show it what this check did not see.
+		base, err := gitRaw(lookup, r.Worktrees.Clone, "merge-base", "refs/remotes/origin/main", reviewed) // stdout only; never a local branch named origin/main
+		if err != nil {
+			return fail(err)
+		}
+		base = strings.TrimSpace(base)
+		changed, err := gitRaw(lookup, r.Worktrees.Clone, "diff", "--name-only", "--no-renames", "-z", base+".."+reviewed)
+		if err != nil {
+			return fail(err)
+		}
+		paths := strings.FieldsFunc(changed, func(c rune) bool { return c == 0 })
+		if len(paths) == 0 {
+			return finish(store.EndBlocked, "the task's branch changes nothing against main, so there is nothing to review")
+		}
+		if i := slices.IndexFunc(paths, credentialPath); i >= 0 {
+			return finish(store.EndBlocked, "the change touches a credential file ("+paths[i]+"), whose contents the reviewer would read; take it out of the branch, then: aimux tasks retry "+res.Task.ID)
+		}
 		id := fmt.Sprintf("%s-review-%d", res.Task.ID, res.Attempt.Generation)
 		// Not cut short by Ctrl+C (git runs in a process group of its own): the session after it stops instead.
 		if res.Worktree, err = r.Worktrees.CreateAt(context.WithoutCancel(ctx), id, reviewed); err != nil {
@@ -236,8 +271,19 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 		if _, err := os.Lstat(filepath.Join(res.Worktree.Path, reviewFile)); err == nil {
 			return finish(store.EndBlocked, "the branch itself holds "+reviewFile+", so a verdict could not be told from it; remove it from the branch, then: aimux tasks retry "+res.Task.ID)
 		}
-		prompt = ReviewPrompt(res.Task)
+		prompt = ReviewPrompt(res.Task, base)
 	} else {
+		// A ready fix from before vendors were recorded can never be reviewed independently: it is made again from
+		// main, its branch kept under another name, so the vendor recorded is the one whose work the branch holds.
+		fresh := fix.Head != "" && fix.Vendor == "" && r.Vendor != nil
+		if fresh {
+			if done, detail, err := r.setAside(ctx, res.Task.ID, res.Attempt.Generation); err != nil {
+				return fail(err)
+			} else if !done {
+				return finish(store.EndBlocked, detail)
+			}
+			fix = store.AttemptRecord{} // nothing of the old fix to hold
+		}
 		if _, err := r.Worktrees.Open(ctx, res.Task.ID); errors.Is(err, worktree.ErrNotFound) && fix.Head != "" {
 			// A fix that ran has a branch somewhere: a fresh one from main here would drop it.
 			return finish(store.EndBlocked, "the task's worktree is not in this clone; run aimux tasks start in the clone its fix ran in")
@@ -258,7 +304,7 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 		if err != nil {
 			return fail(err)
 		}
-		if n := len(reviews); n > 0 && reviews[n-1].Head != "" {
+		if n := len(reviews); n > 0 && reviews[n-1].Head != "" && !fresh {
 			base = reviews[n-1].Head
 		}
 		if base != "" {
@@ -289,6 +335,9 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 		if err != nil {
 			return fail(err)
 		}
+		if fresh {
+			open = nil // they were about the old fix's code
+		}
 		prompt = Prompt(open, res.Task)
 	}
 	wt := res.Worktree.Path
@@ -296,6 +345,13 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 	if err != nil {
 		return fail(err)
 	}
+	// Files git ignores when the session starts are the owner's (a local database, a config): a session that
+	// takes away the rule that ignored them must not get them committed, so they stay out of every commit.
+	ignored, err := ignoredFiles(ctx, wt)
+	if err != nil {
+		return fail(err)
+	}
+	deny = append(deny, ignored...)
 	env := withEnv(sessionEnv(os.Environ(), append(slices.Clone(r.PassEnv), headless.HeadlessEnv()...)), r.Env)
 	if step == store.StepReview {
 		env = withEnv(env, r.ReviewEnv)
@@ -327,10 +383,13 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 	if r.OnStart != nil {
 		r.OnStart(res)
 	}
-	if reason, detail, started := r.run(ctx, wt, args, env, prompt); reason != "" {
+	// The session's process group goes on the claim as soon as it starts: whatever the agent starts stays in it,
+	// so a release can tell when nothing of the session runs, whatever happened to this runner.
+	group := func(pgid int) error { return r.Store.SetGroup(context.WithoutCancel(ctx), res.Attempt.ID, pgid) }
+	if reason, detail, started := r.run(ctx, wt, args, env, prompt, group); reason != "" {
 		// Only a session that started can have left anything: otherwise what is there is not an attempt's.
 		if step == store.StepFix && started {
-			if err := r.keepLeftovers(ctx, res, reason, wt); err != nil {
+			if err := r.keepLeftovers(ctx, res, reason, wt, deny); err != nil {
 				detail += "; its changes could not be kept as a commit: " + err.Error()
 			}
 		}
@@ -357,10 +416,13 @@ func (r *Runner) RunNext(ctx context.Context) (res Result, err error) {
 		}
 		return finish(store.EndBlocked, off)
 	}
-	// The session may have made new credential files: look again before committing.
-	if deny, err = r.denied(wt); err != nil {
+	// The session may have made new credential files: look again before committing, keeping what was ignored
+	// when it started out too.
+	now, err := r.denied(wt)
+	if err != nil {
 		return fail(err)
 	}
+	deny = append(now, ignored...)
 	if res.Commit, err = commit(ctx, wt, res.Task.Prompt+"\n\naimux task "+res.Task.ID, deny); err != nil {
 		return fail(err)
 	}
@@ -430,6 +492,41 @@ func (r *Runner) finishReview(ctx context.Context, a store.Attempt, head, wt str
 	return &review, "", nil
 }
 
+// setAside keeps a task's branch under another name, task/<id>-legacy-<generation>, and removes its worktree, so
+// the next fix starts from main; done is false, with why, when the worktree holds changes of the owner's (it is
+// never removed with them) or the name is taken.
+func (r *Runner) setAside(ctx context.Context, taskID string, generation int) (done bool, detail string, err error) {
+	ctx = context.WithoutCancel(ctx)
+	// A worktree the owner switched or detached may hold commits nowhere else: it is never removed.
+	switch wt, err := r.Worktrees.Open(ctx, taskID); {
+	case errors.Is(err, worktree.ErrNotFound):
+	case err != nil:
+		return false, "", err // never remove a worktree whose branch could not be read
+	default:
+		if off, err := offBranch(ctx, wt.Path, branchOf(taskID)); err != nil || off != "" {
+			if err != nil {
+				return false, "", err
+			}
+			return false, off + "; the task's fix is made again from main, which would remove that worktree: put it back on its branch, then: aimux tasks retry " + taskID, nil
+		}
+	}
+	switch err := r.Worktrees.Remove(ctx, taskID); {
+	case errors.Is(err, worktree.ErrDirty):
+		return false, "the task's fix was made before vendors were recorded and is made again from main, but its worktree holds changes; commit or remove them, then: aimux tasks retry " + taskID, nil
+	case err != nil && !errors.Is(err, worktree.ErrNotFound):
+		return false, "", err
+	}
+	branch := branchOf(taskID)
+	if _, err := git(ctx, r.Worktrees.Clone, "rev-parse", "--verify", "-q", "refs/heads/"+branch); err != nil {
+		return true, "", nil // no branch here to keep
+	}
+	kept := fmt.Sprintf("%s-legacy-%d", branch, generation)
+	if _, err := git(ctx, r.Worktrees.Clone, "branch", "-m", branch, kept); err != nil {
+		return false, "the task's old branch could not be kept as " + kept + "; move it yourself, then: aimux tasks retry " + taskID, nil
+	}
+	return true, "", nil
+}
+
 // vendorOf is the company behind model, "" when the runner has no Vendor.
 func (r *Runner) vendorOf(model string) string {
 	if r.Vendor == nil {
@@ -467,17 +564,31 @@ func changesBesides(ctx context.Context, dir string, deny []string) (string, err
 // keepLeftovers commits what a fix session that failed left in its worktree, at once, as its own commit: by the
 // next start nothing else could have made it, so changes found then are the owner's. A worktree the session moved
 // to another branch is left as it is.
-func (r *Runner) keepLeftovers(ctx context.Context, res Result, reason store.EndReason, wt string) error {
+func (r *Runner) keepLeftovers(ctx context.Context, res Result, reason store.EndReason, wt string, deny []string) error {
 	ctx = context.WithoutCancel(ctx)
 	if off, err := offBranch(ctx, wt, branchOf(res.Task.ID)); err != nil || off != "" {
 		return err
 	}
-	deny, err := r.denied(wt)
+	// The credentials now there too, besides what was denied when the session started.
+	now, err := r.denied(wt)
 	if err != nil {
 		return err
 	}
-	_, err = commit(ctx, wt, fmt.Sprintf("Work left by attempt %d of %s, which ended %s", res.Attempt.Generation, res.Task.ID, reason), deny)
+	_, err = commit(ctx, wt, fmt.Sprintf("Work left by attempt %d of %s, which ended %s", res.Attempt.Generation, res.Task.ID, reason), append(now, deny...))
 	return err
+}
+
+// ignoredFiles are the files git ignores in the worktree at dir, as paths in it; an ignored folder is one path.
+func ignoredFiles(ctx context.Context, dir string) ([]string, error) {
+	out, err := gitRaw(ctx, dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.FieldsFunc(out, func(c rune) bool { return c == 0 }) {
+		paths = append(paths, filepath.Join(dir, filepath.FromSlash(strings.TrimSuffix(p, "/"))))
+	}
+	return paths, nil
 }
 
 // stagedDenied is the first deny path already staged in the worktree at dir, "" when there is none.
@@ -537,14 +648,19 @@ func offBranch(ctx context.Context, dir, want string) (string, error) {
 
 // run starts the session in dir with prompt on its standard input and waits for it. It returns an empty reason
 // when the session exited cleanly, EndDeadline when it ran past Timeout and EndCrashed otherwise, with why, and
-// whether the session started at all.
-func (r *Runner) run(ctx context.Context, dir string, args, env []string, prompt string) (store.EndReason, string, bool) {
+// whether the session started at all. started is told the session's process group once it runs; when it fails the
+// session is stopped there.
+func (r *Runner) run(ctx context.Context, dir string, args, env []string, prompt string, started func(group int) error) (store.EndReason, string, bool) {
 	runCtx, cancel := context.WithTimeout(ctx, r.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, r.Binary, args...) // #nosec G204 -- the configured harness with arguments aimux built
 	cmd.Dir = dir
 	cmd.Env = env
-	cmd.Stdin = strings.NewReader(prompt)
+	// The prompt is held back until the session's group is on the claim: before that, the session has no work.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return store.EndCrashed, "the session did not start: " + err.Error(), false
+	}
 	cmd.Stdout = io.Discard
 	errOut := &tail{max: 2048}
 	cmd.Stderr = errOut
@@ -557,7 +673,17 @@ func (r *Runner) run(ctx context.Context, dir string, args, env []string, prompt
 	if err := cmd.Start(); err != nil {
 		return store.EndCrashed, "the session did not start: " + err.Error(), false
 	}
-	err := cmd.Wait()
+	if err := started(cmd.Process.Pid); err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = stdin.Close()
+		_ = cmd.Wait()
+		return store.EndCrashed, "the session's process group could not be recorded, so it was stopped: " + err.Error(), true
+	}
+	go func() { // a session that stops reading must not hold the runner here
+		_, _ = io.WriteString(stdin, prompt)
+		_ = stdin.Close()
+	}()
+	err = cmd.Wait()
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever the session left running
 	switch {
 	case err == nil, errors.Is(err, exec.ErrWaitDelay): // a child kept the output open; the session itself is done
@@ -676,9 +802,9 @@ func Prompt(open []store.Finding, t task.Task) string {
 
 // ReviewPrompt is a review session's first and only message: the task, how to read the change, and where the
 // verdict goes.
-func ReviewPrompt(t task.Task) string {
+func ReviewPrompt(t task.Task, base string) string {
 	return brief(t) + "\nAnother agent made a change on this branch for the task above. Review it: read it with " +
-		"git diff origin/main...HEAD and the code around it, and check that it does what the task asks, breaks nothing, " +
+		"git diff " + base + "..HEAD and the code around it, and check that it does what the task asks, breaks nothing, " +
 		"and is tested. Do not change any file but this one: write your findings, and only them, to " + reviewFile +
 		` in this folder, as JSON: {"findings": [{"severity": "P1", "file": "path/to/file.go", "line": 12, "summary": "what is wrong and why"}]}. ` +
 		"Severity: P0 breaks something or loses data; P1 behavior the task asks for is wrong or missing, or a change is untested; " +

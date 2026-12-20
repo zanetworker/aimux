@@ -430,3 +430,73 @@ func TestOpen_AStoreAtSchema6GainsTheStop(t *testing.T) {
 		t.Fatalf("EndReview on a migrated store = %+v", r)
 	}
 }
+
+// A store at schema 7 gains the runner of an attempt, and keeps what it held.
+func TestOpen_AStoreAtSchema7GainsTheRunner(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range append(slices.Clone(migrations[:7]), `PRAGMA user_version = 7`) {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	tk, _ := s.Add(ctx, bug(1))
+	n := next
+	n.RunnerPID = 99
+	if _, _, err := s.ClaimNext(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	var asked int
+	if _, err := s.ReleaseAbandoned(ctx, tk.ID, func(c Claim) bool { asked = c.PID; return true }); err != nil || asked != 99 {
+		t.Fatalf("on a migrated store: asked about %d, %v", asked, err)
+	}
+}
+
+// A store at schema 8 (runner_pid, no group) gains the session's group in migration 9.
+func TestOpen_AStoreAtSchema8GainsTheGroup(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range append(slices.Clone(migrations[:8]), `PRAGMA user_version = 8`) {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	tk, _ := s.Add(ctx, bug(1))
+	_, a, err := s.ClaimNext(ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGroup(ctx, a.ID, 77); err != nil {
+		t.Fatalf("SetGroup on a migrated store: %v", err)
+	}
+	var got Claim
+	if _, err := s.ReleaseAbandoned(ctx, tk.ID, func(c Claim) bool { got = c; return true }); err != nil || got.Group != 77 {
+		t.Errorf("on a migrated store: group %d, %v", got.Group, err)
+	}
+}

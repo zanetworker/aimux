@@ -6,11 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/zanetworker/aimux/internal/diff"
+	"github.com/zanetworker/aimux/internal/discovery"
 	"github.com/zanetworker/aimux/internal/task"
 	"github.com/zanetworker/aimux/internal/task/store"
 	"github.com/zanetworker/aimux/internal/task/worktree"
@@ -324,5 +327,124 @@ func TestTaskView_WhyTheLoopStopped(t *testing.T) {
 		if !strings.Contains(v.Why, want) || !strings.Contains(v.Why, "round 3") {
 			t.Errorf("%s: why = %q, want it to say %q", stop, v.Why, want)
 		}
+	}
+}
+
+// RunnerAlive: a runner is alive while its process runs and is the one that claimed (it started no later than the
+// claim); a process gone, or one that reused the pid later, is not.
+func TestRunnerAlive(t *testing.T) {
+	if !RunnerAlive(os.Getpid(), time.Now()) {
+		t.Error("this process, claiming now, is not alive")
+	}
+	if RunnerAlive(os.Getpid(), time.Now().Add(-24*time.Hour)) {
+		t.Error("a process that started after the claim (a reused pid) counted as the claimer")
+	}
+	done := exec.Command("true")
+	if err := done.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if RunnerAlive(done.Process.Pid, time.Now()) {
+		t.Error("a process that exited counted as alive")
+	}
+	if RunnerAlive(0, time.Now()) || RunnerAlive(-1, time.Now()) {
+		t.Error("no pid counted as alive")
+	}
+}
+
+// RunnerAlive allows two seconds between a claim and the start ps reports for the process that made it (ps
+// reports whole seconds), and no more.
+func TestRunnerAlive_TheTwoSecondBoundary(t *testing.T) {
+	started := discovery.ProcessStartTime(os.Getpid())
+	if started.IsZero() {
+		t.Skip("ps gives no start time here")
+	}
+	if !RunnerAlive(os.Getpid(), started.Add(-time.Second)) {
+		t.Error("a process that started a second after the claim was taken for another")
+	}
+	if RunnerAlive(os.Getpid(), started.Add(-5*time.Second)) {
+		t.Error("a process that started five seconds after the claim was taken for the claimer")
+	}
+}
+
+// AttemptAlive: an attempt lives while its runner does, or anything of its session's process group (a command the
+// agent started lives on without the session on its command line); a claim from a build that recorded neither is
+// weighed by a process naming its session.
+func TestAttemptAlive(t *testing.T) {
+	gone := exec.Command("true")
+	_ = gone.Run()
+	// A session's group whose leader is gone but a child it started still runs, naming nothing.
+	group := exec.Command("sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!")
+	group.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := group.Output() // the leader exits at once; its child stays in the group
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	defer func() { _ = syscall.Kill(child, syscall.SIGKILL) }()
+	c := store.Claim{PID: gone.Process.Pid, Group: group.Process.Pid, ClaimedAt: time.Now(), Session: "s-unnamed"}
+	if !AttemptAlive(c) {
+		t.Error("a session group with a child still running counted as dead")
+	}
+	_ = syscall.Kill(child, syscall.SIGKILL)
+	for i := 0; i < 50 && syscall.Kill(-group.Process.Pid, 0) == nil; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if AttemptAlive(c) {
+		t.Error("runner and the whole group gone, counted as alive")
+	}
+
+	// A process that names the session (one following it, say) does not keep an attempt with a group alive.
+	const session = "6d0c1f3e-1111-4222-8333-944445555666"
+	watcher := exec.Command("sh", "-c", "sleep 30; true", "watch", "--session-id", session) // two commands: sh stays, with its arguments
+	if err := watcher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watcher.Process.Kill(); _ = watcher.Wait() }()
+	if AttemptAlive(store.Claim{PID: gone.Process.Pid, Group: group.Process.Pid, ClaimedAt: time.Now(), Session: session}) {
+		t.Error("a process naming the session kept an attempt whose group is gone alive")
+	}
+	// A runner killed before its session's group was recorded: a process naming the session still counts.
+	if !AttemptAlive(store.Claim{PID: gone.Process.Pid, ClaimedAt: time.Now(), Session: session}) {
+		t.Error("a claim with no group yet, its session running, counted as dead")
+	}
+	// A claim from a build that recorded no runner and no group: the session's name is all there is.
+	if !AttemptAlive(store.Claim{ClaimedAt: time.Now(), Session: session}) {
+		t.Error("a claim with nothing recorded, its session named by a running process, counted as dead")
+	}
+	_ = watcher.Process.Kill()
+	_ = watcher.Wait()
+	if AttemptAlive(store.Claim{ClaimedAt: time.Now(), Session: session}) || AttemptAlive(store.Claim{}) {
+		t.Error("nothing running counted as alive")
+	}
+}
+
+// Nothing of a claim made before the machine last started can still run: a group or pid with the same number now
+// is another's.
+func TestAttemptAlive_NothingSurvivesARestart(t *testing.T) {
+	booted := bootTime
+	t.Cleanup(func() { bootTime = booted })
+	claimed := time.Now().Add(-time.Hour)
+	alive := store.Claim{PID: os.Getpid(), Group: syscall.Getpgrp(), ClaimedAt: claimed}
+	bootTime = func() (time.Time, error) { return claimed.Add(-time.Hour), nil } // started before the claim
+	if !AttemptAlive(alive) {
+		t.Fatal("this process's own claim counted as dead")
+	}
+	bootTime = func() (time.Time, error) { return time.Now(), nil } // the machine started after the claim
+	if AttemptAlive(alive) {
+		t.Error("a claim from before the machine started counted as alive")
+	}
+	bootTime = func() (time.Time, error) { return time.Time{}, errors.New("unreadable") }
+	if !AttemptAlive(alive) {
+		t.Error("an unreadable boot time made a running claim dead")
+	}
+}
+
+func TestParseBootTime(t *testing.T) {
+	got, err := parseBootTime("{ sec = 1734567890, usec = 123456 } Wed Dec 18 23:44:50 2024\n")
+	if err != nil || got.Unix() != 1734567890 || got.Nanosecond() != 123456000 {
+		t.Errorf("parseBootTime = %v, %v", got, err)
+	}
+	if _, err := parseBootTime("nonsense"); err == nil {
+		t.Error("nonsense parsed")
 	}
 }

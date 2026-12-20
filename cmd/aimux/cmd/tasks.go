@@ -644,12 +644,17 @@ func statusOf(ctx context.Context, st *store.Store, id string) task.Status {
 }
 
 func newTasksRetryCmd(env tasksEnv) *cobra.Command {
+	var abandoned bool
 	cmd := &cobra.Command{
 		Use:   "retry <task>",
 		Short: "Put a task that needs you back in its queue, or have a changed approved one reviewed again",
 		Long: `Once you have dealt with why a task needs you (changes of yours in its worktree, a branch that moved, reviews
 that kept finding problems), retry puts it back where it left off: a fix waits for a fix, a review for a review.
-On an approved task whose branch moved since its review, retry asks for a review of the branch as it is now.`,
+On an approved task whose branch moved since its review, retry asks for a review of the branch as it is now.
+
+A task left running by a runner that was killed (or a machine that restarted) is released back to its queue with
+--abandoned, once you have made sure nothing of it still runs. It refuses while the runner that claimed it, or anything
+of its session's process group, still runs.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx, out, id := c.Context(), c.OutOrStdout(), args[0]
@@ -665,6 +670,9 @@ On an approved task whose branch moved since its review, retry asks for a review
 			if err != nil {
 				return err
 			}
+			if abandoned && v.Task.Status != task.StatusClaimed {
+				return fmt.Errorf("%s is not running (it is %s); --abandoned only releases a running task. See it with: aimux tasks get %s", id, controller.TaskStatusWord(v.Task.Status), id)
+			}
 			switch v.Task.Status {
 			case task.StatusApproved:
 				if !v.Moved {
@@ -675,7 +683,23 @@ On an approved task whose branch moved since its review, retry asks for a review
 			case task.StatusInProgress:
 				return fmt.Errorf("%s is already waiting for a review; run it with: aimux tasks start", id)
 			case task.StatusClaimed:
-				return fmt.Errorf("%s is running now; see it with: aimux tasks get %s", id, id)
+				// Running, as far as aimux can tell: only the owner can say nothing of it runs any more.
+				if !abandoned {
+					return fmt.Errorf("%s is running; see it with: aimux tasks get %s. If its runner was killed and nothing of it still runs: aimux tasks retry --abandoned %s", id, id, id)
+				}
+				released, err := st.ReleaseAbandoned(ctx, id, controller.AttemptAlive)
+				if err != nil {
+					return err
+				}
+				if !released {
+					return fmt.Errorf("%s still runs (its runner or its agent session is running); see it with: aimux tasks get %s", id, id)
+				}
+				now := controller.TaskStatusWord(statusOf(ctx, st, id))
+				if jsonOutput {
+					return json.NewEncoder(out).Encode(map[string]string{"id": id, "status": now, "released": "its runner went away"})
+				}
+				_, err = fmt.Fprintf(out, "%s is released: its runner went away before it ended. It is %s again: aimux tasks start\n", id, now)
+				return err
 			case task.StatusCompleted, task.StatusDead:
 				return fmt.Errorf("%s is %s; nothing to retry", id, controller.TaskStatusWord(v.Task.Status))
 			}
@@ -696,6 +720,7 @@ On an approved task whose branch moved since its review, retry asks for a review
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the result as JSON")
+	cmd.Flags().BoolVar(&abandoned, "abandoned", false, "release a running task whose runner was killed, once nothing of it runs")
 	return cmd
 }
 
