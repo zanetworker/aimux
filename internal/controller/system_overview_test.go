@@ -358,3 +358,24 @@ func TestSystemOverview_EvalsPage_Unreadable(t *testing.T) {
 		t.Errorf("some readable: %+v", p)
 	}
 }
+
+// New corrections that have waited more than a week make the Evals line say so, with the oldest one's date.
+func TestSystemOverview_EvalsWaiting(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	page := func(s SystemSnapshot) OverviewPage {
+		o := SystemOverview(s)
+		return o.Pages[slices.IndexFunc(o.Pages, func(p OverviewPage) bool { return p.ID == PageEvals })]
+	}
+	turn := "1"
+	c := func(days int) evals.Correction {
+		return evals.Correction{SessionID: "s", TurnID: &turn, Project: "aimux", Kind: evals.KindError, CapturedAt: now.AddDate(0, 0, -days)}
+	}
+	waiting := SystemSnapshot{At: now, EvalsQueue: CorrectionList{Items: []evals.Correction{c(2), c(9), c(12)}}}
+	if p := page(waiting); !strings.Contains(p.Line, "2 corrections waiting since Dec 08") {
+		t.Errorf("line %q", p.Line)
+	}
+	fresh := SystemSnapshot{At: now, EvalsQueue: CorrectionList{Items: []evals.Correction{c(2), c(7)}}}
+	if p := page(fresh); strings.Contains(p.Line, "waiting") {
+		t.Errorf("nothing older than a week, yet %q", p.Line)
+	}
+}

@@ -429,3 +429,43 @@ func TestEvalsEdges_FirstTypeAndUnreadableNote(t *testing.T) {
 		t.Errorf("unreadable note:\n%s\n---\n%s", none.String(), one.String())
 	}
 }
+
+// The System screens' queue is every undecided correction whatever its age, read within the caller's deadline.
+func TestReadEvalsQueue(t *testing.T) {
+	home := t.TempDir()
+	store := evals.Store{Dir: evals.DefaultStoreDir(home)}
+	old, recent := someCorrection("s1", time.Now().Add(-40*24*time.Hour)), someCorrection("s2", time.Now())
+	if _, err := store.AppendCorrections([]evals.Correction{old, recent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Review(store, recent.CaseKey, evals.VerdictKeep, nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readEvalsQueue(t.Context(), home, time.Now())
+	if err != nil || len(got.Items) != 1 || got.Items[0].SessionID != "s1" {
+		t.Errorf("queue %+v, %v; want only the undecided old one", got, err)
+	}
+	if _, err := readEvalsQueue(t.Context(), "", time.Now()); err == nil {
+		t.Error("no home read something")
+	}
+}
+
+// The dashboard's Evals readers read the owner's store through the controller, within the request's deadline.
+func TestEvalsDashboardReaders(t *testing.T) {
+	home := t.TempDir()
+	c := someCorrection("s1", time.Now().Add(-time.Hour))
+	if _, err := (evals.Store{Dir: evals.DefaultStoreDir(home)}).AppendCorrections([]evals.Correction{c}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := PatternsReader(home)(t.Context(), 0)
+	if err != nil || r.Total != 1 || len(r.Patterns) != 1 {
+		t.Fatalf("patterns %+v, %v", r, err)
+	}
+	list, reviews, err := PatternCorrectionsReader(home)(t.Context(), r.Patterns[0].ID, 0)
+	if err != nil || len(list.Items) != 1 || reviews == nil {
+		t.Errorf("one pattern %+v %v %v", list, reviews, err)
+	}
+	if _, err := PatternsReader("")(t.Context(), 0); err == nil {
+		t.Error("no home read something")
+	}
+}

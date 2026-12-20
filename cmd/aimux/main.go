@@ -18,10 +18,10 @@ import (
 	aimuxcompose "github.com/zanetworker/aimux/internal/compose"
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
-	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/debuglog"
 	"github.com/zanetworker/aimux/internal/discovery"
 	"github.com/zanetworker/aimux/internal/environment"
+	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/frontend/tui"
 	"github.com/zanetworker/aimux/internal/frontend/web"
 	"github.com/zanetworker/aimux/internal/history"
@@ -413,19 +413,21 @@ func createWebServer(port int) *web.Server {
 	}
 	s.SetDiscoverFunc(disco.Discover)
 	s.SetMachineReaders(web.MachineReaders{
-		Services:    cmd.ServicesReader(home, version),
-		TaskList:    cmd.TaskListReader(home, cwd),
-		TaskScreen:  cmd.TaskScreenReader(home, cwd),
-		TaskDiff:    cmd.TaskDiffReader(home, cwd),
-		ProxyDoctor: cmd.ProxyDoctorReader(home, version),
-		Models:      cmd.ModelsReader(home),
-		Engines:     cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
-		Budgets:     cmd.BudgetsReader(home),
-		Findings:    cmd.FindingsReader(home, version),
-		Corrections: cmd.CorrectionsReader(home),
-		System:      cmd.SystemReader(home, version, cwd),
-		Actions:     cmd.ActionRunners(home, version),
-		LedgerDir:   filepath.Join(home, ".aimux", "ledger"),
+		Services:           cmd.ServicesReader(home, version),
+		TaskList:           cmd.TaskListReader(home, cwd),
+		TaskScreen:         cmd.TaskScreenReader(home, cwd),
+		TaskDiff:           cmd.TaskDiffReader(home, cwd),
+		ProxyDoctor:        cmd.ProxyDoctorReader(home, version),
+		Models:             cmd.ModelsReader(home),
+		Engines:            cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
+		Budgets:            cmd.BudgetsReader(home),
+		Findings:           cmd.FindingsReader(home, version),
+		Corrections:        cmd.CorrectionsReader(home),
+		Patterns:           cmd.PatternsReader(home),
+		PatternCorrections: cmd.PatternCorrectionsReader(home),
+		System:             cmd.SystemReader(home, version, cwd),
+		Actions:            cmd.ActionRunners(home, version),
+		LedgerDir:          filepath.Join(home, ".aimux", "ledger"),
 	})
 	s.SetActivity(localActivity(registry, home))
 	s.SetProfiles(controller.NewSessionProfiles(home, cmd.ProfileDir()))

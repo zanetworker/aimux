@@ -4,6 +4,7 @@ import {
   type ActionInfo, type ActionPreview, type DoctorDoc, type EnginesDoc, type FindingsDoc, type MeterDoc, type OverviewDoc, type ServicesDoc, type SubagentDoc, type ToolDoc,
   correctionType, type CorrectionList,
 } from './system';
+import { cell, mono, row, useJSON } from './machine';
 
 // The System page. It opens on an overview that fits one screen (GET /api/system/overview, the same
 // controller.SystemOverview the TUI shows): the verdict, what needs the owner, and a line per page. One page at a
@@ -11,30 +12,6 @@ import {
 // `aimux cost` print. Where something is wrong it gives the command; where aimux can act on an item that needs
 // the owner (GET /api/actions), Act previews it and applies it on the owner's say-so (POST /api/actions/{id}).
 
-// at is when data was read, by this browser's clock: ages on the page are counted from it.
-interface Loaded<T> { data: T | null; error: string | null; at: number; }
-interface Read<T> extends Loaded<T> { url: string; }
-
-// useJSON reads url now and every `every` ms. A failed read keeps the last good answer beside the error. An
-// answer is shown only for the url that fetched it: after the url changes, nothing until the new one is read.
-function useJSON<T>(url: string, every: number): Loaded<T> {
-  const [state, setState] = useState<Read<T>>({ url, data: null, error: null, at: 0 });
-  useEffect(() => {
-    let live = true;
-    const read = () => fetch(url)
-      .then(async r => {
-        const doc = await r.json().catch(() => null);
-        if (!r.ok) throw new Error(doc?.error || `the server answered ${r.status}`);
-        return doc as T;
-      })
-      .then(data => { if (live) setState({ url, data, error: null, at: Date.now() }); })
-      .catch(e => { if (live) setState(s => (s.url === url ? { ...s, error: e.message } : { url, data: null, error: e.message, at: 0 })); });
-    read();
-    const timer = setInterval(read, every);
-    return () => { live = false; clearInterval(timer); };
-  }, [url, every]);
-  return state.url === url ? state : { data: null, error: null, at: 0 };
-}
 
 const levelColor: Record<string, string> = {
   ok: 'var(--green)', warn: 'var(--orange)', degraded: 'var(--orange)', fail: 'var(--accent)', down: 'var(--accent)',
@@ -50,11 +27,9 @@ function Level({ level }: { level: string }) {
   );
 }
 
-const cell: CSSProperties = { padding: '7px 16px 7px 0', textAlign: 'left', verticalAlign: 'top', fontSize: 12 };
 const numeric: CSSProperties = { ...cell, textAlign: 'right', fontFamily: 'var(--mono)', fontVariantNumeric: 'tabular-nums' };
-const mono: CSSProperties = { fontFamily: 'var(--mono)', fontSize: 11.5 };
 
-function Table({ head, right = [], children }: { head: string[]; right?: number[]; children: ReactNode }) {
+export function Table({ head, right = [], children }: { head: string[]; right?: number[]; children: ReactNode }) {
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={{ borderCollapse: 'collapse', width: '100%' }}>
@@ -71,9 +46,8 @@ function Table({ head, right = [], children }: { head: string[]; right?: number[
   );
 }
 
-const row: CSSProperties = { borderBottom: '1px solid var(--border)' };
 
-function Section({ title, command, error, children }: { title: string; command: string; error?: string | null; children: ReactNode }) {
+export function Section({ title, command, error, children }: { title: string; command: string; error?: string | null; children: ReactNode }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <header style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
@@ -86,7 +60,7 @@ function Section({ title, command, error, children }: { title: string; command: 
   );
 }
 
-const Note = ({ children }: { children: ReactNode }) => (
+export const Note = ({ children }: { children: ReactNode }) => (
   <p style={{ margin: 0, fontSize: 12, color: 'var(--fg-2)', lineHeight: 1.5 }}>{children}</p>
 );
 

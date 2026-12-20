@@ -266,27 +266,42 @@ func CorrectionsReader(home string) func(context.Context, time.Duration) (contro
 
 // readCorrections is the owner's corrections within a window; with no known home it reads nothing, never a
 // relative .aimux in the working folder.
-// The file is read to the side, as the ledger is: a store that stalls costs the corrections, not the caller's
-// deadline.
+// readCorrections is the owner's corrections within a window; with no known home it reads nothing, never a
+// relative .aimux in the working folder. Read to the side: a stalled store costs this, not the caller's deadline.
 func readCorrections(ctx context.Context, home string, window time.Duration, now time.Time) (controller.CorrectionList, error) {
-	empty := controller.CorrectionList{Items: []evals.Correction{}}
+	return evalsAside(ctx, home, "the corrections", func(store evals.Store) (controller.CorrectionList, error) {
+		return controller.Corrections(store, window, now)
+	})
+}
+
+// readEvalsQueue is every correction no review has decided yet, whatever its age (the overview's reminder).
+func readEvalsQueue(ctx context.Context, home string, now time.Time) (controller.CorrectionList, error) {
+	return evalsAside(ctx, home, "the review queue", func(store evals.Store) (controller.CorrectionList, error) {
+		return controller.ReviewQueue(store, 0, now)
+	})
+}
+
+// evalsAside runs read over the owner's store to the side, as the ledger is read: a store that stalls costs this
+// read, not the caller's deadline. With no known home it reads nothing.
+func evalsAside[T any](ctx context.Context, home, what string, read func(evals.Store) (T, error)) (T, error) {
+	var zero T
 	if home == "" {
-		return empty, errors.New("the home folder is not known, so the corrections cannot be found")
+		return zero, fmt.Errorf("the home folder is not known, so %s cannot be found", what)
 	}
-	type read struct {
-		list controller.CorrectionList
-		err  error
+	type result struct {
+		v   T
+		err error
 	}
-	done := make(chan read, 1)
+	done := make(chan result, 1)
 	go func() {
-		list, err := controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, now)
-		done <- read{list, err}
+		v, err := read(evals.Store{Dir: evals.DefaultStoreDir(home)})
+		done <- result{v, err}
 	}()
 	select {
 	case r := <-done:
-		return r.list, r.err
+		return r.v, r.err
 	case <-ctx.Done():
-		return empty, errors.New("the corrections took too long to read")
+		return zero, fmt.Errorf("%s took too long to read", what)
 	}
 }
 
@@ -536,4 +551,28 @@ func writePatterns(w io.Writer, r controller.PatternReport, now time.Time, asJSO
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// PatternsReader is the dashboard's reader of the Evals tab's front page.
+func PatternsReader(home string) func(context.Context, time.Duration) (controller.PatternReport, error) {
+	return func(ctx context.Context, window time.Duration) (controller.PatternReport, error) {
+		return evalsAside(ctx, home, "the patterns", func(store evals.Store) (controller.PatternReport, error) {
+			return controller.Patterns(store, window, time.Now())
+		})
+	}
+}
+
+// PatternCorrectionsReader is the dashboard's reader of one pattern's corrections with the standing reviews.
+func PatternCorrectionsReader(home string) func(context.Context, string, time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
+	type read struct {
+		list    controller.CorrectionList
+		reviews map[string]evals.Review
+	}
+	return func(ctx context.Context, id string, window time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
+		r, err := evalsAside(ctx, home, "the corrections", func(store evals.Store) (read, error) {
+			list, reviews, err := controller.PatternCorrections(store, id, window, time.Now())
+			return read{list, reviews}, err
+		})
+		return r.list, r.reviews, err
+	}
 }

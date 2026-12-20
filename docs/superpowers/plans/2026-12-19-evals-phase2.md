@@ -96,3 +96,10 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - P2: retyping a kept correction to `new:<name>` adds the type; a preference's proposed type is not added; types added during a review are offered at the next `t`; with no types, `t` keeps the same correction; `aimux evals types --json`; pattern fixes validate their type id; records longer than the reader takes are refused on write.
 - Mutation survivors pinned and checked by hand (5 of 5 caught).
 - Left open: P3, pointing unreadable-record warnings at a command that names the lines.
+
+## Evals view plan, Tasks 4 to 6
+
+- Task 4, patterns: `controller.Patterns`, `PatternCorrections`, the shared wording (`WeekStrip`, `FixLine`, `Ago`, `SaidText`); `aimux evals patterns`.
+- Task 5, the TUI view: `E` or `:evals`, patterns first, a pattern's corrections with the selected one whole, the queue (`r`), `y`/`x`/`t`, space marks, `w` window; golden screens at 120, 90 and 70 columns on a fixed clock. Checked by hand in tmux on the dry-run copy (342 corrections in 30 days).
+- Task 6, the dashboard tab (read only) and the reminder on the System overview's Evals line; checked in a headless browser on the dry-run copy. Found and fixed while looking: a zero time shown as "739969d", paste wrappers cut off before their closing tag.
+- Task 3, the move from CL, is waiting for the owner's approval of the dry run.

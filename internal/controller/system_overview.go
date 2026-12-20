@@ -301,6 +301,18 @@ func evalsPage(s SystemSnapshot) OverviewPage {
 		}
 		p.Line, p.Level = fmt.Sprintf("%d %s · newest: %s, %s", len(items), noun, newest.Project, what), FindingNote
 	}
+	waiting, oldest := 0, time.Time{}
+	for _, c := range s.EvalsQueue.Items {
+		if s.At.Sub(c.CapturedAt) > 7*24*time.Hour {
+			waiting++
+			if oldest.IsZero() || c.CapturedAt.Before(oldest) {
+				oldest = c.CapturedAt
+			}
+		}
+	}
+	if waiting > 0 {
+		p.Line += fmt.Sprintf(" · %d corrections waiting since %s (E to review)", waiting, oldest.Local().Format("Jan 02"))
+	}
 	if n := s.Corrections.Unreadable; n > 0 && s.CorrectionsErr == "" {
 		lines := "lines"
 		if n == 1 {

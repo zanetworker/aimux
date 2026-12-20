@@ -96,6 +96,12 @@ func SystemReader(home, version, cwd string) func(context.Context) controller.Sy
 			}
 		})
 		reads.Go(func() {
+			queue, err := readEvalsQueue(ctx, home, snap.At)
+			if err == nil {
+				snap.EvalsQueue = queue
+			}
+		})
+		reads.Go(func() {
 			report, err := findings(ctx, time.Now().Add(-systemFindingsWindow))
 			snap.Findings = report
 			if err != nil {

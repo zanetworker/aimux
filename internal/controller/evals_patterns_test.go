@@ -226,6 +226,10 @@ func TestSaidText(t *testing.T) {
 	if got := SaidText(in); got != "look: [pasted] error: schema 6 fix it" {
 		t.Errorf("SaidText = %q", got)
 	}
+	// Cut off before its closing tag (an excerpt was clipped): the opening tag still becomes [pasted].
+	if got := SaidText(`what about here: <pasted_content id="0ee2"> Meeting Title: Sync`); got != "what about here: [pasted] Meeting Title: Sync" {
+		t.Errorf("unclosed = %q", got)
+	}
 	if got := SaidText("plain words"); got != "plain words" {
 		t.Errorf("plain = %q", got)
 	}

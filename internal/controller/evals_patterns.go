@@ -267,6 +267,12 @@ func Ago(at, now time.Time) string {
 var pastedContent = regexp.MustCompile(`(?s)<pasted_content id="[^"]*">(.*?)</pasted_content(?: id="[^"]*")?>`)
 
 // SaidText is the owner's words as a list shows them: a paste wrapper becomes "[pasted]" before its text.
+// A wrapper cut off before its closing tag (a clipped excerpt) is shown the same way.
 func SaidText(s string) string {
-	return strings.Join(strings.Fields(pastedContent.ReplaceAllString(s, " [pasted] $1 ")), " ")
+	s = pastedContent.ReplaceAllString(s, " [pasted] $1 ")
+	s = pastedOpen.ReplaceAllString(s, " [pasted] ")
+	return strings.Join(strings.Fields(s), " ")
 }
+
+// pastedOpen is an opening wrapper whose closing tag was clipped away.
+var pastedOpen = regexp.MustCompile(`<pasted_content id="[^"]*">`)
