@@ -38,7 +38,7 @@ func (a App) mainView() string {
 	// Set contextual hints based on current view
 	switch a.currentView {
 	case viewAgents:
-		a.headerView.SetHint("Enter:open  a:attend  *:pin  B:starred  t:traces  w:timeline  c:costs  T:tasks  S:sessions  P:plugins  M:system  R:profiles  C:copy-cmd  F:focus-tab  d:diff  :new:launch  x:kill  s:sort  /:filter  ?:help")
+		a.headerView.SetHint("Enter:open  a:attend  *:pin  B:starred  t:traces  w:timeline  c:costs  T:tasks  S:sessions  P:plugins  M:system  E:evals  R:profiles  C:copy-cmd  F:focus-tab  d:diff  :new:launch  x:kill  s:sort  /:filter  ?:help")
 	case viewLogs:
 		a.headerView.SetHint("j/k:scroll  Enter:expand  a:annotate  N:note  *:pin  C:copy-cmd  $:costs  :export  :export-otel  Esc:back")
 	case viewSessions:
@@ -459,10 +459,10 @@ func (a App) renderStatusBar() string {
 		// Show group hint if selected agent is grouped
 		selected := a.agentsView.Selected()
 		if selected != nil && selected.GroupCount > 1 {
-			hints = fmt.Sprintf(" x%d = %d grouped  Enter:open  F:focus-tab  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  x:kill  ?:help",
+			hints = fmt.Sprintf(" x%d = %d grouped  Enter:open  F:focus-tab  t:traces  c:costs  T:tasks  S:sessions  M:system  E:evals  R:profiles  x:kill  ?:help",
 				selected.GroupCount, selected.GroupCount)
 		} else {
-			hints = " j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  R:profiles  s:sort  ?:help  q:quit"
+			hints = " j/k:nav  Enter:open  t:traces  c:costs  T:tasks  S:sessions  M:system  E:evals  R:profiles  s:sort  ?:help  q:quit"
 		}
 		if a.filterInput.Value() != "" { // first, so a narrow terminal cuts hints, not the filter
 			hints = fmt.Sprintf(" [filter: %s] ", a.filterInput.Value()) + hints
