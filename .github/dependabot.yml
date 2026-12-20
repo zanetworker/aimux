@@ -8,21 +8,41 @@ updates:
       - "zanetworker"
     commit-message:
       prefix: "deps"
+    groups:
+      # k8s.io/api, apimachinery and client-go only build when they move together.
+      k8s:
+        patterns: ["k8s.io/*"]
+    ignore:
+      # v0.38 and later need Go 1.27; aimux builds with Go 1.26 (go.mod toolchain).
+      # Drop this once go.mod moves to Go 1.27.
+      - dependency-name: "k8s.io/*"
+        update-types: ["version-update:semver-minor"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: "npm"
     directory: "/web"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "deps"
+    groups:
+      web-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: "npm"
     directory: "/docs-site"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "deps"
+    groups:
+      docs-site-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
