@@ -2,7 +2,9 @@ package controller
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/zanetworker/aimux/internal/evals"
@@ -155,19 +157,21 @@ func Patterns(store evals.Store, window time.Duration, now time.Time) (PatternRe
 		sort.Slice(p.Fixes, func(i, j int) bool { return p.Fixes[i].At.After(p.Fixes[j].At) })
 		report.Patterns = append(report.Patterns, *p)
 	}
-	rank := func(id string) int {
-		switch id {
-		case PatternPreferences:
+	rank := func(p Pattern) int {
+		switch {
+		case p.All == 0:
+			return 3 // nothing in the window: listed for its week strip, after the rest
+		case p.ID == PatternPreferences:
 			return 1
-		case PatternUntyped:
+		case p.ID == PatternUntyped:
 			return 2
 		}
 		return 0
 	}
 	sort.Slice(report.Patterns, func(i, j int) bool {
 		a, b := report.Patterns[i], report.Patterns[j]
-		if rank(a.ID) != rank(b.ID) {
-			return rank(a.ID) < rank(b.ID)
+		if rank(a) != rank(b) {
+			return rank(a) < rank(b)
 		}
 		if a.New != b.New {
 			return a.New > b.New
@@ -257,4 +261,12 @@ func Ago(at, now time.Time) string {
 		return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
 	}
 	return at.Local().Format("Jan 02")
+}
+
+// pastedContent is Claude Code's wrapper around pasted text in a saved message.
+var pastedContent = regexp.MustCompile(`(?s)<pasted_content id="[^"]*">(.*?)</pasted_content(?: id="[^"]*")?>`)
+
+// SaidText is the owner's words as a list shows them: a paste wrapper becomes "[pasted]" before its text.
+func SaidText(s string) string {
+	return strings.Join(strings.Fields(pastedContent.ReplaceAllString(s, " [pasted] $1 ")), " ")
 }

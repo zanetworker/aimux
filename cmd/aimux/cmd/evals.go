@@ -235,7 +235,7 @@ func writeCorrections(w io.Writer, list controller.CorrectionList, asJSON bool) 
 					kind = *c.FailureType
 				}
 			}
-			said := []rune(plainText(c.Said.Text))
+			said := []rune(plainText(controller.SaidText(c.Said.Text)))
 			if len(said) > 70 {
 				said = append(said[:69], '…')
 			}
@@ -372,9 +372,9 @@ func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.
 			ft = "(preference)"
 		}
 		fmt.Fprintf(&b, "\n%d of %d · %s · %s · %s\n", i+1, len(list.Items), c.CapturedAt.Local().Format("Jan 02 15:04"), plainText(c.Project), plainText(ft))
-		fmt.Fprintf(&b, "  YOU ASKED   %s\n", plainText(c.Request))
+		fmt.Fprintf(&b, "  YOU ASKED   %s\n", plainText(controller.SaidText(c.Request)))
 		fmt.Fprintf(&b, "  AGENT SAID  %s\n", plainText(c.WrongResponse.Excerpt))
-		fmt.Fprintf(&b, "  YOU SAID    %s\n", plainText(c.Said.Text))
+		fmt.Fprintf(&b, "  YOU SAID    %s\n", plainText(controller.SaidText(c.Said.Text)))
 		if _, err := io.WriteString(out, b.String()); err != nil {
 			return err
 		}

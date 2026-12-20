@@ -202,3 +202,31 @@ func TestPatternWording(t *testing.T) {
 		}
 	}
 }
+
+// Patterns with nothing in the window (kept for their week strip) come after preferences and untyped, so the rows
+// with corrections to look at come first.
+func TestPatterns_EmptyInWindowLast(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{
+		corr("a1", "old_type", evals.KindError, now.Add(-40*24*time.Hour)),
+		corr("u1", "", evals.KindError, now.Add(-time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := Patterns(s, 30*24*time.Hour, now)
+	if len(r.Patterns) != 2 || r.Patterns[0].ID != PatternUntyped || r.Patterns[1].ID != "old_type" {
+		t.Errorf("order %+v", r.Patterns)
+	}
+}
+
+// SaidText shows Claude Code's paste wrapper as "[pasted]" and keeps the words.
+func TestSaidText(t *testing.T) {
+	in := `look: <pasted_content id="8955">error: schema 6</pasted_content id="8955"> fix it`
+	if got := SaidText(in); got != "look: [pasted] error: schema 6 fix it" {
+		t.Errorf("SaidText = %q", got)
+	}
+	if got := SaidText("plain words"); got != "plain words" {
+		t.Errorf("plain = %q", got)
+	}
+}

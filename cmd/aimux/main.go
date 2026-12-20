@@ -18,6 +18,7 @@ import (
 	aimuxcompose "github.com/zanetworker/aimux/internal/compose"
 	"github.com/zanetworker/aimux/internal/config"
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/debuglog"
 	"github.com/zanetworker/aimux/internal/discovery"
 	"github.com/zanetworker/aimux/internal/environment"
@@ -69,6 +70,7 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
+		app.SetEvalsReader(tui.EvalsReaderOver(evals.Store{Dir: evals.DefaultStoreDir(home)}, time.Now))
 		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
 		cwd, _ := os.Getwd()
 		go cmd.NeedsYouWatcher(home, version, cwd, "")(context.Background()) // no dashboard here: the note says where to look
@@ -106,6 +108,7 @@ func main() {
 		go func() { _ = interactiveSearch.Refresh(context.Background()) }() // first search finds a fresh index
 		app := tui.NewApp()
 		app.SetSystemReader(systemReader(home))
+		app.SetEvalsReader(tui.EvalsReaderOver(evals.Store{Dir: evals.DefaultStoreDir(home)}, time.Now))
 		app.SetActions(cmd.ActionRunners(home, version), filepath.Join(home, ".aimux", "ledger"))
 		cwd, _ := os.Getwd()
 		go cmd.NeedsYouWatcher(home, version, cwd, fmt.Sprintf("http://127.0.0.1:%d/#system", port))(context.Background())

@@ -1,0 +1,142 @@
+package tui
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/evals"
+)
+
+// evalsFixture is a temp store with corrections of two types and an untyped one, and a reader over it: what
+// cmd/aimux/main.go wires over the owner's store, here over the test's.
+func evalsFixture(t *testing.T) (EvalsReader, evals.Store) {
+	t.Helper()
+	store := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	now := evalsClock()
+	mk := func(session, ft, said string, ago time.Duration) evals.Correction {
+		turn := "2"
+		c := evals.Correction{Schema: evals.CorrectionSchema, CaseKey: evals.CaseKey(session, turn, 0), SessionID: session, TurnID: &turn,
+			Harness: "claude-code", Project: "aimux", CapturedAt: now.Add(-ago), Detector: evals.Detector{Model: "sonnet", PromptVersion: "detect/1"},
+			Request: "run the suite and tell me if the branch is ready", WrongResponse: evals.Excerpt{Excerpt: "All tests pass, the branch is ready."},
+			Said: evals.Said{Form: evals.FormWritten, Text: said}, Kind: evals.KindError}
+		if ft != "" {
+			c.FailureType = &ft
+		}
+		return c
+	}
+	if _, err := store.AppendCorrections([]evals.Correction{
+		mk("s1", "verify_before_concluding", "you said it passed, but you never ran the e2e tests", time.Hour),
+		mk("s2", "verify_before_concluding", "check the doc before claiming it says that", 26*time.Hour),
+		mk("s3", "scope_to_what_was_given", "I only asked for the README", 50*time.Hour),
+		mk("s4", "", "that is not what I meant", 3*time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"verify_before_concluding", "scope_to_what_was_given"} {
+		if err := store.AddFailureType(evals.FailureType{ID: id, Description: "d"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return EvalsReaderOver(store, evalsClock), store
+}
+
+// E opens the patterns; Enter a pattern; y keeps the selected correction through the reader; Esc goes back, then
+// out of the view.
+func TestScreen_Evals(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	reader, store := evalsFixture(t)
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	if s := h.screen(); !strings.Contains(s, "EVALS") || !strings.Contains(s, "verify_before_concluding") {
+		t.Fatalf("patterns:\n%s", s)
+	}
+	h.golden("evals-patterns-120x30")
+	h.settle(h.press("enter"))
+	if s := h.screen(); !strings.Contains(s, "you said it passed") || !strings.Contains(s, "YOU SAID") {
+		t.Fatalf("pattern:\n%s", s)
+	}
+	h.settle(h.press("y"))
+	reviews, _, _ := store.Reviews()
+	if l := evals.LatestReviews(reviews); len(l) != 1 || l[evals.CaseKey("s1", "2", 0)].Verdict != evals.VerdictKeep {
+		t.Errorf("reviews after y: %+v", l)
+	}
+	if !strings.Contains(h.screen(), "kept") {
+		t.Errorf("the row does not say kept:\n%s", h.screen())
+	}
+	h.settle(h.press("esc"))
+	if !strings.Contains(h.screen(), "PATTERN") {
+		t.Errorf("esc did not go back to the patterns:\n%s", h.screen())
+	}
+	h.settle(h.press("esc"))
+	if strings.Contains(h.screen(), "EVALS") {
+		t.Errorf("esc on the patterns did not leave the view:\n%s", h.screen())
+	}
+}
+
+// The pattern level at three widths, and the review queue: golden screens.
+func TestScreen_EvalsPatternAndQueue(t *testing.T) {
+	for _, size := range []struct {
+		w    int
+		name string
+	}{{120, "evals-pattern-120x30"}, {90, "evals-pattern-90x30"}, {70, "evals-pattern-70x30"}} {
+		h := newHarness(t, size.w, 30)
+		reader, _ := evalsFixture(t)
+		h.app.SetEvalsReader(reader)
+		h.refresh(fixtureSessions(time.Now())...)
+		h.settle(h.press("E"))
+		h.settle(h.press("enter"))
+		if !strings.Contains(h.screen(), "this ran the e2e") && !strings.Contains(h.screen(), "e2e") {
+			t.Errorf("%d columns: the correction's words are gone:\n%s", size.w, h.screen())
+		}
+		h.golden(size.name)
+	}
+	h := newHarness(t, 120, 30)
+	reader, store := evalsFixture(t)
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("r"))
+	if !strings.Contains(h.screen(), "1 of 4") {
+		t.Fatalf("queue:\n%s", h.screen())
+	}
+	h.golden("evals-queue-120x30")
+	// x drops the first; the next takes its place and the count goes down.
+	h.settle(h.press("x"))
+	if !strings.Contains(h.screen(), "1 of 3") {
+		t.Errorf("after x:\n%s", h.screen())
+	}
+	// t then Enter retypes to the first listed type.
+	h.settle(h.press("t"))
+	if !strings.Contains(h.screen(), "CHOOSE A TYPE") {
+		t.Fatalf("type pick:\n%s", h.screen())
+	}
+	h.settle(h.press("enter"))
+	reviews, _, _ := store.Reviews()
+	if len(reviews) != 2 || reviews[1].Verdict != evals.VerdictRetype || reviews[1].FailureType == nil {
+		t.Errorf("reviews %+v", reviews)
+	}
+	_ = controller.PatternWeeks
+}
+
+// :evals opens the view too; without a reader it says what to use instead.
+func TestEvals_CommandAndNoReader(t *testing.T) {
+	h := newHarness(t, 120, 30)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	if strings.Contains(h.screen(), "EVALS") || !strings.Contains(h.screen(), "aimux evals patterns") {
+		t.Errorf("no reader:\n%s", h.screen())
+	}
+	reader, _ := evalsFixture(t)
+	h.app.SetEvalsReader(reader)
+	h.settle(h.command("evals"))
+	if !strings.Contains(h.screen(), "EVALS") {
+		t.Errorf(":evals:\n%s", h.screen())
+	}
+}
+
+// evalsClock is the fixed moment the Evals screens are drawn at, so the golden screens never change with the day.
+func evalsClock() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) }

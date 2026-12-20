@@ -103,6 +103,9 @@ func (a App) mainView() string {
 	case viewSystem:
 		a.systemView.SetSize(a.width, contentHeight)
 		content = a.systemView.View()
+	case viewEvals:
+		a.evalsView.SetSize(a.width, contentHeight)
+		content = a.evalsView.View()
 	case viewProfiles:
 		a.profilesView.SetSize(a.width, contentHeight)
 		content = a.profilesView.View()
@@ -321,16 +324,19 @@ const helpKeysHint = "j/k:scroll  Esc/q:back  :quit"
 // Each view's keys, shown in its header and on its bottom line (viewKeysHint).
 // The agent list, the trace and the sessions list have hints of their own.
 const (
-	costsKeysHint          = "Esc:back  ?:help"
-	teamsKeysHint          = "Esc:back  ?:help"
-	tasksKeysHint          = "j/k:nav  Enter:open  d:diff  g/G:top/bottom  :new:launch  Esc:back" // :new opens the agent launcher
-	starredKeysHint        = "j/k:nav  Enter:resume  C:copy-cmd  *:unpin  s:sort  p:preview  Esc:back"
-	healthKeysHint         = "Esc:back  :health to refresh"
-	pluginKeysHint         = "j/k:scroll  d/u:page  r:refresh  Esc:back"
-	systemOverviewKeysHint = "j/k:move  Enter:open  a:act  1-7:page  r:refresh  Esc:back"
-	systemPageKeysHint     = "j/k:scroll  d/u:page  1-7:page  r:refresh  Esc:overview"
-	profilesKeysHint       = "j/k:move  r:refresh  Esc:back"
-	waterfallKeysHint      = "j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back"
+	costsKeysHint            = "Esc:back  ?:help"
+	teamsKeysHint            = "Esc:back  ?:help"
+	tasksKeysHint            = "j/k:nav  Enter:open  d:diff  g/G:top/bottom  :new:launch  Esc:back" // :new opens the agent launcher
+	starredKeysHint          = "j/k:nav  Enter:resume  C:copy-cmd  *:unpin  s:sort  p:preview  Esc:back"
+	healthKeysHint           = "Esc:back  :health to refresh"
+	pluginKeysHint           = "j/k:scroll  d/u:page  r:refresh  Esc:back"
+	evalsPatternsKeysHint    = "j/k:move  Enter:open  r:review  w:window  Esc:back"
+	evalsCorrectionsKeysHint = "j/k:move  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back"
+	evalsPickKeysHint        = "j/k:move  Enter:pick  Esc:cancel"
+	systemOverviewKeysHint   = "j/k:move  Enter:open  a:act  1-7:page  r:refresh  Esc:back"
+	systemPageKeysHint       = "j/k:scroll  d/u:page  1-7:page  r:refresh  Esc:overview"
+	profilesKeysHint         = "j/k:move  r:refresh  Esc:back"
+	waterfallKeysHint        = "j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back"
 )
 
 // viewKeysHint is the current view's keys for both its header and its bottom
@@ -356,6 +362,14 @@ func (a App) viewKeysHint() string {
 			return systemOverviewKeysHint
 		}
 		return systemPageKeysHint
+	case viewEvals:
+		switch {
+		case a.evalsView.Picking():
+			return evalsPickKeysHint
+		case a.evalsView.Level() == views.EvalsPatterns:
+			return evalsPatternsKeysHint
+		}
+		return evalsCorrectionsKeysHint
 	case viewProfiles:
 		return profilesKeysHint
 	case viewWaterfall:

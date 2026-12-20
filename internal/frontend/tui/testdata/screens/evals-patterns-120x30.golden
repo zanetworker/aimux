@@ -1,0 +1,30 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > Evals                                                     Permission alerts need `aimux remote hooks install`
+ ❯ j/k move  Enter open  r review  w window  Esc back
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+EVALS   4 corrections · 4 new · window 30d (w)
+
+  PATTERN                   ALL  NEW  13 WEEKS       LAST     FIX
+❯ verify_before_concluding    2    2              █  1h ago   none
+  scope_to_what_was_given     1    1              █  2d ago   none
+  (no type yet)               1    1              █  3h ago   -
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k:move  Enter:open  r:review  w:window  Esc:back

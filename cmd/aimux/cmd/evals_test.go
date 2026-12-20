@@ -403,3 +403,29 @@ func TestReviewLoop_MoreEdges(t *testing.T) {
 		t.Errorf("types json: %v %s", err, j.String())
 	}
 }
+
+// Picking type 1 works (the lowest number is a type), and the patterns table says unreadable lines only when there are.
+func TestEvalsEdges_FirstTypeAndUnreadableNote(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	c := someCorrection("s1", now)
+	if _, err := store.AppendCorrections([]evals.Correction{c}); err != nil {
+		t.Fatal(err)
+	}
+	types := evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1, Types: []evals.FailureType{{ID: "a_type"}, {ID: "b_type"}}}
+	if err := reviewLoop(strings.NewReader("t\n1\n"), io.Discard, store, controller.CorrectionList{Items: []evals.Correction{c}}, types, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	if len(reviews) != 1 || reviews[0].FailureType == nil || *reviews[0].FailureType != "a_type" {
+		t.Errorf("type 1: %+v", reviews)
+	}
+	r := controller.PatternReport{Total: 1, Patterns: []controller.Pattern{{ID: "a_type", Label: "a_type", All: 1}}}
+	var none, one strings.Builder
+	_ = writePatterns(&none, r, now, false)
+	r.Unreadable = 1
+	_ = writePatterns(&one, r, now, false)
+	if strings.Contains(none.String(), "could not be read") || !strings.Contains(one.String(), "1 lines could not be read") {
+		t.Errorf("unreadable note:\n%s\n---\n%s", none.String(), one.String())
+	}
+}
