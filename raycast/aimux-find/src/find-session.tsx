@@ -1,9 +1,9 @@
-import { Action, ActionPanel, Color, Icon, List, Toast, popToRoot, showToast } from "@raycast/api";
+import { Action, ActionPanel, Clipboard, Color, Icon, List, Toast, popToRoot, showToast } from "@raycast/api";
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
 import { useEffect, useState } from "react";
-import { Item, mergeItems, parseAgents, parseSessions, resumeCommand } from "./sessions";
+import { Item, mergeItems, parseAgents, parseSessions, resumeFromDryRun } from "./sessions";
 
 const run = promisify(execFile);
 
@@ -40,12 +40,32 @@ function subtitle(item: Item): string {
 
 async function jump(item: Item) {
   try {
-    await aimux("jump", item.id);
+    // The process, not the session: two processes can hold one session.
+    await aimux("jump", String(item.pid));
     await popToRoot();
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await showToast({ title: "Could not jump to the session", message: msg.slice(0, 200), style: Toast.Style.Failure });
   }
+}
+
+async function copyResume(item: Item) {
+  try {
+    // aimux checks the resume first (it refuses one that would break a profile's limits) and
+    // picks the provider's command and the session's folder; only its answer is copied.
+    const command = resumeFromDryRun(await aimux("resume", "--dry-run", "--json", item.sessionId));
+    await Clipboard.copy(command);
+    await showToast({ title: "Copied the resume command", style: Toast.Style.Success });
+  } catch (e) {
+    const err = e as { stderr?: string; message?: string };
+    const msg = (err.stderr || err.message || String(e)).trim();
+    await showToast({ title: "aimux will not resume this session", message: msg.slice(0, 200), style: Toast.Style.Failure });
+  }
+}
+
+function failure(what: string, reason: unknown) {
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  return showToast({ title: `Could not read ${what} from aimux`, message: msg.slice(0, 200), style: Toast.Style.Failure });
 }
 
 export default function Command() {
@@ -54,18 +74,17 @@ export default function Command() {
 
   useEffect(() => {
     (async () => {
-      try {
-        const [agents, sessions] = await Promise.all([
-          aimux("agents", "--json"),
-          aimux("sessions", "--all", "--list", "--json", "--limit", "200"),
-        ]);
-        setItems(mergeItems(parseAgents(agents), parseSessions(sessions)));
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        await showToast({ title: "Could not read sessions from aimux", message: msg.slice(0, 200), style: Toast.Style.Failure });
-      } finally {
-        setLoading(false);
-      }
+      // Each list loads on its own, so a failure in one never hides the other.
+      const [agents, sessions] = await Promise.allSettled([
+        aimux("agents", "--json").then(parseAgents),
+        aimux("sessions", "--all", "--list", "--json", "--limit", "200").then(parseSessions),
+      ]);
+      if (agents.status === "rejected") await failure("running agents", agents.reason);
+      if (sessions.status === "rejected") await failure("past sessions", sessions.reason);
+      setItems(
+        mergeItems(agents.status === "fulfilled" ? agents.value : [], sessions.status === "fulfilled" ? sessions.value : []),
+      );
+      setLoading(false);
     })();
   }, []);
 
@@ -74,17 +93,17 @@ export default function Command() {
 
   const row = (item: Item) => (
     <List.Item
-      key={`${item.id}-${item.pid ?? ""}`}
+      key={item.pid ? `pid-${item.pid}` : `session-${item.sessionId}`}
       title={item.title}
       subtitle={subtitle(item)}
       icon={item.running ? { source: Icon.CircleFilled, tintColor: statusColor(item) } : Icon.Clock}
       accessories={[{ text: item.model || "default" }, { tag: item.provider }]}
-      keywords={[item.project, item.cwd, item.branch ?? "", item.lastAction ?? "", item.model, item.provider, item.id]}
+      keywords={[item.project, item.cwd, item.branch ?? "", item.lastAction ?? "", item.model, item.provider, item.sessionId]}
       actions={
         <ActionPanel>
           {item.running && <Action title="Jump to Session" icon={Icon.ArrowRight} onAction={() => jump(item)} />}
-          <Action.CopyToClipboard title="Copy Resume Command" content={resumeCommand(item)} />
-          <Action.CopyToClipboard title="Copy Session ID" content={item.id} />
+          {item.sessionId && <Action title="Copy Resume Command" icon={Icon.Clipboard} onAction={() => copyResume(item)} />}
+          {item.sessionId && <Action.CopyToClipboard title="Copy Session ID" content={item.sessionId} />}
         </ActionPanel>
       }
     />

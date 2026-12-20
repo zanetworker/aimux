@@ -3,8 +3,8 @@
 // No Raycast imports here, so it is tested with plain `node --test`.
 
 export interface Item {
-  id: string; // session id, or the pid of a running agent that has none
-  pid?: number;
+  sessionId: string; // "" for a running agent aimux has no session for yet
+  pid?: number; // set for running agents only
   provider: string;
   status: string; // Active, Idle, Waiting, Error for running agents; "" for past sessions
   project: string;
@@ -29,12 +29,18 @@ interface AgentJSON {
   working_dir: string;
 }
 
-interface SessionJSON {
+export interface TitleFields {
+  title?: string;
+  title_by?: string;
+  custom_title?: string;
+  ai_title?: string;
+  first_prompt?: string;
+}
+
+interface SessionJSON extends TitleFields {
   id: string;
   provider: string;
   project: string;
-  title?: string;
-  first_prompt?: string;
   cwd?: string;
   last_active?: string;
   model?: string;
@@ -43,23 +49,21 @@ interface SessionJSON {
   last_action?: string;
 }
 
-function parse<T>(raw: string, key: string, command: string): T[] {
-  let doc: unknown;
+function parseDoc(raw: string, command: string): Record<string, unknown> {
   try {
-    doc = JSON.parse(raw);
+    const doc = JSON.parse(raw);
+    if (doc && typeof doc === "object") return doc as Record<string, unknown>;
   } catch {
-    throw new Error(`${command} did not print JSON: ${raw.slice(0, 120)}`);
+    // fall through to the error below
   }
-  const list = (doc as Record<string, unknown>)?.[key];
-  if (!Array.isArray(list)) {
-    throw new Error(`${command} printed no "${key}" list`);
-  }
-  return list as T[];
+  throw new Error(`${command} did not print JSON: ${raw.slice(0, 120)}`);
 }
 
 export function parseAgents(raw: string): Item[] {
-  return parse<AgentJSON>(raw, "agents", "aimux agents --json").map((a) => ({
-    id: a.session_id || String(a.pid),
+  const list = parseDoc(raw, "aimux agents --json").agents;
+  if (!Array.isArray(list)) throw new Error('aimux agents --json printed no "agents" list');
+  return (list as AgentJSON[]).map((a) => ({
+    sessionId: a.session_id || "",
     pid: a.pid,
     provider: a.provider,
     status: a.status,
@@ -71,15 +75,27 @@ export function parseAgents(raw: string): Item[] {
   }));
 }
 
+// shownTitle picks a session's title in aimux's own order (history.ShownTitle): the owner's
+// title, then Claude Code's /rename, then the namer's title, then Claude Code's ai-title, then
+// the first message.
+export function shownTitle(s: TitleFields): string {
+  if (s.title && s.title_by === "owner") return s.title;
+  return s.custom_title || s.title || s.ai_title || s.first_prompt || "";
+}
+
 export function parseSessions(raw: string): Item[] {
-  return parse<SessionJSON>(raw, "sessions", "aimux sessions --json").map((s) => ({
-    id: s.id,
+  const doc = parseDoc(raw, "aimux sessions --json");
+  // An empty history prints {"count": 0, "sessions": null}.
+  if (doc.sessions === null && doc.count === 0) return [];
+  if (!Array.isArray(doc.sessions)) throw new Error('aimux sessions --json printed no "sessions" list');
+  return (doc.sessions as SessionJSON[]).map((s) => ({
+    sessionId: s.id,
     provider: s.provider,
     status: "",
     project: s.project,
     model: s.model ?? "",
     cwd: s.cwd ?? "",
-    title: s.title || s.first_prompt || s.id,
+    title: shownTitle(s) || s.id,
     running: false,
     lastActive: s.last_active,
     cost: s.cost_usd,
@@ -88,24 +104,28 @@ export function parseSessions(raw: string): Item[] {
   }));
 }
 
-// mergeItems lists running agents first; a past session that is also running appears once,
-// as the running agent, with the past session's title when the agent has only a display name.
+// mergeItems lists every running process first (two processes may share one session) and
+// leaves out the past sessions they are running. A running agent takes its session's title.
 export function mergeItems(running: Item[], past: Item[]): Item[] {
-  const byId = new Map(past.map((p) => [p.id, p]));
+  const bySession = new Map(past.map((p) => [p.sessionId, p]));
   const live = running.map((r) => {
-    const p = byId.get(r.id);
-    return p ? { ...r, title: p.title, cost: p.cost, lastActive: p.lastActive } : r;
+    const p = r.sessionId ? bySession.get(r.sessionId) : undefined;
+    return p ? { ...r, title: p.title, cost: p.cost, lastActive: p.lastActive, branch: p.branch } : r;
   });
-  const liveIds = new Set(running.map((r) => r.id));
-  return [...live, ...past.filter((p) => !liveIds.has(p.id))];
+  const liveSessions = new Set(running.map((r) => r.sessionId).filter(Boolean));
+  return [...live, ...past.filter((p) => !liveSessions.has(p.sessionId))];
 }
 
 function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-// resumeCommand is the command that continues a session in a terminal, safe to paste.
-export function resumeCommand(item: Pick<Item, "id" | "cwd">): string {
-  const resume = `claude --resume ${shellQuote(item.id)}`;
-  return item.cwd ? `cd ${shellQuote(item.cwd)} && ${resume}` : resume;
+// resumeFromDryRun turns `aimux resume --dry-run --json <id>` into a command to paste: aimux has
+// already checked the resume (it refuses one that would break a profile's limits) and chosen
+// the provider's command and the folder the session recorded.
+export function resumeFromDryRun(raw: string): string {
+  const doc = parseDoc(raw, "aimux resume --dry-run");
+  if (typeof doc.command !== "string" || !doc.command) throw new Error("aimux resume --dry-run printed no command");
+  const dir = typeof doc.work_dir === "string" ? doc.work_dir : "";
+  return dir ? `cd ${shellQuote(dir)} && ${doc.command}` : doc.command;
 }

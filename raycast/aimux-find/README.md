@@ -3,7 +3,7 @@
 Find any AI coding session from Raycast: running agents first, then your recent sessions, searchable by title, project, branch or model.
 
 - **Jump to Session** brings a running agent's terminal pane to the front (`aimux jump`).
-- **Copy Resume Command** copies `cd <folder> && claude --resume <id>`, quoted for the shell.
+- **Copy Resume Command** asks `aimux resume --dry-run` first, so aimux decides: it copies the provider's resume command in the folder the session recorded, and shows aimux's reason when it refuses (a session started from a clean profile is never resumed with your own setup).
 - **Copy Session ID** copies the session's id.
 
 It reads `aimux agents --json` and `aimux sessions --all --list --json`, so it needs `aimux` on your Mac (it looks in `~/go/bin`, `/opt/homebrew/bin` and `/usr/local/bin`).
