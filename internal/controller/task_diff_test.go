@@ -184,3 +184,73 @@ func TestReadTaskFilePatch_AFileNotInTheChangeIsNotFound(t *testing.T) {
 		t.Errorf("err = %v, want store.ErrNotFound", err)
 	}
 }
+
+// ReadTaskRoundDiff: what the last fix changed since the review before it read the branch, with that review's
+// findings listed apart (they are about the commit before it, so their lines are not this diff's).
+func TestReadTaskRoundDiff(t *testing.T) {
+	g := newDiffRig(t)
+	ctx := context.Background()
+	if _, err := ReadTaskRoundDiff(ctx, g.home, g.place, g.id); err == nil || !strings.Contains(err.Error(), "no fix since") {
+		t.Errorf("no fix since the review: %v", err)
+	}
+	reviewed := g.git("rev-parse", "task/"+g.id)
+	g.git("checkout", "-q", "task/"+g.id)
+	if err := os.WriteFile(filepath.Join(g.clone, "a.go"), []byte("one\ntwo\nthree\nfour\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.git("commit", "-qam", "answer the review")
+	tip := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "main")
+	dir, _ := TaskPaths(g.home, g.clone)
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, a, err := st.ClaimNext(ctx, store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}, Session: "s2", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.EndFix(ctx, a.ID, a.Generation, tip)
+	_ = st.Close()
+
+	d, err := ReadTaskRoundDiff(ctx, g.home, g.place, g.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Base != reviewed || d.Head != tip || d.Round != 2 || len(d.Files) != 1 || d.Files[0].Path != "a.go" {
+		t.Fatalf("round diff = %+v", d)
+	}
+	if d.Placed || len(d.Unplaced) != 4 || !strings.Contains(d.Note, "round 1") {
+		t.Errorf("the review's findings: placed %v, unplaced %d, note %q", d.Placed, len(d.Unplaced), d.Note)
+	}
+	// The round's file reads like any other.
+	if p, err := ReadTaskFilePatch(ctx, g.place, d, "a.go"); err != nil || len(p.Lines) == 0 {
+		t.Errorf("a file of the round: %+v, %v", p, err)
+	}
+	// The round's own review approves it with nothing found: the round still lists the findings it answered.
+	if st, err = store.Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	_, r, err := st.ClaimNext(ctx, store.Next{Repo: "zanetworker/aimux", Kinds: []task.Kind{task.KindBug}, Session: "s3", Model: "m", Step: store.StepReview})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EndReview(ctx, r.ID, r.Generation, tip, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	d, err = ReadTaskRoundDiff(ctx, g.home, g.place, g.id)
+	if err != nil || len(d.Unplaced) != 4 || !strings.Contains(d.Note, "round 1") || d.Unplaced[0].Summary != "THREE should stay lower case" {
+		t.Errorf("after the round's review: unplaced %+v, note %q, %v", d.Unplaced, d.Note, err)
+	}
+}
+
+// The note names the round whose findings the fix answers, and there is none when that review found nothing.
+func TestAnsweredNote(t *testing.T) {
+	if got := answeredNote(3, 0); got != "" {
+		t.Errorf("no findings: %q", got)
+	}
+	if got := answeredNote(3, 2); !strings.HasPrefix(got, "round 3's findings, which this fix answers") {
+		t.Errorf("two findings: %q", got)
+	}
+}

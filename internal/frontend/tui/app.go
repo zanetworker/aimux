@@ -1975,6 +1975,13 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case viewTaskDiff:
 		a.taskDiffView.HandleKey(msg.String())
 	case viewTasks:
+		if msg.String() == "r" && a.tasksView != nil && !a.tasksView.DetailOpen() {
+			if id := a.tasksView.SelectedQueueID(); id != "" {
+				a.statusHint = "Reading the round…"
+				return a, a.readTaskRoundDiff(id)
+			}
+			return a, nil
+		}
 		if a.tasksView != nil {
 			before := a.tasksView.SelectedQueueID()
 			a.tasksView.HandleKey(msg.String())

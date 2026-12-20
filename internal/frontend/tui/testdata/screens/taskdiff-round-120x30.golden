@@ -1,0 +1,30 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > Task diff                                                 Permission alerts need `aimux remote hooks install`
+ ❯ j/k nav  Enter open  Esc back
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ task/t-0000000000000348 · what round 2 changed: 6d909dc84630..81d26d9faca3 · 1 file
+ round 1's findings, which this fix answers, are about the commit before it: listed apart
+  M  a.go
+  Findings on no line of the change (2)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k:nav  Enter:open  Esc:back

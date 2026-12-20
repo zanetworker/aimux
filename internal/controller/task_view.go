@@ -45,6 +45,7 @@ type TaskRound struct {
 	N       int
 	Fix     TaskStep
 	Review  *TaskStep
+	Read    string // the commit the round's review read; "" before it is reviewed, or when it recorded none
 	Verdict string // ReviewVerdictWord's word
 	Counts  [4]int // findings by severity, P0 to P3
 }
@@ -115,7 +116,7 @@ func TaskView(t task.Task, history []store.AttemptRecord, reviews []store.Review
 		ra := byID[r.Attempt]
 		fix, _ := lastFix(ra.Generation)
 		rs := step(ra)
-		round := TaskRound{N: r.Round, Fix: step(fix), Review: &rs, Verdict: ReviewVerdictWord(string(r.Verdict))}
+		round := TaskRound{N: r.Round, Fix: step(fix), Review: &rs, Read: r.Head, Verdict: ReviewVerdictWord(string(r.Verdict))}
 		for _, f := range r.Findings {
 			if i := severityIndex(f.Severity); i >= 0 {
 				round.Counts[i]++
@@ -157,9 +158,10 @@ func TaskView(t task.Task, history []store.AttemptRecord, reviews []store.Review
 
 	if branch.Exists {
 		v.Read = append(v.Read, TaskCommand{"The whole change", fmt.Sprintf("%s diff origin/main...%s", git, ref)})
-		if n := len(v.Rounds); n >= 2 && v.Rounds[n-2].Fix.Commit != "" && v.Rounds[n-1].Fix.Commit != "" {
+		// From what the review before the round read (the branch can move after a fix), to the round's fix.
+		if n := len(v.Rounds); n >= 2 && v.Rounds[n-2].Read != "" && v.Rounds[n-1].Fix.Commit != "" {
 			v.Read = append(v.Read, TaskCommand{fmt.Sprintf("What round %d changed", v.Rounds[n-1].N),
-				fmt.Sprintf("%s diff %s..%s", git, v.Rounds[n-2].Fix.Commit, v.Rounds[n-1].Fix.Commit)})
+				fmt.Sprintf("%s diff %s..%s", git, v.Rounds[n-2].Read, v.Rounds[n-1].Fix.Commit)})
 		}
 	}
 	if n := len(v.Rounds); n > 0 {

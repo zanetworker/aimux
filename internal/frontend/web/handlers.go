@@ -1509,17 +1509,17 @@ func (s *Server) handleQueueTask(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleQueueTaskDiff serves a task's change with its review's findings; ?file= one file's patch with the findings
-// placed at their lines. 404 for an unknown task.
+// handleQueueTaskDiff serves a task's change with its review's findings, ?round=1 what its last fix changed since
+// the review before it; ?file= one file's patch with the findings placed at their lines. 404 for an unknown task.
 func (s *Server) handleQueueTaskDiff(w http.ResponseWriter, r *http.Request) {
-	id, file := r.PathValue("id"), r.URL.Query().Get("file")
+	id, file, round := r.PathValue("id"), r.URL.Query().Get("file"), r.URL.Query().Get("round") == "1"
 	read := s.machine.TaskDiff
 	if read == nil {
 		writeMachine[any](w, r, "a task's change", nil)
 		return
 	}
 	writeMachine(w, r, "the task's change", func(ctx context.Context) (any, error) {
-		doc, err := read(ctx, id, file)
+		doc, err := read(ctx, id, file, round)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, notFound{err}
 		}

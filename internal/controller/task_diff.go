@@ -19,6 +19,7 @@ const maxPatch = 512 << 10
 // finding is in Unplaced, as are those on no file of the change.
 type TaskDiff struct {
 	ID       string         `json:"id"`
+	Round    int            `json:"round,omitempty"` // a round's change (ReadTaskRoundDiff), not the whole branch
 	Base     string         `json:"base"`
 	Head     string         `json:"head"`
 	Placed   bool           `json:"placed"`
@@ -78,6 +79,76 @@ func ReadTaskDiff(ctx context.Context, home string, place TaskPlace, id string) 
 		d.Files[i].Findings = append(d.Files[i].Findings, f)
 	}
 	return d, nil
+}
+
+// ReadTaskRoundDiff reads what task id's last fix changed since the review before it read the branch: from the
+// commit that review read to the fix's commit. That review's findings are about the commit before, so their lines
+// are not this diff's: they are listed apart, as what the round answers.
+func ReadTaskRoundDiff(ctx context.Context, home string, place TaskPlace, id string) (TaskDiff, error) {
+	v, err := ReadTaskScreenAt(ctx, home, place, id, false)
+	if err != nil {
+		return TaskDiff{}, err
+	}
+	clone := place.of(v.Task)
+	if clone == "" {
+		return TaskDiff{}, errNoTaskClone
+	}
+	n := len(v.Rounds)
+	if n < 2 {
+		return TaskDiff{}, errors.New("there has been no fix since a review read the branch, so there is no round to show; d shows the whole change")
+	}
+	last, before := v.Rounds[n-1], v.Rounds[n-2]
+	if before.Read == "" || last.Fix.Commit == "" {
+		return TaskDiff{}, fmt.Errorf("round %d's review or round %d's fix recorded no commit, so what the round changed is not known; d shows the whole change", before.N, last.N)
+	}
+	d := TaskDiff{ID: id, Round: last.N, Base: before.Read, Head: last.Fix.Commit}
+	// The findings the round answers are the review before it's, whatever the round's own review found since.
+	answered, err := roundFindings(ctx, home, id, before.N)
+	if err != nil {
+		return TaskDiff{}, err
+	}
+	d.Unplaced = answered
+	files, err := diff.FilesRange(clone, d.Base, d.Head)
+	if err != nil {
+		return TaskDiff{}, err
+	}
+	for _, f := range files {
+		d.Files = append(d.Files, TaskDiffFile{Path: f.Path, Status: f.Status})
+	}
+	d.Note = answeredNote(before.N, len(answered))
+	return d, nil
+}
+
+// answeredNote says why a round's findings are listed apart: they are round n's, about the commit before the fix.
+// None when that review found nothing.
+func answeredNote(n, findings int) string {
+	if findings == 0 {
+		return ""
+	}
+	return fmt.Sprintf("round %d's findings, which this fix answers, are about the commit before it: listed apart", n)
+}
+
+// roundFindings are the findings of task id's review of round n, from the store under home.
+func roundFindings(ctx context.Context, home, id string, n int) ([]TaskFinding, error) {
+	st, ok, err := openTasks(home)
+	if err != nil || !ok {
+		return nil, err
+	}
+	defer func() { _ = st.Close() }()
+	reviews, err := st.Reviews(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var out []TaskFinding
+	for _, r := range reviews {
+		if r.Round != n {
+			continue
+		}
+		for _, f := range r.Findings {
+			out = append(out, TaskFinding{Finding: f})
+		}
+	}
+	return out, nil
 }
 
 // PatchFindingLine is one line of a file's patch, with the findings on it.

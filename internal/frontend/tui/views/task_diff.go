@@ -207,6 +207,9 @@ func (v *TaskDiffView) View() string {
 // title is the view's first lines: what is compared, and why the findings are not placed when they are not.
 func (v *TaskDiffView) title() string {
 	head := fmt.Sprintf(" task/%s · %s..%s · %s", v.d.ID, short12(v.d.Base), short12(v.d.Head), countOf(len(v.d.Files), "file", "files"))
+	if v.d.Round > 0 {
+		head = fmt.Sprintf(" task/%s · what round %d changed: %s..%s · %s", v.d.ID, v.d.Round, short12(v.d.Base), short12(v.d.Head), countOf(len(v.d.Files), "file", "files"))
+	}
 	if v.mode == diffFile {
 		head = " " + printableLine(v.patch.Path) + " · " + countOf(len(v.fileFindings()), "finding", "findings")
 		if n := len(v.patch.Unplaced); n > 0 {

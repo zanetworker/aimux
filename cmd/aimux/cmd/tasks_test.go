@@ -971,7 +971,7 @@ func TestTaskDiffReader(t *testing.T) {
 	}
 	_ = st.Close()
 	read := taskDiffReader(env)
-	if _, err := read(ctx, tk.ID, ""); err == nil || !strings.Contains(err.Error(), "not in this clone") {
+	if _, err := read(ctx, tk.ID, "", false); err == nil || !strings.Contains(err.Error(), "not in this clone") {
 		t.Errorf("a task with no branch yet: %v", err)
 	}
 	clone := env.Cwd
@@ -982,16 +982,19 @@ func TestTaskDiffReader(t *testing.T) {
 	tasksGit(t, clone, "commit", "-qam", "fix")
 	tasksGit(t, clone, "checkout", "-q", "main")
 	tasksGit(t, clone, "fetch", "-q", "origin")
-	doc, err := read(ctx, tk.ID, "")
+	doc, err := read(ctx, tk.ID, "", false)
 	d, ok := doc.(controller.TaskDiff)
 	if err != nil || !ok || len(d.Files) != 1 || d.Files[0].Path != "app.go" {
 		t.Fatalf("the change: %+v, %v", doc, err)
 	}
-	doc, err = read(ctx, tk.ID, "app.go")
+	doc, err = read(ctx, tk.ID, "app.go", false)
 	if p, ok := doc.(controller.TaskFilePatch); err != nil || !ok || p.Path != "app.go" || len(p.Lines) == 0 {
 		t.Errorf("one file: %+v, %v", doc, err)
 	}
-	if _, err := read(ctx, "t-nope", ""); !errors.Is(err, store.ErrNotFound) {
+	if _, err := read(ctx, tk.ID, "", true); err == nil || !strings.Contains(err.Error(), "no fix since") {
+		t.Errorf("a round of a task with no review: %v", err)
+	}
+	if _, err := read(ctx, "t-nope", "", false); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("an unknown task: %v, want store.ErrNotFound", err)
 	}
 }

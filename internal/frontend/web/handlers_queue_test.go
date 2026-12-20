@@ -78,8 +78,9 @@ func TestHandleQueueTaskDiff(t *testing.T) {
 	}
 	s := NewServer(0)
 	var gotID, gotFile string
-	s.SetMachineReaders(MachineReaders{TaskDiff: func(_ context.Context, id, file string) (any, error) {
-		gotID, gotFile = id, file
+	var gotRound bool
+	s.SetMachineReaders(MachineReaders{TaskDiff: func(_ context.Context, id, file string, round bool) (any, error) {
+		gotID, gotFile, gotRound = id, file, round
 		if id != "t-1" {
 			return nil, fmt.Errorf("%w: no task %s", store.ErrNotFound, id)
 		}
@@ -90,6 +91,12 @@ func TestHandleQueueTaskDiff(t *testing.T) {
 	}
 	if code, _ := serve(s, "/api/queue/tasks/t-1/diff?file=internal%2Fa%20b.go"); code != http.StatusOK || gotFile != "internal/a b.go" {
 		t.Errorf("one file: %d, asked for %q", code, gotFile)
+	}
+	if code, _ := serve(s, "/api/queue/tasks/t-1/diff?round=1&file=a.go"); code != http.StatusOK || !gotRound || gotFile != "a.go" {
+		t.Errorf("a round's file: %d, round %v, file %q", code, gotRound, gotFile)
+	}
+	if _, _ = serve(s, "/api/queue/tasks/t-1/diff"); gotRound {
+		t.Error("the whole change was asked for as a round")
 	}
 	if code, _ := serve(s, "/api/queue/tasks/t-nope/diff"); code != http.StatusNotFound {
 		t.Errorf("an unknown task: %d, want 404", code)
