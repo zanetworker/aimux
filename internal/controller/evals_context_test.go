@@ -121,3 +121,36 @@ func TestTranscriptOpener(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// The owner's correction is matched to one of the owner's own turns whose words match it; a system notification
+// with the same words, or no match at all, leaves the recorded words and no follow-up.
+func TestReadCorrectionContext_SaidTurn(t *testing.T) {
+	projects := t.TempDir()
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, t.TempDir())
+	c := contextCorrection(ptr("2"))
+	system := strings.Replace(contextTranscript, `"promptSource":"typed","timestamp":"2026-12-19T10:02:00Z"`, `"promptSource":"system","timestamp":"2026-12-19T10:02:00Z"`, 1)
+	writeContextTranscript(t, projects, "-x-aimux", c.SessionID, system)
+	if got := ReadCorrectionContext(c, open); got.YouSaid != c.Said.Text || got.Then != "" {
+		t.Errorf("a system message was taken for the owner's words: said %q then %q", got.YouSaid, got.Then)
+	}
+	c.Said.Text = "words that appear nowhere in the transcript"
+	writeContextTranscript(t, projects, "-x-aimux", c.SessionID, contextTranscript)
+	if got := ReadCorrectionContext(c, open); got.YouSaid != c.Said.Text || got.Then != "" || !got.Found {
+		t.Errorf("no match: said %q then %q found %v; want the recorded words, no follow-up", got.YouSaid, got.Then, got.Found)
+	}
+}
+
+// When the corrected answer does not hold the part the detector recorded (a tool call, say), the excerpt is kept.
+func TestReadCorrectionContext_KeepsExcerpt(t *testing.T) {
+	projects := t.TempDir()
+	open := TranscriptOpener([]harness.SessionStore{&provider.Claude{ProjectsDir: projects}}, t.TempDir())
+	c := contextCorrection(ptr("2"))
+	writeContextTranscript(t, projects, "-x-aimux", c.SessionID, contextTranscript)
+	if got := ReadCorrectionContext(c, open); got.Excerpt != "" {
+		t.Errorf("the answer holds the excerpt, yet it is repeated: %q", got.Excerpt)
+	}
+	c.WrongResponse.Excerpt = "Read: /x/b.md"
+	if got := ReadCorrectionContext(c, open); got.Excerpt != "Read: /x/b.md" {
+		t.Errorf("excerpt %q, want the tool call kept", got.Excerpt)
+	}
+}

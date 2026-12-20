@@ -19,6 +19,10 @@ func (v *EvalsView) StartReading() (string, bool) {
 	return v.items[v.row].CaseKey, true
 }
 
+// AdvancePast asks the view to move past the correction with this key when the list is next read, if it is still on
+// the row then (a keep leaves it listed; a retype takes it out of the pattern, and the next one is already there).
+func (v *EvalsView) AdvancePast(key string) { v.advance = key }
+
 // Reading says whether a correction is open to read.
 func (v *EvalsView) Reading() bool { return v.reading }
 
@@ -64,12 +68,20 @@ func (v *EvalsView) readingLines() []string {
 	if c.FailureType != nil {
 		ft = *c.FailureType
 	}
+	label := ft
+	if c.Kind == evals.KindPreference {
+		label = "preference"
+	}
+	proposed := ""
+	if v.reviews[c.CaseKey].By == "sort" {
+		proposed = systemWarnStyle.Render(" (proposed)")
+	}
 	width := max(30, v.width)
 	if v.width == 0 {
 		width = 100
 	}
-	head := fmt.Sprintf("%s · %d of %d · %s · %s", plain(ft), v.row+1, len(v.items), c.CapturedAt.Local().Format("Jan 02 15:04"), plain(c.Project))
-	top := []string{healthTitleStyle.Render(head) + "  " + statusStyled(v.status(c))}
+	head := fmt.Sprintf("%s · %d of %d · %s · %s", plain(label), v.row+1, len(v.items), c.CapturedAt.Local().Format("Jan 02 15:04"), plain(c.Project))
+	top := []string{healthTitleStyle.Render(head) + proposed + "  " + statusStyled(v.status(c))}
 	ctx := controller.CorrectionContext{Asked: c.Request, Answer: c.WrongResponse.Excerpt, YouSaid: c.Said.Text}
 	note := "Reading the transcript..."
 	if v.ctx != nil {
@@ -94,6 +106,10 @@ func (v *EvalsView) readingLines() []string {
 	body = append(body, wrapPlain(controller.SaidText(ctx.Asked), width-2)...)
 	body = append(body, "", section(answered))
 	body = append(body, markdownWrapped(ctx.Answer, width-2)...)
+	if ctx.Excerpt != "" {
+		body = append(body, "", section("THE PART THE DETECTOR PICKED"))
+		body = append(body, wrapPlain(ctx.Excerpt, width-2)...)
+	}
 	body = append(body, "", section("YOU SAID"))
 	body = append(body, wrapPlain(controller.SaidText(ctx.YouSaid), width-2)...)
 	if ctx.Then != "" {
@@ -138,6 +154,7 @@ func markdownWrapped(text string, width int) []string {
 			lines = append(lines, l)
 			continue
 		}
+		l = strings.TrimRight(l, " \t") // trailing spaces (a hard break, padding) would read as an indent to the renderer
 		if fence || strings.HasPrefix(t, "|") || lipgloss.Width(l) <= width {
 			lines = append(lines, l)
 			continue

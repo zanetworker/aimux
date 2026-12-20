@@ -591,3 +591,12 @@ func TestWriteReviewItem(t *testing.T) {
 		t.Errorf("without context:\n%s", b.String())
 	}
 }
+
+// Tool names from a transcript are printed plain, with no terminal controls.
+func TestWriteReviewItem_PlainTools(t *testing.T) {
+	var b strings.Builder
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Found: true, Turn: 2, Tools: []string{"Bash\x1b[31m"}, Answer: "a"})
+	if strings.Contains(b.String(), "\x1b") {
+		t.Errorf("a terminal control was printed: %q", b.String())
+	}
+}

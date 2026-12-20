@@ -452,3 +452,67 @@ func TestEvalsView_ReadingKeepsLines(t *testing.T) {
 		}
 	}
 }
+
+// Reading, a decision is about the correction on screen only, whatever was marked in the list; when the list is
+// read again and another correction takes the row, the old context and scroll go.
+func TestEvalsView_ReadingTargetsAndRefresh(t *testing.T) {
+	v, items := readingView(t)
+	v.ToggleMark() // marks items[0]
+	v.Move(1)
+	key, _ := v.StartReading()
+	if got := v.Targets(); len(got) != 1 || got[0] != key || key != items[1].CaseKey {
+		t.Errorf("targets %v while reading %s; want that one alone", got, key)
+	}
+	v.SetContext(key, controller.CorrectionContext{Found: true, Asked: "q", Answer: "OLD ANSWER", YouSaid: "s"})
+	v.ScrollDetail(4)
+	// The queue drops the decided one: items[2] takes its row.
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{items[0], items[2]}}, nil)
+	if strings.Contains(v.View(), "OLD ANSWER") || v.DetailOffset() != 0 {
+		t.Errorf("the previous correction's context survived the refresh (offset %d)", v.DetailOffset())
+	}
+	if k, need := v.NeedsContext(); !need || k != items[2].CaseKey {
+		t.Errorf("needs context for %q (%v), want %q", k, need, items[2].CaseKey)
+	}
+}
+
+// After a decision while reading a pattern, the view moves past the decided correction only if it is still on the
+// row once the list is read again (a retype takes it out of the pattern, and the next one is already there).
+func TestEvalsView_AdvancePastDecided(t *testing.T) {
+	v, items := readingView(t)
+	key, _ := v.StartReading()
+	v.AdvancePast(key)
+	v.SetCorrections(controller.CorrectionList{Items: items}, nil) // kept: still listed
+	if v.ReadingKey() != items[1].CaseKey {
+		t.Errorf("after a keep: reading %q, want the next", v.ReadingKey())
+	}
+	v.AdvancePast(v.ReadingKey())
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{items[0], items[2]}}, nil) // retyped: gone
+	if v.ReadingKey() != items[2].CaseKey {
+		t.Errorf("after a retype: reading %q, want %q, not one further", v.ReadingKey(), items[2].CaseKey)
+	}
+}
+
+// The reading header keeps the labels the list shows: a preference, and a type sort proposed.
+func TestEvalsView_ReadingLabels(t *testing.T) {
+	v, items := readingView(t)
+	pref := items[0]
+	pref.Kind = evals.KindPreference
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{pref, items[1]}},
+		map[string]evals.Review{items[1].CaseKey: {By: "sort"}})
+	v.StartReading()
+	if !strings.Contains(v.View(), "preference") {
+		t.Errorf("no preference label:\n%s", v.View())
+	}
+	v.Move(1)
+	if !strings.Contains(v.View(), "(proposed)") {
+		t.Errorf("no proposed label:\n%s", v.View())
+	}
+}
+
+// A Markdown hard line break (two trailing spaces) does not repeat text.
+func TestMarkdownWrapped_HardBreak(t *testing.T) {
+	got := strings.Join(markdownWrapped("first line  \nsecond line", 100), "\n")
+	if strings.Count(got, "first") != 1 || strings.Count(got, "second") != 1 {
+		t.Errorf("text repeated: %q", got)
+	}
+}

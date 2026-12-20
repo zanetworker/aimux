@@ -29,6 +29,9 @@ type CorrectionContext struct {
 	Tools   []string `json:"tools,omitempty"`
 	YouSaid string   `json:"you_said"`
 	Then    string   `json:"then,omitempty"`
+	// Excerpt is the part of the answer the detector recorded, kept when the answer read from the transcript does
+	// not hold it (a tool call, say).
+	Excerpt string `json:"excerpt,omitempty"`
 }
 
 // sessionIDPattern is the shape of a session id a transcript may be opened by: no path separators or wildcards.
@@ -90,6 +93,9 @@ func ReadCorrectionContext(c evals.Correction, open func(session string) (io.Rea
 	wrong := turns[n-1]
 	out.Found, out.Missing, out.Turn = true, "", n
 	out.Asked, out.Answer, out.Tools = wrong.User, strings.Join(wrong.Replies, "\n\n"), toolCounts(wrong.Tools)
+	if ex := normalized(c.WrongResponse.Excerpt); ex != "" && !strings.Contains(normalized(out.Answer), strings.TrimSuffix(ex, "...")) {
+		out.Excerpt = c.WrongResponse.Excerpt
+	}
 	if said, ok := saidTurn(turns, n, c.Said.Text); ok {
 		out.YouSaid = said.User
 		then := strings.Join(said.Replies, "\n\n")
@@ -101,23 +107,27 @@ func ReadCorrectionContext(c evals.Correction, open func(session string) (io.Rea
 	return out
 }
 
-// saidTurn is the turn after n where the owner made the correction: the first whose words begin like it, else the
-// turn right after n.
+// saidTurn is the owner's turn after n where the correction was made: the first of the owner's own turns whose words
+// hold the recorded correction's start. No match leaves the recorded words, with no follow-up: a guess could put
+// someone else's words, or a system message, in the owner's mouth.
 func saidTurn(turns []evals.Turn, n int, said string) (evals.Turn, bool) {
-	head := []rune(strings.Join(strings.Fields(said), " "))
+	head := []rune(normalized(said))
 	if len(head) > 40 {
 		head = head[:40]
 	}
+	if len(head) == 0 {
+		return evals.Turn{}, false
+	}
 	for _, t := range turns[n:] {
-		if len(head) > 0 && strings.Contains(strings.Join(strings.Fields(t.User), " "), string(head)) {
+		if t.Owner && strings.Contains(normalized(t.User), string(head)) {
 			return t, true
 		}
 	}
-	if n < len(turns) {
-		return turns[n], true
-	}
 	return evals.Turn{}, false
 }
+
+// normalized is text with its runs of white space made single spaces.
+func normalized(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // toolCounts names the tools a turn used, in the order first used, each with how many times when more than once.
 func toolCounts(tools []string) []string {

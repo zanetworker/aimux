@@ -185,7 +185,7 @@ func (a App) evalsMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Reading a pattern, a decided correction stays in the list, so the next one is opened; the queue drops it
 		// by itself.
 		if a.evalsView.Reading() && a.evalsView.Level() == views.EvalsPattern {
-			a.evalsView.Move(1)
+			a.evalsView.AdvancePast(a.evalsView.ReadingKey())
 		}
 		return a, a.readEvals()
 	}

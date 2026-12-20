@@ -51,6 +51,7 @@ type EvalsView struct {
 	reading bool                          // the selected correction is open to read, full screen
 	ctx     *controller.CorrectionContext // its context, once read
 	ctxKey  string                        // the correction the context was read for
+	advance string                        // a correction just decided while reading: move past it once the list is read again
 }
 
 // NewEvalsView starts on the patterns, window 30d, waiting for a reading.
@@ -123,6 +124,13 @@ func (v *EvalsView) SetCorrections(list controller.CorrectionList, reviews map[s
 		}
 	}
 	v.row = min(v.row, max(len(v.items)-1, 0))
+	if v.advance != "" && v.row < len(v.items) && v.items[v.row].CaseKey == v.advance && v.row+1 < len(v.items) {
+		v.row++
+	}
+	v.advance = ""
+	if v.row >= len(v.items) || v.items[v.row].CaseKey != selected {
+		v.ctx, v.ctxKey, v.detail = nil, "", 0 // another correction took the row
+	}
 	for k := range v.marked {
 		if !v.has(k) {
 			delete(v.marked, k)
@@ -179,6 +187,9 @@ func (v *EvalsView) ClearMarks() { v.marked = map[string]bool{} }
 
 // Targets is what a decision applies to: the marked corrections, in list order, else the selected one.
 func (v *EvalsView) Targets() []string {
+	if key := v.ReadingKey(); key != "" {
+		return []string{key} // reading, a decision is about the correction on screen only
+	}
 	var out []string
 	for _, c := range v.items {
 		if v.marked[c.CaseKey] {

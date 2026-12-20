@@ -714,12 +714,16 @@ func writeReviewItem(w io.Writer, i, n int, c evals.Correction, ctx controller.C
 		answered += fmt.Sprintf(" · turn %d", ctx.Turn)
 	}
 	if len(ctx.Tools) > 0 {
-		answered += " · " + strings.Join(ctx.Tools, ", ")
+		answered += " · " + plainText(strings.Join(ctx.Tools, ", "))
 	}
 	b.WriteString("── YOU ASKED\n")
 	lines(controller.SaidText(ctx.Asked), 0)
 	b.WriteString(answered + "\n")
 	lines(ctx.Answer, reviewAnswerLines)
+	if ctx.Excerpt != "" {
+		b.WriteString("── THE PART THE DETECTOR PICKED\n")
+		lines(ctx.Excerpt, 0)
+	}
 	b.WriteString("── YOU SAID\n")
 	lines(controller.SaidText(ctx.YouSaid), 0)
 	if ctx.Then != "" {
