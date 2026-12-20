@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,5 +174,20 @@ func TestSortUntyped_KindOnlyReviewAndNoLimit(t *testing.T) {
 	r, err := SortUntyped(t.Context(), SortOptions{Store: store, Model: client, ModelName: "sonnet", Batch: 5, Limit: 0, Now: func() time.Time { return now }})
 	if err != nil || r.Read != 2 || r.Sorted != 2 {
 		t.Errorf("report %+v, %v; want both sorted", r, err)
+	}
+}
+
+// When the proxy check before a call fails, the run stops and nothing is sent.
+func TestSortUntyped_StopsWhenTheCheckFails(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store := patternStore(t)
+	if _, err := store.AppendCorrections([]evals.Correction{corr("a", "", evals.KindError, now)}); err != nil {
+		t.Fatal(err)
+	}
+	client, calls := sorterScript(t, "NULL")
+	_, err := SortUntyped(t.Context(), SortOptions{Store: store, Model: client, ModelName: "sonnet", Batch: 5, Limit: 5, Now: func() time.Time { return now },
+		BeforeCall: func(context.Context) error { return errors.New("not the model proxy") }})
+	if data, _ := os.ReadFile(calls); err == nil || !strings.Contains(err.Error(), "not the model proxy") || len(data) != 0 { // #nosec G304 -- the test's own file
+		t.Errorf("err %v, calls %q; want stopped before any call", err, data)
 	}
 }

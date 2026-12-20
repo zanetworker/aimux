@@ -150,3 +150,23 @@ func TestStore_SortSkippedBadFile(t *testing.T) {
 		t.Error("a broken skip file was overwritten")
 	}
 }
+
+// A torn last line (a crash mid-write) gets its line break before AppendReviewIf writes, so both lines read back.
+func TestStore_AppendReviewIfAfterATornLine(t *testing.T) {
+	s := Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	key := CaseKey("s1", "1", 0)
+	if err := s.AppendReview(review(key, VerdictKeep, at)); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := os.OpenFile(filepath.Join(s.Dir, "reviews.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600) // #nosec G304 -- the test's own file
+	_, _ = f.WriteString(`{"schema":"review/v1","torn`)
+	_ = f.Close()
+	if wrote, err := s.AppendReviewIf(review(key, VerdictDrop, at.Add(time.Minute)), func(map[string]Review) bool { return true }); err != nil || !wrote {
+		t.Fatal(wrote, err)
+	}
+	got, problems, _ := s.Reviews()
+	if len(got) != 2 || len(problems) != 1 || got[1].Verdict != VerdictDrop {
+		t.Errorf("got %+v, problems %q; want the new line whole after the torn one", got, problems)
+	}
+}
