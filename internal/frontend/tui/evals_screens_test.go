@@ -233,3 +233,16 @@ func TestEvals_QueueMarksProposals(t *testing.T) {
 	}
 	t.Errorf("no proposal marked in the queue:\n%s", h.screen())
 }
+
+// E is discoverable: the agent list's hint and the help overlay both name it.
+func TestEvals_KeyIsDiscoverable(t *testing.T) {
+	h := newHarness(t, 240, 40)
+	h.refresh(fixtureSessions(time.Now())...)
+	if !strings.Contains(h.screen(), "E evals") {
+		t.Errorf("the agent list's hint does not name E:\n%s", h.screen())
+	}
+	h.settle(h.press("?"))
+	if !strings.Contains(h.screen(), "Evals:") {
+		t.Errorf("the help overlay does not name E:\n%s", h.screen())
+	}
+}
