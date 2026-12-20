@@ -103,7 +103,10 @@ type MachineReaders struct {
 	// TaskDiff is a task's change with its findings (controller.ReadTaskDiff), or with round what its last fix
 	// changed since the review before it (ReadTaskRoundDiff); with a file, one file of it with its findings placed
 	// (ReadTaskFilePatch); store.ErrNotFound for an unknown task.
-	TaskDiff    func(ctx context.Context, id, file string, round bool) (any, error)
+	TaskDiff func(ctx context.Context, id, file string, round bool) (any, error)
+	// TaskAction does what aimux tasks retry (kind "retry", with abandoned --abandoned) or drop (kind "drop") does,
+	// returning controller.TaskActionResult; a controller.TaskRefusal when the task's state does not allow it.
+	TaskAction  func(ctx context.Context, id, kind string, abandoned bool) (any, error)
 	ProxyDoctor func(context.Context) (controller.ProxyReport, error)
 	// Engines is the document `aimux engine list --json` prints: engines, roles and subagent definitions.
 	Engines func(context.Context) (any, error)
@@ -321,6 +324,8 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/queue/tasks", s.handleQueueTasks)
 	mux.HandleFunc("GET /api/queue/tasks/{id}", s.handleQueueTask)
 	mux.HandleFunc("GET /api/queue/tasks/{id}/diff", s.handleQueueTaskDiff)
+	mux.HandleFunc("POST /api/queue/tasks/{id}/retry", s.handleQueueTaskRetry)
+	mux.HandleFunc("POST /api/queue/tasks/{id}/drop", s.handleQueueTaskDrop)
 	mux.HandleFunc("GET /api/budgets", s.handleBudgets)
 	mux.HandleFunc("GET /api/models", s.handleModels)
 	mux.HandleFunc("GET /api/agents", s.handleAgents)

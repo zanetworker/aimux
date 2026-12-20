@@ -198,6 +198,27 @@ func taskDiffReader(env tasksEnv) func(ctx context.Context, id, file string, rou
 	}
 }
 
+// TaskActionReader does what aimux tasks retry (kind "retry", abandoned as --abandoned) and drop (kind "drop") do,
+// for the dashboard, in the clone cwd is in.
+func TaskActionReader(home, cwd string) func(ctx context.Context, id, kind string, abandoned bool) (any, error) {
+	env := defaultTasksEnv()
+	env.Home, env.Cwd = home, cwd
+	return taskActionReader(env)
+}
+
+func taskActionReader(env tasksEnv) func(ctx context.Context, id, kind string, abandoned bool) (any, error) {
+	return func(ctx context.Context, id, kind string, abandoned bool) (any, error) {
+		place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin)
+		switch kind {
+		case "retry":
+			return controller.RetryTask(ctx, env.Home, place, id, abandoned)
+		case "drop":
+			return controller.DropTask(ctx, env.Home, place, id)
+		}
+		return nil, fmt.Errorf("no action %q on a task: retry or drop", kind)
+	}
+}
+
 func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) error {
 	if !homeOK(env) {
 		return errNoHome
@@ -688,64 +709,29 @@ of its session's process group, still runs.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx, out, id := c.Context(), c.OutOrStdout(), args[0]
-			st, err := openTaskStore(env)
-			if err != nil {
-				return err
+			if !homeOK(env) {
+				return errNoHome
 			}
-			defer func() { _ = st.Close() }()
-			v, err := readTaskScreen(ctx, env, st, id, false)
+			place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin)
+			r, err := controller.RetryTask(ctx, env.Home, place, id, abandoned)
 			if errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("no task %s; see: aimux tasks", id)
 			}
 			if err != nil {
 				return err
 			}
-			if abandoned && v.Task.Status != task.StatusClaimed {
-				return fmt.Errorf("%s is not running (it is %s); --abandoned only releases a running task. See it with: aimux tasks get %s", id, controller.TaskStatusWord(v.Task.Status), id)
-			}
-			switch v.Task.Status {
-			case task.StatusApproved:
-				if !v.Moved {
-					return fmt.Errorf("%s is approved at the commit its branch is at; nothing to retry", id)
-				}
-			case task.StatusPending:
-				return fmt.Errorf("%s is already waiting for a fix; run it with: aimux tasks start", id)
-			case task.StatusInProgress:
-				return fmt.Errorf("%s is already waiting for a review; run it with: aimux tasks start", id)
-			case task.StatusClaimed:
-				// Running, as far as aimux can tell: only the owner can say nothing of it runs any more.
-				if !abandoned {
-					return fmt.Errorf("%s is running; see it with: aimux tasks get %s. If its runner was killed and nothing of it still runs: aimux tasks retry --abandoned %s", id, id, id)
-				}
-				released, err := st.ReleaseAbandoned(ctx, id, controller.AttemptAlive)
-				if err != nil {
-					return err
-				}
-				if !released {
-					return fmt.Errorf("%s still runs (its runner or its agent session is running); see it with: aimux tasks get %s", id, id)
-				}
-				now := controller.TaskStatusWord(statusOf(ctx, st, id))
-				if jsonOutput {
-					return json.NewEncoder(out).Encode(map[string]string{"id": id, "status": now, "released": "its runner went away"})
-				}
-				_, err = fmt.Fprintf(out, "%s is released: its runner went away before it ended. It is %s again: aimux tasks start\n", id, now)
-				return err
-			case task.StatusCompleted, task.StatusDead:
-				return fmt.Errorf("%s is %s; nothing to retry", id, controller.TaskStatusWord(v.Task.Status))
-			}
-			if v.Task.Status == task.StatusApproved {
-				err = st.ReviewAgain(ctx, id)
-			} else {
-				err = st.Retry(ctx, id)
-			}
-			if err != nil {
-				return err
-			}
-			now := controller.TaskStatusWord(statusOf(ctx, st, id))
 			if jsonOutput {
-				return json.NewEncoder(out).Encode(map[string]string{"id": id, "status": now})
+				doc := map[string]string{"id": id, "status": r.Status}
+				if r.Released {
+					doc["released"] = "its runner went away"
+				}
+				return json.NewEncoder(out).Encode(doc)
 			}
-			_, err = fmt.Fprintf(out, "%s is %s again; run it with: aimux tasks start\n", id, now)
+			if r.Released {
+				_, err = fmt.Fprintf(out, "%s is released: its runner went away before it ended. It is %s again: aimux tasks start\n", id, r.Status)
+				return err
+			}
+			_, err = fmt.Fprintf(out, "%s is %s again; run it with: aimux tasks start\n", id, r.Status)
 			return err
 		},
 	}
@@ -763,12 +749,12 @@ its branch is kept, so any work on it can still be read or merged by hand. A tas
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx, out, id := c.Context(), c.OutOrStdout(), args[0]
-			st, err := openTaskStore(env)
-			if err != nil {
-				return err
+			if !homeOK(env) {
+				return errNoHome
 			}
-			defer func() { _ = st.Close() }()
-			switch err := st.Drop(ctx, id); {
+			place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin)
+			r, err := controller.DropTask(ctx, env.Home, place, id)
+			switch {
 			case errors.Is(err, store.ErrNotFound):
 				return fmt.Errorf("no task %s; see: aimux tasks", id)
 			case errors.Is(err, store.ErrStale):
@@ -776,24 +762,10 @@ its branch is kept, so any work on it can still be read or merged by hand. A tas
 			case err != nil:
 				return err
 			}
-			kept := "its branch task/" + id + " is kept"
-			if clone, _, err := cloneAndRepo(ctx, env, env.Cwd); err == nil {
-				_, root := controller.TaskPaths(env.Home, clone)
-				m := &worktree.Manager{Root: root, Clone: clone}
-				// Remove, never a forced one: a worktree holding changes of yours (ignored files too) stays.
-				switch err := m.Remove(ctx, id); {
-				case err == nil:
-					kept = "its worktree is removed; " + kept
-				case errors.Is(err, worktree.ErrDirty):
-					kept = "its worktree is kept, since it holds changes (" + filepath.Join(root, id) + "); " + kept
-				case !errors.Is(err, worktree.ErrNotFound):
-					kept = "its worktree could not be removed (" + err.Error() + "); " + kept
-				}
-			}
 			if jsonOutput {
-				return json.NewEncoder(out).Encode(map[string]string{"id": id, "status": "dropped", "note": kept})
+				return json.NewEncoder(out).Encode(map[string]string{"id": id, "status": r.Status, "note": r.Note})
 			}
-			_, err = fmt.Fprintf(out, "%s is dropped: %s\n", id, kept)
+			_, err = fmt.Fprintf(out, "%s is dropped: %s\n", id, r.Note)
 			return err
 		},
 	}

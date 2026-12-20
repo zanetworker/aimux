@@ -1398,6 +1398,11 @@ func writeMachine[T any](w http.ResponseWriter, r *http.Request, what string, re
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 			return
 		}
+		if errors.As(err, new(conflict)) {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
@@ -1571,6 +1576,37 @@ func (s *Server) handleQueueTaskDiff(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleQueueTaskRetry does what aimux tasks retry does (?abandoned=1: --abandoned): 409 when the task's state
+// does not allow it, 404 for an unknown task.
+func (s *Server) handleQueueTaskRetry(w http.ResponseWriter, r *http.Request) {
+	s.queueTaskAction(w, r, "retry", r.URL.Query().Get("abandoned") == "1")
+}
+
+// handleQueueTaskDrop does what aimux tasks drop does: 409 for a running task, 404 for an unknown one.
+func (s *Server) handleQueueTaskDrop(w http.ResponseWriter, r *http.Request) {
+	s.queueTaskAction(w, r, "drop", false)
+}
+
+func (s *Server) queueTaskAction(w http.ResponseWriter, r *http.Request, kind string, abandoned bool) {
+	act := s.machine.TaskAction
+	if act == nil {
+		writeMachine[any](w, r, "an action on a task", nil)
+		return
+	}
+	id := r.PathValue("id")
+	var refusal *controller.TaskRefusal
+	writeMachine(w, r, "the task", func(ctx context.Context) (any, error) {
+		doc, err := act(ctx, id, kind, abandoned)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			return nil, notFound{err}
+		case errors.As(err, &refusal):
+			return nil, conflict{err}
+		}
+		return doc, err
+	})
+}
+
 // handleBudgets serves each budgeted engine's spend this period (controller.Budgets), as aimux engine list shows it.
 func (s *Server) handleBudgets(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the budgets", s.machine.Budgets)
@@ -1590,3 +1626,6 @@ func (s *Server) handleProfiles(w http.ResponseWriter, _ *http.Request) {
 
 // notFound marks a reader's error as a missing item: writeMachine answers it 404, not 500.
 type notFound struct{ error }
+
+// conflict marks an action the item's state does not allow: writeMachine answers it 409.
+type conflict struct{ error }

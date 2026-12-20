@@ -72,6 +72,14 @@ func (v *TasksView) SelectedQueueID() string {
 	return ""
 }
 
+// SelectedQueueTask is the highlighted queue task, nil on a Kubernetes row or an empty list.
+func (v *TasksView) SelectedQueueTask() *task.Task {
+	if v.cursor >= 0 && v.cursor < len(v.queue) {
+		return &v.queue[v.cursor]
+	}
+	return nil
+}
+
 // SetDetail gives the view a queue task's screen; it shows only while that task is the one selected.
 func (v *TasksView) SetDetail(d controller.TaskDetail) { v.detail = &d }
 

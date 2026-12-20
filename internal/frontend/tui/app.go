@@ -215,7 +215,8 @@ type App struct {
 	// one shown, so an older read never replaces it.
 	taskHome               string
 	queueSeq, queueShown   int
-	detailSeq, detailShown int // the same for the selected task's screen
+	detailSeq, detailShown int         // the same for the selected task's screen
+	taskAction             *taskAction // an action on a queue task waiting for y
 
 	// Plugin system
 	pluginExec       *plugin.Executor
@@ -812,6 +813,9 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case taskDiffMsg:
 		return a.openTaskDiff(msg)
+
+	case taskActionMsg:
+		return a.taskActionDone(msg)
 
 	case taskPatchMsg:
 		return a.openTaskPatch(msg)
@@ -1494,6 +1498,10 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.killConfirm {
 			return a.handleKillConfirm(msg)
 		}
+		if a.taskAction != nil {
+			a.stickyHint = false
+			return a.answerTaskAction(msg)
+		}
 		// Export menu (e key in split view)
 		if a.exportConfirm {
 			a.exportConfirm = false
@@ -1999,6 +2007,9 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case viewTaskDiff:
 		a.taskDiffView.HandleKey(msg.String())
 	case viewTasks:
+		if k := msg.String(); (k == "R" || k == "D") && a.tasksView != nil && !a.tasksView.DetailOpen() {
+			return a.askTaskAction(k)
+		}
 		if msg.String() == "r" && a.tasksView != nil && !a.tasksView.DetailOpen() {
 			if id := a.tasksView.SelectedQueueID(); id != "" {
 				a.statusHint = "Reading the round…"

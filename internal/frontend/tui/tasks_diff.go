@@ -62,6 +62,7 @@ func (a App) openTaskDiff(msg taskDiffMsg) (tea.Model, tea.Cmd) {
 	}
 	a.taskDiffView.SetDiff(msg.diff)
 	a.statusHint = ""
+	a.taskAction = nil // a question asked on the list is not answered on another screen
 	return a.navigateTo(viewTaskDiff, "Task diff")
 }
 

@@ -417,6 +417,7 @@ func createWebServer(port int) *web.Server {
 		TaskList:           cmd.TaskListReader(home, cwd),
 		TaskScreen:         cmd.TaskScreenReader(home, cwd),
 		TaskDiff:           cmd.TaskDiffReader(home, cwd),
+		TaskAction:         cmd.TaskActionReader(home, cwd),
 		ProxyDoctor:        cmd.ProxyDoctorReader(home, version),
 		Models:             cmd.ModelsReader(home),
 		Engines:            cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone
