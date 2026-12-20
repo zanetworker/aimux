@@ -49,7 +49,7 @@ var fakeModels = []string{"default", "opus", "fable", "sonnet", "haiku",
 	"claude-haiku-4-5-20251001", "claude-sonnet-5", "claude-opus-5", "claude-fable-5", "claude-opus-4-8"}
 
 // record appends one request to the record file, if the test asked for one.
-func (a *fakeAgent) record(method string, meta map[string]any, value string) {
+func (a *fakeAgent) record(method string, meta acp.Meta, value string) {
 	path := os.Getenv(fakeRecordEnv)
 	if path == "" {
 		return
@@ -66,7 +66,7 @@ func (a *fakeAgent) record(method string, meta map[string]any, value string) {
 // bindModel starts a session on "opus" and returns its config options. Like
 // claude-agent-acp 0.101.0 it ignores _meta.claudeCode.options.model:
 // only set_config_option changes the model.
-func (a *fakeAgent) bindModel(id acp.SessionId, _ map[string]any) []acp.SessionConfigOption {
+func (a *fakeAgent) bindModel(id acp.SessionId, _ acp.Meta) []acp.SessionConfigOption {
 	model := "opus"
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -127,7 +127,7 @@ func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prompt
 	case "ask":
 		resp, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{
 			SessionId: p.SessionId,
-			ToolCall:  acp.ToolCallUpdate{ToolCallId: "call-1", Title: acp.Ptr("git push")},
+			ToolCall:  acp.ToolCallUpdate{ToolCallId: "call-1", Title: acp.PatchSet("git push")},
 			Options: []acp.PermissionOption{
 				{OptionId: "allow", Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
 				{OptionId: "reject", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
@@ -230,6 +230,10 @@ func (a *fakeAgent) SetSessionConfigOption(_ context.Context, p acp.SetSessionCo
 	a.models[p.ValueId.SessionId] = v
 	return acp.SetSessionConfigOptionResponse{ConfigOptions: a.configOptionsLocked(p.ValueId.SessionId)}, nil
 }
+func (a *fakeAgent) DeleteSession(context.Context, acp.DeleteSessionRequest) (acp.DeleteSessionResponse, error) {
+	return acp.DeleteSessionResponse{}, nil
+}
+
 func (a *fakeAgent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
 	return acp.SetSessionModeResponse{}, nil
 }
@@ -335,7 +339,7 @@ func TestRun_PermissionApproved(t *testing.T) {
 	if got := messageText(t, events); got != "permission: allow" {
 		t.Fatalf("agent saw %q, want permission: allow", got)
 	}
-	if asked.ToolCall.Title == nil || *asked.ToolCall.Title != "git push" {
+	if title, ok := asked.ToolCall.Title.Value(); !ok || title != "git push" {
 		t.Fatalf("approver got %+v", asked.ToolCall)
 	}
 	if !hasKind(events, KindPermission) {

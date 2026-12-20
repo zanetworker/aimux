@@ -34,7 +34,7 @@ type fakeAgent struct {
 	n      int
 }
 
-func (a *fakeAgent) record(method string, meta map[string]any, value string) {
+func (a *fakeAgent) record(method string, meta any, value string) { // _meta, or a test value; recorded as JSON
 	path := os.Getenv(fakeRecordEnv)
 	if path == "" {
 		return
@@ -125,6 +125,10 @@ func (a *fakeAgent) ListSessions(context.Context, acp.ListSessionsRequest) (acp.
 func (a *fakeAgent) ResumeSession(context.Context, acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
 	return acp.ResumeSessionResponse{}, nil
 }
+func (a *fakeAgent) DeleteSession(context.Context, acp.DeleteSessionRequest) (acp.DeleteSessionResponse, error) {
+	return acp.DeleteSessionResponse{}, nil
+}
+
 func (a *fakeAgent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
 	return acp.SetSessionModeResponse{}, nil
 }

@@ -92,6 +92,30 @@ func TestStartWithoutMetaSendsNone(t *testing.T) {
 	}
 }
 
+// A _meta value that cannot be encoded as JSON is refused before the adapter starts, by both
+// StartNew and Start, so no session is created and no adapter process is left behind.
+func TestStartRefusesMetaThatCannotBeEncoded(t *testing.T) {
+	spec, path := recordingSpec(t)
+	spec.Meta = map[string]any{"bad": make(chan int)}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if r, err := StartNew(ctx, spec, nil); err == nil || !strings.Contains(err.Error(), "_meta") {
+		if r != nil {
+			_ = r.Close()
+		}
+		t.Fatalf("StartNew err = %v, want a _meta encoding error", err)
+	}
+	if r, err := Start(ctx, spec, "sess-1", nil); err == nil || !strings.Contains(err.Error(), "_meta") {
+		if r != nil {
+			_ = r.Close()
+		}
+		t.Fatalf("Start err = %v, want a _meta encoding error", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the adapter recorded a call (stat err %v); it should not have started", err)
+	}
+}
+
 func TestRunModelIsWhatTheAgentReports(t *testing.T) {
 	spec := fakeSpec(t)
 	spec.Meta = lockdownMeta("sonnet") // ignored by the adapter
