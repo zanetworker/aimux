@@ -1250,7 +1250,9 @@ func TestRunNext_AReviewOfNoChangeDoesNotRun(t *testing.T) {
 // rule that ignored it: the files ignored when the session starts stay out of its commit, and out of the commit of
 // what a failed session left.
 func TestRunNext_TheOwnersIgnoredFilesStayOutOfTheCommit(t *testing.T) {
-	for _, mode := range []string{"unignore", "unignorecrash"} {
+	// files leaves the rule alone and adds a file (the common case: an ignored folder of the owner's, as .claude);
+	// unignore and unignorecrash take the rule away, then commit or crash.
+	for _, mode := range []string{"files", "unignore", "unignorecrash"} {
 		t.Run(mode, func(t *testing.T) {
 			g, _, fix := reviewRig(t)
 			t.Setenv("FAKE_MODE", "review-changes")
@@ -1267,8 +1269,13 @@ func TestRunNext_TheOwnersIgnoredFilesStayOutOfTheCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("FAKE_MODE", mode)
-			if _, err := g.r.RunNext(context.Background()); err != nil {
+			t.Setenv("FAKE_FILES", "answer.txt")
+			res, err := g.r.RunNext(context.Background())
+			if err != nil {
 				t.Fatal(err)
+			}
+			if mode != "unignorecrash" && res.Reason != store.EndBranchReady {
+				t.Errorf("a fix beside an ignored file of the owner's ended %s: %s", res.Reason, res.Detail)
 			}
 			if tracked := gitRun(t, wt, "ls-tree", "-r", "--name-only", "HEAD"); strings.Contains(tracked, "local.db") {
 				t.Errorf("the owner's ignored file was committed:\n%s", tracked)
@@ -1426,5 +1433,33 @@ func TestRunNext_ASessionItCannotRecordIsStopped(t *testing.T) {
 	// The prompt is held back until the group is recorded: a session nothing can see never gets its work.
 	if b, _ := os.ReadFile(g.args + ".stdin"); len(b) != 0 { // #nosec G304 -- the fake session's own record
 		t.Errorf("the session read its prompt before its group was recorded:\n%s", b)
+	}
+}
+
+// stillIgnored reads each path literally: a name that starts like pathspec magic is that file, and git's
+// answer for it is its own. Outside a repository it is an error, never "none ignored".
+func TestStillIgnored(t *testing.T) {
+	dir := t.TempDir()
+	gitRun(t, dir, "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".claude/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{".claude", ":.claude"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := stillIgnored(context.Background(), dir, []string{".claude/settings.json", ":.claude/server.key", "app.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got[".claude/settings.json"] || got[":.claude/server.key"] || got["app.go"] || len(got) != 1 {
+		t.Errorf("ignored = %v, want only .claude/settings.json", got)
+	}
+	if got, err := stillIgnored(context.Background(), dir, []string{"app.go"}); err != nil || len(got) != 0 {
+		t.Errorf("none ignored: %v, %v", got, err)
+	}
+	if _, err := stillIgnored(context.Background(), t.TempDir(), []string{"app.go"}); err == nil {
+		t.Error("outside a repository: no error")
 	}
 }

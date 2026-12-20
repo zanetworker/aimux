@@ -831,7 +831,17 @@ func commit(ctx context.Context, dir, message string, deny []string) (string, er
 			continue // outside the worktree: nothing there is staged
 		}
 		rel = append(rel, filepath.ToSlash(r))
-		specs = append(specs, ":(exclude,literal)"+filepath.ToSlash(r))
+	}
+	// A path git still ignores is never staged by add -A, and git refuses a pathspec that names one, even to
+	// exclude it: only the denied paths it does not ignore (a session may have taken their rule away) are excluded.
+	ignored, err := stillIgnored(ctx, dir, rel)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range rel {
+		if !ignored[r] {
+			specs = append(specs, ":(exclude,literal)"+r)
+		}
 	}
 	if _, err := gitIn(ctx, dir, strings.Join(specs, "\x00"), "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 		return "", err
@@ -885,6 +895,37 @@ func gitIn(ctx context.Context, dir, stdin string, args ...string) (string, erro
 		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, worktree.RedactAddresses(strings.TrimSpace(string(out))))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// stillIgnored is which of paths (relative to dir) git ignores there now, each read literally (a name that starts
+// like pathspec magic is that file); check-ignore's exit status 1 is none.
+func stillIgnored(ctx context.Context, dir string, paths []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(paths) == 0 {
+		return out, nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "check-ignore", "-z", "--stdin") // #nosec G204 -- fixed git subcommand
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Each path after ./, so one that starts like pathspec magic (":.claude/x") is read as the file it names.
+	var in strings.Builder
+	for _, p := range paths {
+		in.WriteString("./" + p + "\x00")
+	}
+	cmd.Stdin = strings.NewReader(in.String())
+	cmd.Env = worktree.CleanGitEnv(os.Environ())
+	raw, err := cmd.Output()
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit) && exit.ExitCode() == 1: // none of them is ignored
+		return out, nil
+	case err != nil:
+		return nil, fmt.Errorf("git check-ignore in %s: %w", dir, err)
+	}
+	for _, p := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
+		out[strings.TrimPrefix(p, "./")] = true
+	}
+	return out, nil
 }
 
 // tail keeps the last max bytes written to it.
