@@ -280,3 +280,12 @@ func TestPatternSentence(t *testing.T) {
 		}
 	}
 }
+
+// A skill's place is its folder, even when the path is only that folder and SKILL.md.
+func TestFixPlace(t *testing.T) {
+	for in, want := range map[string]string{"humanizer/SKILL.md": "humanizer", "/x/skills/poc/SKILL.md": "poc", "/x/hooks/verify.py": "verify.py", "SKILL.md": "SKILL.md"} {
+		if got := fixPlace(in); got != want {
+			t.Errorf("fixPlace(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

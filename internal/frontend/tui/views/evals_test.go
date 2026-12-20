@@ -2,6 +2,8 @@ package views
 
 import (
 	"fmt"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 	"strings"
 	"testing"
 	"time"
@@ -253,5 +255,49 @@ func TestEvalsView_SelectedVisibleOnShortScreen(t *testing.T) {
 	v.Bottom()
 	if out := v.View(); !strings.Contains(out, "❯ type_11") {
 		t.Errorf("the selected last pattern is off a 9-line screen:\n%s", out)
+	}
+}
+
+// Colour and weight carry state: the selected pattern is bold, REVIEWED is amber while corrections wait, and a fix
+// with corrections since is red. Checked with a colour profile forced, since a test has no terminal.
+func TestEvalsView_Colours(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(prev)
+	out := newEvalsTestView(120, 30).View()
+	var selected, other string
+	for _, l := range strings.Split(out, "\n") {
+		switch {
+		case strings.Contains(l, "verify_before_concluding") && strings.Contains(l, "❯"):
+			selected = l
+		case strings.Contains(l, "scope_to_what_was_given"):
+			other = l
+		}
+	}
+	if !strings.Contains(selected, "\x1b[1m") || strings.Contains(other, "\x1b[1mscope") {
+		t.Errorf("bold: selected %q, other %q", selected, other)
+	}
+	if !strings.Contains(selected, systemWarnStyle.Render("      3/6")) {
+		t.Errorf("REVIEWED not amber while corrections wait: %q", selected)
+	}
+	if !strings.Contains(selected, healthFailStyle.Render("applied · 1 since")) {
+		t.Errorf("a fix with corrections since is not red: %q", selected)
+	}
+	// A pattern with every correction reviewed shows REVIEWED green, not amber.
+	done := NewEvalsView()
+	done.SetSize(120, 30)
+	done.SetPatterns(controller.PatternReport{Total: 2, Patterns: []controller.Pattern{{ID: "settled", Label: "settled", All: 2, New: 0}}})
+	if out := done.View(); !strings.Contains(out, healthOKStyle.Render("      2/2")) {
+		t.Errorf("a fully reviewed pattern is not green:\n%q", out)
+	}
+}
+
+// At exactly 80 columns LAST is still shown; under it, it goes.
+func TestEvalsView_LastColumnAt80(t *testing.T) {
+	if out := newEvalsTestView(80, 30).View(); !strings.Contains(out, "LAST") {
+		t.Errorf("80 columns lost LAST:\n%s", out)
+	}
+	if out := newEvalsTestView(79, 30).View(); strings.Contains(out, "LAST") {
+		t.Errorf("79 columns kept LAST:\n%s", out)
 	}
 }
