@@ -88,7 +88,7 @@ func TestLauncherRecentDirSelection(t *testing.T) {
 	}
 
 	sendKey(l, "j") // move to project-b
-	sendEnter(l)     // select
+	sendEnter(l)    // select
 
 	if l.state != statePickOptions {
 		t.Errorf("state = %d, want statePickOptions", l.state)
@@ -164,8 +164,8 @@ func TestLauncherOptionsNavigation(t *testing.T) {
 func TestLauncherEmitLaunch(t *testing.T) {
 	recent := []RecentDirEntry{{Path: "/tmp/myproject", Display: "myproject"}}
 	l := NewLauncherView(recent, testProviderOpts(), false, LauncherConfig{DefaultRuntime: "local"})
-	sendEnter(l) // provider: claude
-	sendEnter(l) // directory: /tmp/myproject
+	sendEnter(l)        // provider: claude
+	sendEnter(l)        // directory: /tmp/myproject
 	cmd := sendEnter(l) // launch with defaults
 
 	if cmd == nil {
@@ -250,9 +250,9 @@ func TestLauncherSelectCodex(t *testing.T) {
 	recent := []RecentDirEntry{{Path: "/tmp/test", Display: "test"}}
 	l := NewLauncherView(recent, testProviderOpts(), false, LauncherConfig{DefaultRuntime: "local"})
 
-	sendKey(l, "j") // move to codex
-	sendEnter(l)     // pick codex
-	sendEnter(l)     // pick dir
+	sendKey(l, "j")     // move to codex
+	sendEnter(l)        // pick codex
+	sendEnter(l)        // pick dir
 	cmd := sendEnter(l) // launch
 
 	msg := cmd().(LaunchMsg)
@@ -538,8 +538,8 @@ func TestLauncherNamedConfigs_SelectRawProvider(t *testing.T) {
 
 	// Move past config to raw providers (1=claude, 2=codex)
 	sendKey(l, "j") // cursor 1 = claude (raw)
-	sendEnter(l)     // select claude raw
-	sendEnter(l)     // select directory
+	sendEnter(l)    // select claude raw
+	sendEnter(l)    // select directory
 
 	cmd := sendEnter(l)
 	msg := cmd().(LaunchMsg)

@@ -1,0 +1,30 @@
+ Agents 3  ⚠ 1  ●1 working ◐1 needs you ○1 idle ✕0 err  $0.00  claude:2 codex:1
+ Agents > Tasks                       Permission alerts need `aimux remote hooks install`
+ ❯ j/k nav  Enter open  g/G top/bottom  :new:launch  Esc back
+──────────────────────────────────────────────────────────────────────────────────────────
+ On this machine · 1 need you
+  STATUS                PRI ISSUE  TITLE
+  ready for review      p1  #348   System view: footer says Esc:back while an action pr...
+  needs you             p2  #12    Starred list: Enter resumes the wrong session
+  waiting               p3  #7     Costs view: totals include hidden sessions
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k:nav  Enter:open  g/G:top/bottom  :new:launch  Esc:back

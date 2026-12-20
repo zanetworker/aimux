@@ -411,6 +411,8 @@ func createWebServer(port int) *web.Server {
 	s.SetDiscoverFunc(disco.Discover)
 	s.SetMachineReaders(web.MachineReaders{
 		Services:    cmd.ServicesReader(home, version),
+		TaskList:    cmd.TaskListReader(home, cwd),
+		TaskScreen:  cmd.TaskScreenReader(home, cwd),
 		ProxyDoctor: cmd.ProxyDoctorReader(home, version),
 		Models:      cmd.ModelsReader(home),
 		Engines:     cmd.EnginesReader(home, cwd), // cwd is "" when it is not known: the home folder's definitions alone

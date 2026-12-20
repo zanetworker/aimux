@@ -10,8 +10,8 @@ import (
 
 var (
 	healthTitleStyle = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("#5F87FF"))
+				Bold(true).
+				Foreground(lipgloss.Color("#5F87FF"))
 	healthOKStyle = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#22C55E"))
 	healthFailStyle = lipgloss.NewStyle().

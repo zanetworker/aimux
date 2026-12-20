@@ -1,4 +1,6 @@
-package cmd
+// Package taskscreen draws aimux's task list and a task's screen as text, coloured with ANSI codes when asked:
+// the same screen for aimux tasks and the TUI's Tasks view.
+package taskscreen
 
 import (
 	"fmt"
@@ -6,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/mattn/go-runewidth"
 
@@ -20,22 +23,22 @@ const findingIndent = 6
 // minTitle is the fewest columns a cut title keeps; with less room the list drops columns, then cuts nothing.
 const minTitle = 16
 
-// taskScreen is how aimux tasks get draws a task: width is the terminal's columns (0 when piped, which wraps
-// nothing), color paints only on a terminal, and allRounds shows every round's findings, not only the last's.
-type taskScreen struct {
-	width     int
-	color     bool
-	allRounds bool
-	reviews   []store.Review // every review, for allRounds
-	homeDir   string         // shown as ~ in paths; "" shows them whole
+// Options is how a task is drawn: Width is the columns (0 when piped, which wraps nothing), Color paints with ANSI
+// codes, and AllRounds shows every round's findings, not only the last's.
+type Options struct {
+	Width     int
+	Color     bool
+	AllRounds bool
+	Reviews   []store.Review // every review, for AllRounds
+	HomeDir   string         // shown as ~ in paths; "" shows them whole
 }
 
-// home writes the owner's home folder in s as ~, as a shell reads it back.
-func (o taskScreen) home(s string) string {
-	if o.homeDir == "" {
+// Home writes the owner's home folder in s as ~, as a shell reads it back.
+func (o Options) Home(s string) string {
+	if o.HomeDir == "" {
 		return s
 	}
-	return strings.ReplaceAll(s, o.homeDir+string(filepath.Separator), "~"+string(filepath.Separator))
+	return strings.ReplaceAll(s, o.HomeDir+string(filepath.Separator), "~"+string(filepath.Separator))
 }
 
 // styleCyan marks what can be acted on: file places and commands.
@@ -44,16 +47,16 @@ const styleCyan = "36"
 // labelWidth is the column the values of Branch, Worktree and the command lists start at.
 const labelWidth = 10
 
-// writeTaskDetail prints the task screen: its title and facts, the issue, why it is in its state, its branch,
+// WriteDetail prints the task screen: its title and facts, the issue, why it is in its state, its branch,
 // its rounds and what they cost, the open findings, how to read the change and what the owner can do next.
-func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error {
+func WriteDetail(out io.Writer, v controller.TaskDetail, o Options) error {
 	var b strings.Builder
 	t := v.Task
-	bold := func(s string) string { return paint(o.color, styleBold, s) }
-	dim := func(s string) string { return paint(o.color, styleDim, s) }
+	bold := func(s string) string { return paint(o.Color, styleBold, s) }
+	dim := func(s string) string { return paint(o.Color, styleDim, s) }
 	section := func(name string) { b.WriteString("\n" + bold(name) + "\n") }
 	para := func(text string, indent int) {
-		w := o.width
+		w := o.Width
 		if w > 0 {
 			w = max(w-indent, minTitle)
 		}
@@ -64,7 +67,7 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 
 	// Text from the issue, the reviewer and the runner is shown with control characters replaced, so none of it
 	// can move the cursor or recolour the screen.
-	for _, line := range wrapAt(printable(t.Prompt), o.width, 0) {
+	for _, line := range wrapAt(printable(t.Prompt), o.Width, 0) {
 		b.WriteString(bold(line) + "\n")
 	}
 	facts := fmt.Sprintf("%s#%d · %s · %s · ", t.Repo, t.Issue, t.Kind, t.Priority)
@@ -72,7 +75,7 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 	if !t.CreatedAt.IsZero() {
 		added = dim(" · added " + t.CreatedAt.Local().Format("Jan 2"))
 	}
-	b.WriteString(dim(facts) + paint(o.color, statusStyleOf(v), v.Status) + added + "\n")
+	b.WriteString(dim(facts) + paint(o.Color, statusStyleOf(v), v.Status) + added + "\n")
 
 	if desc := strings.TrimSpace(t.Description); desc != "" {
 		section("The issue")
@@ -90,7 +93,7 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 	if v.Branch.Exists {
 		st := v.Branch.Stat
 		change := fmt.Sprintf("%s on main · %s, %s %s", plural(st.Commits, "commit", "commits"), plural(st.Files, "file", "files"),
-			paint(o.color, styleGreen, fmt.Sprintf("+%d", st.Insertions)), paint(o.color, styleRed, fmt.Sprintf("−%d", st.Deletions)))
+			paint(o.Color, styleGreen, fmt.Sprintf("+%d", st.Insertions)), paint(o.Color, styleRed, fmt.Sprintf("−%d", st.Deletions)))
 		if v.Branch.StatErr != nil {
 			change = dim("what it changes is unknown here (no origin/main?)")
 		}
@@ -101,14 +104,14 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 		case v.Branch.Tip:
 			tip += dim(", the commit the last review read")
 		default:
-			tip += ", " + paint(o.color, styleYellow, "moved since the last review read "+shortSHA(v.Reviewed))
+			tip += ", " + paint(o.Color, styleYellow, "moved since the last review read "+shortSHA(v.Reviewed))
 		}
 		b.WriteString(pad("", labelWidth) + tip + "\n")
 	} else {
 		b.WriteString("\n" + bold(pad("Branch", labelWidth)) + v.Branch.Name + dim(" · not in this clone") + "\n")
 	}
 	if v.Branch.Worktree != "" {
-		b.WriteString(bold(pad("Worktree", labelWidth)) + o.home(v.Branch.Worktree) + "\n")
+		b.WriteString(bold(pad("Worktree", labelWidth)) + o.Home(v.Branch.Worktree) + "\n")
 	}
 
 	if len(v.Rounds) > 0 {
@@ -119,14 +122,14 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 			if commit == "" {
 				commit = dim("no commit recorded")
 			}
-			model := modelName(r.Fix.Model)
+			model := ModelName(r.Fix.Model)
 			if model == "" {
 				model = dim("model not recorded")
 			}
 			fix := fmt.Sprintf("%s · %s · %s", model, commit, dollars(r.Fix.Cost))
 			review := dim("waiting for its review")
 			if r.Review != nil {
-				review = fmt.Sprintf("%s · %s · %s", modelName(r.Review.Model), dollars(r.Review.Cost), r.Verdict) + counts(r.Counts, o.color)
+				review = fmt.Sprintf("%s · %s · %s", ModelName(r.Review.Model), dollars(r.Review.Cost), r.Verdict) + counts(r.Counts, o.Color)
 			}
 			rows = append(rows, [2]string{fmt.Sprintf("%d  %s", r.N, fix), review})
 		}
@@ -148,9 +151,9 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 		n     int
 		found []controller.TaskFinding
 	}{{v.OpenRound, v.Open}}
-	if o.allRounds {
+	if o.AllRounds {
 		rounds = rounds[:0]
-		for _, r := range o.reviews {
+		for _, r := range o.Reviews {
 			var found []controller.TaskFinding
 			for _, f := range r.Findings {
 				found = append(found, controller.TaskFinding{Finding: f})
@@ -167,15 +170,15 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 		}
 		section(fmt.Sprintf("Findings of round %d", r.n))
 		for _, f := range r.found {
-			fmt.Fprintf(&b, "  %s  %s\n", paint(o.color, severityStyle(f.Severity), printable(f.Severity)),
-				paint(o.color, styleCyan, fmt.Sprintf("%s:%d", printable(f.File), f.Line)))
+			fmt.Fprintf(&b, "  %s  %s\n", paint(o.Color, severityStyle(f.Severity), printable(f.Severity)),
+				paint(o.Color, styleCyan, fmt.Sprintf("%s:%d", printable(f.File), f.Line)))
 			para(printable(f.Summary), findingIndent)
 			if f.Show != "" {
 				b.WriteString(strings.Repeat(" ", findingIndent) + dim("→ "+printable(f.Show)) + "\n")
 			}
 		}
 	}
-	if !o.allRounds && len(v.Rounds) > 1 && len(v.Open) > 0 {
+	if !o.AllRounds && len(v.Rounds) > 1 && len(v.Open) > 0 {
 		b.WriteString("  " + dim("Every round's findings: aimux tasks get "+t.ID+" --rounds") + "\n")
 	}
 
@@ -189,12 +192,12 @@ func writeTaskDetail(out io.Writer, v controller.TaskDetail, o taskScreen) error
 			w = max(w, runewidth.StringWidth(c.Label))
 		}
 		for _, c := range list {
-			c.Command = o.home(c.Command)
-			if o.width > 0 && 2+w+2+runewidth.StringWidth(c.Command) > o.width {
-				b.WriteString("  " + c.Label + "\n    " + paint(o.color, styleCyan, c.Command) + "\n") // whole, so it can be copied
+			c.Command = o.Home(c.Command)
+			if o.Width > 0 && 2+w+2+runewidth.StringWidth(c.Command) > o.Width {
+				b.WriteString("  " + c.Label + "\n    " + paint(o.Color, styleCyan, c.Command) + "\n") // whole, so it can be copied
 				continue
 			}
-			b.WriteString("  " + c.Label + strings.Repeat(" ", w-runewidth.StringWidth(c.Label)+2) + paint(o.color, styleCyan, c.Command) + "\n")
+			b.WriteString("  " + c.Label + strings.Repeat(" ", w-runewidth.StringWidth(c.Label)+2) + paint(o.Color, styleCyan, c.Command) + "\n")
 		}
 	}
 	commands("Read it", v.Read)
@@ -244,8 +247,8 @@ func dollars(p controller.Price) string {
 	return fmt.Sprintf("$%.2f", p.USD)
 }
 
-// modelName is a model without its engine: vertex:claude-opus-5-5 is claude-opus-5-5.
-func modelName(model string) string {
+// ModelName is a model without its engine: vertex:claude-opus-5-5 is claude-opus-5-5.
+func ModelName(model string) string {
 	if _, name, ok := strings.Cut(model, ":"); ok {
 		return name
 	}
@@ -256,8 +259,8 @@ func shortSHA(sha string) string { return sha[:min(len(sha), 12)] }
 
 func pad(s string, w int) string { return s + strings.Repeat(" ", max(w-runewidth.StringWidth(s), 1)) }
 
-// writeRound prints one review round (see writeRoundTo); aimux tasks start prints the round it ran.
-func writeRound(out io.Writer, r store.Review, width int, color bool) error {
+// WriteRound prints one review round (see writeRoundTo); aimux tasks start prints the round it ran.
+func WriteRound(out io.Writer, r store.Review, width int, color bool) error {
 	var b strings.Builder
 	writeRoundTo(&b, r, width, color)
 	_, err := io.WriteString(out, b.String())
@@ -325,11 +328,11 @@ type taskColumn struct {
 	optional bool
 }
 
-// writeTaskList prints aimux tasks: a line per task (its status from words when given there), its columns aligned by display width (colour codes take
+// WriteList prints aimux tasks: a line per task (its status from words when given there), its columns aligned by display width (colour codes take
 // none), the issue as #N when every task is in one repository. On a terminal the title is cut at a word to fit;
 // when the other columns leave it less than minTitle, kind and priority are dropped first. Only when no column is
 // left for it at all is it printed whole.
-func writeTaskList(out io.Writer, tasks []task.Task, words map[string]string, width int, color bool) error {
+func WriteList(out io.Writer, tasks []task.Task, words map[string]string, width int, color bool) error {
 	word := func(t task.Task) string {
 		if w, ok := words[t.ID]; ok {
 			return w
@@ -432,4 +435,58 @@ func cutAtWord(text string, width int) string {
 		cut = cut[:i]
 	}
 	return strings.TrimRight(cut, " ") + ellipsis
+}
+
+// The ANSI styles the screen uses.
+const (
+	styleDim    = "2"
+	styleBold   = "1"
+	styleGreen  = "32"
+	styleRed    = "31"
+	styleYellow = "33"
+)
+
+// paint wraps s in style when on.
+func paint(on bool, style, s string) string {
+	if !on || style == "" || s == "" {
+		return s
+	}
+	return "\x1b[" + style + "m" + s + "\x1b[0m"
+}
+
+// printable replaces control characters, so text from an issue, a reviewer or a runner can neither move the cursor
+// nor recolour the screen.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
+// plural is n with its noun.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// wrapWords breaks text into lines of at most width columns, the lines after the first indented by hang.
+func wrapWords(text string, width, hang int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		switch {
+		case line == "":
+			line = word
+		case runewidth.StringWidth(line)+1+runewidth.StringWidth(word) > width:
+			lines = append(lines, line)
+			line = strings.Repeat(" ", hang) + word
+		default:
+			line += " " + word
+		}
+	}
+	return append(lines, line)
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zanetworker/aimux/internal/controller"
+	"github.com/zanetworker/aimux/internal/frontend/taskscreen"
 	"github.com/zanetworker/aimux/internal/harnessconfig"
 	"github.com/zanetworker/aimux/internal/keyring"
 	"github.com/zanetworker/aimux/internal/modelproxy"
@@ -68,7 +69,7 @@ func installedProxyPort(home string) int {
 
 // fetchOrigin is the address git fetches origin from in clone, rewrites applied.
 func fetchOrigin(ctx context.Context, clone string) (string, error) {
-	return run(ctx, clone, "git", "remote", "get-url", "origin")
+	return controller.GitOrigin(ctx, clone)
 }
 
 // errNoHome is a home folder that is not an absolute path: the task list and the settings are kept there.
@@ -108,72 +109,90 @@ func openTaskStore(env tasksEnv) (*store.Store, error) {
 	return store.Open(dir)
 }
 
-// cloneAndRepo is the repository dir is in: its main checkout (the same for every linked worktree of it, so
-// task worktrees have one home) and the GitHub repository its origin is fetched from, read in that checkout
-// with git's own rewrites applied (env.Origin). Never gh's choice, which GH_REPO or a default remote could point
-// at another repository than the one task worktrees are made from.
+// cloneAndRepo is the repository dir is in: controller.TaskPlaceOf, with env's way of reading the origin.
 func cloneAndRepo(ctx context.Context, env tasksEnv, dir string) (clone, repo string, err error) {
-	common, err := run(ctx, dir, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return "", "", fmt.Errorf("aimux tasks runs in a clone of the repository: %w", err)
+	p, err := controller.TaskPlaceOf(ctx, dir, env.Origin)
+	return p.Clone, p.Repo, err
+}
+
+// taskListJSON is the task list as aimux tasks --json prints it.
+func taskListJSON(board controller.TaskBoard) []map[string]any {
+	rows := make([]map[string]any, 0, len(board.Tasks))
+	for _, t := range board.Tasks {
+		rows = append(rows, map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt,
+			"kind": t.Kind, "priority": t.Priority, "status": board.Words[t.ID]})
 	}
-	if filepath.Base(common) != ".git" {
-		return "", "", fmt.Errorf("aimux tasks needs a clone with a checkout, not a bare repository")
+	return rows
+}
+
+// TaskListReader reads what aimux tasks --json prints, for the dashboard: the tasks kept under home, checked
+// against the clone cwd is in ("" or no clone: listed, nothing checked).
+func TaskListReader(home, cwd string) func(context.Context) (any, error) {
+	env := defaultTasksEnv()
+	env.Home, env.Cwd = home, cwd
+	return taskListReader(env)
+}
+
+func taskListReader(env tasksEnv) func(context.Context) (any, error) {
+	return func(ctx context.Context) (any, error) {
+		if !homeOK(env) {
+			return nil, errNoHome
+		}
+		place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin)
+		board, err := controller.ReadTaskBoard(ctx, env.Home, place)
+		if err != nil {
+			return nil, err
+		}
+		return taskListJSON(board), nil
 	}
-	clone = filepath.Dir(common)
-	origin, err := env.Origin(ctx, clone)
-	if err != nil {
-		return "", "", fmt.Errorf("this clone has no origin, and tasks are a GitHub repository's issues")
+}
+
+// TaskScreenReader reads what aimux tasks get <id> --json prints, for the dashboard; store.ErrNotFound for an
+// unknown task. Reading never creates the task store.
+func TaskScreenReader(home, cwd string) func(context.Context, string) (any, error) {
+	env := defaultTasksEnv()
+	env.Home, env.Cwd = home, cwd
+	return taskScreenReader(env)
+}
+
+func taskScreenReader(env tasksEnv) func(context.Context, string) (any, error) {
+	return func(ctx context.Context, id string) (any, error) {
+		place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin)
+		v, err := controller.ReadTaskScreenAt(ctx, env.Home, place, id, true) // ErrNotFound with no store at all
+		if err != nil {
+			return nil, err
+		}
+		st, err := openTaskStore(env) // there is one: the task was just read from it
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = st.Close() }()
+		reviews, err := st.Reviews(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return taskScreenJSON(v, reviews), nil
 	}
-	if repo, err = controller.RepoFromRemote(origin); err != nil {
-		return "", "", err
-	}
-	return clone, repo, nil
 }
 
 func tasksList(ctx context.Context, env tasksEnv, asJSON bool, out io.Writer) error {
-	st, err := openTaskStore(env)
+	if !homeOK(env) {
+		return errNoHome
+	}
+	place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin) // outside a clone: listed, nothing checked
+	board, err := controller.ReadTaskBoard(ctx, env.Home, place)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = st.Close() }()
-	all, err := st.List(ctx, store.Filter{})
-	if err != nil {
-		return err
-	}
-	// An approval covers the commit it read: one whose branch moved since says so here too. Only a clone of the
-	// task's own repository can tell.
-	words := map[string]string{}
-	clone, repo, cerr := cloneAndRepo(ctx, env, env.Cwd)
-	for _, t := range all {
-		words[t.ID] = controller.TaskStatusWord(t.Status)
-		if t.Status != task.StatusApproved {
-			continue
-		}
-		if cerr != nil || !strings.EqualFold(repo, t.Repo) {
-			words[t.ID] = "approved, not checked here"
-			continue
-		}
-		switch ok, err := controller.ApprovalCurrent(ctx, st, t.ID, clone); {
-		case err != nil:
-			words[t.ID] = "approved, not checked here"
-		case !ok:
-			words[t.ID] = "changed since review"
-		}
-	}
+	all, words := board.Tasks, board.Words
 	if asJSON {
-		rows := make([]map[string]any, 0, len(all))
-		for _, t := range all {
-			rows = append(rows, map[string]any{"id": t.ID, "repo": t.Repo, "issue": t.Issue, "title": t.Prompt,
-				"kind": t.Kind, "priority": t.Priority, "status": words[t.ID]})
-		}
-		return json.NewEncoder(out).Encode(rows)
+		return json.NewEncoder(out).Encode(taskListJSON(board))
 	}
 	if len(all) == 0 {
 		_, err := fmt.Fprintln(out, "No tasks yet. Add one of this repository's issues with: aimux tasks create <issue>")
 		return err
 	}
-	return writeTaskList(out, all, words, termWidth(out), statusColor(out))
+	return taskscreen.WriteList(out, all, words, termWidth(out), statusColor(out))
 }
 
 func newTasksCreateCmd(env tasksEnv) *cobra.Command {
@@ -387,7 +406,7 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	}()
 	switch res.Reason {
 	case store.EndReviewed:
-		_ = writeRound(out, *res.Review, termWidth(out), statusColor(out)) // the lines after it report the same failure
+		_ = taskscreen.WriteRound(out, *res.Review, termWidth(out), statusColor(out)) // the lines after it report the same failure
 		switch res.Review.Verdict {
 		case store.VerdictApprove:
 			_, _ = fmt.Fprintf(out, "Ready to merge: read it with git -C %s log -p origin/main..HEAD\n", res.Worktree.Path)
@@ -557,27 +576,15 @@ func tasksGet(ctx context.Context, env tasksEnv, id string, asJSON, allRounds bo
 	if asJSON {
 		return json.NewEncoder(out).Encode(taskScreenJSON(v, reviews))
 	}
-	return writeTaskDetail(out, v, taskScreen{width: termWidth(out), color: statusColor(out), allRounds: allRounds, reviews: reviews,
-		homeDir: env.Home})
+	return taskscreen.WriteDetail(out, v, taskscreen.Options{Width: termWidth(out), Color: statusColor(out), AllRounds: allRounds, Reviews: reviews,
+		HomeDir: env.Home})
 }
 
 // readTaskScreen reads a task's screen with its branch from this clone when the clone is the task's repository's,
 // and without it otherwise: another repository's branch of that name is not the task's.
 func readTaskScreen(ctx context.Context, env tasksEnv, st *store.Store, id string, withCost bool) (controller.TaskDetail, error) {
-	ledger := "" // the list shows no cost: it reads no ledger
-	if withCost {
-		ledger = filepath.Join(env.Home, ".aimux", "ledger")
-	}
-	clone, repo, err := cloneAndRepo(ctx, env, env.Cwd)
-	if err != nil {
-		clone = ""
-	}
-	_, worktrees := controller.TaskPaths(env.Home, clone)
-	v, err := controller.ReadTaskDetail(ctx, st, id, clone, worktrees, ledger)
-	if err == nil && clone != "" && !strings.EqualFold(repo, v.Task.Repo) { // GitHub names are not case-sensitive
-		v, err = controller.ReadTaskDetail(ctx, st, id, "", "", ledger)
-	}
-	return v, err
+	place, _ := controller.TaskPlaceOf(ctx, env.Cwd, env.Origin)
+	return controller.ReadTaskScreen(ctx, st, env.Home, place, id, withCost)
 }
 
 // taskScreenJSON is the task screen as aimux tasks get --json prints it: the same facts as the text, every
@@ -778,8 +785,8 @@ func writeStarting(out io.Writer, res runner.Result, timeout time.Duration, home
 	if res.Attempt.Step == store.StepReview {
 		verb = "Reviewing"
 	}
-	where := taskScreen{homeDir: home}.home(res.Worktree.Path)
-	_, _ = fmt.Fprintf(out, "%s #%d on %s in %s (stops after %s)\n", verb, res.Task.Issue, modelName(res.Attempt.Model), where,
+	where := taskscreen.Options{HomeDir: home}.Home(res.Worktree.Path)
+	_, _ = fmt.Fprintf(out, "%s #%d on %s in %s (stops after %s)\n", verb, res.Task.Issue, taskscreen.ModelName(res.Attempt.Model), where,
 		timeoutWords(timeout))
 	_, _ = fmt.Fprintf(out, "Follow it: aimux timeline %s    Stop it: Ctrl+C\n", res.Attempt.Session)
 }

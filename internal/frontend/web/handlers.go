@@ -25,6 +25,7 @@ import (
 	"github.com/zanetworker/aimux/internal/provider"
 	"github.com/zanetworker/aimux/internal/sessiondiff"
 	"github.com/zanetworker/aimux/internal/spawn"
+	"github.com/zanetworker/aimux/internal/task/store"
 	"github.com/zanetworker/aimux/internal/tasks"
 	"github.com/zanetworker/aimux/internal/team"
 	"github.com/zanetworker/aimux/internal/trace"
@@ -1391,6 +1392,11 @@ func writeMachine[T any](w http.ResponseWriter, r *http.Request, what string, re
 	defer cancel()
 	doc, err := read(ctx)
 	if err != nil {
+		if errors.As(err, new(notFound)) {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
@@ -1480,6 +1486,29 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the engines", s.machine.Engines)
 }
 
+// handleQueueTasks serves this machine's task queue as `aimux tasks --json` prints it. The queue's routes are under
+// /api/queue: /api/tasks is the dashboard's other task lists.
+func (s *Server) handleQueueTasks(w http.ResponseWriter, r *http.Request) {
+	writeMachine(w, r, "the task queue", s.machine.TaskList)
+}
+
+// handleQueueTask serves one queue task's screen as `aimux tasks get <id> --json` prints it; 404 for an unknown task.
+func (s *Server) handleQueueTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	read := s.machine.TaskScreen
+	if read == nil {
+		writeMachine[any](w, r, "the task queue", nil)
+		return
+	}
+	writeMachine(w, r, "the task", func(ctx context.Context) (any, error) {
+		doc, err := read(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, notFound{err}
+		}
+		return doc, err
+	})
+}
+
 // handleBudgets serves each budgeted engine's spend this period (controller.Budgets), as aimux engine list shows it.
 func (s *Server) handleBudgets(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the budgets", s.machine.Budgets)
@@ -1496,3 +1525,6 @@ func (s *Server) handleProfiles(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"profiles": controller.ListProfiles(s.profileDir)})
 }
+
+// notFound marks a reader's error as a missing item: writeMachine answers it 404, not 500.
+type notFound struct{ error }

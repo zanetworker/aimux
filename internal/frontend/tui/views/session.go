@@ -56,7 +56,7 @@ type SessionView struct {
 	height   int
 	active   bool
 	dataCh   chan []byte // goroutine-based reader pushes data here
-	permMode string     // "bypass" or "default"; shown in status bar
+	permMode string      // "bypass" or "default"; shown in status bar
 }
 
 // NewSessionView creates a new SessionView in an inactive state.

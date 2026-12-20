@@ -69,6 +69,7 @@ func (a *App) refreshTasks() {
 	}
 
 	a.tasksView.SetTasks(allTasks)
+	a.tasksView.SetKubernetes(a.k8sEnvironment() != nil)
 
 	// Compute summary counts for the header
 	pending, active, completed, failed := 0, 0, 0, 0

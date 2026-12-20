@@ -124,7 +124,7 @@ func TestNewPickerView_QClosesOverlay(t *testing.T) {
 func TestNewPickerView_SessionTabCyclesWhereOptions(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("s")) // go to session
 
@@ -234,7 +234,7 @@ func TestNewPickerView_K8sOptionsHiddenWhenDisabled(t *testing.T) {
 func TestNewPickerView_K8sOptionsShownWhenEnabled(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 
 	if len(v.sessionWhereOptions) != 3 {
@@ -249,7 +249,7 @@ func TestNewPickerView_K8sOptionsShownWhenEnabled(t *testing.T) {
 func TestNewPickerView_SessionRemoteWhereValue(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("s"))
 
@@ -272,7 +272,7 @@ func TestNewPickerView_SessionRemoteWhereValue(t *testing.T) {
 func TestNewPickerView_SessionLocalK8sWhereValue(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("s"))
 
@@ -293,7 +293,7 @@ func TestNewPickerView_SessionLocalK8sWhereValue(t *testing.T) {
 func TestNewPickerView_TaskRemoteWhereValue(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("t"))
 
@@ -328,7 +328,7 @@ func TestNewPickerView_TaskProvidersIncludeAll(t *testing.T) {
 func TestNewPickerView_ViewRendersWithoutPanic(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.SetSize(80, 24)
 
@@ -413,7 +413,7 @@ func TestNewPickerView_GreyedOutSessionProvider_EnterIsNoop(t *testing.T) {
 	// Codex on Hybrid is unsupported
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("s")) // go to session
 
@@ -443,7 +443,7 @@ func TestNewPickerView_GreyedOutSessionProvider_RemotePod(t *testing.T) {
 	// Codex on Remote (pod) is unsupported
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("s"))
 
@@ -469,7 +469,7 @@ func TestNewPickerView_SupportedSessionProvider_Emits(t *testing.T) {
 	// Claude on Remote (pod) IS supported
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("s"))
 
@@ -496,7 +496,7 @@ func TestNewPickerView_GreyedOutTaskProvider_EnterIsNoop(t *testing.T) {
 	// Codex on Remote task is unsupported
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("t"))
 
@@ -555,7 +555,7 @@ func TestNewPickerView_StatusClearsOnNavigation(t *testing.T) {
 func TestNewPickerView_DescriptionChangesWithWhereCursor(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.SetSize(100, 30)
 	v.Update(keyMsg("s"))
@@ -584,7 +584,7 @@ func TestNewPickerView_DescriptionChangesWithWhereCursor(t *testing.T) {
 func TestNewPickerView_TaskDescriptionChangesWithWhereCursor(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.SetSize(100, 30)
 	v.Update(keyMsg("t"))
@@ -617,7 +617,7 @@ func TestNewPickerView_PickerShowsDescriptions(t *testing.T) {
 func TestNewPickerView_GreyedOutProviderShowsComingSoon(t *testing.T) {
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.SetSize(100, 30)
 	v.Update(keyMsg("s"))
@@ -721,7 +721,7 @@ func TestNewPickerView_AllLocalSessionsSupported(t *testing.T) {
 	// Even with K8s enabled, all providers work for Local sessions
 	v := NewNewPickerView(NewPickerConfig{
 		K8sEnabled: true, Health: healthyInfra(),
-		Providers:  DefaultProviderSupport(),
+		Providers: DefaultProviderSupport(),
 	})
 	v.Update(keyMsg("s"))
 
