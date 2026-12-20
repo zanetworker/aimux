@@ -1,0 +1,111 @@
+package controller
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/evals"
+)
+
+func reviewFixture(t *testing.T, now time.Time) (evals.Store, []evals.Correction) {
+	t.Helper()
+	store := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	mk := func(session, ft string, kind string, ago time.Duration) evals.Correction {
+		turn := "2"
+		c := evals.Correction{Schema: evals.CorrectionSchema, CaseKey: evals.CaseKey(session, turn, 0), SessionID: session, TurnID: &turn,
+			Harness: "claude-code", Project: "aimux", CapturedAt: now.Add(-ago), Detector: evals.Detector{Model: "sonnet", PromptVersion: "detect/1"},
+			Request: "r", Said: evals.Said{Form: evals.FormWritten, Text: "no"}, Kind: kind}
+		if ft != "" {
+			c.FailureType = &ft
+		}
+		return c
+	}
+	cs := []evals.Correction{
+		mk("s1", "verify_before_concluding", evals.KindError, 3*time.Hour),
+		mk("s2", "verify_before_concluding", evals.KindError, time.Hour),
+		mk("s3", "", evals.KindError, 2*time.Hour),
+		mk("s4", "scope_to_what_was_given", evals.KindError, 4*time.Hour),
+	}
+	if _, err := store.AppendCorrections(cs); err != nil {
+		t.Fatal(err)
+	}
+	return store, cs
+}
+
+// A drop then a keep leaves the case kept: it leaves the queue and its state says keep.
+func TestControllerReview_DropThenKeep(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store, cs := reviewFixture(t, now)
+	key := cs[0].CaseKey
+	if err := Review(store, key, evals.VerdictDrop, nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := Review(store, key, evals.VerdictKeep, nil, nil, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	verdict, _, _ := ReviewState(cs[0], evals.LatestReviews(reviews))
+	if verdict != evals.VerdictKeep {
+		t.Errorf("verdict %q; want keep", verdict)
+	}
+	q, err := ReviewQueue(store, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range q.Items {
+		if c.CaseKey == key {
+			t.Errorf("a reviewed case is still in the queue")
+		}
+	}
+}
+
+// A retype changes the type and the kind the frontends see; the verdict is left as it was.
+func TestReviewState_Retype(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store, cs := reviewFixture(t, now)
+	ft, pref := "match_audience_and_depth", evals.KindPreference
+	if err := Review(store, cs[2].CaseKey, evals.VerdictRetype, &ft, &pref, now); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	verdict, gotType, kind := ReviewState(cs[2], evals.LatestReviews(reviews))
+	if verdict != "" || gotType == nil || *gotType != ft || kind != evals.KindPreference {
+		t.Errorf("state %q %v %q; want still new, retyped, preference", verdict, gotType, kind)
+	}
+	// Unreviewed: the correction's own type and kind.
+	if v, ty, k := ReviewState(cs[0], nil); v != "" || *ty != "verify_before_concluding" || k != evals.KindError {
+		t.Errorf("unreviewed: %q %v %q", v, ty, k)
+	}
+	if err := Review(store, cs[1].CaseKey, "maybe", nil, nil, now); err == nil {
+		t.Error("an unknown verdict was recorded")
+	}
+}
+
+// The queue is every correction with no verdict yet in the window, grouped by type (untyped last), oldest first in
+// each, so reviewing walks one pattern at a time.
+func TestReviewQueue_Order(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store, cs := reviewFixture(t, now)
+	q, err := ReviewQueue(store, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range q.Items {
+		got = append(got, c.SessionID)
+	}
+	want := []string{"s4", "s1", "s2", "s3"} // scope… < verify… alphabetically; oldest first within; untyped last
+	if len(got) != len(want) {
+		t.Fatalf("queue %v; want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("queue %v; want %v", got, want)
+		}
+	}
+	if q, _ := ReviewQueue(store, 150*time.Minute, now); len(q.Items) != 2 {
+		t.Errorf("window: %d; want the two within 150 minutes", len(q.Items))
+	}
+	_ = cs
+}

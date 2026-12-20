@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -31,7 +33,7 @@ func newEvalsCmd() *cobra.Command {
 			"sessions and records where you corrected the agent; corrections lists them. Files are kept in\n" +
 			"~/.aimux/evaluations (yours alone).",
 	}
-	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd())
+	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd())
 	return cmd
 }
 
@@ -303,4 +305,99 @@ func plainText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+func newEvalsReviewCmd() *cobra.Command {
+	var since string
+	cmd := &cobra.Command{
+		Use:   "review",
+		Short: "Go through new corrections one at a time: keep, drop, or change the type",
+		Long: "Shows each correction no review has decided yet, one pattern at a time, oldest first: what you asked, " +
+			"what the agent did and what you said. y keeps it (a real mistake), x drops it (not one), t changes its " +
+			"failure type, s skips it, q stops. Decisions are kept in ~/.aimux/evaluations/reviews.jsonl; the latest " +
+			"decision on a correction wins.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			window, err := parseWindow(since)
+			if err != nil {
+				return err
+			}
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			store := evals.Store{Dir: evals.DefaultStoreDir(home)}
+			queue, err := controller.ReviewQueue(store, window, time.Now())
+			if err != nil {
+				return err
+			}
+			return reviewLoop(cmd.InOrStdin(), cmd.OutOrStdout(), store, queue, detectFailureTypes(home), time.Now)
+		},
+	}
+	cmd.Flags().StringVar(&since, "since", "30d", "Corrections captured within this window (90m, 24h, 7d), or all")
+	return cmd
+}
+
+// reviewLoop asks for a decision on each correction of list in turn and records it through controller.Review. Every
+// text it shows is made plain first.
+func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.CorrectionList, types evals.FailureTypes, now func() time.Time) error {
+	if len(list.Items) == 0 {
+		_, err := fmt.Fprintln(out, "Nothing to review: every correction in this window has a decision.")
+		return err
+	}
+	answers := bufio.NewScanner(in)
+	ask := func(prompt string) (string, bool) {
+		_, _ = fmt.Fprint(out, prompt)
+		if !answers.Scan() {
+			return "", false
+		}
+		return strings.TrimSpace(answers.Text()), true
+	}
+	for i, c := range list.Items {
+		var b strings.Builder
+		ft := "-"
+		if c.FailureType != nil {
+			ft = *c.FailureType
+		}
+		if c.Kind == evals.KindPreference {
+			ft = "(preference)"
+		}
+		fmt.Fprintf(&b, "\n%d of %d · %s · %s · %s\n", i+1, len(list.Items), c.CapturedAt.Local().Format("Jan 02 15:04"), plainText(c.Project), plainText(ft))
+		fmt.Fprintf(&b, "  YOU ASKED   %s\n", plainText(c.Request))
+		fmt.Fprintf(&b, "  AGENT SAID  %s\n", plainText(c.WrongResponse.Excerpt))
+		fmt.Fprintf(&b, "  YOU SAID    %s\n", plainText(c.Said.Text))
+		if _, err := io.WriteString(out, b.String()); err != nil {
+			return err
+		}
+		answer, ok := ask("y keep · x drop · t type · s skip · q quit: ")
+		if !ok || answer == "q" {
+			return nil
+		}
+		var err error
+		switch answer {
+		case "y":
+			err = controller.Review(store, c.CaseKey, evals.VerdictKeep, nil, nil, now())
+		case "x":
+			err = controller.Review(store, c.CaseKey, evals.VerdictDrop, nil, nil, now())
+		case "t":
+			for n, t := range types.Types {
+				_, _ = fmt.Fprintf(out, "  %d %s\n", n+1, plainText(t.ID))
+			}
+			pick, ok := ask("type number: ")
+			if !ok {
+				return nil
+			}
+			n, convErr := strconv.Atoi(pick)
+			if convErr != nil || n < 1 || n > len(types.Types) {
+				_, _ = fmt.Fprintln(out, "  not a listed type; skipped")
+				continue
+			}
+			id := types.Types[n-1].ID
+			err = controller.Review(store, c.CaseKey, evals.VerdictRetype, &id, nil, now())
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

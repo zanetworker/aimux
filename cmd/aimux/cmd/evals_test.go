@@ -243,3 +243,37 @@ func TestReadCorrections_HonoursTheDeadline(t *testing.T) {
 		t.Errorf("a normal read: %+v, %v", got, err)
 	}
 }
+
+// The review loop: y keeps, x drops, t then a number retypes to that listed type, q stops; what it prints holds no
+// terminal control character. It is driven as a function over a temp store, never through the command.
+func TestReviewLoop(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	cs := []evals.Correction{someCorrection("s1", now.Add(-3*time.Hour)), someCorrection("s2", now.Add(-2*time.Hour)),
+		someCorrection("s3", now.Add(-time.Hour)), someCorrection("s4", now.Add(-time.Minute))}
+	cs[0].Said.Text = "said \x1b[31mthis\x07"
+	if _, err := store.AppendCorrections(cs); err != nil {
+		t.Fatal(err)
+	}
+	types := evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1, Types: []evals.FailureType{
+		{ID: "verify_before_concluding", Description: "d"}, {ID: "scope_to_what_was_given", Description: "d"}}}
+	list := controller.CorrectionList{Items: cs}
+	var out strings.Builder
+	if err := reviewLoop(strings.NewReader("y\nx\nt\n2\nq\n"), &out, store, list, types, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	latest := evals.LatestReviews(reviews)
+	if latest[cs[0].CaseKey].Verdict != evals.VerdictKeep || latest[cs[1].CaseKey].Verdict != evals.VerdictDrop {
+		t.Errorf("verdicts %+v", latest)
+	}
+	if r := latest[cs[2].CaseKey]; r.FailureType == nil || *r.FailureType != "scope_to_what_was_given" {
+		t.Errorf("retype %+v; want the second listed type", r)
+	}
+	if _, ok := latest[cs[3].CaseKey]; ok {
+		t.Error("q did not stop before the fourth")
+	}
+	if strings.ContainsFunc(strings.ReplaceAll(out.String(), "\n", ""), unicode.IsControl) || !strings.Contains(out.String(), "this") {
+		t.Errorf("output not plain or lost the words:\n%q", out.String())
+	}
+}
