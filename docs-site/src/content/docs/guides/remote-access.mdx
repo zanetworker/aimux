@@ -34,6 +34,8 @@ An agent on your Mac stops at a permission prompt while you are away. `aimux rem
    tailscale serve --bg --https=8443 http://127.0.0.1:7382
    ```
 
+   Serve nothing else under this Mac's tailnet host name, even on another port: browsers send the web client's login cookie by host name and ignore the port, so another app there could act with your login.
+
 3. Pair your phone once. Run this on the Mac, then open `https://<your-mac>.<tailnet>.ts.net:8443/app/` on the phone and type the code within 5 minutes:
 
    ```bash
