@@ -1475,14 +1475,26 @@ func TestRunNext_TheOwnersRevisionReachesTheNextFix(t *testing.T) {
 	if err := g.store.Revise(context.Background(), tk.ID, "keep the old flag name"); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("FAKE_MODE", "none")
-	if _, err := g.r.RunNext(context.Background()); err != nil {
-		t.Fatal(err)
+	t.Setenv("FAKE_MODE", "files") // a change of its own: the flag's docs
+	t.Setenv("FAKE_FILES", "docs/flag.md")
+	if fix, err := g.r.RunNext(context.Background()); err != nil || fix.Reason != store.EndBranchReady {
+		t.Fatalf("the fix: %s %s, %v", fix.Reason, fix.Detail, err)
 	}
 	stdin, _ := os.ReadFile(g.args + ".stdin")
 	for _, want := range []string{"[P1] app.go:1: the fix misses the empty case", "The owner asked for this too:", "- keep the old flag name"} {
 		if !strings.Contains(string(stdin), want) {
 			t.Errorf("the next fix's prompt lacks %q:\n%s", want, stdin)
+		}
+	}
+	// The review of that fix checks the owner's words too.
+	t.Setenv("FAKE_MODE", "review-approve")
+	if res, err := g.r.RunNext(context.Background()); err != nil || res.Review == nil {
+		t.Fatalf("the review after it: %+v, %v", res.Review, err)
+	}
+	stdin, _ = os.ReadFile(g.args + ".stdin")
+	for _, want := range []string{"The owner also asked for this; check the change does it:", "- keep the old flag name"} {
+		if !strings.Contains(string(stdin), want) {
+			t.Errorf("the review's prompt lacks %q:\n%s", want, stdin)
 		}
 	}
 }
