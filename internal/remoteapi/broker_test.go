@@ -162,7 +162,7 @@ func TestBroker_SendErrorEndsTurnWithError(t *testing.T) {
 func permissionRequest() acp.RequestPermissionRequest {
 	return acp.RequestPermissionRequest{
 		SessionId: "s1",
-		ToolCall:  acp.ToolCallUpdate{ToolCallId: "c1", Title: acp.Ptr("git push")},
+		ToolCall:  acp.ToolCallUpdate{ToolCallId: "c1", Title: acp.PatchSet("git push")},
 		Options: []acp.PermissionOption{
 			{OptionId: "allow", Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce},
 			{OptionId: "reject", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},

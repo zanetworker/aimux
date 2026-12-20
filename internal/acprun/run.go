@@ -91,6 +91,10 @@ type Run struct {
 // Start launches the adapter, initializes it and loads sessionID. Updates the
 // agent replays while loading are history and are not reported as events.
 func Start(ctx context.Context, spec Spec, sessionID string, approve Approver) (*Run, error) {
+	meta, err := encodeMeta(spec.Meta)
+	if err != nil {
+		return nil, err
+	}
 	r, init, err := launch(ctx, spec, approve)
 	if err != nil {
 		return nil, err
@@ -102,7 +106,7 @@ func Start(ctx context.Context, spec Spec, sessionID string, approve Approver) (
 	r.sessionID = acp.SessionId(sessionID)
 	r.setLoading(true)
 	resp, err := r.conn.LoadSession(ctx, acp.LoadSessionRequest{
-		SessionId: r.sessionID, Cwd: spec.Cwd, McpServers: []acp.McpServer{}, Meta: spec.Meta,
+		SessionId: r.sessionID, Cwd: spec.Cwd, McpServers: []acp.McpServer{}, Meta: meta,
 	})
 	r.setLoading(false)
 	if err != nil {
@@ -113,14 +117,28 @@ func Start(ctx context.Context, spec Spec, sessionID string, approve Approver) (
 	return r, nil
 }
 
+// encodeMeta turns spec.Meta into the _meta the agent receives. A value that cannot be encoded
+// as JSON is an error before the adapter starts; no values send no _meta.
+func encodeMeta(values map[string]any) (acp.Meta, error) {
+	meta, err := acp.NewMeta(values)
+	if err != nil {
+		return nil, fmt.Errorf("encode _meta for the ACP adapter: %w", err)
+	}
+	return meta, nil
+}
+
 // StartNew launches the adapter and starts a new session in spec.Cwd; its id
 // is r.SessionID(). The agent writes the session file on the first prompt.
 func StartNew(ctx context.Context, spec Spec, approve Approver) (*Run, error) {
+	meta, err := encodeMeta(spec.Meta)
+	if err != nil {
+		return nil, err
+	}
 	r, _, err := launch(ctx, spec, approve)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := r.conn.NewSession(ctx, acp.NewSessionRequest{Cwd: spec.Cwd, McpServers: []acp.McpServer{}, Meta: spec.Meta})
+	resp, err := r.conn.NewSession(ctx, acp.NewSessionRequest{Cwd: spec.Cwd, McpServers: []acp.McpServer{}, Meta: meta})
 	if err != nil {
 		_ = r.Close()
 		return nil, fmt.Errorf("new session in %s: %w", spec.Cwd, err)
@@ -497,20 +515,14 @@ func (c client) WaitForTerminalExit(context.Context, acp.WaitForTerminalExitRequ
 	return acp.WaitForTerminalExitResponse{}, errNotOffered
 }
 
-func (c client) UnstableCompleteElicitation(context.Context, acp.UnstableCompleteElicitationNotification) error {
+func (c client) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error {
 	return nil // nothing was elicited
 }
 
-func (c client) UnstableCreateElicitation(context.Context, acp.UnstableCreateElicitationRequest) (acp.UnstableCreateElicitationResponse, error) {
-	return acp.UnstableCreateElicitationResponse{}, errNotOffered
-}
-
-func (c client) UnstableConnectMcp(context.Context, acp.UnstableConnectMcpRequest) (acp.UnstableConnectMcpResponse, error) {
-	return acp.UnstableConnectMcpResponse{}, errNotOffered
-}
-
-func (c client) UnstableDisconnectMcp(context.Context, acp.UnstableDisconnectMcpRequest) (acp.UnstableDisconnectMcpResponse, error) {
-	return acp.UnstableDisconnectMcpResponse{}, errNotOffered
+// CreateElicitation declines: aimux has no way yet to put an agent's structured question to the
+// person, so the agent goes on without an answer.
+func (c client) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{}, errNotOffered
 }
 
 // adapterEnv is the adapter's environment: aimux's own plus extra, without

@@ -513,10 +513,7 @@ func (b *Broker) Approver() acprun.Approver {
 		session := string(req.SessionId)
 		id := newID()
 		p := &pendingApproval{session: session, options: req.Options, answer: make(chan string, 1), ended: make(chan struct{})}
-		title := ""
-		if req.ToolCall.Title != nil {
-			title = *req.ToolCall.Title
-		}
+		title, _ := req.ToolCall.Title.Value() // "" when the update leaves the title out
 		b.mu.Lock()
 		p.turn = b.log(session).active
 		b.approvals[id] = p

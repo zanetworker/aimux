@@ -173,8 +173,8 @@ func promptApprover(in io.Reader, out io.Writer) acprun.Approver {
 		mu.Lock()
 		defer mu.Unlock()
 		title := "a tool call"
-		if req.ToolCall.Title != nil {
-			title = *req.ToolCall.Title
+		if v, ok := req.ToolCall.Title.Value(); ok {
+			title = v
 		}
 		answers := make(chan string, 1)
 		wmu.Lock()
@@ -233,8 +233,8 @@ func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) } // #nos
 func denyNoTerminal(out io.Writer) acprun.Approver {
 	return func(ctx context.Context, req acp.RequestPermissionRequest) (string, bool) {
 		title := "a tool call"
-		if req.ToolCall.Title != nil {
-			title = *req.ToolCall.Title
+		if v, ok := req.ToolCall.Title.Value(); ok {
+			title = v
 		}
 		_, _ = fmt.Fprintf(out, "\ndenied: %s (no terminal to ask for approval)\n", title)
 		return "", false

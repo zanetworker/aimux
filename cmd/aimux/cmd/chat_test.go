@@ -49,7 +49,7 @@ func TestRenderChatEvent_JSON(t *testing.T) {
 
 func permReq() acp.RequestPermissionRequest {
 	return acp.RequestPermissionRequest{
-		ToolCall: acp.ToolCallUpdate{ToolCallId: "c1", Title: acp.Ptr("git push fork docs-fix")},
+		ToolCall: acp.ToolCallUpdate{ToolCallId: "c1", Title: acp.PatchSet("git push fork docs-fix")},
 		Options: []acp.PermissionOption{
 			{OptionId: "rej", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
 			{OptionId: "ok", Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
@@ -139,7 +139,7 @@ func TestPromptApprover_ConcurrentRequestsAreSerialized(t *testing.T) {
 	approve := promptApprover(pr, &out)
 	reqFor := func(title string) acp.RequestPermissionRequest {
 		r := permReq()
-		r.ToolCall.Title = acp.Ptr(title)
+		r.ToolCall.Title = acp.PatchSet(title)
 		return r
 	}
 	results := make(chan string, 2)
