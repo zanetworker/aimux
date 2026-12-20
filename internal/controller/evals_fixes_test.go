@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -252,12 +253,39 @@ func TestSetFixStatus_UnreadableHistory(t *testing.T) {
 			t.Errorf("blocked by another type's line: %v", err)
 		}
 	})
-	t.Run("a torn line does not", func(t *testing.T) {
+	t.Run("a torn line that names the fix blocks, with its line number", func(t *testing.T) {
 		s := patternStore(t)
 		_ = s.AppendFix(proposal("p1", now.Add(-time.Hour)))
 		appendRaw(t, path(s), `{"schema":"fix/v1","fix_id":"p1","stat`)
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err == nil || !strings.Contains(err.Error(), "line 2") {
+			t.Errorf("a torn line about the fix did not block with its line: %v", err)
+		}
+	})
+	t.Run("a torn line cut before any id does not", func(t *testing.T) {
+		s := patternStore(t)
+		_ = s.AppendFix(proposal("p1", now.Add(-time.Hour)))
+		appendRaw(t, path(s), `{"schema":"fix/v1","fi`)
 		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err != nil {
-			t.Errorf("blocked by a torn line: %v", err)
+			t.Errorf("blocked by a torn line that names nothing: %v", err)
+		}
+	})
+	t.Run("an escaped id is still the fix", func(t *testing.T) {
+		s := patternStore(t)
+		_ = s.AppendFix(proposal("p1", now.Add(-time.Hour)))
+		appendRaw(t, path(s), `{"schema":"fix/v1","fix_id":"\u0070\u0031","status":"dropped"}`)
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err == nil {
+			t.Error("approved over an unreadable line naming the fix with escapes")
+		}
+	})
+	t.Run("a line over the size limit naming the fix blocks", func(t *testing.T) {
+		s := patternStore(t)
+		_ = s.AppendFix(proposal("p1", now.Add(-time.Hour)))
+		long := proposal("p1", now)
+		long.Status, long.Text = evals.StatusDropped, strings.Repeat("x", 1<<20)
+		line, _ := json.Marshal(long)
+		appendRaw(t, path(s), string(line))
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err == nil {
+			t.Error("approved over an over-long line about the fix")
 		}
 	})
 }

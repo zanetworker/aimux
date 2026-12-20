@@ -203,8 +203,9 @@ func SetFixStatus(store evals.Store, fixID, status string, applied *evals.Applie
 	if !ok || f.Kind != evals.KindPattern {
 		return fmt.Errorf("no pattern fix %q", fixID)
 	}
-	if names(unreadable, fixID, f.FailureType) {
-		return fmt.Errorf("a line of fixes.jsonl about %s cannot be read; it may be a later decision on it, so nothing is changed", fixID)
+	if u, ok := naming(unreadable, fixID, f.FailureType); ok {
+		return fmt.Errorf("line %d of fixes.jsonl may be about %s and cannot be read; it may be a later decision on it, so nothing is "+
+			"changed (remove or repair that line to go on)", u.Line, fixID)
 	}
 	if open, isOpen := OpenFix(fixes, f.FailureType); !isOpen || open.FixID != fixID {
 		return fmt.Errorf("%s: %w", fixID, ErrFixNotOpen)
@@ -243,8 +244,8 @@ func SetFixStatus(store evals.Store, fixID, status string, applied *evals.Applie
 			next.Evidence.Commit = commit
 		}
 	}
-	wrote, err := store.AppendFixIf(next, func(latest map[string]evals.Fix, all []evals.Fix, unreadable []string) bool {
-		if names(unreadable, fixID, f.FailureType) {
+	wrote, err := store.AppendFixIf(next, func(latest map[string]evals.Fix, all []evals.Fix, unreadable []evals.Unreadable) bool {
+		if _, ok := naming(unreadable, fixID, f.FailureType); ok {
 			return false
 		}
 		open, isOpen := OpenFix(all, f.FailureType)
@@ -259,12 +260,14 @@ func SetFixStatus(store evals.Store, fixID, status string, applied *evals.Applie
 	return nil
 }
 
-// names says whether any of the lines mentions the fix id or the failure type, as a JSON string.
-func names(lines []string, fixID, failureType string) bool {
-	for _, l := range lines {
-		if strings.Contains(l, `"`+fixID+`"`) || strings.Contains(l, `"`+failureType+`"`) {
-			return true
+// naming is the first unreadable line that may be about the fix: whole JSON naming its id or type, or a line that is
+// not JSON (a torn write, say) whose text holds either as a JSON string.
+func naming(lines []evals.Unreadable, fixID, failureType string) (evals.Unreadable, bool) {
+	for _, u := range lines {
+		if u.FixID == fixID || u.FailureType == failureType ||
+			(u.Raw != "" && (strings.Contains(u.Raw, `"`+fixID+`"`) || strings.Contains(u.Raw, `"`+failureType+`"`))) {
+			return u, true
 		}
 	}
-	return false
+	return evals.Unreadable{}, false
 }

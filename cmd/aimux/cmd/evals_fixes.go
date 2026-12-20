@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -173,16 +174,25 @@ func writeFixPage(w io.Writer, p controller.FixPage, asJSON bool) error {
 		out += "  No open proposal.\n"
 	} else {
 		f := p.Open
-		out += fmt.Sprintf("  %s · %s · %s  (%s, %s)\n  %s\n", f.Status, f.Target.Type, plainText(f.Target.Path), f.FixID,
-			f.At.Local().Format("Jan 02 15:04"), plainText(f.Text))
+		out += fmt.Sprintf("  %s · %s · %s  (%s, %s)\n", f.Status, f.Target.Type, plainText(f.Target.Path), f.FixID,
+			f.At.Local().Format("Jan 02 15:04")) + indented(f.Text, "  ")
 		if h := f.Hook; h != nil {
 			out += fmt.Sprintf("  trigger: %s\n  checks: %s\n  false positives: %s\n", plainText(h.Trigger), plainText(h.Condition), plainText(h.FalsePositives))
 		}
 		for _, c := range f.Changes {
-			out += fmt.Sprintf("  also: %s · %s\n    %s\n", c.Target.Type, plainText(c.Target.Path), plainText(c.Text))
+			out += fmt.Sprintf("  also: %s · %s\n", c.Target.Type, plainText(c.Target.Path)) + indented(c.Text, "    ")
 		}
 		out += fmt.Sprintf("  why: %s\n", plainText(f.Why))
 	}
 	_, err := io.WriteString(w, out)
 	return err
+}
+
+// indented is text with each of its lines kept, made plain and put under prefix.
+func indented(text, prefix string) string {
+	out := ""
+	for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		out += prefix + plainText(l) + "\n"
+	}
+	return out
 }

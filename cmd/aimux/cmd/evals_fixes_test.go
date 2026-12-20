@@ -83,7 +83,33 @@ func TestWriteFixPage_ShowsEveryChange(t *testing.T) {
 			t.Errorf("missing %q:\n%s", want, b.String())
 		}
 	}
-	if strings.Contains(b.String(), "aimux evals propose") {
-		t.Errorf("the page points at a command that does not exist yet:\n%s", b.String())
+	b.Reset()
+	_ = writeFixPage(&b, controller.FixPage{Label: "t", Now: now}, false)
+	if strings.Contains(b.String(), "aimux evals propose") || !strings.Contains(b.String(), "No open proposal.") {
+		t.Errorf("the empty page points at a command that does not exist yet:\n%s", b.String())
+	}
+	// Line breaks in a proposal's text are kept, each line indented under its change.
+	open.Text, open.Changes[0].Text = "first line\nsecond line", "a\nb"
+	b.Reset()
+	_ = writeFixPage(&b, controller.FixPage{Label: "t", Now: now, Open: &open}, false)
+	for _, want := range []string{"  first line\n  second line\n", "    a\n    b\n"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("line breaks lost, missing %q:\n%s", want, b.String())
+		}
+	}
+}
+
+// The unreadable-lines warning shows only when some lines could not be read; NOTES says none only when there are none.
+func TestWriteFixPage_Unreadable_AndNoNotes(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	var b bytes.Buffer
+	_ = writeFixPage(&b, controller.FixPage{Label: "t", Now: now, Unreadable: 1}, false)
+	if !strings.Contains(b.String(), "1 lines could not be read") || !strings.Contains(b.String(), "NOTES\n  none\n") {
+		t.Errorf("one unreadable, no notes:\n%s", b.String())
+	}
+	b.Reset()
+	_ = writeFixPage(&b, controller.FixPage{Label: "t", Now: now, Notes: []evals.Note{{NoteID: "n", Text: "x", At: now}}}, false)
+	if strings.Contains(b.String(), "could not be read") || strings.Contains(b.String(), "NOTES\n  none\n") {
+		t.Errorf("none unreadable, one note:\n%s", b.String())
 	}
 }
