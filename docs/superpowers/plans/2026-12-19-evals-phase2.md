@@ -104,3 +104,7 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 - Task 6, the dashboard tab (read only) and the reminder on the System overview's Evals line; checked in a headless browser on the dry-run copy. Found and fixed while looking: a zero time shown as "739969d", paste wrappers cut off before their closing tag.
 - Task 3, the move from CL, is waiting for the owner's approval of the dry run.
 - CodeRabbit on #425, fixed: two findings of one message both kept (the words check is against the store, not within a reading); a slow reading for another pattern or window is dropped; the two date tests follow the local day; dashboard rows reachable by keyboard. Its minors are left open.
+
+## Sorting the untyped (after phase 3)
+
+- `aimux evals sort`: 586 corrections had no type after the move from CL. `controller.SortUntyped` sends the untyped, undecided errors to the model in batches with aimux's types; each proposal is a retype by `sort`, so the correction stays new for the owner to confirm (`y`) or correct (`t`); the TUI marks it "(proposed)". Guards flipped by hand: 5 caught, 1 equivalent (removed).

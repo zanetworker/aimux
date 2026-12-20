@@ -223,3 +223,18 @@ func TestEvalsView_NarrowPatterns(t *testing.T) {
 		t.Errorf("120 columns lost the strip:\n%s", out)
 	}
 }
+
+// A type sort proposed and the owner has not confirmed says so in the detail.
+func TestEvalsView_ProposedType(t *testing.T) {
+	v := newEvalsTestView(120, 30)
+	v.OpenSelected()
+	c := evalsCorrection(1, "a")
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{c}}, map[string]evals.Review{c.CaseKey: {By: "sort"}})
+	if !strings.Contains(v.View(), "verify_before_concluding (proposed)") {
+		t.Errorf("no proposed mark:\n%s", v.View())
+	}
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{c}}, map[string]evals.Review{c.CaseKey: {By: "owner", Verdict: evals.VerdictKeep}})
+	if strings.Contains(v.View(), "(proposed)") {
+		t.Errorf("a confirmed type still marked proposed:\n%s", v.View())
+	}
+}

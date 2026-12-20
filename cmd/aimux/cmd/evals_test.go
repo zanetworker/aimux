@@ -518,3 +518,31 @@ func TestReviewLoop_BadNewTypeName(t *testing.T) {
 		t.Errorf("reviews %+v; output:\n%s", reviews, out.String())
 	}
 }
+
+// sort's flags: a limit and a batch of at least 1, a batch no larger than 50 (one call's answer stays small).
+func TestSortFlags(t *testing.T) {
+	for _, c := range []struct {
+		limit, batch int
+		says         string
+	}{{0, 25, "--limit"}, {10, 0, "--batch"}, {10, 51, "--batch"}} {
+		if err := sortFlags(c.limit, c.batch); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	if err := sortFlags(1, 50); err != nil {
+		t.Errorf("1, 50: %v", err)
+	}
+}
+
+// The report says what was sorted and what was left, and how to confirm.
+func TestWriteSortReport(t *testing.T) {
+	var b strings.Builder
+	if err := writeSortReport(&b, controller.SortReport{Read: 4, Sorted: 3, Left: 2, Problems: []string{"case x: type \"y\" is not in the list"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"read 4", "typed 3", "2 left", "is not in the list", "aimux evals review"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q:\n%s", want, b.String())
+		}
+	}
+}

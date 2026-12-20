@@ -67,6 +67,20 @@ and how many corrections of that type came after it (`applied · 3 since`). That
 new correction can mean nothing relevant happened, and a new one may be another problem of the same type. Dropped
 corrections are left out; a retyped one counts under its new type.
 
+## Sorting the untyped
+
+```bash
+aimux evals sort               # up to 200 untyped corrections, 25 per model call
+aimux evals sort --limit 50
+```
+
+Corrections with no failure type (an error the detector could not place, or one moved from continuous learning
+without its type) are sent to a model through your model proxy, newest first, with aimux's failure types. The type
+it proposes for each is recorded as a retype by `sort`: the correction stays new and appears under that pattern,
+marked "(proposed)" in the TUI until you confirm it (`y`) or correct it (`t`). It may propose a new type
+(`new:<name>`), which joins the list when you keep the correction. Preferences, typed and decided corrections are
+left alone, and a correction it cannot place keeps no type. Like detect, it proves the proxy before each call.
+
 ## Reviewing
 
 ```bash
