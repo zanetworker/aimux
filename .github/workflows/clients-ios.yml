@@ -44,8 +44,11 @@ jobs:
       - name: Lint
         run: swiftlint lint --strict
       - name: Install osv-scanner
+        id: osv
+        continue-on-error: true
         run: curl -sSfL -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_darwin_arm64 && chmod +x "$RUNNER_TEMP/osv-scanner" && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Vulnerability scan (osv-scanner)
+        if: steps.osv.outcome == 'success'
         run: osv-scanner scan source -r . || [ $? -eq 128 ]
         continue-on-error: true
       - name: Generate the Xcode project

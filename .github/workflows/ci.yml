@@ -60,10 +60,13 @@ jobs:
       - name: Lint web (eslint)
         run: cd web && npm run lint
         continue-on-error: true
-      - name: Vulnerability scan (npm audit)
-        run: |
-          (cd web && npm audit --audit-level=high)
-          (cd docs-site && npm audit --audit-level=high)
+      # Each audit is its own non-blocking step, so a finding in one never skips the other.
+      # web is audited from pnpm-lock.yaml, the lockfile its build installs.
+      - name: Vulnerability scan (web, pnpm audit)
+        run: cd web && pnpm audit --audit-level=high
+        continue-on-error: true
+      - name: Vulnerability scan (docs-site, npm audit)
+        run: cd docs-site && npm audit --audit-level=high
         continue-on-error: true
 
   docs:

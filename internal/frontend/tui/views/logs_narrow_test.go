@@ -276,3 +276,29 @@ func TestRenderTurnHeader_NeverDropsCostOrLabel(t *testing.T) {
 		t.Errorf("header one column short of cost and label = %q, want both kept and the end cut", h)
 	}
 }
+
+// Every line of an opened turn stays inside the pane at ordinary widths too, including the
+// cost-per-turn line `$` turns on, which carries the model and token figures.
+func TestRenderTurn_CostLineStaysInsideThePane(t *testing.T) {
+	turn := TraceTurn{Number: 1, Model: "claude-opus-5-5-20261201", CostUSD: 0.29, TokensIn: 2460000, TokensOut: 970000,
+		UserLines: []string{"go"}}
+	for _, w := range []int{20, 32, 48} {
+		t.Run(fmt.Sprint(w), func(t *testing.T) {
+			v := NewLogsView(0, "", nil)
+			v.SetSize(w, 40)
+			v.showCostPerTurn = true
+			sawCost := false
+			for _, l := range v.renderTurn(turn, true, true) {
+				if got := lipgloss.Width(l); got > w {
+					t.Errorf("line %d columns wide in a %d-column pane: %q", got, w, ansi.Strip(l))
+				}
+				if strings.Contains(ansi.Strip(l), "[cl") {
+					sawCost = true
+				}
+			}
+			if !sawCost {
+				t.Error("the cost-per-turn line is missing")
+			}
+		})
+	}
+}

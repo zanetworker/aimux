@@ -821,12 +821,17 @@ func (v *LogsView) renderStats() string {
 
 func (v *LogsView) renderTurn(t TraceTurn, selected, expanded bool) []string {
 	lines := v.renderTurnLines(t, selected, expanded)
-	if v.width > 0 && v.width < minTurnWidth {
-		// Laid out at minTurnWidth, then cut to the pane, so a very narrow trace pane in the split
-		// view still never runs into the session beside it.
-		for i, l := range lines {
-			lines[i] = ansi.Truncate(l, v.width, "")
-		}
+	if v.width <= 0 {
+		return lines // no size yet
+	}
+	// Every line is cut to the pane, so in the split view no part of a turn (a long diff line, the
+	// cost line `$` adds, or a pane narrower than minTurnWidth) runs into the session beside it.
+	tail := "..."
+	if v.width < minTurnWidth {
+		tail = ""
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, v.width, tail)
 	}
 	return lines
 }

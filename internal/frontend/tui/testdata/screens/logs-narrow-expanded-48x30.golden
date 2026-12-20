@@ -1,0 +1,30 @@
+ Agents 3  ⚠ 1  ●1 working ◐1 needs you ○1 idle…
+ Agents > Logs [PID 101] Permission alerts need
+ ❯ j/k scroll  Enter expand  a annotate  N note…
+────────────────────────────────────────────────
+   1 turns | 1 actions | 0 errors | $0.31 tot...
+
+ ▾ Turn 1 09:30 $0.31 +140s [GOOD] ────────────
+  INPUT ────────────────────────────────────
+    Add idempotency keys to POST /charges so ret
+
+  ACTIONS (1) ──────────────────────────────
+    └─ ✓ Edit     /src/api/handlers/charges.go
+
+  DIFF ─────────────────────────────────────
+    Ed /src/api/handlers/charges.go
+    - func CreateCharge(w http.ResponseWriter...
+    + func CreateCharge(w http.ResponseWriter...
+    +     key := r.Header.Get("Idempotency-Key")
+    +     if prior, ok := store.Lookup(key); ...
+    +         writeJSON(w, prior)
+    +     }
+
+  OUTPUT ───────────────────────────────────
+    Idempotency keys are stored for 24h; a retri
+              [claude-opus-5-5 | 36.2k tokens...
+  ────────────────────────────────────────────
+
+ Turn 1/1
+
+ j/k:turns  Enter:expand  a:annotate  N:note  $…

@@ -52,14 +52,16 @@ In Safari, Share, Add to Home Screen opens the web client like an app. A native 
 
 ## Answer approvals
 
-A permission request shows as a card with the exact command and the agent's own options as buttons. To get it on the lock screen, set an [ntfy](https://ntfy.sh) topic (or APNs for the iPhone app). The alert only tells you to look; you answer in the app.
+A permission request shows as a card with the exact command and the agent's own options as buttons. To get it on the lock screen, set an [ntfy](https://ntfy.sh) topic (or APNs for the iPhone app). You answer in the app; the alert itself carries the session's title, the tool request and a link to the session.
 
 ```yaml
 remote_access:
   push:
     ntfy:
-      topic: aimux-7f3k9q2m1x   # long and random on ntfy.sh
+      topic: <a long random string of your own>   # or your own ntfy server
 ```
+
+On the public ntfy.sh server anyone who knows a topic can read its alerts, so make the topic long, random and yours alone (for example `openssl rand -hex 16`), never one copied from a page like this, or run your own ntfy server.
 
 ## Type into a terminal session
 
