@@ -50,11 +50,11 @@ Each command edits the file, keeps your comments and order, and then applies the
 
 ```bash
 aimux enable collector
-aimux disable inference-proxy
 aimux engine list                                  # the file next to the running proxy
 aimux engine enable anthropic                      # built in: switched on, never added
 aimux engine add enmaas=https://gateway.example    # an address that speaks the Messages API
 aimux engine remove enmaas
+aimux disable inference-proxy                      # stops the proxy and keeps it off; engines cannot change while it is off
 ```
 
 `enable` and `disable` keep an engine's settings, so a gateway you switch off for a day comes back without retyping its address. Codex is always on. The MCP proxy is turned off with `aimux mcp proxy uninstall`, which also gives Claude Code its servers back.

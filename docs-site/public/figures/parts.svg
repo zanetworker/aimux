@@ -50,7 +50,7 @@ text{font-family:'Red Hat Text', Arial, sans-serif} .disp{font-family:'Red Hat D
 <circle class="r-accent" cx="1068.5" cy="32" r="4"/>
 <text class="mono r-muted_text" x="1208" y="36" font-size="10.5" letter-spacing="1.2" text-anchor="end">ILLUSTRATIVE FLOW</text>
 <path class="s-muted_line hair" d="M12 380H1236"/>
-<text class="r-muted_text" x="32" y="408" font-size="12">Each part is a local service you turn on with aimux setup and check with aimux status.</text>
+<text class="r-muted_text" x="32" y="408" font-size="12">Each part is a local service. aimux status checks them all.</text>
 <defs><marker id="fa" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path class="r-muted_text" d="M0 0L10 5L0 10Z"/></marker></defs>
 <path class="wire s-muted_text" d="M248 216.0L308.0 216.0L308.0 128.0L368 128.0" marker-end="url(#fa)"/>
 <path class="wire s-muted_text" d="M248 216.0L308.0 216.0L308.0 216.0L368 216.0" marker-end="url(#fa)"/>

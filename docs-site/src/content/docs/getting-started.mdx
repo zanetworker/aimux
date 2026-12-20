@@ -54,4 +54,4 @@ aimux sessions "auth.go" --all --list --json
 
 `aimux setup` lists the optional parts (the MCP proxy, the inference proxy, sandboxes), turns on the ones you pick, and runs only the setup steps still missing. `aimux doctor` checks what is left, with one fix per problem.
 
-Building from source: `git clone https://github.com/zanetworker/aimux && cd aimux && make install` (Go 1.26).
+Building from source needs Go 1.26 and pnpm, since the binary embeds the web dashboard: `git clone https://github.com/zanetworker/aimux && cd aimux && make web-build install`.

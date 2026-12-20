@@ -61,7 +61,10 @@ Vertex AI uses your Google login. Add it under `parts:` in `~/.aimux/config.yaml
 ```yaml
 parts:
   inference-proxy:
+    enabled: true
     engines:
+      anthropic:
+        enabled: true   # the engines you list replace the installed ones, so keep Anthropic if you use it
       vertex:
         type: vertex
         project: my-project

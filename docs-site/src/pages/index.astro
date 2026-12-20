@@ -124,7 +124,7 @@ const tiles = [
 			<section class="plane" id="parts">
 				<div class="copy">
 					<h2>A control plane for your agents, on your own machine.</h2>
-					<p>Underneath the dashboard, aimux runs the layer your agents share: which model answers them, which MCP servers they reach, what they report, and where they may run. Each part is a local service you turn on with <code>aimux setup</code>, check with <code>aimux status</code> and move to a new build with <code>aimux upgrade</code>.</p>
+					<p>Underneath the dashboard, aimux runs the layer your agents share: which model answers them, which MCP servers they reach, what they report, and where they may run. Each part is a local service: its guide says how to start it, <code>aimux status</code> checks them all, and <code>aimux upgrade</code> moves the model proxy, MCP proxy and collector to a new build.</p>
 				</div>
 				<figure class="shot"><img src="/figures/parts.svg" alt="Your agents reach the inference proxy, the MCP proxy and the collector; the proxy answers with Codex, Anthropic, Vertex or a gateway, the MCP proxy runs your servers, and the proxy and collector write a ledger that every aimux screen reads" loading="lazy" /></figure>
 				<div class="parts">
@@ -154,7 +154,7 @@ const tiles = [
 			<section class="local">
 				<h2>Local, read-only, yours.</h2>
 				<p>
-					aimux runs on your machine, reads your agents’ files without changing them, and keeps what it learns there. A few features send session text to a model: generated titles and summaries, when you turn on <code>sessions.auto_title</code> or ask for them, and semantic search, which embeds session text with OpenAI whenever <code>OPENAI_API_KEY</code> is set in its environment. It is built for people running several agents at once; it supports Claude Code and Codex today, and it does not plan or orchestrate work for them.
+					aimux runs on your machine, reads your agents’ files without changing them, and keeps what it learns there. A few features send session text to a model: generated titles and summaries, when you turn on <code>sessions.auto_title</code> or ask for them; correction detection, when you run <code>aimux evals detect</code>; and semantic search, which embeds session text with OpenAI whenever <code>OPENAI_API_KEY</code> is set in its environment. It is built for people running several agents at once; it supports Claude Code and Codex today, and it does not plan or orchestrate work for them.
 				</p>
 			</section>
 

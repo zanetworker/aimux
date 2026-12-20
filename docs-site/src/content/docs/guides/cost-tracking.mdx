@@ -11,10 +11,10 @@ When several agents run at once, you want to know which one is spending. aimux p
 
 <Steps>
 
-1. Point a shell at the model proxy, so its sessions' calls are recorded:
+1. Start the [inference proxy](/guides/inference-proxy/) with `aimux model proxy serve --anthropic`, then point a shell at it, so its sessions' calls are recorded:
 
    ```bash
-   eval "$(aimux model proxy env)"
+   lines="$(aimux model proxy env)" && eval "$lines"
    ```
 
 2. Start a session from that shell and work as usual.

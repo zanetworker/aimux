@@ -3,7 +3,7 @@ title: The parts of aimux
 desc: Claude Code and Codex reach three local services. The inference proxy answers model calls with the engine you name, the MCP proxy runs your MCP servers once for every session, and the collector receives telemetry. The proxy and the collector write every call to the ledger, which the terminal UI, the dashboard and your phone read.
 alt: Your agents reach the inference proxy, the MCP proxy and the collector; the proxy answers with Codex, Anthropic, Vertex or a gateway, the MCP proxy runs your servers, and the proxy and collector write a ledger that every aimux screen reads
 header: aimux on your machine
-caption: Each part is a local service you turn on with aimux setup and check with aimux status.
+caption: Each part is a local service. aimux status checks them all.
 nodes:
   - {id: agents, label: your agents, sub: "Claude Code, Codex"}
   - {id: proxy, label: inference proxy, sub: ":7385"}

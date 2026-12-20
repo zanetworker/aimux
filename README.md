@@ -51,7 +51,7 @@ PID   PROVIDER  STATUS   PROJECT       MODEL
 - **Read any session like a pull request.** Every turn as its prompt, tool calls and diff, beside the live terminal.
 - **Every call priced, every engine budgeted.** Each model call is recorded and priced as it happens, with a monthly budget per engine.
 - **Real runs become evals.** Label turns good, bad or waste and export them to MLflow, any OpenTelemetry backend, or JSONL.
-- **A control plane underneath.** An inference proxy (Codex, Anthropic, Vertex AI or your gateway), one shared MCP proxy, a telemetry collector, phone access and sandboxes, each a local service you turn on with `aimux setup`.
+- **A control plane underneath.** An inference proxy (Codex, Anthropic, Vertex AI or your gateway), one shared MCP proxy, a telemetry collector, phone access and sandboxes, each a local service that `aimux status` checks.
 
 ## How it works
 
