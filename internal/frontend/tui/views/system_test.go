@@ -587,6 +587,9 @@ func TestSystemView_EvalsEdges(t *testing.T) {
 	if got := clipRunes("abcdef", 5); got != "abcd…" {
 		t.Errorf("one over: %q", got)
 	}
+	if got := clipRunes("abc", 1); got != "…" {
+		t.Errorf("room for one: %q", got)
+	}
 	now := time.Date(2026, 12, 19, 23, 0, 0, 0, time.UTC)
 	snap := systemSnapshot(now)
 	v := NewSystemView()

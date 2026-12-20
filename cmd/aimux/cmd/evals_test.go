@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/evals"
@@ -197,7 +198,8 @@ func TestWriteCorrections_Plain(t *testing.T) {
 	if err := writeCorrections(&b, controller.CorrectionList{Items: []evals.Correction{c}}, false); err != nil {
 		t.Fatal(err)
 	}
-	if out := b.String(); strings.ContainsAny(out, "\x1b\a") || !strings.Contains(out, "this") || !strings.Contains(out, "ject") {
+	controls := strings.ContainsFunc(strings.ReplaceAll(b.String(), "\n", ""), unicode.IsControl)
+	if out := b.String(); controls || !strings.Contains(out, "this") || !strings.Contains(out, "ject") {
 		t.Errorf("table: %q", out)
 	}
 	var j strings.Builder
