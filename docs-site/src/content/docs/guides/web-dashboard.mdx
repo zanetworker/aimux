@@ -1,188 +1,66 @@
 ---
-title: Web Dashboard
-description: Browser-based agent dashboard with cards, sessions, traces, and themes.
+title: Web dashboard
+description: Watch every agent in a browser, read traces, find and star past sessions, and launch new agents.
 ---
 
-Launch the web dashboard:
+import { Steps } from '@astrojs/starlight/components';
 
-```bash
-aimux web              # default port 9090
-aimux web --port 8080  # custom port
-```
+When several agents run at once, the web dashboard shows them as cards in one browser tab: what each is doing, what it costs, and which one needs you.
 
-## Card Grid
+## Start
 
-The main view shows agent cards grouped by project. Each card displays:
+<Steps>
 
-- **Provider badge** (Claude, Codex) with color coding
-- **State**: needs you, working, idle (or error), the words the TUI and the phone use. A Claude Code session at a permission prompt reads "needs you" when Claude Code's session registry reports it waiting, and also from `aimux remote hooks install`'s markers
-- **Launching from a profile**: the launch dialog has a Profile row (none, or a profile that starts on this machine) and one set of permission modes for every agent
-- **Launch mode badge** (tmux or direct; direct marks a session with no tmux session behind it, one you started in a terminal yourself or in an iTerm2 pane)
-- **Title**: the title you wrote, else your `/rename` name, else one aimux generated, else Claude Code's own name for the session, else its first message (chosen as in the TUI, `aimux sessions` and the phone clients)
-- **Project name** and git branch
-- **Last activity snippet** showing the most recent tool call
-- **CPU%** and **memory** usage with color-coded thresholds
-- **Model**, token counts, and cost
+1. Run the dashboard:
 
-Click a card to toggle the trace panel. Click again to close it.
+   ```bash
+   aimux web              # port 3000
+   aimux web --port 8080  # another port
+   ```
 
-## Views
+2. Open `http://127.0.0.1:3000`. The dashboard answers only on this machine.
 
-Toggle between views using the tab bar:
+</Steps>
 
-- **Live Agents** - Live agent cards with filtering and sorting
-- **Sessions** - Historical session table with search
-- **System** - The background services, the model proxy, the engines and the model calls
-- **Plugin tabs** - Custom dashboards from plugins (e.g., Skill Dashboard)
+## See what each agent is doing
 
-### List vs Card View
+The **Live Agents** tab groups cards by project. Each card shows the agent's state (needs you, working, idle), title, branch, last tool call, CPU, memory, tokens and cost. The filter bar narrows by status, provider, location or recent activity; in list view, **focus** brings the agent's iTerm2 pane to the front.
 
-Toggle between card grid and compact list view using the view mode buttons in the filter bar (grid/list icons). Both views show CPU%, memory, token counts, and cost per agent. In list view, **focus** brings the agent's own iTerm2 pane to the front, next to **kill**.
+A session at a permission prompt shows as needs you; `aimux remote hooks install` adds alerts for it.
 
-## Filtering and Sorting
+## Open a session
 
-The filter bar provides:
+Click a card to open the right panel, and click again to close it. It has four tabs:
 
-- **Status filters**: All, Working, Idle, Needs you, Error
-- **Provider filters**: Claude, Codex
-- **Location filter**: Local, Remote — show only local agents or only remote sandboxes
-- **Recent filter**: Show only agents active in the last 5 minutes
-- **Text search**: Filter by project name or branch
-- **Content search**: Search inside session traces across all agents
-- **Sort**: Last Active, Cost, Tokens
+- **Trace**: each turn with its tool calls, diffs and output. Label turns good, bad or waste, and export them (see [Tracing](/guides/tracing/)).
+- **Timeline**: every model and tool call on a clock (see [Session timeline](/guides/session-timeline/)).
+- **Diffs**: the session's changes as a file tree with line-numbered diffs.
+- **Session**: the live terminal. Resuming a past session uses normal permissions unless you tick **Skip permissions**.
 
-## Right Panel
+## Find and star past sessions
 
-Selecting an agent opens the right panel with four tabs:
+The **Sessions** tab lists past sessions with title, age, turns, tokens and cost. Click a row to open its trace.
 
-- **Trace**: Turn-by-turn conversation with tool calls, inline diffs, and outputs
-- **Timeline**: every model call and tool call of the session on a clock, from the ledger: a table of its agents, then a bar per call, following the latest turn; click a call, then **Show in Trace** to open the Trace tab at the turn it belongs to (see [Session Timeline](/guides/session-timeline/))
-- **Diffs**: PR-style diff review with hierarchical file tree, line-numbered diffs, and per-file stats
-- **Session**: Live terminal with "Review Diffs" split view (diffs auto-refresh alongside the session). Resuming a past session uses normal permissions unless you tick **Skip permissions**, even if the original session ran in bypass mode.
+- **Filter sessions** matches title, prompt, project, annotation or tags; **Filter by path** narrows to a directory. They stack.
+- **Search inside sessions...** searches the transcripts, for questions like "which agent edited auth.go?".
+- Sessions started by programs, subagents and analyzer runs stay hidden until you turn on **Automated**, **Subagents** or **Analyzers**.
+- Click the star (☆/★) to pin a session to the top and the **★ Starred** tab. It is `*` in the TUI and `aimux sessions star <session-id>` on the command line.
+- **Generate Titles** names untitled sessions with a model. Titles you wrote are kept.
 
-Additional features:
-- **Annotations**: Label turns as good/bad/waste with notes
-- **Export**: JSONL to `~/.aimux/exports/` or OTEL to configured endpoint
-- **Fullscreen**: Expand the panel to fill the viewport
-- **Resizable**: Drag the panel border or the split divider to resize
+## Check the machine on the System tab
 
-## Session History
+The **System** tab opens on one screen: a verdict line, the items that need you, and one line per page. Press `1` to `6` to open a page and `Esc` to close it. The pages show what `aimux status`, `aimux model proxy doctor`, `aimux engine list` and `aimux cost` print.
 
-Click the **Sessions** tab to browse past agent sessions. The sessions table shows:
+Nothing changes unless you choose **Act** on an item: it shows what the fix would do, and **Apply** carries it out after you confirm.
 
-- **Provider** and **project** name
-- **Title**, chosen as on the agent cards; the session filter also matches it
-- **Age** since last activity
-- **Turn count**, token usage, and cost
-- **Resumable** indicator for sessions that can be continued
-- **Star icon**: Click to pin/unpin sessions for quick access
+## See where you keep correcting agents on the Evals tab
 
-Some sessions are hidden until you ask for them. Sessions started by a program (`claude -p`, the agent SDK) show when you turn on **Automated**, in full, as `H` shows them in the TUI. Subagent sessions show when you turn on **Subagents**, analyzer sessions (started by aimux's own analysis or hook prompts, or mentioning "session analyzer") when you turn on **Analyzers**, and near-empty sessions (no cost and at most 5 turns) while a search is active. The Sessions tab count and the total under the table follow the switches: they count automated, subagent and analyzer sessions only while their switch is on, and near-empty sessions always (a search shows them). Content search also finds automated sessions; the switches decide whether they show. The server decides which sessions each switch reveals (the `hidden` list on each `/api/history` session), with the same rule the TUI and the phone clients use, each with its own switches.
+The **Evals** tab groups the corrections aimux found in your sessions by failure type, with how many fall in the window and how many await review. Click a pattern to read each correction whole: what you asked, what the agent said, what you said. Keeping or dropping a correction happens in the TUI's Evals view (`E`) or with `aimux evals review`. See [Evals](/guides/evals/).
 
-### Starring Sessions
+## Launch an agent
 
-Click the star icon (☆/★) on any session row or agent card to pin it. Starred sessions:
-- Sort to the top of the sessions list
-- Appear in the dedicated **★ Starred** tab (with count)
-- Persist across restarts (stored in `.meta.json` sidecar files)
-- Show on agent cards in the Agents tab
+Click **+ Launch**, pick a provider, directory, model and permission mode, and click **Launch Agent**. **Runtime: remote** starts it in an [OpenShell sandbox](/guides/remote-sandboxes/). All options: [Launch modes](/guides/launch-modes/).
 
-### Title Generation
+The sun and moon button in the header switches between dark and light themes.
 
-Click **Generate Titles** in the sessions toolbar to auto-generate LLM titles for untitled sessions. Titles and descriptions you wrote are kept, and the token use is recorded under the label `naming`. Starring and editing from the dashboard change only the fields it sends, so they no longer reset a description or title you set elsewhere.
-
-Click any row to open its trace in the right panel. The toolbar provides two filter inputs:
-
-- **Filter sessions**: Search by title, prompt, project, annotation, or tags
-- **Filter by path**: Narrow to sessions in a specific directory (type a directory name like "research" or "aimux")
-
-Both filters stack: filter by path first, then search within those results. Use the content search for deep matches inside session files. Content search results follow the same rules: Starred, the path filter and the Subagents, Automated and Analyzers switches still apply, and a row matching either the text filter or the content search is shown.
-
-### CLI Session Commands
-
-You can also browse sessions from the terminal:
-
-```bash
-aimux sessions --list              # table output
-aimux sessions --list --json       # JSON output
-aimux sessions "query" --list      # search by keyword
-aimux sessions --export            # JSONL for pipelines
-aimux resume <id>                  # resume a session
-aimux resume <id> --dry-run --json # preview resume command
-```
-
-## Cross-Session Search
-
-Search across all agent traces to find specific files, functions, or topics:
-
-- **Web**: Use the "Search inside sessions..." input in the filter bar. Results show session ID, file path, and a snippet of the matching content.
-- **TUI**: Press `/` to search across all active agent traces.
-
-This is useful for questions like "which agent edited auth.go?" or "who ran the database migration?".
-
-Content search uses the same ranked index as `aimux sessions` (`~/.aimux/search.db`): keyword ranking, plus semantic ranking when `OPENAI_API_KEY` is set. Each search first picks up session files that changed and embeds them in the background, so it doesn't wait for them; new messages match by keyword at once and usually join semantic ranking within seconds. Only the query itself is embedded inline (cached after the first time). If more than 20 sessions changed at once, they are not embedded automatically; run `aimux sessions index` to catch up. If the embedding API is unreachable, the work stays queued and the next search retries it, even if no files changed. One exception: when the index was written by a newer aimux build (several builds can share the file, one per open session), an older build uses it as it is without refreshing and logs a note once, and `aimux sessions index` refuses to rebuild it; update `aimux` to bring that build's search up to date.
-
-## System
-
-The System tab opens on an **overview that fits one screen**, the same one the TUI's System view shows, from the same function (`GET /api/system/overview`): a verdict line (with each engine budget's spend this period, such as `vertex ≥$228.54 of $300.00 this month (76%)`), the items that need you (each opens the page its details are on, and an item aimux can act on has **Act**: it shows what the action would do, applies it on **Apply** (asking a second time, naming what stays, when it cannot be undone) and shows the outcome, through `GET /api/actions` and `POST /api/actions/{id}`, the same as `aimux findings --fix`; a problem several sources report, such as a model proxy on an older build, is one item with the others as its evidence, and each sandbox in Error is an item of its own; in the JSON each item has an `id` naming the problem, `service:<id>:<kind or its words>` (the words without the restart caveat the item's text may end with, so the ID stays the same when only that caveat changes), `proxy:<check>`, `budget:<engine>` (a budget past its warning share, red at its limit) or `<finding>[:<row>]`, and may have `kind` (`older-build`, `former-label`, or `sandbox-error` for a sandbox in Error), `service`, `row` (a sandbox's name) and `evidence`, what the other sources said), and one line per page with the window its figures cover. Click a page, or press `1` to `7`, to open it below the overview; `Esc` closes it. Worth a look (`1`) also holds the ledger's tool calls per tool and subagent runs by what they did (`aimux cost --by tool` and `--by subagent`); Machine (`6`) lists the harnesses installed and the sandboxes; Evals (`7`) lists the corrections `aimux evals detect` recorded in the last 7 days (`GET /api/evals/corrections?since=`, what `aimux evals corrections --json` prints). Nothing is started, restarted or changed from it except through an item's **Act**, and only after you confirm what it shows. Where something is wrong, the line says the command that fixes it.
-
-| Section | What it shows | The command behind it |
-|---|---|---|
-| Services | The model proxy, the MCP proxy, the tool gateway, the collector and remote serve: state, build, how long each has been up, its address and its last activity. Below, what needs attention and its fix | `aimux status` |
-| Model proxy | A one-line verdict, then each thing that is failing or worth a look, with what to do. The checks that pass are folded away. Then how much of your Claude plan is used and when it starts again, as the proxy last saw it | `aimux model proxy doctor` |
-| Engines and roles | Each engine: what the config file states and whether the running proxy answers with it. The roles and the model each uses. Your subagent definitions and what each would run on | `aimux engine list` |
-| Model calls | Calls, failed calls and tokens from the ledger, by role, model, session or day, for the last day, week, month or all time. Tokens, not money | `aimux cost` |
-
-Services refresh every 15 seconds, the rest every minute. A section that cannot be read says why and keeps its last good answer. The finding about the shell that `aimux model proxy doctor` gives is not on the page, since a page is not in a shell; run the command in the terminal you want to check.
-
-## Dark/Light Theme
-
-Toggle between dark and light themes using the sun/moon button in the header bar. The preference is saved to localStorage and persists across sessions.
-
-- **Dark**: Pure black base (`#000000`), red accent (`#FF3131`)
-- **Light**: Light grey base (`#F5F5F5`), Red Hat Red accent (`#EE0000`)
-
-## Remote Sandboxes
-
-The web dashboard has full support for [OpenShell remote sandboxes](/guides/remote-sandboxes/). Remote agents appear alongside local agents in the card grid.
-
-### Launching
-
-Click **+ Launch**, set **Runtime: remote**, choose a directory, and click **Launch Agent**. The dashboard navigates directly to the new sandbox's session terminal and starts Claude automatically.
-
-### Card appearance
-
-Remote sandbox cards show:
-- **LOC**: `remote` badge in the location column
-- **Name**: your project directory (e.g., `research`) — not the raw sandbox ID
-- **Status**: unknown while ready (aimux does not read whether the agent inside is working); **ERROR / Deleting** immediately after Kill
-
-### Session terminal
-
-The **Session** tab connects to a live PTY inside the sandbox. Claude starts with `--session-id <uuid>` on first connect and `--resume <uuid>` on reconnect, keeping the same conversation thread.
-
-### Kill
-
-Click **Kill** on the card — no confirmation dialog. The card switches to **Deleting** state immediately and disappears once the sandbox is fully removed.
-
-### Traces
-
-The **Trace** tab shows turn-by-turn conversation with assistant replies read from the sandbox's session file. Replies refresh every 5 seconds.
-
-## Stats Bar
-
-The header shows aggregate statistics:
-
-- Session count, working/idle/needs you/error counts; without the hooks, a muted "Permission alerts need `aimux remote hooks install`" (a permission prompt still reads needs you when Claude Code's registry reports the session waiting)
-- Repository count
-- Total tokens in/out
-- Total cost across all agents
-
-## Local-Only Access
-
-The dashboard listens on `127.0.0.1` and only answers its own page and local tools:
-
-- Requests must use a loopback host name (`127.0.0.1`, `localhost` or `::1`), which blocks DNS rebinding.
-- Requests that change state (`POST`, `DELETE`) are rejected with `403` when a browser sends them from another site. Pages on other loopback ports (for example the Vite dev server on `localhost:5173`) are allowed.
-- Terminal WebSockets are stricter: they are accepted only from the dashboard's exact origin.
-- Endpoints that take a `file` parameter (`/api/trace`, `/api/sessions/diffs`, `/api/sessions/meta`, the export endpoints) only read session files under `~/.claude/projects`, `~/.codex/sessions` or `~/.aimux/archive`.
+Every view, filter, endpoint and edge case: [Web dashboard reference](/reference/web-dashboard/).

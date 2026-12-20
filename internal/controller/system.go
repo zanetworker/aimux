@@ -81,7 +81,10 @@ type SystemSnapshot struct {
 
 	// Corrections are those detection recorded in the last week, newest first (the Evals page); CorrectionsErr says
 	// why they could not be read.
-	Corrections    CorrectionList
+	Corrections CorrectionList
+	// EvalsQueue is every correction no review has decided yet, whatever its age: the overview says when some have waited
+	// more than a week.
+	EvalsQueue     CorrectionList `json:"evals_queue"`
 	CorrectionsErr string
 
 	Doctor    ProxyReport

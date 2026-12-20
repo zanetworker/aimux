@@ -7,32 +7,9 @@ description: Run AI coding agents on Kubernetes, controlled from your laptop via
 
 Run AI coding agents on Kubernetes, controlled from your laptop via aimux.
 
-## Zero-Setup Path (fastest)
+## Zero-Setup Path (not wired)
 
-Just point at a cluster. Aimux auto-creates everything on first spawn:
-
-```bash
-# 1. Enable K8s in aimux config
-cat >> ~/.aimux/config.yaml << 'EOF'
-kubernetes:
-  enabled: true
-  namespace: "agents"
-EOF
-
-# 2. Make sure your auth env vars are set (Vertex AI or API key)
-# Vertex AI:
-export CLAUDE_CODE_USE_VERTEX=1
-export CLOUD_ML_REGION=us-east5
-export ANTHROPIC_VERTEX_PROJECT_ID=your-project
-
-# Or API key:
-export ANTHROPIC_API_KEY=sk-ant-...
-
-# 3. Run aimux → :new → Session → Remote → claude
-aimux
-```
-
-Aimux auto-creates the `agents` namespace, auth secrets from your env vars, and the deployment. No `kubectl apply` needed.
+aimux's launcher does not start Kubernetes pods at the moment: `:new` opens the launcher, which has no Kubernetes target, so nothing is created on first spawn. aimux turns its Kubernetes support on only when both `kubernetes.enabled` and `kubernetes.redis_url` are set, and then it discovers agents through Redis and session pods through the Kubernetes API. Use the full setup below.
 
 ## Full Setup (with Redis coordination)
 
@@ -211,6 +188,8 @@ Register it in Claude Code's settings (`~/.claude/settings.json`):
 
 Verify it works by restarting Claude Code and asking it to run the `list_agents` tool. It should return "No agents running".
 
+Instead of building the binary, `aimux mcp register` writes an `aimux-k8s-agents` entry to `~/.claude/settings.json` that runs `aimux mcp serve --agents`, which reads the Redis URL, namespace and team from the `kubernetes` section of your aimux config (Step 5). `aimux mcp unregister` removes it.
+
 ## Step 5: Configure aimux
 
 Add the `kubernetes` section to `~/.aimux/config.yaml`:
@@ -238,6 +217,7 @@ kubernetes:
 | `namespace` | K8s namespace for agent deployments |
 | `kubeconfig` | Path to kubeconfig (omit for in-cluster) |
 | `otel_endpoint` | Optional. OTEL collector URL for remote agent traces |
+| `mcp.auto_register` | Optional. When true, aimux runs `aimux mcp register` for you at start if the entry is missing |
 
 ## Step 6: Use It
 
@@ -317,7 +297,13 @@ This creates a Deployment at 0 replicas. The pod uses an init container to clone
 
 ### Start a remote session
 
-From aimux, use `:new` and select **Session** > **Remote (pod)**. aimux scales up the session deployment, waits for the pod, and attaches via `kubectl exec` into a tmux session running Claude Code.
+aimux's launcher does not start a session pod at the moment. Scale the deployment up yourself:
+
+```bash
+kubectl scale deployment agent-claude-session --replicas=1 -n agents
+```
+
+aimux lists pods labelled `team-component=session` in the configured namespace. Select the pod and press Enter: aimux attaches via `kubectl exec` into a tmux session running Claude Code.
 
 ### Disconnect and reconnect
 

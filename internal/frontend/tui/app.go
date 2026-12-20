@@ -57,6 +57,7 @@ const (
 	viewWaterfall
 	viewProfiles
 	viewTaskDiff
+	viewEvals
 )
 
 // tickMsg triggers periodic refresh.
@@ -134,11 +135,14 @@ type App struct {
 	helpView            *views.HelpView
 	healthView          *views.HealthView
 	systemView          *views.SystemView
-	profilesView        *views.ProfilesView
-	waterfallView       *views.WaterfallView // one session's calls on a clock, from the ledger
-	waterfallOf         string               // the session it shows
-	waterfallSandbox    string               // the sandbox that session runs in, "" on this machine
-	waterfallAt         time.Time            // when the reading on the screen began
+	evalsView           *views.EvalsView
+	// evalsReader reads and records for the Evals view; nil when the program that built the app gave none.
+	evalsReader      *EvalsReader
+	profilesView     *views.ProfilesView
+	waterfallView    *views.WaterfallView // one session's calls on a clock, from the ledger
+	waterfallOf      string               // the session it shows
+	waterfallSandbox string               // the sandbox that session runs in, "" on this machine
+	waterfallAt      time.Time            // when the reading on the screen began
 	// systemReader reads this machine for the System view; nil when the program that built the app gave none.
 	systemReader  func(context.Context) controller.SystemSnapshot
 	actionDeps    controller.ActionDeps // what the System overview's actions are carried out by
@@ -227,6 +231,7 @@ type App struct {
 
 	// Kill confirmation
 	killConfirm  bool            // true when waiting for y/n confirmation
+	killPrompt   string          // survives refreshes that clear statusHint
 	killTarget   *agent.Agent    // agent to kill
 	hiddenAgents map[string]bool // session IDs hidden from view (session-only entries removed by user)
 
@@ -353,6 +358,7 @@ func newApp(cfg config.Config, home, launchDir string, cachedAgents []agent.Agen
 		helpView:         views.NewHelpView(),
 		healthView:       views.NewHealthView(),
 		systemView:       views.NewSystemView(),
+		evalsView:        views.NewEvalsView(),
 		profilesView:     views.NewProfilesView(),
 		waterfallView:    views.NewWaterfallView(),
 		tasksView:        views.NewTasksView(),
@@ -817,6 +823,8 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.showSystemActionPreview(msg)
 	case systemActionDoneMsg:
 		return a.showSystemActionDone(msg)
+	case evalsPatternsMsg, evalsCorrectionsMsg, evalsTypesMsg, evalsReviewedMsg:
+		return a.evalsMessage(msg)
 	case systemMsg:
 		// Two reads can be in flight; the one taken earlier never replaces the one taken later.
 		if snap := controller.SystemSnapshot(msg); !snap.At.Before(a.systemView.ReadAt()) {
@@ -1539,6 +1547,15 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.statusHint = "An action is being applied; quit once it has finished"
 		return a, nil
 	}
+	if a.currentView == viewEvals {
+		// Esc closes a type choice, then a pattern or the queue; on the patterns it leaves the view.
+		if msg.String() == "esc" && a.evalsView.Back() {
+			return a, a.readEvals()
+		}
+		if m, cmd, handled := a.evalsKey(msg.String()); handled {
+			return m, cmd
+		}
+	}
 	switch msg.String() {
 	case "q":
 		if a.currentView == viewAgents {
@@ -1689,6 +1706,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if a.currentView == viewAgents {
 			return a.openSystem()
 		}
+	case "E":
+		if a.currentView == viewAgents || a.currentView == viewSystem {
+			return a.openEvals()
+		}
 	case "R":
 		if a.currentView == viewAgents {
 			return a.openProfiles()
@@ -1724,6 +1745,15 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 	case "esc":
+		// On the System view, Esc closes an open action panel first. This comes before clearing the agents filter,
+		// which is not on screen here: otherwise Esc would clear the hidden filter and leave an armed confirmation
+		// open, so a later y would still apply it. Only the panel moves ahead; going back from a page stays below.
+		if a.currentView == viewSystem && a.systemView.Confirm() != nil {
+			a.systemView.SetConfirm(nil)
+			a.pendingAction = nil
+			a.actionSeq++
+			return a, nil
+		}
 		if a.filterInput.Value() != "" {
 			a.filterInput.Reset()
 			a.agentsView.SetFilter("")
@@ -1742,13 +1772,7 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return a, cmd
 			}
 		}
-		// On the System view, Esc closes an action panel first, then goes back from a page to the overview.
-		if a.currentView == viewSystem && a.systemView.Confirm() != nil {
-			a.systemView.SetConfirm(nil)
-			a.pendingAction = nil
-			a.actionSeq++
-			return a, nil
-		}
+		// On a System page, Esc goes back to the overview.
 		if a.currentView == viewSystem && a.systemView.Back() {
 			return a, nil
 		}
@@ -2127,6 +2151,8 @@ func (a App) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 		return a.openHealth()
 	case "system":
 		return a.openSystem()
+	case "evals":
+		return a.openEvals()
 	case "profiles":
 		return a.openProfiles()
 	case "help":

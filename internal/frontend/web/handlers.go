@@ -17,6 +17,7 @@ import (
 	"github.com/zanetworker/aimux/internal/agent"
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/debuglog"
+	"github.com/zanetworker/aimux/internal/evals"
 	"github.com/zanetworker/aimux/internal/evaluation"
 	"github.com/zanetworker/aimux/internal/history"
 	"github.com/zanetworker/aimux/internal/insight"
@@ -1430,11 +1431,12 @@ func (s *Server) handleFindings(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleCorrections serves the corrections detection recorded: what `aimux evals corrections --json` prints.
-// Query: since (a duration, a number of days as 7d, or all; 7d when left out).
-func (s *Server) handleCorrections(w http.ResponseWriter, r *http.Request) {
+// evalsWindow reads ?since= (a duration, a number of days as 7d, or all; def when left out) as a window, 0 for all;
+// a value that is none of these is answered with a 400 and false.
+func evalsWindow(w http.ResponseWriter, r *http.Request, def string) (time.Duration, bool) {
 	since := r.URL.Query().Get("since")
 	if since == "" {
-		since = "7d"
+		since = def
 	}
 	now := time.Now()
 	opts, err := controller.ParseMeterOptions(since, "", "", now)
@@ -1442,11 +1444,39 @@ func (s *Server) handleCorrections(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return 0, false
+	}
+	if opts.Since.IsZero() {
+		return 0, true
+	}
+	return now.Sub(opts.Since), true
+}
+
+// handleCorrections serves the corrections detection recorded: what `aimux evals corrections --json` prints, or,
+// with ?type= (a failure type, preferences or untyped), one pattern's corrections as reviewed with the standing
+// reviews by case key (the Evals tab). Query: since (7d when left out). Read only.
+func (s *Server) handleCorrections(w http.ResponseWriter, r *http.Request) {
+	window, ok := evalsWindow(w, r, "7d")
+	if !ok {
 		return
 	}
-	window := time.Duration(0)
-	if !opts.Since.IsZero() {
-		window = now.Sub(opts.Since)
+	if id := r.URL.Query().Get("type"); id != "" {
+		type patternDoc struct {
+			controller.CorrectionList
+			Reviews map[string]evals.Review `json:"reviews"`
+		}
+		var read func(context.Context) (patternDoc, error)
+		if s.machine.PatternCorrections != nil {
+			read = func(ctx context.Context) (patternDoc, error) {
+				list, reviews, err := s.machine.PatternCorrections(ctx, id, window)
+				if reviews == nil {
+					reviews = map[string]evals.Review{}
+				}
+				return patternDoc{list, reviews}, err
+			}
+		}
+		writeMachine(w, r, "the corrections", read)
+		return
 	}
 	var read func(context.Context) (controller.CorrectionList, error)
 	if s.machine.Corrections != nil {
@@ -1455,6 +1485,20 @@ func (s *Server) handleCorrections(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeMachine(w, r, "the corrections", read)
+}
+
+// handleEvalsPatterns serves the Evals tab's front page: controller.Patterns, what `aimux evals patterns --json`
+// prints. Query: since (30d when left out). Read only.
+func (s *Server) handleEvalsPatterns(w http.ResponseWriter, r *http.Request) {
+	window, ok := evalsWindow(w, r, "30d")
+	if !ok {
+		return
+	}
+	var read func(context.Context) (controller.PatternReport, error)
+	if s.machine.Patterns != nil {
+		read = func(ctx context.Context) (controller.PatternReport, error) { return s.machine.Patterns(ctx, window) }
+	}
+	writeMachine(w, r, "the patterns", read)
 }
 
 // handleSystemOverview serves the System tab's first screen: controller.SystemOverview over one reading of the

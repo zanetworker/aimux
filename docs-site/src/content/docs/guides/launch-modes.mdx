@@ -1,142 +1,62 @@
 ---
-title: Launching Agents
-description: Six-axis agent launcher, quick launch directories, and task-driven launches.
+title: Launch modes
+description: Start a new agent from the TUI, the dashboard or the command line, and choose its model, permissions and where it runs.
 ---
 
-## The Launcher
+import { Steps } from '@astrojs/starlight/components';
 
-The launcher (`:new` in TUI, **+ Launch** in web dashboard, `aimux spawn` on CLI) configures a new agent session across six axes:
+One launcher starts every agent, whichever front you use. You pick the agent, the folder, the model, how much it may do without asking, and where it runs.
 
-| Axis | Config key | Values | Default |
-|------|-----------|--------|---------|
-| **Provider** | (per-launch) | claude, codex | claude |
-| **Model** | (per-launch) | default, opus, sonnet, haiku, o3, o4-mini | default |
-| **Permissions** | (per-launch) | default, bypass, plan, acceptEdits, dontAsk | default |
-| **Runtime** | `runtime` | local, container, remote | local |
-| **Execution** | `execution` | local, hybrid | local |
-| **Shell** | `shell` | /bin/zsh, /bin/bash, /bin/sh | $SHELL |
-| **Session** | `session_manager` | tmux in the launcher and dashboard; `aimux spawn --session` takes `here`, `tmux` and `iterm` | tmux; `here` for `aimux spawn` typed at a terminal |
-| **Profile** | none | none, or a [profile](/guides/profiles/) that starts on this machine; with an openshell environment, a sandbox profile such as `research`: its own sandbox, attached in the pane (`aimux spawn --profile research`, not the `--runtime remote` path), started through the model proxy's sandbox entrance | none |
-| **Tracing** | (per-launch) | ON, OFF | ON if OTEL receiver is running |
+## Start
 
-`aimux spawn` starts the `local` and `container` runtimes. A `remote` one comes from the TUI launcher or the dashboard, which hold the connection to the gateway; `aimux spawn` refuses it and says so.
+<Steps>
 
-### TUI
+1. Open the launcher: type `:new` in the TUI, click **+ Launch** in the [web dashboard](/guides/web-dashboard/), or use `aimux spawn` on the command line.
 
-Type `:new` to open the launcher overlay. Navigate with:
-- `j/k` to move between fields
-- `h/l` to cycle options within a field
-- `Space` to toggle tracing
-- `Enter` to launch
-- `Esc` to cancel
+2. Pick the provider (`claude` or `codex`), the directory, the model and the permission mode. In the TUI, `j`/`k` move between rows, `h`/`l` change a value, `Space` toggles tracing, `Enter` launches and `Esc` cancels.
 
-### Web Dashboard
+3. Or launch in one line:
 
-Click **+ Launch** in the header bar. The launch API accepts all axes:
+   ```bash
+   aimux spawn claude --dir ~/projects/myapp --model opus --mode plan
+   ```
 
-```json
-{
-  "provider": "claude",
-  "dir": "/path/to/project",
-  "model": "opus",
-  "mode": "plan",
-  "runtime": "local",
-  "execution": "local",
-  "shell": "/bin/zsh",
-  "session_manager": "tmux",
-  "otel_enabled": true
-}
-```
+</Steps>
 
-### CLI
+## Choose a permission mode
 
-```bash
-aimux spawn claude \
-  --dir ~/projects/myapp \
-  --model opus \
-  --mode plan \
-  --runtime local \
-  --execution local \
-  --shell /bin/zsh \
-  --session tmux \
-  --otel
-```
+One set of words works for every agent; aimux turns each into the agent's own flags and refuses a word that is not a mode.
 
-## Runtime vs Execution
+| Mode | Means |
+|---|---|
+| `default` | the agent's own default |
+| `plan` | look, change nothing |
+| `acceptEdits` | edit in the workspace, ask for the rest |
+| `dontAsk` | never ask, stay inside what is allowed |
+| `bypass` | never ask, no limits |
 
-These are the two most commonly confused axes:
+Set one with `--mode` or in the launcher. `default_mode` in the [config](/configuration/) applies when you ask for none, except for a profile that starts clean. The dashboard's launch dialog sends the mode you pick and ignores `default_mode`.
 
-- **Runtime** = WHERE the agent CLI binary runs (your laptop or a container)
-- **Execution** = WHERE the agent's tool calls run (locally or forwarded to a remote host)
+A remote launch into an OpenShell sandbox applies no mode yet: the agent starts with its own default permissions whatever you pick, so `plan` does not keep a remote session read-only. Use a `runs: sandbox` [profile](/guides/profiles/) for limits that hold.
 
-```
-              Agent process    Tool calls (edit, shell, test)
-local:        laptop           laptop
-container:    container        container
-hybrid:       laptop           remote (K8s pod / SSH host)
-```
+## Choose where the session opens
 
-**Hybrid** means the agent runs on your laptop but its Edit/Bash/Write calls are forwarded to a remote machine. The session is local; the work is remote.
+Typed at a terminal, `aimux spawn` starts the agent right there (`--session here`), as if you had typed the agent's own command. The launcher, the dashboard and scripts (`--json`, `--wait`, `--deliver`) start it in a detached tmux session you can reattach later. `--session iterm` opens a split pane in your iTerm2 window.
 
-## Permission modes
+## Run it in a sandbox
 
-One set of words for every agent. aimux turns each into the agent's own flags, and refuses a word that is not a mode: starting with no flag at all could mean fewer limits than you asked for.
+Set **Runtime: remote** in the TUI launcher or the dashboard to start the agent in an isolated [OpenShell sandbox](/guides/remote-sandboxes/). Start the OpenShell gateway first. `aimux spawn` does not start remote sandboxes and says so; a sandbox [profile](/guides/profiles/) such as `aimux spawn --profile research` does, attached to your terminal.
 
-| Mode | Means | Claude Code | Codex |
-|---|---|---|---|
-| `default` | the agent's own default | no flag | `--sandbox workspace-write` |
-| `plan` | look, change nothing | `--permission-mode plan` | `--sandbox read-only` |
-| `acceptEdits` | edit in the workspace, ask for the rest | `--permission-mode acceptEdits` | `--sandbox workspace-write --ask-for-approval on-request` |
-| `dontAsk` | never ask, stay inside what is allowed | `--permission-mode dontAsk` | `--sandbox workspace-write --ask-for-approval never` |
-| `bypass` | never ask, no limits | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` |
-
-Set it for one launch with `aimux spawn --mode <mode>` or in the launcher. `default_mode` in the [config](/configuration/) sets it when none is asked for, for `aimux spawn`, for local and container launches from the TUI launcher, and for resuming from the TUI; a session started from a profile that starts clean never takes it. The dashboard's launch dialog sends the mode you pick and does not read `default_mode`, and a remote sandbox launch does not apply a mode yet.
-
-Codex's older words still work as the modes they meant: `read-only` is `plan`, `full-auto` is `acceptEdits`, `full-access` is `bypass`.
-
-## Session Manager
-
-- **here** (command line only; the default when you type `aimux spawn` at a terminal): the session starts in the terminal you typed in, exactly as if you had typed the agent's own command. aimux hands the terminal over and is gone; a profile's ledger line is written first.
-- **tmux** (the default in the launcher and the dashboard, and for `aimux spawn` when a script is reading: `--json`, `--wait`, `--deliver`, or no terminal): Sessions persist after detach. You can close aimux and reattach later. Sessions appear with `tmux ls`.
-- **iterm**: A split pane in the iTerm2 window you are in, from the command line only: `aimux spawn claude --session iterm`, when aimux runs inside iTerm2 (not inside tmux in iTerm2). The launcher and the dashboard's launch dialog offer tmux alone, since they follow what they start by its tmux session. `--wait`, and a container or remote runtime, are refused with `--session iterm` before anything starts.
-
-These are for sessions on this machine. A session from a sandbox profile (`aimux spawn --profile research`) always attaches the terminal that typed it, takes no `--session`, needs a terminal, and does not read `default_mode` (pass `--mode`).
-
-`--session here` with `--json`, `--wait` or `--deliver` is refused: a session that takes over the terminal has no answer to print or wait on.
-
-`direct` is gone. It started the agent with no terminal, so nothing could type to it or read its answer; a `session_manager: direct` in a config now fails at launch with that explanation.
-
-## Remote Sandboxes
-
-Setting **Runtime: remote** provisions an isolated OpenShell sandbox for the agent instead of running it locally. This requires the OpenShell gateway to be running first — see [Remote Sandboxes](/guides/remote-sandboxes/) for the full setup guide.
-
-A remote sandbox is started from the TUI launcher (`:new`) or the dashboard's Launch dialog, which hold the
-connection to the gateway. `aimux spawn` cannot start one and says so: before this it ran the session on your
-own machine instead, under your own permission mode, which is not what a sandbox was asked for.
-
-When you launch with runtime `remote`:
-
-1. aimux provisions a sandbox via the OpenShell gateway
-2. The agent starts inside the sandbox with model traffic routed through the gateway's inference proxy — no API keys enter the sandbox
-3. The session tab opens automatically so you can interact with the agent immediately
-4. The sandbox name (e.g., `ax-cl-33d0`) and your selected directory are tracked so the dashboard shows the real project name
-
-**TUI**: Use `h/l` on the Runtime row to select `remote`.
-**Web**: Select **remote** in the Runtime option group of the launch dialog.
-
-## Quick Launch Directories
-
-Pre-configure directories for fast access:
+## Keep your usual folders at the top
 
 ```yaml
+# ~/.aimux/config.yaml
 quick_launch:
   directories:
     - "~/projects/my-app"
     - "~/projects/my-lib"
 ```
 
-These appear at the top of the directory picker.
+These appear first in the directory picker. To launch with a task as context, see [Tasks](/guides/tasks/).
 
-## Task-Driven Launch
-
-With Google Tasks integration enabled, launch agents with task context. See [Tasks Integration](/guides/tasks/) for setup.
+Every axis, flag and agent-specific flag: [Launch modes reference](/reference/launch-modes/).

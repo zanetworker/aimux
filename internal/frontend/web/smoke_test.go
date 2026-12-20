@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/zanetworker/aimux/internal/evals"
 	"io"
 	"net/http"
 	"os"
@@ -49,6 +50,7 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projects, "44444444-sdk.jsonl"), []byte(sdk), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	smokeEvals := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
 	s := NewServer(0)
 	// Keep /focus off the real process table and osascript: report no pane.
 	s.SetFocuser(controller.Focuser{
@@ -67,7 +69,9 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 	})
 	s.SetProviderLookup(func(name string) interface {
 		ParseTrace(string) ([]trace.Turn, error)
-	} { return &stubParser{} })
+	} {
+		return &stubParser{}
+	})
 	s.SetKillFunc(func(pid int, tmuxSession string) error { return nil })
 	s.SetMachineReaders(MachineReaders{
 		Services: func(context.Context) (any, error) { return controller.StatusOverview{CLIBuild: "1"}, nil },
@@ -76,6 +80,16 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		},
 		Engines: func(context.Context) (any, error) { return map[string]any{"engines": []any{}}, nil },
 		Models:  func(context.Context) (any, error) { return controller.ModelsReport{Rows: []controller.ModelRow{}}, nil },
+		// The evals readers over a temp store, so their routes answer 200 here and a missing route is caught.
+		Corrections: func(_ context.Context, w time.Duration) (controller.CorrectionList, error) {
+			return controller.Corrections(smokeEvals, w, time.Now())
+		},
+		Patterns: func(_ context.Context, w time.Duration) (controller.PatternReport, error) {
+			return controller.Patterns(smokeEvals, w, time.Now())
+		},
+		PatternCorrections: func(_ context.Context, id string, w time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
+			return controller.PatternCorrections(smokeEvals, id, w, time.Now())
+		},
 	})
 	s.SetController(controller.New(cfg))
 	s.SetTaskProvider(&mockTaskProvider{
@@ -88,6 +102,17 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	addr := s.URL()
+	// The evals routes must answer 200 with a configured reader, not only "not 500".
+	for _, path := range []string{"/api/evals/corrections", "/api/evals/patterns?since=all", "/api/evals/corrections?type=untyped"} {
+		resp, err := http.Get(addr + path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: %d; want 200", path, resp.StatusCode)
+		}
+	}
 
 	var unconfigured []string
 
@@ -120,6 +145,9 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		"/api/services",
 		"/api/findings",
 		"/api/evals/corrections",
+		"/api/evals/corrections?type=untyped&since=all",
+		"/api/evals/patterns",
+		"/api/evals/patterns?since=all",
 		"/api/system/overview",
 		"/api/actions",
 		"/api/profiles",

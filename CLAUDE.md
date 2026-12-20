@@ -61,3 +61,9 @@ After merging anything to aimux `main`, rebuild and install the local `aimux` bi
 A store migration is frozen once any build has run it, even an unmerged branch build tried on the owner's real store: change the schema with a new migration, never by editing one. On 2026-12-19 a column added to migration 3 after a test build had applied it left the owner's task store at schema 3 without the column, and a task stuck as running.
 
 **How to apply:** before editing an entry in a `migrations` list, check whether a build that ran it ever touched a real store; if in doubt, add a migration. Test a store left at the previous schema (build it from `migrations[:n]`).
+
+### Docs move with the feature
+
+Every user-facing change (command, flag, setting, screen, service) updates the docs in the same change, in the style of `docs-site/STYLE.md`: a short guide section that sells the value, the detail in its reference page, a figure from a spec in `docs/illustrations/` when one carries the idea, and a line on the home page (`docs-site/src/pages/index.astro`) and in the README when it is worth one.
+
+**How to apply:** before pushing, run `cd docs-site && npm run build && python3 scripts/check_docs.py dist src/content/docs` and look at the changed page in both themes. Re-record `docs/assets/demo.gif` (`~/videos/aimux/record.sh`) when the change shows in the demo.

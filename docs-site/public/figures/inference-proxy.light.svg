@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 932 520" width="932" height="520" role="img" aria-labelledby="t d">
+<title id="t">The inference proxy</title>
+<desc id="d">Claude Code sends every model call to the inference proxy on your Mac. The proxy picks the engine by the model name and records each call in the ledger, then forwards it to Codex on your ChatGPT plan, Anthropic on your own login, Claude on Google Vertex AI, or another gateway.</desc>
+<metadata>animated-figure 1</metadata>
+<style>
+.r-ground{fill:#FAFAF9} .s-ground{stroke:#FAFAF9} .fl-ground{flood-color:#FAFAF9}
+.r-outline{fill:#1A1A1A} .s-outline{stroke:#1A1A1A} .fl-outline{flood-color:#1A1A1A}
+.r-body{fill:#F0EFEE} .s-body{stroke:#F0EFEE} .fl-body{flood-color:#F0EFEE}
+.r-face{fill:#FFFFFF} .s-face{stroke:#FFFFFF} .fl-face{flood-color:#FFFFFF}
+.r-accent{fill:#D42020} .s-accent{stroke:#D42020} .fl-accent{flood-color:#D42020}
+.r-accent_tint{fill:#F9E2E2} .s-accent_tint{stroke:#F9E2E2} .fl-accent_tint{flood-color:#F9E2E2}
+.r-accent_text{fill:#A01818} .s-accent_text{stroke:#A01818} .fl-accent_text{flood-color:#A01818}
+.r-result{fill:#FFCC17} .s-result{stroke:#FFCC17} .fl-result{flood-color:#FFCC17}
+.r-ink_on_result{fill:#1A1A1A} .s-ink_on_result{stroke:#1A1A1A} .fl-ink_on_result{flood-color:#1A1A1A}
+.r-muted_line{fill:#8C8C8C} .s-muted_line{stroke:#8C8C8C} .fl-muted_line{flood-color:#8C8C8C}
+.r-muted_text{fill:#6A6A6A} .s-muted_text{stroke:#6A6A6A} .fl-muted_text{flood-color:#6A6A6A}
+text{font-family:'Red Hat Text', Arial, sans-serif} .disp{font-family:'Red Hat Display', Arial, sans-serif;font-weight:700} .mono{font-family:'Red Hat Mono', ui-monospace, Menlo, monospace} .o{stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round} .hair{stroke-width:1.2} .wire{stroke-width:1.2;stroke-dasharray:2 5;fill:none} .lane{stroke-width:2;stroke-dasharray:6 6;fill:none}
+@keyframes c0{0%,30.67%{opacity:1}30.68%,100%{opacity:0}}
+.c0{animation:c0 9.0s infinite;opacity:0}
+@keyframes c1{0%,30.66%{opacity:0}30.67%,61.33%{opacity:1}61.34%,100%{opacity:0}}
+.c1{animation:c1 9.0s infinite;opacity:0}
+@keyframes c2{0%,61.32%{opacity:0}61.33%,92.0%{opacity:1}92.01%,100%{opacity:0}}
+.c2{animation:c2 9.0s infinite;opacity:0}
+@keyframes e0{0.0%{opacity:1;transform:translate(248px,260.0px)}9.2%{opacity:1;transform:translate(308.0px,260.0px)}9.2%{opacity:1;transform:translate(308.0px,260.0px)}18.4%{opacity:1;transform:translate(368px,260.0px)}30.67%{opacity:1;transform:translate(368px,260.0px)}30.68%,100%{opacity:0;transform:translate(368px,260.0px)}}
+.e0{animation:e0 9.0s infinite linear;opacity:0}
+@keyframes e1{0%,30.66%{opacity:0;transform:translate(564px,260.0px)}30.67%{opacity:1;transform:translate(564px,260.0px)}35.05%{opacity:1;transform:translate(624.0px,260.0px)}44.69%{opacity:1;transform:translate(624.0px,128.0px)}49.07%{opacity:1;transform:translate(684px,128.0px)}61.33%{opacity:1;transform:translate(684px,128.0px)}61.34%,100%{opacity:0;transform:translate(684px,128.0px)}}
+.e1{animation:e1 9.0s infinite linear;opacity:0}
+@keyframes e2{0%,30.66%{opacity:0;transform:translate(564px,260.0px)}30.67%{opacity:1;transform:translate(564px,260.0px)}37.4%{opacity:1;transform:translate(624.0px,260.0px)}42.34%{opacity:1;transform:translate(624.0px,216.0px)}49.07%{opacity:1;transform:translate(684px,216.0px)}61.33%{opacity:1;transform:translate(684px,216.0px)}61.34%,100%{opacity:0;transform:translate(684px,216.0px)}}
+.e2{animation:e2 9.0s infinite linear;opacity:0}
+@keyframes e3{0%,30.66%{opacity:0;transform:translate(564px,260.0px)}30.67%{opacity:1;transform:translate(564px,260.0px)}37.4%{opacity:1;transform:translate(624.0px,260.0px)}42.34%{opacity:1;transform:translate(624.0px,304.0px)}49.07%{opacity:1;transform:translate(684px,304.0px)}61.33%{opacity:1;transform:translate(684px,304.0px)}61.34%,100%{opacity:0;transform:translate(684px,304.0px)}}
+.e3{animation:e3 9.0s infinite linear;opacity:0}
+@keyframes e4{0%,30.66%{opacity:0;transform:translate(564px,260.0px)}30.67%{opacity:1;transform:translate(564px,260.0px)}35.05%{opacity:1;transform:translate(624.0px,260.0px)}44.69%{opacity:1;transform:translate(624.0px,392.0px)}49.07%{opacity:1;transform:translate(684px,392.0px)}61.33%{opacity:1;transform:translate(684px,392.0px)}61.34%,100%{opacity:0;transform:translate(684px,392.0px)}}
+.e4{animation:e4 9.0s infinite linear;opacity:0}
+@media (prefers-reduced-motion: reduce){*{animation:none!important} .pk{opacity:0} .c0{opacity:0}}
+</style>
+<defs></defs>
+<rect class="r-body" width="932" height="520" rx="16"/>
+<rect class="r-ground s-muted_line hair" x="12" y="12" width="908" height="496" rx="12"/>
+<path class="s-muted_line hair" d="M12 52H920"/>
+<g class="r-muted_line"><circle cx="34" cy="32" r="5"/><circle cx="52" cy="32" r="5"/><circle cx="70" cy="32" r="5"/></g>
+<text class="mono r-outline" x="90" y="37" font-size="13">inference proxy</text>
+<circle class="r-accent" cx="752.5" cy="32" r="4"/>
+<text class="mono r-muted_text" x="892" y="36" font-size="10.5" letter-spacing="1.2" text-anchor="end">ILLUSTRATIVE FLOW</text>
+<path class="s-muted_line hair" d="M12 468H920"/>
+<text class="r-muted_text" x="32" y="496" font-size="12">The model name picks the engine. Every call lands in the ledger behind aimux cost.</text>
+<defs><marker id="fa" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path class="r-muted_text" d="M0 0L10 5L0 10Z"/></marker></defs>
+<path class="wire s-muted_text" d="M248 260.0L308.0 260.0L308.0 260.0L368 260.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M564 260.0L624.0 260.0L624.0 128.0L684 128.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M564 260.0L624.0 260.0L624.0 216.0L684 216.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M564 260.0L624.0 260.0L624.0 304.0L684 304.0" marker-end="url(#fa)"/>
+<path class="wire s-muted_text" d="M564 260.0L624.0 260.0L624.0 392.0L684 392.0" marker-end="url(#fa)"/>
+<rect class="r-ground s-muted_line hair" x="52" y="228.0" width="196" height="64" rx="9"/>
+<rect class="c0 r-accent_tint s-accent" stroke-width="1.6" x="52" y="228.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="70" y="261.0" font-size="15" font-weight="600">Claude Code</text>
+<text class="r-muted_text" x="70" y="284.0" font-size="12.5">your session</text>
+<rect class="r-ground s-muted_line hair" x="368" y="228.0" width="196" height="64" rx="9"/>
+<rect class="c1 r-accent_tint s-accent" stroke-width="1.6" x="368" y="228.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="386" y="261.0" font-size="15" font-weight="600">inference proxy</text>
+<text class="r-muted_text" x="386" y="284.0" font-size="12.5">127.0.0.1:7385</text>
+<rect class="r-ground s-muted_line hair" x="684" y="96.0" width="196" height="64" rx="9"/>
+<rect class="c2 r-accent_tint s-accent" stroke-width="1.6" x="684" y="96.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="702" y="129.0" font-size="15" font-weight="600">Codex</text>
+<text class="r-muted_text" x="702" y="152.0" font-size="12.5">codex:&lt;model&gt;</text>
+<rect class="r-ground s-muted_line hair" x="684" y="184.0" width="196" height="64" rx="9"/>
+<rect class="c2 r-accent_tint s-accent" stroke-width="1.6" x="684" y="184.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="702" y="217.0" font-size="15" font-weight="600">Anthropic</text>
+<text class="r-muted_text" x="702" y="240.0" font-size="12.5">your Claude login</text>
+<rect class="r-ground s-muted_line hair" x="684" y="272.0" width="196" height="64" rx="9"/>
+<rect class="c2 r-accent_tint s-accent" stroke-width="1.6" x="684" y="272.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="702" y="305.0" font-size="15" font-weight="600">Vertex AI</text>
+<text class="r-muted_text" x="702" y="328.0" font-size="12.5">&lt;name&gt;:&lt;model&gt;</text>
+<rect class="r-ground s-muted_line hair" x="684" y="360.0" width="196" height="64" rx="9"/>
+<rect class="c2 r-accent_tint s-accent" stroke-width="1.6" x="684" y="360.0" width="196" height="64" rx="9"/>
+<text class="mono r-outline" x="702" y="393.0" font-size="15" font-weight="600">gateway</text>
+<text class="r-muted_text" x="702" y="416.0" font-size="12.5">&lt;name&gt;:&lt;model&gt;</text>
+<circle class="pk e0 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e1 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e2 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e3 r-accent s-ground" stroke-width="2" r="5"/>
+<circle class="pk e4 r-accent s-ground" stroke-width="2" r="5"/>
+</svg>

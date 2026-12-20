@@ -73,11 +73,3 @@ func TestDetect_TurnCannotCorrectItself(t *testing.T) {
 		t.Errorf("self-correction: %+v, problems %q", got, problems)
 	}
 }
-
-// A version of 0 (or none) in continuous learning's file reads as version 1.
-func TestFailureTypesFromCL_VersionZero(t *testing.T) {
-	got, err := FailureTypesFromCL([]byte(`{"version":0,"clusters":[{"name":"a_type","description":"d"}]}`))
-	if err != nil || got.Version != 1 {
-		t.Errorf("version %d, err %v", got.Version, err)
-	}
-}

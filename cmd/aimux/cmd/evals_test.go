@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,24 +58,6 @@ func TestWriteCorrections(t *testing.T) {
 	_ = writeCorrections(&empty, controller.CorrectionList{}, false)
 	if !strings.Contains(empty.String(), "No corrections") {
 		t.Errorf("empty: %q", empty.String())
-	}
-}
-
-// The detector sorts by continuous learning's failure types when that file is there (none otherwise).
-func TestEvalsSetup(t *testing.T) {
-	home := t.TempDir()
-	if types := detectFailureTypes(home); len(types.Types) != 0 || types.Schema != evals.FailureTypesSchema {
-		t.Errorf("no file: %+v", types)
-	}
-	p := filepath.Join(home, ".claude", "cl-failure-clusters.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(`{"version":3,"clusters":[{"name":"verify_before_concluding","description":"d"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if types := detectFailureTypes(home); len(types.Types) != 1 || types.Version != 3 {
-		t.Errorf("with the file: %+v", types)
 	}
 }
 
@@ -241,5 +225,296 @@ func TestReadCorrections_HonoursTheDeadline(t *testing.T) {
 	}
 	if got, err := CorrectionsReader(ok)(t.Context(), 0); err != nil || len(got.Items) != 1 {
 		t.Errorf("a normal read: %+v, %v", got, err)
+	}
+}
+
+// The review loop: y keeps, x drops, t then a number retypes to that listed type, q stops; what it prints holds no
+// terminal control character. It is driven as a function over a temp store, never through the command.
+func TestReviewLoop(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	cs := []evals.Correction{someCorrection("s1", now.Add(-3*time.Hour)), someCorrection("s2", now.Add(-2*time.Hour)),
+		someCorrection("s3", now.Add(-time.Hour)), someCorrection("s4", now.Add(-time.Minute))}
+	cs[0].Said.Text = "said \x1b[31mthis\x07"
+	if _, err := store.AppendCorrections(cs); err != nil {
+		t.Fatal(err)
+	}
+	types := evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1, Types: []evals.FailureType{
+		{ID: "verify_before_concluding", Description: "d"}, {ID: "scope_to_what_was_given", Description: "d"}}}
+	list := controller.CorrectionList{Items: cs}
+	var out strings.Builder
+	if err := reviewLoop(strings.NewReader("y\nx\nt\n2\nq\n"), &out, store, list, types, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	latest := evals.LatestReviews(reviews)
+	if latest[cs[0].CaseKey].Verdict != evals.VerdictKeep || latest[cs[1].CaseKey].Verdict != evals.VerdictDrop {
+		t.Errorf("verdicts %+v", latest)
+	}
+	if r := latest[cs[2].CaseKey]; r.FailureType == nil || *r.FailureType != "scope_to_what_was_given" {
+		t.Errorf("retype %+v; want the second listed type", r)
+	}
+	if _, ok := latest[cs[3].CaseKey]; ok {
+		t.Error("q did not stop before the fourth")
+	}
+	if strings.ContainsFunc(strings.ReplaceAll(out.String(), "\n", ""), unicode.IsControl) || !strings.Contains(out.String(), "this") {
+		t.Errorf("output not plain or lost the words:\n%q", out.String())
+	}
+}
+
+// aimux evals types prints the store's own list, plain.
+func TestWriteTypes(t *testing.T) {
+	types := evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1, Types: []evals.FailureType{
+		{ID: "verify_before_concluding", Description: "declares \x1b[2Jwithout checking"}}}
+	var b strings.Builder
+	if err := writeTypes(&b, types); err != nil {
+		t.Fatal(err)
+	}
+	if out := b.String(); !strings.Contains(out, "verify_before_concluding") || strings.ContainsFunc(strings.ReplaceAll(out, "\n", ""), unicode.IsControl) {
+		t.Errorf("types: %q", out)
+	}
+	var empty strings.Builder
+	_ = writeTypes(&empty, evals.FailureTypes{})
+	if !strings.Contains(empty.String(), "No failure types") {
+		t.Errorf("empty: %q", empty.String())
+	}
+}
+
+type failingInput struct{}
+
+func (failingInput) Read([]byte) (int, error) { return 0, errors.New("terminal went away") }
+
+// The loop's edges: the header counts from 1 and shows a preference as such; unreadable lines are said before
+// anything is asked; with no types, t says so instead of asking; a number one past the list is refused; a read
+// error is returned, not taken for the end; --json is refused for an interactive command.
+func TestReviewLoop_Edges(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	c := someCorrection("s1", now)
+	c.Kind = evals.KindPreference
+	if _, err := store.AppendCorrections([]evals.Correction{c}); err != nil {
+		t.Fatal(err)
+	}
+	list := controller.CorrectionList{Items: []evals.Correction{c}, Unreadable: 2}
+	var out strings.Builder
+	if err := reviewLoop(strings.NewReader("t\nq\n"), &out, store, list, evals.FailureTypes{}, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2 lines could not be read", "1 of 1", "(preference)", "No failure types yet"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "type number") {
+		t.Error("asked for a number with no types")
+	}
+	types := evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1, Types: []evals.FailureType{{ID: "a_type"}, {ID: "b_type"}}}
+	var two strings.Builder
+	if err := reviewLoop(strings.NewReader("t\n3\n"), &two, store, controller.CorrectionList{Items: []evals.Correction{c}}, types, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(two.String(), "  1 a_type") || !strings.Contains(two.String(), "  2 b_type") || !strings.Contains(two.String(), "not a listed type") {
+		t.Errorf("numbering or bound:\n%s", two.String())
+	}
+	if r, _, _ := store.Reviews(); len(r) != 0 {
+		t.Errorf("a refused number recorded %+v", r)
+	}
+	if err := reviewLoop(failingInput{}, io.Discard, store, controller.CorrectionList{Items: []evals.Correction{c}}, types, func() time.Time { return now }); err == nil || !strings.Contains(err.Error(), "went away") {
+		t.Errorf("read error: %v", err)
+	}
+	if err := reviewFlags(true); err == nil {
+		t.Error("--json accepted for review")
+	}
+	if err := reviewFlags(false); err != nil {
+		t.Error(err)
+	}
+}
+
+// The patterns table: one row per pattern with its counts, a 13-character week strip, the newest, and its fix line
+// ("none" when it has none, "applied · N since" for the latest); plain text; --json is the report.
+func TestWritePatterns(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	var weeks [controller.PatternWeeks]int
+	weeks[12], weeks[0] = 3, 1
+	r := controller.PatternReport{Total: 5, New: 2, Patterns: []controller.Pattern{
+		{ID: "verify_before_concluding", Label: "verify_before_concluding", All: 4, New: 2, Weeks: weeks, Newest: now.Add(-2 * time.Hour),
+			Fixes: []controller.PatternFix{{At: now.Add(-48 * time.Hour), Where: "hooks/verify.sh", Since: 3}}},
+		{ID: "scope_to_what_was_given", Label: "scope_to_what_was_given", All: 1, Newest: now.Add(-3 * time.Hour)}, // a type with no fix: "none"
+		{ID: "untyped", Label: "(no type yet)", All: 1, Newest: now.Add(-24 * time.Hour)},
+	}}
+	var b strings.Builder
+	if err := writePatterns(&b, r, now, false); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{"5 corrections · 2 new", "PATTERN", "verify_before_concluding", "applied · 3 since", "(no type yet)", "none", "2h ago"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "█") && !strings.Contains(out, "▇") {
+		t.Errorf("no week strip:\n%s", out)
+	}
+	var j strings.Builder
+	if err := writePatterns(&j, r, now, true); err != nil || !strings.Contains(j.String(), `"patterns"`) {
+		t.Errorf("json: %v %s", err, j.String())
+	}
+	var empty strings.Builder
+	_ = writePatterns(&empty, controller.PatternReport{}, now, false)
+	if !strings.Contains(empty.String(), "No corrections") {
+		t.Errorf("empty: %q", empty.String())
+	}
+}
+
+// More loop edges: no unreadable note when every line read; a typed error shows its type and the count starts at
+// 1; 0 is not a listed type; a type a keep
+// promotes is offered at the next t; types --json is the list.
+func TestReviewLoop_MoreEdges(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	a, b := someCorrection("s1", now.Add(-time.Hour)), someCorrection("s2", now)
+	proposed := "new:claims_unseen_output"
+	a.FailureType = &proposed
+	if _, err := store.AppendCorrections([]evals.Correction{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	// y keeps a (promoting its type); on b, t lists the new type, 0 is refused. (t with no types offers p, e and n,
+	// TestReviewLoop_KindAndNewType.)
+	if err := reviewLoop(strings.NewReader("y\nt\n0\nq\n"), &out, store, controller.CorrectionList{Items: []evals.Correction{a, b}},
+		evals.FailureTypes{}, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	o := out.String()
+	for _, want := range []string{"1 of 2", "new:claims_unseen_output", "2 of 2", "invisible_output", "1 claims_unseen_output", "not a listed type"} {
+		if !strings.Contains(o, want) {
+			t.Errorf("missing %q:\n%s", want, o)
+		}
+	}
+	if strings.Contains(o, "could not be read") {
+		t.Errorf("an unreadable note with nothing unreadable:\n%s", o)
+	}
+	reviews, _, _ := store.Reviews()
+	if l := evals.LatestReviews(reviews); l[a.CaseKey].Verdict != evals.VerdictKeep || len(l) != 1 {
+		t.Errorf("reviews %+v; want only a kept", l)
+	}
+	var j strings.Builder
+	types, _ := store.FailureTypes()
+	if err := writeTypesAs(&j, types, true); err != nil || !strings.Contains(j.String(), `"claims_unseen_output"`) {
+		t.Errorf("types json: %v %s", err, j.String())
+	}
+}
+
+// Picking type 1 works (the lowest number is a type), and the patterns table says unreadable lines only when there are.
+func TestEvalsEdges_FirstTypeAndUnreadableNote(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	c := someCorrection("s1", now)
+	if _, err := store.AppendCorrections([]evals.Correction{c}); err != nil {
+		t.Fatal(err)
+	}
+	types := evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1, Types: []evals.FailureType{{ID: "a_type"}, {ID: "b_type"}}}
+	if err := reviewLoop(strings.NewReader("t\n1\n"), io.Discard, store, controller.CorrectionList{Items: []evals.Correction{c}}, types, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	if len(reviews) != 1 || reviews[0].FailureType == nil || *reviews[0].FailureType != "a_type" {
+		t.Errorf("type 1: %+v", reviews)
+	}
+	r := controller.PatternReport{Total: 1, Patterns: []controller.Pattern{{ID: "a_type", Label: "a_type", All: 1}}}
+	var none, one strings.Builder
+	_ = writePatterns(&none, r, now, false)
+	r.Unreadable = 1
+	_ = writePatterns(&one, r, now, false)
+	if strings.Contains(none.String(), "could not be read") || !strings.Contains(one.String(), "1 lines could not be read") {
+		t.Errorf("unreadable note:\n%s\n---\n%s", none.String(), one.String())
+	}
+}
+
+// The System screens' queue is every undecided correction whatever its age, read within the caller's deadline.
+func TestReadEvalsQueue(t *testing.T) {
+	home := t.TempDir()
+	store := evals.Store{Dir: evals.DefaultStoreDir(home)}
+	old, recent := someCorrection("s1", time.Now().Add(-40*24*time.Hour)), someCorrection("s2", time.Now())
+	if _, err := store.AppendCorrections([]evals.Correction{old, recent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Review(store, recent.CaseKey, evals.VerdictKeep, nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readEvalsQueue(t.Context(), home, time.Now())
+	if err != nil || len(got.Items) != 1 || got.Items[0].SessionID != "s1" {
+		t.Errorf("queue %+v, %v; want only the undecided old one", got, err)
+	}
+	if _, err := readEvalsQueue(t.Context(), "", time.Now()); err == nil {
+		t.Error("no home read something")
+	}
+}
+
+// The dashboard's Evals readers read the owner's store through the controller, within the request's deadline.
+func TestEvalsDashboardReaders(t *testing.T) {
+	home := t.TempDir()
+	c := someCorrection("s1", time.Now().Add(-time.Hour))
+	if _, err := (evals.Store{Dir: evals.DefaultStoreDir(home)}).AppendCorrections([]evals.Correction{c}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := PatternsReader(home)(t.Context(), 0)
+	if err != nil || r.Total != 1 || len(r.Patterns) != 1 {
+		t.Fatalf("patterns %+v, %v", r, err)
+	}
+	list, reviews, err := PatternCorrectionsReader(home)(t.Context(), r.Patterns[0].ID, 0)
+	if err != nil || len(list.Items) != 1 || reviews == nil {
+		t.Errorf("one pattern %+v %v %v", list, reviews, err)
+	}
+	if _, err := PatternsReader("")(t.Context(), 0); err == nil {
+		t.Error("no home read something")
+	}
+}
+
+// In review, t offers p (preference), e (error) and n (a new type by name) beside the listed types.
+func TestReviewLoop_KindAndNewType(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	a, b := someCorrection("s1", now.Add(-time.Hour)), someCorrection("s2", now)
+	if _, err := store.AppendCorrections([]evals.Correction{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := reviewLoop(strings.NewReader("t\np\nt\nn\nskips_the_tests\n"), &out, store, controller.CorrectionList{Items: []evals.Correction{a, b}},
+		evals.FailureTypes{}, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	l := evals.LatestReviews(reviews)
+	if k := l[a.CaseKey].Kind; k == nil || *k != evals.KindPreference {
+		t.Errorf("p: %+v", l[a.CaseKey])
+	}
+	if ft := l[b.CaseKey].FailureType; ft == nil || *ft != "skips_the_tests" {
+		t.Errorf("n: %+v", l[b.CaseKey])
+	}
+	if types, _ := store.FailureTypes(); !types.Has("skips_the_tests") {
+		t.Errorf("the new type was not added: %+v", types.Types)
+	}
+	if !strings.Contains(out.String(), "p preference") {
+		t.Errorf("the choices are not offered:\n%s", out.String())
+	}
+}
+
+// A new type name that is not an id is refused with the reason, and the same correction is asked again.
+func TestReviewLoop_BadNewTypeName(t *testing.T) {
+	store := evals.Store{Dir: evals.DefaultStoreDir(t.TempDir())}
+	now := time.Now()
+	a := someCorrection("s1", now)
+	if _, err := store.AppendCorrections([]evals.Correction{a}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := reviewLoop(strings.NewReader("t\nn\nBad Name\ny\n"), &out, store, controller.CorrectionList{Items: []evals.Correction{a}},
+		evals.FailureTypes{}, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	reviews, _, _ := store.Reviews()
+	if !strings.Contains(out.String(), "not a failure type id") || strings.Count(out.String(), "1 of 1") != 2 || len(reviews) != 1 || reviews[0].Verdict != evals.VerdictKeep {
+		t.Errorf("reviews %+v; output:\n%s", reviews, out.String())
 	}
 }

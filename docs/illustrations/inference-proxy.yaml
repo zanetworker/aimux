@@ -1,0 +1,19 @@
+kind: flow
+title: The inference proxy
+desc: Claude Code sends every model call to the inference proxy on your Mac. The proxy picks the engine by the model name and records each call in the ledger, then forwards it to Codex on your ChatGPT plan, Anthropic on your own login, Claude on Google Vertex AI, or another gateway.
+alt: Claude Code sends every model call to the aimux inference proxy, which answers it with Codex, Anthropic, Vertex AI or another gateway and counts each call
+header: inference proxy
+caption: The model name picks the engine. Every call lands in the ledger behind aimux cost.
+nodes:
+  - {id: cc, label: Claude Code, sub: your session}
+  - {id: proxy, label: inference proxy, sub: "127.0.0.1:7385"}
+  - {id: codex, label: Codex, sub: "codex:<model>"}
+  - {id: anth, label: Anthropic, sub: your Claude login}
+  - {id: vertex, label: Vertex AI, sub: "<name>:<model>"}
+  - {id: gw, label: gateway, sub: "<name>:<model>"}
+edges:
+  - {from: cc, to: proxy}
+  - {from: proxy, to: codex}
+  - {from: proxy, to: anth}
+  - {from: proxy, to: vertex}
+  - {from: proxy, to: gw}

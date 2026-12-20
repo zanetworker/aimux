@@ -7,4 +7,7 @@ items:
   secrets-scan:
     version: 1
     status: present
+  repo-security:
+    version: 1
+    status: present
 skips: []

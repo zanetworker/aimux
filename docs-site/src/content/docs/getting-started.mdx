@@ -1,79 +1,57 @@
 ---
-title: Getting Started
-description: Install aimux and run your first dashboard.
+title: Get started
+description: Install aimux, open it, and see every coding agent on your machine in under a minute.
 ---
 
-## Install
+import { Steps } from '@astrojs/starlight/components';
 
-```bash
-# Homebrew (macOS/Linux)
-brew install zanetworker/aimux/aimux
+aimux finds the Claude Code and Codex sessions on your machine by reading the files they already write. There is nothing to add to your agents.
 
-# From source
-git clone https://github.com/zanetworker/aimux.git
-cd aimux
-make install       # builds and copies to /usr/local/bin
+<figure>
+  <img class="only-dark" src="/figures/how-it-works.svg" alt="Claude Code and Codex write session files; aimux reads them and shows every session in the terminal UI, the web dashboard and on your phone" />
+  <img class="only-light" src="/figures/how-it-works.light.svg" alt="" />
+</figure>
+
+## Install and open it
+
+<Steps>
+
+1. Install with Homebrew on macOS or Linux:
+
+   ```sh
+   brew install zanetworker/aimux/aimux
+   ```
+
+2. Start an agent or two in other terminals, as you normally would.
+
+3. Open aimux:
+
+   ```sh
+   aimux        # terminal UI
+   aimux web    # browser UI at http://localhost:3000
+   ```
+
+</Steps>
+
+Running agents appear within two seconds; past sessions are one key away (`S` in the terminal UI, the Sessions tab in the browser). tmux is needed only for sessions started detached and for the embedded terminals.
+
+## Follow a session
+
+Select an agent (`Enter`, or click its card) to see its trace: every prompt, tool call and diff, beside the live session. Press `a` on a turn to label it good, bad or waste; labels become evaluation data you can [export to MLflow](/guides/mlflow-integration/).
+
+## Use it from scripts and agents
+
+Every listing command takes `--json`:
+
+```sh
+aimux agents --json
+aimux sessions "auth.go" --all --list --json
 ```
 
-## Requirements
+`aimux agent-context` prints the whole CLI as JSON for agents. More in [Agent usage](/guides/agent-usage/).
 
-- **tmux** - required for split-pane session embedding and for sessions started detached (from the launcher, the dashboard or a script); `aimux spawn` typed at a terminal starts in that terminal and needs none
-- **Go 1.24+** - only if building from source
-- Running AI coding agents: Claude Code or Codex CLI
+## Turn on more
 
-## Launch the TUI
+`aimux setup` lists the optional parts (the MCP proxy, the inference proxy, sandboxes), turns on the ones you pick, and runs only the setup steps still missing. `aimux doctor` checks what is left, with one fix per problem.
 
-```bash
-aimux
-```
-
-aimux auto-discovers running Claude and Codex processes. The agent table refreshes every 2 seconds.
-
-## Launch the Web Dashboard
-
-```bash
-aimux web              # web dashboard on port 9090
-aimux web --port 8080  # custom port
-aimux --web            # both TUI and web simultaneously
-```
-
-Open `http://localhost:9090` in your browser.
-
-## CLI Commands
-
-| Command | Description |
-|---------|-------------|
-| `aimux` | Launch TUI dashboard |
-| `aimux web` | Launch web dashboard (default port 3000) |
-| `aimux --web` | Launch both TUI and web |
-| `aimux agents --json` | List running agents (structured output) |
-| `aimux sessions --list` | List session history |
-| `aimux sessions "query" --list` | Search sessions by keyword |
-| `aimux spawn claude --dir ./proj` | Start a new agent session |
-| `aimux resume <id>` | Resume a previous session, in the folder it recorded (refused when that folder is gone, or when the session started from a profile that starts clean) |
-| `aimux jump <id>` | Bring a running session's iTerm2 pane to the front (session ID, unique prefix or PID) |
-| `aimux setup` | On a terminal, list the parts and offer to turn them on; then (unless Sandboxes is turned off in `~/.aimux/config.yaml`) check every concern and run only the missing setup steps (tool registry, clients, sandbox, Chrome host); on a terminal, offer to review changed tools |
-| `aimux doctor` | Read-only checks with one fix per problem; exit 1 on any failure, warnings exit 0 ([Troubleshooting](/guides/troubleshooting/)) |
-| `aimux agent-context` | Machine-readable CLI schema for agents |
-| `aimux profile save <name>` | Save a named configuration bundle (v1; `aimux profile migrate` converts it to a [profile](/guides/profiles/)) |
-| `aimux feedback "text"` | Report CLI friction |
-| `aimux version --json` | Print version info |
-
-All data commands support `--json` for structured output. See [Agent Usage](/guides/agent-usage/) for the full reference.
-
-## Set up Wingman and the sandboxed profiles
-
-```bash
-aimux setup --extension-id <id>   # the id is in chrome://extensions once the Wingman extension is loaded
-aimux doctor                      # read-only: what is still wrong, and the fix for each
-```
-
-`aimux setup` checks the sandbox, tools, router, browser, OpenShell gateway and tool gateway worker and runs only what is missing (it reports a missing worker with `aimux mcp proxy gateway install` but does not install it): it asks before each step on a terminal, and `--yes` runs them without asking. It ends with one line per concern (`✓`, `!` or `✗`) and a `Next:` line for each problem. Run it again any time; with nothing missing, and no part chosen from the list it opens with on a terminal, it changes nothing. It never approves a tool unless you answer yes to that tool's diff on a terminal. The [Wingman guide](/guides/wingman/) has the details and [Troubleshooting](/guides/troubleshooting/) lists every `aimux doctor` check.
-
-## Quick Tour
-
-1. **Start some agents** - Run Claude Code or Codex in other terminals
-2. **Open aimux** - They appear automatically in the dashboard
-3. **Select an agent** - Press Enter (TUI) or click a card (web) to see its trace
-4. **Annotate** - Mark turns as good/bad/waste to build eval datasets
-5. **Export** - Send traces to MLflow via OTEL, or save as JSONL
+Building from source needs Go 1.26 and pnpm, since the binary embeds the web dashboard: `git clone https://github.com/zanetworker/aimux && cd aimux && make web-build install`.

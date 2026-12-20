@@ -1,0 +1,30 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭──────────────────╮ ╭─────────────────╮
+│ Agents 3                               │ │ Cost  │ │ Providers        │ │ Attention       │
+│ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
+╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
+ Agents > Evals                                                     Permission alerts need `aimux remote hooks install`
+ ❯ j/k move  J/K scroll  y keep  x drop  t type  space mark  s session  w window  Esc back
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+verify_before_concluding · 2 corrections · 2 new
+❯   Dec 20 11:00 aimux            you said it passed, but you never ran the e2e tests                           new
+    Dec 19 10:00 aimux            check the doc before claiming it says that                                    new
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Dec 20 2026 11:00 · aimux · verify_before_concluding · session s1
+ YOU ASKED   run the suite and tell me if the branch is ready
+ AGENT SAID  All tests pass, the branch is ready.
+ YOU SAID    you said it passed, but you never ran the e2e tests
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k:move  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back

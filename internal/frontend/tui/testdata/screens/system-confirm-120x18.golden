@@ -1,0 +1,18 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭───────────╮                                _
+│ Agents 0                               │ │ Cost  │ │ Providers │                           __ _(_)_ __ _  ___ __
+│ ●0 working ◐0 needs you ○0 idle ✕0 err │ │ $0.00 │ │ -         │                          / _` | | '  \ || \ \ /
+╰────────────────────────────────────────╯ ╰───────╯ ╰───────────╯                          \__,_|_|_|_|_\_,_/_\_\
+ Agents > System
+ ❯ y confirm  n/Esc cancel  j/k scroll
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ACTION  Upgrade model-proxy to this build
+  This cannot be undone: the service stays on this build; aimux does not put the previous one back, and restarting the
+  model proxy ends the turns in flight on it.
+  y to go ahead · n cancels
+  aimux upgrade to build 782 (dry run, nothing was changed)
+  SERVICE      RESULT    BUILD
+  model proxy  upgrade   780 -> 782
+  NOTES
+  remote serve: not moved by upgrade yet
+  remote serve: Wingman fallback may delay restart
+ y:confirm  n/Esc:cancel  j/k:scroll

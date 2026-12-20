@@ -1,0 +1,105 @@
+---
+title: Upgrading services reference
+description: Everything aimux upgrade does, checks and puts back, service by service.
+---
+
+The short version is the [Upgrading services guide](/guides/upgrading-services/).
+
+Installing a new `aimux` changes the command you type. The model proxy, the MCP proxy and the collector keep running the build they were started from, from their own copy, until you run (remote serve and the tool gateway keep running the binary their launchd job names; see below):
+
+```bash
+aimux upgrade
+```
+
+```text
+aimux upgrade to build 196
+
+SERVICE      RESULT           BUILD
+model proxy  upgraded         194 -> 196
+mcp proxy    upgraded         194 -> 196
+collector    already current  196
+
+NOTES
+remote serve: not moved by upgrade yet; update it with: launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve
+tool gateway: not moved by upgrade yet; update it with: aimux mcp proxy gateway install
+```
+
+## What it does
+
+For the model proxy, the MCP proxy and the collector, one after the other:
+
+1. A service that already runs this build from its own copy is left running, also when it reports itself degraded.
+2. Otherwise the `aimux` you ran is copied into the service's own folder, `~/.aimux/services/<service>/aimux`.
+3. The service is restarted and has 20 seconds to answer on the new build.
+4. A service that does not answer gets its previous program back and is restarted on it. The next service is still tried.
+
+The exit code is 1 when a service was not upgraded, and its line under `NOTES` says why and whether the previous program runs again. A service you name that has no launchd job also counts as not upgraded.
+
+Restarting the model proxy ends the turns in flight on it, and restarting the MCP proxy ends the tool calls in flight and makes each open session reconnect its MCP servers, so run the upgrade between tasks. To see the plan without changing anything:
+
+```bash
+aimux upgrade --dry-run
+```
+
+To upgrade one service, name it: `aimux upgrade model-proxy`, `aimux upgrade mcp-proxy` or `aimux upgrade collector`. `--json` prints the same facts for a script.
+
+Two limits to know before you run it:
+
+- **Which port each check reads.** The model proxy is checked on the port its launchd job names, the MCP proxy on the port its install recorded, and the collector on `otel.port` from `~/.aimux/config.yaml`, which is read only with `otel.enabled: true` (otherwise 4318).
+- **A lock left by a killed model proxy upgrade.** The model proxy's lock is a folder, `~/go/bin/.aimux-model-proxy-promotion`. If an upgrade or a promotion was killed, it stays, and the next one says another is in progress. Check that neither is running (`pgrep -fl 'aimux upgrade|model-proxy-promote'`), then remove the folder and run the upgrade again; it puts back any build the killed one left aside.
+
+Four things it guards against:
+
+- **A service that is turned off.** A model proxy turned off with `aimux disable inference-proxy` is kept off by launchd, and an upgrade would have to start it. It is skipped with a note and is not counted as a failure; the other services are still upgraded. Naming it (`aimux upgrade model-proxy`) while it is off exits 1. Turn it on, then upgrade it.
+- **Two changes at once.** Only one upgrade of a service runs at a time, and the model proxy is not upgraded while `scripts/model-proxy-promote` is promoting it. The service that is busy is skipped with a note and left as it was; the other service is still upgraded.
+- **An interrupt.** Ctrl-C during the wait puts the previous program back before the command exits.
+- **Being killed.** The program's path never stops existing during the swap, and a build left aside by a killed upgrade is kept as the previous build by the next one.
+
+## Each service has its own copy
+
+A service runs from its own copy of the program, not from the `aimux` on your `PATH`. Installing a new build therefore never changes what a running service would start after a crash: it restarts on the build it was already running.
+
+The first upgrade moves a service there. Its launchd job is rewritten to run the copy and the service is restarted, even when it already reports this build, because it has to start from the new file. A line under `NOTES` names the file it ran before:
+
+```text
+model proxy: its launchd job ran /Users/you/go/bin/aimux; it now runs /Users/you/.aimux/services/model-proxy/aimux
+```
+
+That first move has one limit. The only earlier build is the file the job ran before. If you had already installed this same build over it, a failed move has no earlier build to return to, and the note says so instead of claiming a rollback. Run the first upgrade from a build you trust.
+
+After that, `aimux status` showing one of the three on an older build than the CLI means you installed a build and have not upgraded the services yet. Its fix column says `aimux upgrade <service>`. Older means a lower release version (`0.14.0` before `0.15.0`, with or without the `v`), or the same version with fewer commits after it (`v0.14.0-695-g…` before `v0.14.0-700-g…`); a build whose version is neither, such as a `-dirty` build or a bare commit, is never called older.
+
+## Going back
+
+Each upgrade keeps the build it replaced as `aimux.prev` beside the service's copy. On the first move that is the file the job ran before, unless it was already this same build. To return a service to it, run that build's own upgrade:
+
+```bash
+~/.aimux/services/model-proxy/aimux.prev upgrade model-proxy
+```
+
+The two builds change places, so the same command undoes it.
+
+If the kept build is older than `aimux upgrade` itself, or older than the upgrade's support for that service, the command fails there. That can only be the build from before a service's first move. Put it back by hand, with the service's folder and job name:
+
+```bash
+cd ~/.aimux/services/model-proxy
+cp aimux.prev aimux.back && mv aimux.back aimux
+launchctl kickstart -k gui/$(id -u)/com.aimux.model-proxy
+```
+
+## The MCP proxy and its installer
+
+`aimux mcp proxy install` used to point the proxy's job at the `aimux` that ran it. Once an upgrade has moved the proxy to its own copy, an install leaves the job there. `aimux mcp proxy restart` restarts the proxy on the build it already has; `aimux upgrade mcp-proxy` is what brings it to a new one, and it is the fix `aimux mcp proxy status` and `aimux status` name when they report `upgrade restart pending`.
+
+Run the upgrade from the `aimux` on your `PATH`, the one your Claude Code hooks run. If the hooks run an older aimux from somewhere else, that one's installer would point the job back at itself the next time you add a server; `aimux mcp proxy install` from the current build rewrites the hooks.
+
+A proxy you run by hand with `aimux mcp proxy serve` has no launchd job, so the upgrade reports it as not installed: stop it and run `serve` again from the new build.
+
+## The services upgrade does not move yet
+
+| Service | Update it with | Why it is not moved |
+|---|---|---|
+| Tool gateway | `aimux mcp proxy gateway install` | It runs a separate copy kept for Wingman |
+| Remote serve | `launchctl kickstart -k gui/$(id -u)/com.aimux.remote-serve` | Restarting it safely needs more than the others (Wingman's fallback serve can take its socket in the gap, and a `--local-only` job cannot be checked over TCP); a restart runs the program launchd has loaded for the job (`launchctl print gui/$(id -u)/com.aimux.remote-serve` names it), so it brings the serve to that build and no other |
+
+`aimux status` reads remote serve's build from `http://127.0.0.1:7382/healthz` (or the port its job's `--port` or `remote_access.port` sets). That answer gives only the program's name, `status: "ok"`, its build and when it started (`{"service":"aimux-remote-serve","status":"ok","version":"...","started_at":"..."}`), and only to a request this Mac sends straight to the port; a request through `tailscale serve` never gets it. A serve on an older build than the CLI is flagged with the restart command above as its fix, the command alone so it runs as pasted. The problem says what can keep the restart from taking effect: if Wingman's fallback holds the socket, the restarted serve refuses until the fallback exits after 30 idle minutes or its pid, named in the job's log, is stopped. Kickstart restarts the job launchd has loaded, with the program it loaded, and does not reread the job file, so it brings the serve to a new build only when that program is the `aimux` you updated: check it with `launchctl print gui/$(id -u)/com.aimux.remote-serve` (its `program` line; status does not check it), and reload an edited job file with `launchctl bootout` then `launchctl bootstrap`. A job with `KeepAlive` is started again by launchd once the socket is free; one without it needs the restart command again after the fallback exits. In the text output of `aimux status` and `aimux findings`, a problem too long to share a line with its fix goes on lines of its own, with the fix under it. A serve from before that answer refuses the check, so, when its launchd job is installed, status shows it as `degraded` with `no health answer` and the same fix; one started in the foreground with no job shows as `down` with `wrong process`. A machine without remote serve installed is not counted in the System view's services line. A job that runs `remote serve --local-only` has no port to check: status shows it as `ok` at `socket only`, `local-only, not checked`, with no fix, since a forced restart would end its turns. `aimux upgrade remote-serve` exits 1 and names the command.

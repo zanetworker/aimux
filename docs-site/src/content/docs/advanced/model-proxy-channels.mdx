@@ -3,6 +3,8 @@ title: Model proxy channels
 description: Test changes on port 7386 without interrupting Claude Code sessions on port 7385.
 ---
 
+The model proxy sits between Claude Code and the engines that answer it: Codex on your ChatGPT plan, Anthropic, Claude on Google Vertex AI, or another gateway that speaks the Messages API. It records every call in the ledger, which is where `aimux cost` and the budgets get their figures. This page is for contributors and anyone running a test build: it shows how to try a build on port 7386 while your sessions keep using the stable proxy on 7385, then promote or roll it back. It also covers each engine's flags, the sandbox entrance and how to read what the proxy has been doing. For everyday use, the [Parts guide](/guides/parts/) is enough.
+
 The macOS stable proxy runs on `127.0.0.1:7385` under the `com.aimux.model-proxy` LaunchAgent. Its program is `~/go/bin/aimux` until `aimux upgrade` has moved it, and `~/.aimux/services/model-proxy/aimux` afterwards. `claude-codex` uses that listener. Do not replace the binary or restart the job while a Claude Code session uses it. Other aimux commands may use the same binary, so avoid installing an unrelated build to that path.
 
 ## Test on the dev channel
@@ -51,6 +53,7 @@ A line says how a call went and never what it said. It holds the session id, a t
 |---|---|
 | `session` | The harness's session id, in full. Taken from the request's metadata, or from the `X-Claude-Code-Session-Id` header |
 | `turn` | The user request this call was made for, counted from 1 per session. Every model call made for one request, a subagent's included, carries the same number |
+| `aimux.role` | The kind of work the call was: `main` (the session's main conversation), `subagent` or `background`. A line written before roles were recorded has none, and `aimux cost --by role` reads it by the same rule from `aimux.side` and `aimux.agent` |
 | `aimux.side`, `aimux.agent` | The call came from a subagent (with its id) or carried no session in its metadata |
 | `gen_ai.request.model`, `gen_ai.response.model` | The model named by the client, and the one that answered. They differ only for a side call or a subagent that names a model its shell cannot reach, which the default Codex model answers; a main conversation is never answered by another model than it named. The names may still be written differently for the same model: an engine's prefix (`enmaas:`, `vertex:`) is on the request only, and a version may be asked as `claude-opus-5-5@20261001` (Vertex) and answered as `claude-opus-5-5` or `claude-opus-5-5-20261001`; the check for a substitution counts these as the same model, and a different version as another. A name with `@` is kept only as such a version, eight digits; anything else in its place is left out |
 | `gen_ai.usage.input_tokens` | The whole prompt. The part read from a cache is included, and also given as `aimux.usage.cache_read_input_tokens` |
@@ -105,7 +108,7 @@ A session that uses both engines has to present both, and `Authorization` is tak
 A starting proxy lists the engines it answers with, so you can see that a flag took effect:
 
 ```text
-Model proxy at http://127.0.0.1:7387
+Model proxy at http://127.0.0.1:7385
 Engines
   codex      on   the Codex program on this machine, on your ChatGPT plan; its start is reported below
   anthropic  on   Claude models go to https://api.anthropic.com on the caller's own Claude login; nothing to start
@@ -222,7 +225,7 @@ around the proxy.
 `--vertex name=project/location` adds an engine that answers `<name>:<model>` with Claude on Google Vertex AI,
 in that Google Cloud project and location (`global`, `us`, `eu` or a region such as `us-east5`); the flag can be
 given more than once. In the config file it is an engine with `type: vertex`, `project` and `location` (see
-[Parts](/guides/parts/)), which `aimux setup --apply` turns into the flag.
+[Parts reference](/reference/parts/#the-section)), which `aimux setup --apply` turns into the flag.
 
 - **Who pays**: the project, through this Mac's Google application-default login (`gcloud auth
   application-default login`). The login is looked up when a request first needs it, so the proxy starts
@@ -281,7 +284,7 @@ Codex keeps its own copy of a conversation and shortens it as it goes. The promp
 - **The size.** When the conversation a request holds is clearly larger than what Codex reports (by a quarter and by 20,000 tokens), the answer carries the conversation's size, estimated from the request: about four characters a token, and 1,500 tokens an image. From 60% of the answering model's window on, it is taken as soon as it is the larger at all. Otherwise Codex's own count stands. The ledger always keeps what Codex used.
 - **The window without an aimux picker.** Claude Code takes a model it does not know to have a million tokens of room. `aimux model proxy env` sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` from Codex's own list of its models (`models_cache.json` under `~/.codex`, or under `CODEX_HOME`). With `--codex <model>` it is that model's window: 475,000 for `gpt-6.2-sol`. Without, it is the window of the Codex models a session in that shell can be on: the one the `/model` picker offers and the one the shell pins in `ANTHROPIC_MODEL`, the smaller of the two; 475,000 when both are `gpt-6.2-sol`. A session moved by hand to another Codex model (`/model codex:<name>`) keeps this figure, so for a model with a smaller window it compacts later than it should; the proxy then answers that the prompt is too long. When Codex's list knows neither model, it is the smallest in the list. Claude Code applies it only to a model it does not know, so a Claude model in the same shell keeps its own window. A value of your own in that variable is left alone, and `--off` takes aimux's back.
 
-`aimux claude` and local `aimux spawn` launches that use your setup replace aimux’s shell-wide window with the [per-model picker budgets](/guides/parts/), including 900,000 for `gpt-6.3-astra`, `gpt-6.2-astra` and `gpt-6.2-sol`. This changes the client’s compaction settings, not what the backend accepts.
+`aimux claude` and local `aimux spawn` launches that use your setup replace aimux’s shell-wide window with the [per-model picker budgets](/reference/parts/#every-model-aimux-can-answer-in-the-picker), including 900,000 for `gpt-6.3-astra`, `gpt-6.2-astra` and `gpt-6.2-sol`. This changes the client’s compaction settings, not what the backend accepts.
 
 Without these, a long session showed a small share of its context used while its real conversation had outgrown Codex: it worked until its Codex conversation had to be rebuilt, and then could not be. With them the context meter shows the conversation's real size against the real window, and Claude Code compacts, or tells you to, in time.
 

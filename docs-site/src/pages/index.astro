@@ -1,0 +1,309 @@
+---
+// The aimux home page. A page of its own (not a Starlight splash) so the layout can carry the
+// positioning: one claim, the product as proof, then what only aimux combines.
+import mark from '../assets/aimux-mark.svg';
+
+const install = 'brew install zanetworker/aimux/aimux';
+
+const proofs = [
+	{
+		title: 'It finds the sessions it never started.',
+		body: 'Most tools see only the agents you launch through them. aimux reads the files Claude Code and Codex already write, so every session shows up: the one in tmux, the one in a forgotten tab, last week’s.',
+		img: '/figures/how-it-works.svg',
+		alt: 'Claude Code and Codex write session files; aimux reads them and shows every session in the terminal UI, the web dashboard and on your phone',
+		link: '/getting-started/',
+		cta: 'How discovery works',
+	},
+	{
+		title: 'Read any session like a pull request.',
+		body: 'Every turn as its prompt, tool calls and diff, beside the live terminal. Step in and type, or mark the turn good, bad or wasted.',
+		img: '/home/trace.png',
+		alt: 'A split view: on the left the trace of turn 1 with its input, three actions and the diff, labeled GOOD; on the right the live Claude Code session',
+		link: '/guides/tracing/',
+		cta: 'Trace a session',
+	},
+	{
+		title: 'Every call priced. Every engine budgeted.',
+		body: 'aimux records each model call as it happens and prices it on its own, cache reads and writes included. Set a monthly budget per engine and see it in the terminal, the dashboard and your status line.',
+		img: '/home/costs.png',
+		alt: 'The aimux costs view: tokens in, tokens out and cost per project, with a total of $1.76',
+		link: '/guides/cost-tracking/',
+		cta: 'Cost and budgets',
+	},
+	{
+		title: 'Real runs become evals.',
+		body: 'Labels you put on real turns export to MLflow, any OpenTelemetry backend or JSONL. Measure your agents on the work they actually did, not on a benchmark.',
+		img: '/figures/session-life.svg',
+		alt: 'One session in four steps: run, trace, label, export',
+		link: '/guides/mlflow-integration/',
+		cta: 'Export to MLflow',
+	},
+];
+
+const parts = [
+	{ name: 'Sessions dashboard', where: 'always on', body: 'A terminal UI and a web dashboard over every session, running or past.', cmd: 'aimux web', link: '/guides/web-dashboard/' },
+	{ name: 'Inference proxy', where: '127.0.0.1:7385', body: 'Answers Claude Code with Codex, Anthropic, Vertex AI or your own gateway, prices every call and holds a budget per engine.', cmd: 'aimux engine list', link: '/guides/inference-proxy/' },
+	{ name: 'MCP proxy', where: '127.0.0.1:7381', body: 'One shared copy of each MCP server for every session, started on its first call and stopped when idle.', cmd: 'aimux mcp proxy install', link: '/guides/mcp-proxy/' },
+	{ name: 'Collector', where: 'OTLP on :4318', body: 'Receives your sessions’ OpenTelemetry and adds what only the agent knows, such as how long each tool ran, to the ledger.', cmd: 'aimux collect', link: '/guides/tracing/' },
+	{ name: 'Phone access', where: ':7382 over Tailscale', body: 'Follow your Claude sessions, answer a permission prompt and send the next message from your phone.', cmd: 'aimux remote serve', link: '/guides/remote-access/' },
+	{ name: 'Sandboxes', where: 'OpenShell', body: 'Profiles that run an agent in a sandbox with only the network, files and tools you allowed.', cmd: 'aimux sandbox setup', link: '/guides/remote-sandboxes/' },
+];
+
+const tiles = [
+	['Search every session', 'Find which agent touched auth.go, across every project.', '/guides/web-dashboard/'],
+	['Session timeline', 'Each model call and tool call on a clock, per agent.', '/guides/session-timeline/'],
+	['Engine budgets', 'A monthly limit per engine, shown before you pass it.', '/guides/parts/#budgets'],
+	['Findings', 'What needs a look on this machine, each with the fix.', '/guides/troubleshooting/'],
+	['Profiles', 'Named contracts for tools, network, files and credentials.', '/guides/profiles/'],
+	['Agent tasks', 'Hand an issue to an agent and get back a branch a second model reviewed.', '/guides/agent-tasks/'],
+	['Evals', 'The moments you corrected an agent, found and recorded for you.', '/guides/evals/'],
+	['Built for agents too', '--json on every listing and the whole CLI as JSON.', '/guides/agent-usage/'],
+]
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>aimux: every coding agent, accounted for</title>
+		<meta name="description" content="aimux finds every Claude Code and Codex session on your machine and shows what each one did, what it cost, and whether it was good. Underneath, it routes their models, shares their MCP servers and puts them on your phone. Open source." />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<meta property="og:title" content="aimux: every coding agent, accounted for" />
+		<meta property="og:description" content="Every Claude Code and Codex session on your machine: what it did, what it cost, whether it was good." />
+	</head>
+	<body>
+		<header class="bar">
+			<a class="brand" href="/"><img src={mark.src} alt="" width="28" height="24" /><span>aimux</span></a>
+			<nav>
+				<a href="/getting-started/">Docs</a>
+				<a href="https://github.com/zanetworker/aimux">GitHub</a>
+				<a class="btn small" href="/getting-started/">Get started</a>
+			</nav>
+		</header>
+
+		<main>
+			<section class="hero">
+				<h1>Every coding agent, accounted for.</h1>
+				<p class="lede">
+					Run ten agents at once and still know which one broke the build, which one burned your budget, and which run is worth keeping. Then put any of them on any model, give them one shared set of MCP servers, and steer them from anywhere: your terminal, the browser or your phone.
+				</p>
+				<div class="actions">
+					<div class="install">
+						<code>{install}</code>
+						<button type="button" data-copy={install}>Copy</button>
+						<span class="copied" role="status" aria-live="polite"></span>
+					</div>
+					<a class="link" href="/getting-started/">Read the docs →</a>
+				</div>
+				<p class="fine">No SDK, nothing to set up · open source, MIT · macOS and Linux · never changes your sessions</p>
+				<figure class="demo">
+					<img src="/demo.gif" alt="The aimux terminal UI: four agents in one list, one agent’s trace beside its live session, a turn labeled GOOD, and the cost of every project" width="1240" height="693" />
+				</figure>
+				<p class="strip">
+					<span>One install, six parts:</span>
+					{parts.map((p) => <a href={p.link}>{p.name}</a>)}
+				</p>
+			</section>
+
+			<section class="proofs">
+				{proofs.map((p) => (
+					<article class="row">
+						<div class="copy">
+							<h2>{p.title}</h2>
+							<div>
+								<p>{p.body}</p>
+								<a class="link" href={p.link}>{p.cta} →</a>
+							</div>
+						</div>
+						<figure class="shot"><img src={p.img} alt={p.alt} loading="lazy" /></figure>
+					</article>
+				))}
+			</section>
+
+			<section class="plane" id="parts">
+				<div class="copy">
+					<h2>A control plane for your agents, on your own machine.</h2>
+					<p>Underneath the dashboard, aimux runs the layer your agents share: which model answers them, which MCP servers they reach, what they report, and where they may run. Each part is a local service: its guide says how to start it, <code>aimux status</code> checks them all, and <code>aimux upgrade</code> moves the model proxy, MCP proxy and collector to a new build.</p>
+				</div>
+				<figure class="shot"><img src="/figures/parts.svg" alt="Your agents reach the inference proxy, the MCP proxy and the collector; the proxy answers with Codex, Anthropic, Vertex or a gateway, the MCP proxy runs your servers, and the proxy and collector write a ledger that every aimux screen reads" loading="lazy" /></figure>
+				<div class="parts">
+					{parts.map((p) => (
+						<a class="part" href={p.link}>
+							<div class="head"><h3>{p.name}</h3><span>{p.where}</span></div>
+							<p>{p.body}</p>
+							<code>{p.cmd}</code>
+						</a>
+					))}
+				</div>
+				<p class="next">Coming next: agents that run on a schedule, and evals that turn the corrections aimux already records into fixes it re-tests.</p>
+			</section>
+
+			<section class="tiles">
+				<h2>And the rest of a day with agents.</h2>
+				<div class="grid">
+					{tiles.map(([t, b, href]) => (
+						<a class="tile" href={href}>
+							<h3>{t}</h3>
+							<p>{b}</p>
+						</a>
+					))}
+				</div>
+			</section>
+
+			<section class="local">
+				<h2>Local, read-only, yours.</h2>
+				<p>
+					aimux runs on your machine, reads your agents’ files without changing them, and keeps what it learns there. A few features send session text to a model: generated titles and summaries, when you turn on <code>sessions.auto_title</code> or ask for them; correction detection, when you run <code>aimux evals detect</code>; and semantic search, which embeds session text with OpenAI whenever <code>OPENAI_API_KEY</code> is set in its environment. It is built for people running several agents at once; it supports Claude Code and Codex today, and it does not plan or orchestrate work for them.
+				</p>
+			</section>
+
+			<section class="end">
+				<h2>See what your agents did today.</h2>
+				<div class="install">
+					<code>{install}</code>
+					<button type="button" data-copy={install}>Copy</button>
+					<span class="copied" role="status" aria-live="polite"></span>
+				</div>
+				<p class="fine">Then run <code>aimux</code>. <a href="/getting-started/">Get started →</a></p>
+			</section>
+		</main>
+
+		<footer>
+			<span>aimux · MIT</span>
+			<nav>
+				<a href="/getting-started/">Docs</a>
+				<a href="https://github.com/zanetworker/aimux">GitHub</a>
+				<a href="https://github.com/zanetworker/aimux/releases">Releases</a>
+			</nav>
+		</footer>
+
+		<script>
+			for (const btn of document.querySelectorAll<HTMLButtonElement>('button[data-copy]')) {
+				btn.addEventListener('click', async () => {
+					const status = btn.parentElement?.querySelector('.copied');
+					try {
+						await navigator.clipboard.writeText(btn.dataset.copy ?? '');
+						btn.textContent = 'Copied';
+						if (status) status.textContent = 'Install command copied';
+					} catch {
+						btn.textContent = 'Copy failed';
+						if (status) status.textContent = 'Could not copy; select the command instead';
+					}
+					setTimeout(() => (btn.textContent = 'Copy'), 2000);
+				});
+			}
+		</script>
+
+		<style is:global>
+			@font-face { font-family: 'Geist'; src: url('/fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+			@font-face { font-family: 'Geist Mono'; src: url('/fonts/GeistMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+
+			:root {
+				--bg: #0a0a0a;
+				--s1: #111111;
+				--s2: #181818;
+				--line: #222222;
+				--text: #f0f0f0;
+				--text-2: #b8b8b8;
+				--text-3: #8a8a8a;
+				--red: #ff3131;
+				--max: 1120px;
+				color-scheme: dark;
+			}
+			* { box-sizing: border-box; }
+			html, body { margin: 0; background: var(--bg); color: var(--text); }
+			body { font: 400 16px/1.6 'Geist', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+			a { color: inherit; }
+			img { display: block; max-width: 100%; height: auto; }
+			code { font-family: 'Geist Mono', ui-monospace, monospace; }
+			h1, h2, h3 { font-weight: 600; letter-spacing: -0.02em; margin: 0; }
+			:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; border-radius: 6px; }
+
+			.bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; background: rgba(10, 10, 10, 0.85); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+			.brand { display: flex; gap: 10px; align-items: center; text-decoration: none; font-weight: 600; font-size: 18px; }
+			.bar nav, footer nav { display: flex; gap: 24px; align-items: center; }
+			.bar nav a:not(.btn), footer nav a { text-decoration: none; color: var(--text-2); font-size: 15px; }
+			.bar nav a:not(.btn):hover, footer nav a:hover { color: var(--text); }
+
+			.btn { display: inline-flex; align-items: center; height: 40px; padding: 0 18px; border-radius: 6px; background: var(--red); color: #fff; text-decoration: none; font-weight: 500; font-size: 15px; }
+			.btn:hover { background: #ff4d4d; }
+			.btn.small { height: 34px; padding: 0 14px; font-size: 14px; }
+
+			main { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+			section { padding: 96px 0; border-top: 1px solid var(--line); }
+			section:first-child { border-top: 0; }
+
+			.hero { text-align: center; padding: 104px 0 64px; }
+			.hero h1 { font-size: clamp(40px, 7vw, 76px); line-height: 1.02; letter-spacing: -0.035em; max-width: 14ch; margin: 0 auto; }
+			.lede { font-size: clamp(17px, 2vw, 20px); color: var(--text-2); max-width: 40rem; margin: 28px auto 0; }
+			.actions { display: flex; gap: 20px; justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 36px; }
+			.install { display: inline-flex; align-items: center; gap: 4px; background: var(--s1); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 6px 18px; max-width: 100%; }
+			.install code { font-size: 15px; color: var(--text); white-space: nowrap; overflow-x: auto; min-width: 0; }
+			.install code::before { content: '$ '; color: var(--text-3); }
+			.install button { font: inherit; font-size: 14px; font-weight: 500; color: #fff; background: var(--red); border: 0; border-radius: 6px; height: 36px; padding: 0 14px; cursor: pointer; margin-left: 12px; }
+			.install button:hover { background: #ff4d4d; }
+			.copied { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+			.link { color: var(--text); text-decoration: none; font-weight: 500; }
+			.link:hover { color: var(--red); }
+			.fine { color: var(--text-3); font-size: 14px; margin-top: 18px; }
+			.fine code { color: var(--text-2); }
+			.fine a { color: var(--text); text-decoration: none; }
+			.demo { margin: 64px auto 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #0a0a0a; }
+
+			.proofs { display: grid; gap: 112px; }
+			.row .copy { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: start; margin-bottom: 36px; }
+			.row h2 { font-size: clamp(28px, 3.4vw, 40px); line-height: 1.1; }
+			.row p { color: var(--text-2); font-size: 17px; margin: 0 0 16px; }
+			.shot { margin: 0; border-radius: 12px; overflow: hidden; }
+			.shot img { width: 100%; }
+			.shot img[src$='.png'] { border: 1px solid var(--line); border-radius: 12px; }
+
+			.strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 10px; margin: 28px auto 0; color: var(--text-3); font-size: 14px; }
+			.strip a { color: var(--text-2); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+			.strip a:hover { color: var(--text); background: var(--s1); }
+			.strip span { padding: 5px 4px; }
+			.plane .copy { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; margin-bottom: 36px; }
+			.plane .copy p { color: var(--text-2); font-size: 17px; margin: 0; }
+			.plane .copy code { font-size: 0.9em; color: var(--text); }
+			.parts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 32px; }
+			.part { display: flex; flex-direction: column; gap: 10px; text-decoration: none; background: var(--s1); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+			.part:hover { background: var(--s2); }
+			.part .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+			.part h3 { font-size: 17px; }
+			.part .head span { color: var(--text-3); font-size: 13px; font-family: 'Geist Mono', ui-monospace, monospace; white-space: nowrap; }
+			.part p { color: var(--text-2); font-size: 15px; margin: 0; flex: 1; }
+			.part code { font-size: 13px; color: var(--text-3); }
+			.next { color: var(--text-3); font-size: 15px; margin-top: 24px; }
+			.plane h2, .tiles h2, .local h2, .end h2 { font-size: clamp(28px, 3.4vw, 40px); line-height: 1.1; }
+
+			.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin-top: 40px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+			.tile:hover { background: var(--s2); }
+			.tile { display: block; text-decoration: none; background: var(--bg); padding: 22px 20px; }
+			.tile h3 { font-size: 16px; margin-bottom: 6px; }
+			.tile p { font-size: 14px; }
+
+			.local p { color: var(--text-2); font-size: 18px; max-width: 44rem; margin-top: 18px; }
+			.end { text-align: center; }
+			.end .install { margin-top: 28px; }
+
+			footer { max-width: var(--max); margin: 0 auto; padding: 32px 24px 48px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; color: var(--text-3); font-size: 14px; }
+
+			@media (max-width: 900px) {
+				section { padding: 72px 0; }
+				.row .copy { grid-template-columns: 1fr; gap: 16px; }
+				.plane .copy { grid-template-columns: 1fr; gap: 16px; }
+				.parts { grid-template-columns: 1fr; }
+				.grid { grid-template-columns: 1fr 1fr; }
+				.bar nav a:not(.btn) { display: none; }
+			}
+			@media (max-width: 520px) {
+				.install { display: flex; width: 100%; }
+				.install code { flex: 1; }
+				.grid { grid-template-columns: 1fr; }
+				.install code { font-size: 13px; }
+				.hero { padding-top: 64px; }
+			}
+		</style>
+	</body>
+</html>

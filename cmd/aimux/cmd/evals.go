@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -31,7 +33,7 @@ func newEvalsCmd() *cobra.Command {
 			"sessions and records where you corrected the agent; corrections lists them. Files are kept in\n" +
 			"~/.aimux/evaluations (yours alone).",
 	}
-	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd())
+	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd(), newEvalsPatternsCmd())
 	return cmd
 }
 
@@ -46,7 +48,7 @@ func newEvalsDetectCmd() *cobra.Command {
 			"A session is read once until it changes; one with no message you typed costs no model call. The model\n" +
 			"is asked through the installed model proxy as aimux's own call (role aimux, caller detect), so\n" +
 			"aimux cost --by role shows what detection costs. Failure types come from continuous learning's list\n" +
-			"(~/.claude/cl-failure-clusters.json) when it is there. Exits 1 when the model proxy does not answer.",
+			"(~/.aimux/evaluations/failure-types.json). Exits 1 when the model proxy does not answer.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			window, idleFor, err := detectFlags(since, idle, limit)
@@ -59,6 +61,10 @@ func newEvalsDetectCmd() *cobra.Command {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
 			key := keyring.Stored(modelproxy.KeyService).Lookup
+			types, err := (evals.Store{Dir: evals.DefaultStoreDir(home)}).FailureTypes()
+			if err != nil {
+				return err
+			}
 			proxy, err := proveDetectProxy(cmd.Context(), home, key)
 			if err != nil {
 				return err
@@ -74,7 +80,7 @@ func newEvalsDetectCmd() *cobra.Command {
 			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "detect"}
 			report, err := controller.DetectCorrections(cmd.Context(), controller.DetectOptions{
 				ProjectsDir: claudeProjectsDir(), Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
-				Model: client, ModelName: model, Types: detectFailureTypes(home),
+				Model: client, ModelName: model, Types: types,
 				IdleFor: idleFor, Since: window, Limit: limit, Now: time.Now, BeforeCall: reprove,
 			})
 			if err != nil {
@@ -183,17 +189,6 @@ func detectProxyCheck(live modelproxy.Liveness, secret, nonce string, port int) 
 	return nil
 }
 
-// detectFailureTypes is continuous learning's failure-type list when it is there and readable, else none.
-func detectFailureTypes(home string) evals.FailureTypes {
-	data, err := os.ReadFile(filepath.Join(home, ".claude", "cl-failure-clusters.json")) // #nosec G304 -- a fixed file in the owner's home
-	if err == nil {
-		if types, err := evals.FailureTypesFromCL(data); err == nil {
-			return types
-		}
-	}
-	return evals.FailureTypes{Schema: evals.FailureTypesSchema, Version: 1}
-}
-
 func writeDetectReport(w io.Writer, r controller.DetectReport, asJSON bool) error {
 	if asJSON {
 		enc := json.NewEncoder(w)
@@ -240,7 +235,7 @@ func writeCorrections(w io.Writer, list controller.CorrectionList, asJSON bool) 
 					kind = *c.FailureType
 				}
 			}
-			said := []rune(plainText(c.Said.Text))
+			said := []rune(plainText(controller.SaidText(c.Said.Text)))
 			if len(said) > 70 {
 				said = append(said[:69], '…')
 			}
@@ -271,27 +266,42 @@ func CorrectionsReader(home string) func(context.Context, time.Duration) (contro
 
 // readCorrections is the owner's corrections within a window; with no known home it reads nothing, never a
 // relative .aimux in the working folder.
-// The file is read to the side, as the ledger is: a store that stalls costs the corrections, not the caller's
-// deadline.
+// readCorrections is the owner's corrections within a window; with no known home it reads nothing, never a
+// relative .aimux in the working folder. Read to the side: a stalled store costs this, not the caller's deadline.
 func readCorrections(ctx context.Context, home string, window time.Duration, now time.Time) (controller.CorrectionList, error) {
-	empty := controller.CorrectionList{Items: []evals.Correction{}}
+	return evalsAside(ctx, home, "the corrections", func(store evals.Store) (controller.CorrectionList, error) {
+		return controller.Corrections(store, window, now)
+	})
+}
+
+// readEvalsQueue is every correction no review has decided yet, whatever its age (the overview's reminder).
+func readEvalsQueue(ctx context.Context, home string, now time.Time) (controller.CorrectionList, error) {
+	return evalsAside(ctx, home, "the review queue", func(store evals.Store) (controller.CorrectionList, error) {
+		return controller.ReviewQueue(store, 0, now)
+	})
+}
+
+// evalsAside runs read over the owner's store to the side, as the ledger is read: a store that stalls costs this
+// read, not the caller's deadline. With no known home it reads nothing.
+func evalsAside[T any](ctx context.Context, home, what string, read func(evals.Store) (T, error)) (T, error) {
+	var zero T
 	if home == "" {
-		return empty, errors.New("the home folder is not known, so the corrections cannot be found")
+		return zero, fmt.Errorf("the home folder is not known, so %s cannot be found", what)
 	}
-	type read struct {
-		list controller.CorrectionList
-		err  error
+	type result struct {
+		v   T
+		err error
 	}
-	done := make(chan read, 1)
+	done := make(chan result, 1)
 	go func() {
-		list, err := controller.Corrections(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, now)
-		done <- read{list, err}
+		v, err := read(evals.Store{Dir: evals.DefaultStoreDir(home)})
+		done <- result{v, err}
 	}()
 	select {
 	case r := <-done:
-		return r.list, r.err
+		return r.v, r.err
 	case <-ctx.Done():
-		return empty, errors.New("the corrections took too long to read")
+		return zero, fmt.Errorf("%s took too long to read", what)
 	}
 }
 
@@ -303,4 +313,283 @@ func plainText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+func newEvalsReviewCmd() *cobra.Command {
+	var since string
+	cmd := &cobra.Command{
+		Use:   "review",
+		Short: "Go through new corrections one at a time: keep, drop, or change the type",
+		Long: "Shows each correction no review has decided yet, one pattern at a time, oldest first: what you asked, " +
+			"what the agent did and what you said. y keeps it (a real mistake), x drops it (not one), t changes its " +
+			"failure type, s skips it, q stops. Decisions are kept in ~/.aimux/evaluations/reviews.jsonl; the latest " +
+			"decision on a correction wins.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := reviewFlags(jsonOutput); err != nil {
+				return err
+			}
+			window, err := parseWindow(since)
+			if err != nil {
+				return err
+			}
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			store := evals.Store{Dir: evals.DefaultStoreDir(home)}
+			queue, err := controller.ReviewQueue(store, window, time.Now())
+			if err != nil {
+				return err
+			}
+			types, err := store.FailureTypes()
+			if err != nil {
+				return err
+			}
+			return reviewLoop(cmd.InOrStdin(), cmd.OutOrStdout(), store, queue, types, time.Now)
+		},
+	}
+	cmd.Flags().StringVar(&since, "since", "all", "Corrections captured within this window (90m, 24h, 7d), or all (every undecided one)")
+	return cmd
+}
+
+// reviewLoop asks for a decision on each correction of list in turn and records it through controller.Review. Every
+// text it shows is made plain first.
+func reviewLoop(in io.Reader, out io.Writer, store evals.Store, list controller.CorrectionList, types evals.FailureTypes, now func() time.Time) (retErr error) {
+	if list.Unreadable > 0 {
+		_, _ = fmt.Fprintf(out, "%d lines could not be read and are not shown (aimux evals corrections says which).\n", list.Unreadable)
+	}
+	if len(list.Items) == 0 {
+		_, err := fmt.Fprintln(out, "Nothing to review: every correction in this window has a decision.")
+		return err
+	}
+	answers := bufio.NewScanner(in)
+	ask := func(prompt string) (string, bool) {
+		_, _ = fmt.Fprint(out, prompt)
+		if !answers.Scan() {
+			return "", false
+		}
+		return strings.TrimSpace(answers.Text()), true
+	}
+	defer func() {
+		if err := answers.Err(); err != nil && retErr == nil {
+			retErr = fmt.Errorf("read your answer: %w", err)
+		}
+	}()
+	for i := 0; i < len(list.Items); i++ {
+		c := list.Items[i]
+		var b strings.Builder
+		ft := "-"
+		if c.FailureType != nil {
+			ft = *c.FailureType
+		}
+		if c.Kind == evals.KindPreference {
+			ft = "(preference)"
+		}
+		fmt.Fprintf(&b, "\n%d of %d · %s · %s · %s\n", i+1, len(list.Items), c.CapturedAt.Local().Format("Jan 02 15:04"), plainText(c.Project), plainText(ft))
+		fmt.Fprintf(&b, "  YOU ASKED   %s\n", plainText(controller.SaidText(c.Request)))
+		fmt.Fprintf(&b, "  AGENT SAID  %s\n", plainText(c.WrongResponse.Excerpt))
+		fmt.Fprintf(&b, "  YOU SAID    %s\n", plainText(controller.SaidText(c.Said.Text)))
+		if _, err := io.WriteString(out, b.String()); err != nil {
+			return err
+		}
+		answer, ok := ask("y keep · x drop · t type · s skip · q quit: ")
+		if !ok || answer == "q" {
+			return nil
+		}
+		var err error
+		switch answer {
+		case "y":
+			err = controller.Review(store, c.CaseKey, evals.VerdictKeep, nil, nil, now())
+		case "x":
+			err = controller.Review(store, c.CaseKey, evals.VerdictDrop, nil, nil, now())
+		case "t":
+			if fresh, err := store.FailureTypes(); err == nil {
+				for _, ft := range fresh.Types { // a keep earlier in this review may have added one
+					if !types.Has(ft.ID) {
+						types.Types = append(types.Types, ft)
+					}
+				}
+			}
+			if len(types.Types) == 0 {
+				_, _ = fmt.Fprintln(out, "  No failure types yet; n names a new one.")
+			}
+			for n, t := range types.Types {
+				_, _ = fmt.Fprintf(out, "  %d %s\n", n+1, plainText(t.ID))
+			}
+			_, _ = fmt.Fprintln(out, "  p preference · e error · n new type")
+			pick, ok := ask("choice: ")
+			if !ok {
+				return nil
+			}
+			switch pick {
+			case "p", "e":
+				kind := map[string]string{"p": evals.KindPreference, "e": evals.KindError}[pick]
+				err = controller.Review(store, c.CaseKey, evals.VerdictRetype, nil, &kind, now())
+			case "n":
+				name, ok := ask("new type (lowercase letters, digits and _): ")
+				if !ok {
+					return nil
+				}
+				err = controller.ReviewNewType(store, c.CaseKey, name, now())
+				if err != nil {
+					_, _ = fmt.Fprintf(out, "  %v\n", err)
+					err = nil
+					i-- // the same correction again
+					continue
+				}
+			default:
+				n, convErr := strconv.Atoi(pick)
+				if convErr != nil || n < 1 || n > len(types.Types) {
+					_, _ = fmt.Fprintln(out, "  not a listed type; skipped")
+					continue
+				}
+				id := types.Types[n-1].ID
+				err = controller.Review(store, c.CaseKey, evals.VerdictRetype, &id, nil, now())
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func newEvalsTypesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "types",
+		Short: "List aimux's failure types",
+		Long: "Lists the failure types in ~/.aimux/evaluations/failure-types.json, the list detection sorts " +
+			"corrections into. Keeping a correction whose type the detector proposed (new:<name>) adds that type.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			types, err := (evals.Store{Dir: evals.DefaultStoreDir(home)}).FailureTypes()
+			if err != nil {
+				return err
+			}
+			return writeTypesAs(cmd.OutOrStdout(), types, jsonOutput)
+		},
+	}
+}
+
+// writeTypesAs prints the failure types, or the list as JSON.
+func writeTypesAs(w io.Writer, types evals.FailureTypes, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(types)
+	}
+	return writeTypes(w, types)
+}
+
+// writeTypes prints the failure types, one per line with its description, plain.
+func writeTypes(w io.Writer, types evals.FailureTypes) error {
+	var b strings.Builder
+	if len(types.Types) == 0 {
+		b.WriteString("No failure types yet. Detection proposes them (new:<name>); keeping such a correction adds its type.\n")
+	}
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	for _, t := range types.Types {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\n", plainText(t.ID), plainText(t.Description))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// reviewFlags refuses --json: review asks questions, and its answers are not a document.
+func reviewFlags(asJSON bool) error {
+	if asJSON {
+		return errors.New("aimux evals review asks for a decision on each correction and has no --json form; use aimux evals corrections --json to read them")
+	}
+	return nil
+}
+
+func newEvalsPatternsCmd() *cobra.Command {
+	var since string
+	cmd := &cobra.Command{
+		Use:   "patterns",
+		Short: "Your corrections grouped by failure type, with their trend and fixes",
+		Long: "One row per failure type (and one for preferences and one for corrections with no type yet): how many " +
+			"corrections in the window, how many await review, a 13-week strip, the newest, and the latest applied fix " +
+			"with how many corrections came after it. Dropped corrections are left out.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			window, err := parseWindow(since)
+			if err != nil {
+				return err
+			}
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			now := time.Now()
+			report, err := controller.Patterns(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, now)
+			if err != nil {
+				return err
+			}
+			return writePatterns(cmd.OutOrStdout(), report, now, jsonOutput)
+		},
+	}
+	cmd.Flags().StringVar(&since, "since", "30d", "Count corrections captured within this window (90m, 24h, 7d), or all")
+	return cmd
+}
+
+// writePatterns prints the patterns table, or the report as JSON.
+func writePatterns(w io.Writer, r controller.PatternReport, now time.Time, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	var b strings.Builder
+	if len(r.Patterns) == 0 {
+		b.WriteString("No corrections in this window. aimux evals detect reads finished sessions.\n")
+	} else {
+		fmt.Fprintf(&b, "%d corrections · %d new\n\n", r.Total, r.New)
+		tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "PATTERN\tALL\tNEW\t13 WEEKS\tLAST\tFIX")
+		for _, p := range r.Patterns {
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\n", plainText(p.Label), p.All, p.New, controller.WeekStrip(p.Weeks[:]),
+				controller.Ago(p.Newest, now), controller.FixLine(p))
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if r.Unreadable > 0 {
+		fmt.Fprintf(&b, "%d lines could not be read and are not counted.\n", r.Unreadable)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// PatternsReader is the dashboard's reader of the Evals tab's front page.
+func PatternsReader(home string) func(context.Context, time.Duration) (controller.PatternReport, error) {
+	return func(ctx context.Context, window time.Duration) (controller.PatternReport, error) {
+		return evalsAside(ctx, home, "the patterns", func(store evals.Store) (controller.PatternReport, error) {
+			return controller.Patterns(store, window, time.Now())
+		})
+	}
+}
+
+// PatternCorrectionsReader is the dashboard's reader of one pattern's corrections with the standing reviews.
+func PatternCorrectionsReader(home string) func(context.Context, string, time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
+	type read struct {
+		list    controller.CorrectionList
+		reviews map[string]evals.Review
+	}
+	return func(ctx context.Context, id string, window time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
+		r, err := evalsAside(ctx, home, "the corrections", func(store evals.Store) (read, error) {
+			list, reviews, err := controller.PatternCorrections(store, id, window, time.Now())
+			return read{list, reviews}, err
+		})
+		return r.list, r.reviews, err
+	}
 }

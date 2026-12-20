@@ -1,0 +1,183 @@
+---
+title: Remote sandboxes reference
+description: Full setup, dashboard behaviour, lifecycle, troubleshooting and sandbox environment for OpenShell sandboxes.
+---
+
+For the short path, start with the [Remote sandboxes guide](/guides/remote-sandboxes/).
+
+Remote sandboxes let you run Claude or Codex inside an isolated [OpenShell](https://github.com/NVIDIA/OpenShell) container managed by a local gateway. The agent gets a clean workspace, model traffic goes through the gateway's inference proxy when your machine uses Vertex AI (an Anthropic key or token on your machine is passed into the sandbox instead; see [Environment Variables in the Sandbox](#environment-variables-in-the-sandbox)), and aimux provides a live terminal, trace view, and kill button, just like local agents.
+
+This page covers sandboxes started from the TUI and the dashboard. A session started with `aimux spawn --profile <sandbox profile>` works differently: its model calls go through the model proxy's sandbox entrance rather than `inference.local`, with no credential in the sandbox, and its sandbox is deleted when the session ends. See [Profiles](/reference/profiles/#a-session-of-your-own-in-a-sandbox).
+
+## Prerequisites
+
+### 1. Install OpenShell
+
+Download the OpenShell CLI and gateway binary from GitHub releases (v0.0.96 or later):
+
+```bash
+# macOS ARM64 example — adjust tag and arch for your platform
+TAG=v0.0.96
+gh release download $TAG -R NVIDIA/OpenShell \
+  -p '*aarch64-apple-darwin*' -C /tmp
+
+tar -xzf /tmp/openshell-aarch64-apple-darwin.tar.gz     -C ~/go/bin/
+tar -xzf /tmp/openshell-gateway-aarch64-apple-darwin.tar.gz -C ~/go/bin/
+
+openshell --version    # should print 0.0.96+
+```
+
+> **Note:** Prefer GitHub releases over Homebrew — the Homebrew formula lags several versions behind.
+
+### 2. Start the Podman machine (macOS)
+
+OpenShell uses Podman to run sandboxes locally:
+
+```bash
+podman machine start
+```
+
+### 3. Start the OpenShell gateway
+
+Run the gateway natively (not inside a container) so it can reach the Podman socket:
+
+```bash
+OPENSHELL_PODMAN_SOCKET=$(podman machine inspect \
+  --format '{{.ConnectionInfo.PodmanSocket.Path}}') \
+openshell-gateway \
+  --config ~/.config/openshell/gateway-podman.toml \
+  --db-url "sqlite:$HOME/.config/openshell/gateway-podman.db?mode=rwc"
+```
+
+Leave this running in a terminal or configure it as a background service.
+
+### 4. Register and select the gateway
+
+```bash
+openshell gateway add podman-test http://127.0.0.1:8090
+openshell gateway select podman-test
+openshell status    # should show: Connected
+```
+
+### 5. Configure inference routing
+
+Claude Code inside the sandbox routes model calls through the gateway's inference proxy (`inference.local`). You need to configure a provider once:
+
+```bash
+# Create a Vertex AI provider from your local gcloud ADC
+openshell provider create \
+  --name vertex \
+  --type google-vertex-ai \
+  --from-gcloud-adc
+
+openshell provider update vertex \
+  --config VERTEX_AI_PROJECT_ID=<your-gcp-project> \
+  --config VERTEX_AI_REGION=us-east5
+
+# Set the inference route (both user and system routes)
+openshell inference set --provider vertex --model claude-sonnet-4-6
+openshell inference set --provider vertex --model claude-sonnet-4-6 --system
+
+openshell inference get    # verify: should show provider + model for both routes
+```
+
+Without this step, Claude's API calls inside the sandbox fail with `503 "cluster inference is not configured"` and retry indefinitely.
+
+aimux creates every sandbox with `--provider vertex`, so keep that provider name. When your shell has `CLAUDE_CODE_USE_VERTEX` and `ANTHROPIC_VERTEX_PROJECT_ID` (or `GOOGLE_CLOUD_PROJECT`) set and the gateway has no provider named `vertex`, aimux creates it at launch from your gcloud ADC (region from `CLOUD_ML_REGION`, default `us-east5`) and sets the user inference route to `claude-sonnet-4-6`; the system route is still yours to set.
+
+### 6. Configure aimux
+
+Add the `remote` block to `~/.aimux/config.yaml`:
+
+```yaml
+remote:
+  backend: openshell
+  gateway: "http://127.0.0.1:8090"
+  image: "ghcr.io/nvidia/openshell-community/sandboxes/base:latest"
+```
+
+When `remote.image` is empty and the launch names no image, aimux uses `localhost/wingman-sandbox:2.1.319`, a local Podman image with a pinned Claude Code. `aimux sandbox setup` (also run by `aimux browser setup`) builds it from the wingman repo's `sandbox/Containerfile` (`podman build -t localhost/wingman-sandbox:2.1.319 -f sandbox/Containerfile sandbox`); without it a launch with no image fails. Set `image:` as above to use another image, such as the OpenShell community base.
+
+## Launching a Remote Sandbox
+
+### From the web dashboard
+
+1. Click **+ Launch** in the header bar
+2. Pick a **Provider** (Claude, Codex)
+3. Choose a **Directory** — this is where the agent works inside the sandbox
+4. Set **Runtime** to **remote**
+5. Click **Launch Agent**
+
+The dashboard navigates directly to the new agent's session terminal. Claude starts automatically with a pinned session ID for trace continuity.
+
+### From the TUI
+
+1. Press `:` and type `new`, then Enter (or press `n`)
+2. Arrow right on the **Runtime** row to select `remote`
+3. Choose your directory and provider
+4. Press Enter to launch
+
+The TUI opens a split view: terminal on the right, trace pane on the left. Claude starts automatically.
+
+## Dashboard Behaviour
+
+After launching, the sandbox card shows:
+
+- **Name**: your project directory (e.g., `research`) — not the raw sandbox ID
+- **Working dir**: the directory you selected at launch
+- **Status**: unknown while the sandbox is ready (`?` in the TUI, `unknown` on the dashboard card), since aimux does not read whether the agent inside is working; Error when it failed or is being deleted
+- **Age**: from the sandbox's creation time (it has no last activity: aimux does not read what its agent last did)
+- **Cost**: `--`. A sandbox started this way sends its model calls through the gateway's inference proxy, not aimux's model proxy, so nothing measured them, and the session timeline has no record of it either. A total that includes such a sandbox shows `≥`. A sandbox whose turns go through the model proxy's sandbox entrance (a sandbox profile, such as a long-lived sandbox another tool runs its turns in) shows the spend the ledger recorded in it since it was created, labelled the sandbox's total in its trace, which shows one session; see [Cost tracking](/guides/cost-tracking/)
+- **Session tab**: live PTY terminal connected to the sandbox shell
+
+### Kill
+
+Click the **Kill** button on the card. The card immediately switches to **ERROR / Deleting** state and disappears once the sandbox is fully deleted (typically a few seconds).
+
+### Re-entry
+
+Click any existing sandbox card to re-open its session terminal. aimux reconnects and runs `claude --resume <session-id>` to continue the same conversation.
+
+### Traces
+
+The preview pane and the **Trace** tab show a Claude Code session in a sandbox as they show a local one. aimux reads the sandbox's own transcript through the gateway (`openshell sandbox exec`): the session it started there, or, for a sandbox started some other way, the one written most recently. Nothing has to be sent from the sandbox and it need not be able to reach your machine, so a sandbox on a cluster is read the same way as a local one. Only what was added since the last read is fetched, at most every 5 seconds per sandbox, into `~/.aimux/sandbox-transcripts/<sandbox>/`. Telemetry, when a sandbox sends it, fills the trace before the transcript exists. A sandbox is listed under its own name.
+
+## Sandbox Lifecycle
+
+```
+Launch → Ready (unknown) → user works → Kill → Deleting → gone
+                        ↑                                   ↓
+                      Re-entry ──────────────────────────────
+```
+
+Sandboxes persist until explicitly killed — they survive aimux restarts, reconnects, and network interruptions. The sandbox-to-session mapping is saved in `~/.aimux/remote-sessions.json`.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| Claude retries indefinitely (503) | Inference not configured | Run `openshell inference set` for both `--user` and `--system` routes |
+| "No conversation found with session ID" on reconnect | Session file doesn't exist yet | The sandbox may have been deleted; launch a fresh one |
+| Sandbox card shows `ax-cl-xxxx` as name | Sandbox launched before aimux was updated | Kill and re-launch — new launches store the real directory |
+| Kill button does nothing | Browser serving stale JS bundle | Hard-refresh (`Cmd+Shift+R`) |
+| Gateway unreachable | Podman machine stopped | Run `podman machine start`, then restart the gateway |
+| DB migration error on gateway start | Upgraded OpenShell major version | Move aside old DB: `mv ~/.config/openshell/gateway-podman.db{,.bak}` |
+
+## Environment Variables in the Sandbox
+
+aimux picks the model credential from your own shell at launch, first match wins:
+
+1. `ANTHROPIC_API_KEY` set: the same key is passed into the sandbox.
+2. `ANTHROPIC_AUTH_TOKEN` set: the same token is passed in.
+3. `CLAUDE_CODE_USE_VERTEX` set: `ANTHROPIC_BASE_URL=https://inference.local` and `ANTHROPIC_API_KEY=gateway-proxy` (a dummy; the gateway authenticates to Vertex). No credential enters the sandbox.
+4. `ant auth print-credentials` gives a token: that token is passed in as `ANTHROPIC_AUTH_TOKEN`.
+5. Otherwise only `ANTHROPIC_BASE_URL=https://inference.local` is set, and the gateway's provider must authenticate.
+
+Only the Vertex and fallback cases keep credentials out of the sandbox. A sandbox launched from the TUI also gets these telemetry variables (the dashboard's launch passes no telemetry endpoint, so its sandboxes get none):
+
+| Variable | Value | Purpose |
+|----------|-------|---------|
+| `CLAUDE_CODE_ENABLE_TELEMETRY` | `1` | Enables OTEL export for trace view |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://host.openshell.internal:4318` | aimux's OTEL receiver on the host. With a local OpenShell gateway on Podman (checked on macOS with OpenShell 0.1.7), that name leads to this machine's own loopback address, so the collector receives a sandbox's telemetry as it receives a local session's, and the TUI reads it from the collector. A sandbox on a cluster cannot reach your machine this way; that path is not built yet |
+
+Do **not** set `CLAUDE_CODE_USE_VERTEX` or inject host Vertex credentials — the gateway's inference proxy handles authentication, and leaking host credentials into the sandbox would bypass it.

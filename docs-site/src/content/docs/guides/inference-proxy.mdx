@@ -1,0 +1,95 @@
+---
+title: Inference proxy
+description: Run Claude Code on Codex, Anthropic, Vertex AI or your own gateway from one local address, with every call counted.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+Claude Code talks to one model API. The inference proxy puts that API on your Mac and answers each call with the engine you name: Codex on your ChatGPT plan, Anthropic on your own Claude login, Claude on Google Vertex AI, or another gateway. Claude Code still runs every tool, hook and permission; only the model behind it changes. Every call is recorded, which is where `aimux cost` and the budgets get their figures.
+
+<figure>
+  <img class="only-dark" src="/figures/inference-proxy.svg" alt="Claude Code sends every model call to the aimux inference proxy, which answers it with Codex, Anthropic, Vertex AI or another gateway and counts each call" />
+  <img class="only-light" src="/figures/inference-proxy.light.svg" alt="" />
+</figure>
+
+<Aside type="caution">The inference proxy is experimental.</Aside>
+
+## Start
+
+<Steps>
+
+1. Start it with its Anthropic engine, so Claude models keep working beside Codex, and leave it running. It listens on `127.0.0.1:7385`, and the first start stores its key in the Keychain item `aimux-model-proxy`:
+
+   ```sh
+   aimux model proxy serve --anthropic
+   ```
+
+   Once it runs as a launchd job, `aimux enable inference-proxy` keeps it on and `aimux setup --apply` restarts it when its settings change.
+
+2. Point the shell you start sessions from at it:
+
+   ```sh
+   eval "$(aimux model proxy env)"
+   ```
+
+3. Start Claude Code as usual and pick a model. `aimux claude` starts it with every model the proxy can answer in its `/model` picker.
+
+</Steps>
+
+`eval "$(aimux model proxy env --off)"` points the shell back at Anthropic directly.
+
+## The model name picks the engine
+
+| You name | Answered by |
+|---|---|
+| `codex:<model>` | Codex on your ChatGPT plan, always on |
+| a plain Claude model | Anthropic, on your own login |
+| `<name>:<model>` | the Vertex engine or gateway you called `<name>` |
+
+Turn Anthropic on with `aimux engine enable anthropic`. A session's main conversation is always answered by the model it named, never quietly by another.
+
+## Add Vertex AI or a gateway
+
+A gateway is any address that speaks the Messages API, paid for with its own key from the secret-store entry `<name>-key`:
+
+```sh
+aimux engine add enmaas=https://gateway.example
+```
+
+Vertex AI uses your Google login. Add it under `parts:` in `~/.aimux/config.yaml`, then run `aimux setup --apply`:
+
+```yaml
+parts:
+  inference-proxy:
+    enabled: true
+    engines:
+      anthropic:
+        enabled: true   # the engines you list replace the installed ones, so keep Anthropic if you use it
+      vertex:
+        type: vertex
+        project: my-project
+        location: global
+```
+
+Running the proxy by hand, pass the same as flags: `aimux model proxy serve --anthropic --vertex vertex=my-project/global --messages-upstream enmaas=https://gateway.example`.
+
+## Run on Codex alone
+
+To spend no Claude quota at all, set the shell for Codex only. Every session then runs on `codex:gpt-6.2-sol` unless you name another model:
+
+```sh
+lines="$(aimux model proxy env --codex)" && eval "$lines"
+```
+
+## See what it is doing
+
+```sh
+aimux model proxy status     # answering, its last turn, the Claude allowance left
+aimux model proxy doctor     # one line per check, with the fix for each problem
+aimux model proxy route      # where this shell's sessions go, for a status line
+aimux cost --by model        # what each engine answered and what it cost
+```
+
+Set a spending limit per engine with `aimux engine budget vertex 300`; see [Budgets](/guides/parts/#budgets).
+
+Engines, roles, the picker and every doctor check: [Parts reference](/reference/parts/). Running a test build beside your stable proxy: [Model proxy channels](/advanced/model-proxy-channels/).

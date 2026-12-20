@@ -1,0 +1,7 @@
+flowchart LR
+  T1["1 Review record<br/>aimux evals review"] --> T2["2 aimux's own types<br/>+ pattern fixes"]
+  T2 -.-> T3["3 One-off data move from CL<br/>(dry run, your OK, no code kept)"]:::muted
+  T1 --> T4["4 Patterns<br/>aimux evals patterns"]
+  T2 --> T4
+  T4 --> T5["5 TUI Evals view (E)"]:::accent
+  T4 --> T6["6 Dashboard tab (read only)<br/>+ week-old reminder"]

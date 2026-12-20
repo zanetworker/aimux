@@ -1,0 +1,13 @@
+flowchart LR
+  CL["CL files"] -. "one-off data move,<br/>no code kept" .-> MIG["dry run → your OK → move"]:::muted
+  MIG -.-> S
+  T["Claude Code transcripts"] --> DET["aimux evals detect"]
+  FT["failure-types.json<br/>(aimux's own list)"]:::accent --> DET
+  DET --> S[("~/.aimux/evaluations<br/>corrections · reviews (new) ·<br/>fixes (pattern kind new)")]
+  S --> REV["Review (new)<br/>keep · drop · type"]:::accent
+  REV --> S
+  REV -- "a kept new type" --> FT
+  S --> PAT["Patterns (new)<br/>counts · 13 weeks · fixes since"]:::accent
+  PAT --> TUI["TUI Evals view (E)"]
+  PAT --> WEB["Dashboard Evals tab<br/>(read only)"]
+  PAT --> CLI["aimux evals patterns / review / types"]

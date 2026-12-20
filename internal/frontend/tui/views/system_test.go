@@ -115,6 +115,31 @@ func TestSystemView_ReadingAndErrors(t *testing.T) {
 }
 
 // A screen shorter than the page scrolls, and never past either end.
+func TestSystemView_ConfirmScrollReset(t *testing.T) {
+	v := NewSystemView()
+	v.SetSnapshot(systemSnapshot(time.Now()))
+	v.SetSize(120, 3)
+	c := &SystemConfirm{Preview: controller.Preview{Text: strings.Repeat("details\n", 10)}}
+	v.SetConfirm(c)
+	v.Scroll(5)
+	if strings.Contains(v.View(), "ACTION") {
+		t.Fatal("preview did not scroll")
+	}
+	c.Second = true
+	v.SetConfirm(c)
+	if !strings.Contains(v.View(), "This cannot be undone") {
+		t.Error("the warning inherited the preview scroll position")
+	}
+	v.OpenPage("2")
+	first := v.View()
+	v.Scroll(2)
+	scrolled := v.View()
+	v.SetConfirm(nil)
+	if first == scrolled || v.View() != scrolled {
+		t.Error("closing a hidden panel should preserve the page scroll position")
+	}
+}
+
 func TestSystemView_Scrolls(t *testing.T) {
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 	v := NewSystemView()
@@ -346,6 +371,11 @@ func TestSystemView_SelectAndOpen(t *testing.T) {
 	v.SetSize(140, 40)
 	v.SetNow(func() time.Time { return now })
 	v.SetSnapshot(snap)
+	v.SetConfirm(&SystemConfirm{Result: "done"})
+	if session := v.Open(); session != "" || v.Page() != "" {
+		t.Fatal("Enter opened an item behind the action panel")
+	}
+	v.SetConfirm(nil)
 	// First: the service that is down. Enter opens its page.
 	if session := v.Open(); session != "" || v.Page() != controller.PageServices {
 		t.Fatalf("enter on the first item: session %q, page %q", session, v.Page())

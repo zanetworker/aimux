@@ -1,79 +1,43 @@
 ---
-title: Tracing & Annotations
-description: View agent traces, annotate turns, and export to OTEL or JSONL.
+title: Tracing and annotations
+description: Read an agent's work turn by turn, label each turn good, bad or waste, and export the result.
 ---
 
-## Trace View
+A trace is the record of a session: every prompt, answer and tool call, turn by turn. Read it to see what an agent did, label the turns, and export them as an evaluation dataset.
 
-Every agent session produces a trace: a turn-by-turn record of prompts, responses, and tool calls. aimux parses provider-specific log formats (Claude JSONL, Codex JSONL) into a unified trace view. For Codex transcripts in the current form, where Codex runs its commands from one script tool, each step is a command it ran, an MCP call (named `server.tool`), or a tool it called directly, such as `spawn_agent` or `send_message` for a subagent; the script around them is not a step of its own. In that form a step is marked failed when the command was declined, failed or exited with a code other than 0, and the failure shows its output. Each turn shows its own share of the session's tokens.
+<figure>
+  <img class="only-dark" src="/figures/session-life.svg" alt="A session runs, aimux reads its trace, you label turns, then export them" />
+  <img class="only-light" src="/figures/session-life.light.svg" alt="" />
+</figure>
 
-### What You See Per Turn
+## Read a trace
 
-- **User prompt** text
-- **Assistant response** text
-- **Tool calls** with name, input snippet, success/failure status
-- **Edit diffs** showing old/new strings for file edits
-- **Token counts** (in/out) and cost per turn
-- **Model** used for the turn
+Press `t` on an agent in the TUI, or click its card in the [web dashboard](/guides/web-dashboard/). Each turn shows:
 
-### Live Streaming
+- the prompt and the answer
+- each tool call with its input, and whether it failed
+- file edits as diffs
+- the model, tokens in and out, and cost
 
-Traces update in real-time as agents work. The TUI tails the JSONL file; the web dashboard polls via SSE.
+The trace follows the session live. aimux reads the agents' own session files (Claude Code and Codex), so you see full answers. For Codex, each step is a command it ran, an MCP call (`server.tool`) or a tool it called directly; a command that was declined, failed or exited non-zero is marked failed and shows its output.
 
-## OTEL Dual Mode
+## Label a turn
 
-aimux has two trace data paths:
-
-1. **File-based** (display): Parses provider log files for full response text. This is what you see in the trace view.
-2. **OTEL receiver** (export): Collects live telemetry on port 4318 for re-export. Claude Code sends events via the OTEL logs protocol (no response text due to Anthropic privacy design).
-
-One process listens for telemetry on this machine. When the collector (`aimux collect`, a background service) runs, it is that process: the TUI and the dashboard do not listen, and read what the collector received, so several TUIs see the same data and the ledger sees every event. A TUI opened later still gets what arrived before it, up to 64 MB kept in the collector's memory; what the collector received is handed only to a reader on this machine. With no collector, or one from an older build, the TUI listens itself as before. Restarting the collector empties what it keeps for readers: a TUI or dashboard that is already open keeps what it has loaded, and one opened afterwards starts empty until new events arrive. Traces read from transcripts are not affected. The collector hands what it received only to a caller on this machine that presents its token, which it writes at start to `~/.aimux/collector-replay.token`, readable by you alone.
-
-Enable the receiver:
-
-```yaml
-otel:
-  enabled: true
-  port: 4318
-```
-
-## Annotations
-
-Label turns to build evaluation datasets:
-
-| Label | Meaning |
+| Label | Use it when the turn |
 |-------|---------|
-| GOOD | Turn produced correct, useful output |
-| BAD | Turn produced incorrect or harmful output |
-| WASTE | Turn was unnecessary (redundant, off-topic) |
+| GOOD | produced correct, useful output |
+| BAD | produced wrong or harmful output |
+| WASTE | was unnecessary: redundant or off topic |
 
-Add free-text notes to any annotation for context.
+In the TUI split view, press `a` on a turn to cycle GOOD, BAD and WASTE, and `N` to add a note. In the dashboard, click the label buttons and the note icon in the trace panel.
 
-### TUI
+## Export to a file
 
-In split view, navigate to a turn and press `a` to cycle its label through GOOD, BAD and WASTE. Press `N` to add a note.
+Press `e` then `j` in the TUI, or click **Export JSONL** in the dashboard. Each turn becomes one line in a file under `~/.aimux/exports/`, with its label and note.
 
-### Web Dashboard
+## Export to an OTEL backend
 
-Click annotation buttons in the trace panel. Click the note icon to add notes.
-
-## Export
-
-### JSONL
-
-Exports the annotated trace as JSONL to `~/.aimux/exports/`. Each line is a turn with annotations attached.
-
-- TUI: Press `e` then `j`
-- Web: Click export button, select JSONL
-
-### OTEL
-
-Exports trace spans to the configured OTLP/HTTP endpoint. Annotations become span attributes.
-
-- TUI: Press `e` then `o`, or `:export-otel`
-- Web: Click export button, select OTEL
-
-Configure the endpoint:
+Press `e` then `o` (or type `:export-otel`), or click **Export OTEL**. Each turn becomes a span and labels become span attributes, sent to the endpoint in `~/.aimux/config.yaml`:
 
 ```yaml
 export:
@@ -83,6 +47,18 @@ export:
     experiment_id: "1"
 ```
 
-### MLflow Integration
+For MLflow, where traces land as runs with labels as feedback, see [MLflow integration](/guides/mlflow-integration/).
 
-When exporting to MLflow, traces appear as runs in the configured experiment. Each turn becomes a span. Annotations become feedback assessments.
+## Collect live telemetry
+
+aimux can also receive agents' live OpenTelemetry on port 4318. Claude Code sends events without answer text, so the trace view still reads session files; the telemetry feeds export and the ledger.
+
+```yaml
+otel:
+  enabled: true
+  port: 4318
+```
+
+When the collector runs (`aimux collect`, a background service), it is the one listener on the machine, and every TUI and dashboard reads from it. With no collector, the TUI listens itself. Restarting the collector empties what it holds, so a TUI opened afterwards starts empty until new events arrive; traces read from session files are not affected.
+
+To see a session's calls on a clock instead of as turns, use the [session timeline](/guides/session-timeline/).

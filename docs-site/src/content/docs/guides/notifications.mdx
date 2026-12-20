@@ -1,15 +1,14 @@
 ---
 title: Notifications
-description: Terminal bell and macOS desktop notifications.
+description: Get a terminal bell or a macOS notification when an agent needs you, fails or finishes.
 ---
 
-## Overview
+You have several agents running and do not want to watch each one. aimux rings the terminal bell or posts a macOS notification when an agent needs attention.
 
-aimux can notify you when agents need attention: permission prompts, errors, completion, or idle state changes. Notifications work via terminal bell and macOS Notification Center.
-
-## Configuration
+## Choose what notifies you
 
 ```yaml
+# ~/.aimux/config.yaml
 notifications:
   enabled: true       # master switch
   on_waiting: true    # agent needs permission
@@ -21,19 +20,21 @@ notifications:
   desktop: true       # macOS Notification Center
 ```
 
-## Events
-
 | Event | Default | When |
 |-------|---------|------|
-| Waiting | On | The session needs you: a permission prompt (Claude Code's registry reports it; `aimux remote hooks install` also covers prompts it does not) |
-| Error | On | Agent process crashed or errored |
-| Idle | Off | Agent finished a turn (noisy if on) |
-| Done | On | Agent session completed |
+| Waiting | On | A permission prompt is waiting |
+| Error | On | The agent crashed or errored |
+| Idle | Off | The agent finished a turn (noisy) |
+| Done | On | The session completed |
 
-## Something new needs you
+Claude Code's registry reports most prompts. `aimux remote hooks install` also catches the ones it does not.
 
-While the TUI or the dashboard runs, aimux looks at this machine every five minutes, as the System view does, and when an item on its "needs you" list is new (a service on an older build, a sandbox in Error, tools that fail often) it sends one macOS notification: `aimux: something needs you`, or `aimux: 3 things need you`, with the first item's words. With the dashboard running in the same process and `terminal-notifier` installed (`brew install terminal-notifier`), clicking it opens the dashboard's System tab (`/#system`); otherwise (no dashboard, or no `terminal-notifier`) the note says where to look (`M` in aimux). A reading that could not see everything (the findings or the proxy's diagnosis timed out) is skipped, so nothing arrives twice. `notifications.enabled: false` turns it off; it runs on macOS only. There is no daily summary and no repeat: what already needed you at the first reading, when no aimux had recorded the list yet, is recorded without a note, an item notifies once while it stays on the list, and again only if it leaves and comes back. Several running aimux processes share `~/.aimux/needs-you-seen.json`, so a new item is notified once.
+## Hear when something new needs you
 
-## Muting
+While the TUI or dashboard runs, aimux checks every five minutes for new items on its "needs you" list, such as a service on an old build, a sandbox in Error, or tools that fail often. You get one note, `aimux: something needs you` or `aimux: 3 things need you`. An item notifies once, and again only if it leaves the list and comes back.
 
-Press `m` in the TUI to mute the agent notifications above for the current session. This does not change the config file, and it does not mute the note that something new needs you; `notifications.enabled: false` turns that off too.
+With the dashboard running and `terminal-notifier` installed (`brew install terminal-notifier`), clicking it opens the dashboard's System tab. Otherwise the note tells you to press `M` in aimux. macOS only.
+
+## Mute for now
+
+Press `m` in the TUI to mute agent notifications for this run. It does not change the config file and does not mute the "needs you" note; `notifications.enabled: false` turns both off.

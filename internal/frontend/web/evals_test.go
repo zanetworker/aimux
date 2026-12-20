@@ -57,3 +57,57 @@ func TestHandleCorrections(t *testing.T) {
 		t.Errorf("windows asked %v; want about 7 days, then 0 for all", asked)
 	}
 }
+
+// GET /api/evals/patterns is the Evals tab's front page (controller.Patterns); ?type= on /api/evals/corrections is one
+// pattern's corrections with the standing reviews. Both read only.
+func TestHandleEvalsPatterns(t *testing.T) {
+	get := func(h http.HandlerFunc, path string) (int, map[string]any) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		var doc map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &doc)
+		return rec.Code, doc
+	}
+	if code, _ := get(NewServer(0).handleEvalsPatterns, "/api/evals/patterns"); code != http.StatusServiceUnavailable {
+		t.Fatalf("no reader: %d", code)
+	}
+	store := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	turn := "2"
+	ft := "verify_before_concluding"
+	c := evals.Correction{Schema: evals.CorrectionSchema, CaseKey: evals.CaseKey("s1", turn, 0), SessionID: "s1", TurnID: &turn,
+		Harness: "claude-code", Project: "aimux", CapturedAt: time.Now().Add(-time.Hour), FailureType: &ft,
+		Detector: evals.Detector{Model: "sonnet", PromptVersion: "detect/1"}, Request: "r", Said: evals.Said{Form: evals.FormWritten, Text: "no"}, Kind: evals.KindError}
+	if _, err := store.AppendCorrections([]evals.Correction{c}); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Review(store, c.CaseKey, evals.VerdictKeep, nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(0)
+	s.SetMachineReaders(MachineReaders{
+		Patterns: func(_ context.Context, w time.Duration) (controller.PatternReport, error) {
+			return controller.Patterns(store, w, time.Now())
+		},
+		PatternCorrections: func(_ context.Context, id string, w time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
+			return controller.PatternCorrections(store, id, w, time.Now())
+		},
+		Corrections: func(_ context.Context, w time.Duration) (controller.CorrectionList, error) {
+			return controller.Corrections(store, w, time.Now())
+		},
+	})
+	code, doc := get(s.handleEvalsPatterns, "/api/evals/patterns?since=all")
+	pats, _ := doc["patterns"].([]any)
+	if code != http.StatusOK || len(pats) != 1 || pats[0].(map[string]any)["id"] != ft {
+		t.Fatalf("patterns: %d %v", code, doc)
+	}
+	if code, _ := get(s.handleEvalsPatterns, "/api/evals/patterns?since=soon"); code != http.StatusBadRequest {
+		t.Errorf("a bad window: %d", code)
+	}
+	code, doc = get(s.handleCorrections, "/api/evals/corrections?type="+ft+"&since=all")
+	items, _ := doc["items"].([]any)
+	reviews, _ := doc["reviews"].(map[string]any)
+	if code != http.StatusOK || len(items) != 1 || reviews[c.CaseKey] == nil {
+		t.Errorf("one pattern: %d %v", code, doc)
+	}
+}
