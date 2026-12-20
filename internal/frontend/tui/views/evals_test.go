@@ -317,3 +317,37 @@ func TestEvalsView_LastColumnAt80(t *testing.T) {
 		t.Errorf("79 columns kept LAST:\n%s", out)
 	}
 }
+
+// A pattern with nothing in the window is not shown as reviewed, and the rule and the sentence under the table
+// fit the screen: the rule is the width less two, and no sentence line passes the width.
+func TestEvalsView_EmptyPatternAndSentenceWidth(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(prev)
+	v := NewEvalsView()
+	v.SetSize(100, 30)
+	v.SetPatterns(controller.PatternReport{Patterns: []controller.Pattern{{ID: "quiet", Label: "quiet", All: 0}}})
+	out := v.View()
+	if strings.Contains(out, healthOKStyle.Render("      0/0")) {
+		t.Errorf("an empty pattern shows REVIEWED green:\n%q", out)
+	}
+	lipgloss.SetColorProfile(termenv.Ascii)
+	long := newEvalsTestView(60, 30)
+	// The view clips each line to the width, so a sentence wrapped too wide loses words: all of it must show.
+	if flat := strings.Join(strings.Fields(long.View()), " "); !strings.Contains(flat, "the mistake keeps coming back after it.") {
+		t.Errorf("the sentence lost words at 60 columns:\n%s", long.View())
+	}
+	afterRule := false
+	for _, l := range strings.Split(long.View(), "\n") {
+		if strings.Contains(l, "──") {
+			afterRule = true
+			if n := len([]rune(strings.TrimSpace(l))); n != 58 {
+				t.Errorf("rule is %d wide at 60 columns, want 58", n)
+			}
+			continue
+		}
+		if w := len([]rune(l)); afterRule && w > 59 { // the sentence: one space of margin, text wrapped at width less two
+			t.Errorf("line %d wide at 60 columns: %q", w, l)
+		}
+	}
+}
