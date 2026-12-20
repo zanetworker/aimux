@@ -25,7 +25,9 @@ jobs:
       run:
         working-directory: clients/ios
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Select Xcode 27
         run: |
           ls -d /Applications/Xcode*.app || true
@@ -41,6 +43,11 @@ jobs:
         run: brew install xcodegen swiftlint
       - name: Lint
         run: swiftlint lint --strict
+      - name: Install osv-scanner
+        run: curl -sSfL -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_darwin_arm64 && chmod +x "$RUNNER_TEMP/osv-scanner" && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Vulnerability scan (osv-scanner)
+        run: osv-scanner scan source -r . || [ $? -eq 128 ]
+        continue-on-error: true
       - name: Generate the Xcode project
         run: xcodegen generate
       - name: Logic tests
