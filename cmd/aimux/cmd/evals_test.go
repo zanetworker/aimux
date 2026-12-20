@@ -329,3 +329,39 @@ func TestReviewLoop_Edges(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The patterns table: one row per pattern with its counts, a 13-character week strip, the newest, and its fix line
+// ("none" when it has none, "applied · N since" for the latest); plain text; --json is the report.
+func TestWritePatterns(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	var weeks [controller.PatternWeeks]int
+	weeks[12], weeks[0] = 3, 1
+	r := controller.PatternReport{Total: 5, New: 2, Patterns: []controller.Pattern{
+		{ID: "verify_before_concluding", Label: "verify_before_concluding", All: 4, New: 2, Weeks: weeks, Newest: now.Add(-2 * time.Hour),
+			Fixes: []controller.PatternFix{{At: now.Add(-48 * time.Hour), Where: "hooks/verify.sh", Since: 3}}},
+		{ID: "scope_to_what_was_given", Label: "scope_to_what_was_given", All: 1, Newest: now.Add(-3 * time.Hour)}, // a type with no fix: "none"
+		{ID: "untyped", Label: "(no type yet)", All: 1, Newest: now.Add(-24 * time.Hour)},
+	}}
+	var b strings.Builder
+	if err := writePatterns(&b, r, now, false); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{"5 corrections · 2 new", "PATTERN", "verify_before_concluding", "applied · 3 since", "(no type yet)", "none", "2h ago"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "█") && !strings.Contains(out, "▇") {
+		t.Errorf("no week strip:\n%s", out)
+	}
+	var j strings.Builder
+	if err := writePatterns(&j, r, now, true); err != nil || !strings.Contains(j.String(), `"patterns"`) {
+		t.Errorf("json: %v %s", err, j.String())
+	}
+	var empty strings.Builder
+	_ = writePatterns(&empty, controller.PatternReport{}, now, false)
+	if !strings.Contains(empty.String(), "No corrections") {
+		t.Errorf("empty: %q", empty.String())
+	}
+}

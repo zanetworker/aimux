@@ -1,0 +1,204 @@
+package controller
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/zanetworker/aimux/internal/evals"
+)
+
+func patternStore(t *testing.T) evals.Store {
+	t.Helper()
+	return evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+}
+
+func corr(session, ft, kind string, at time.Time) evals.Correction {
+	turn := "2"
+	c := evals.Correction{Schema: evals.CorrectionSchema, CaseKey: evals.CaseKey(session, turn, 0), SessionID: session, TurnID: &turn,
+		Harness: "claude-code", Project: "aimux", CapturedAt: at, Detector: evals.Detector{Model: "sonnet", PromptVersion: "detect/1"},
+		Request: "r", Said: evals.Said{Form: evals.FormWritten, Text: "no"}, Kind: kind}
+	if ft != "" {
+		c.FailureType = &ft
+	}
+	return c
+}
+
+func patternByID(r PatternReport, id string) (Pattern, bool) {
+	for _, p := range r.Patterns {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Pattern{}, false
+}
+
+// Counts per pattern: a preference with a type counts only under preferences; an untyped error under untyped;
+// the week strip puts a correction exactly 13 weeks old in the oldest bucket and one older outside it; New counts
+// corrections with no verdict.
+func TestPatterns_Counts(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	week := 7 * 24 * time.Hour
+	if _, err := s.AppendCorrections([]evals.Correction{
+		corr("a1", "verify_before_concluding", evals.KindError, now.Add(-time.Hour)),
+		corr("a2", "verify_before_concluding", evals.KindError, now.Add(-13*week+time.Minute)),
+		corr("a3", "verify_before_concluding", evals.KindError, now.Add(-13*week-time.Minute)),
+		corr("p1", "verify_before_concluding", evals.KindPreference, now.Add(-2*time.Hour)),
+		corr("u1", "", evals.KindError, now.Add(-3*time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Review(s, evals.CaseKey("a1", "2", 0), evals.VerdictKeep, nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Patterns(s, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, ok := patternByID(r, "verify_before_concluding")
+	if !ok || v.All != 3 || v.New != 2 || v.Weeks[12] != 1 || v.Weeks[0] != 1 || !v.Newest.Equal(now.Add(-time.Hour)) {
+		t.Errorf("verify: %+v", v)
+	}
+	if p, ok := patternByID(r, "preferences"); !ok || p.All != 1 || p.Label != "(preferences)" {
+		t.Errorf("preferences: %+v", p)
+	}
+	if u, ok := patternByID(r, "untyped"); !ok || u.All != 1 || u.Label != "(no type yet)" {
+		t.Errorf("untyped: %+v", u)
+	}
+	if r.Total != 5 || r.New != 4 {
+		t.Errorf("totals %d, %d", r.Total, r.New)
+	}
+	// A window counts only inside it; the week strip does not change.
+	w, _ := Patterns(s, 2*time.Hour, now)
+	if v, _ := patternByID(w, "verify_before_concluding"); v.All != 1 || v.Weeks[0] != 1 {
+		t.Errorf("windowed: %+v", v)
+	}
+}
+
+// A dropped correction leaves every count; a retyped one moves to its new type.
+func TestPatterns_ReviewsApply(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{
+		corr("a1", "verify_before_concluding", evals.KindError, now.Add(-time.Hour)),
+		corr("a2", "verify_before_concluding", evals.KindError, now.Add(-time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ft := "scope_to_what_was_given"
+	_ = Review(s, evals.CaseKey("a1", "2", 0), evals.VerdictDrop, nil, nil, now)
+	_ = Review(s, evals.CaseKey("a2", "2", 0), evals.VerdictRetype, &ft, nil, now)
+	r, _ := Patterns(s, 0, now)
+	if _, ok := patternByID(r, "verify_before_concluding"); ok {
+		t.Errorf("a pattern of only a dropped and a moved correction is still listed: %+v", r.Patterns)
+	}
+	if p, ok := patternByID(r, ft); !ok || p.All != 1 {
+		t.Errorf("retyped: %+v", p)
+	}
+	if r.Total != 1 {
+		t.Errorf("total %d; the dropped one left out", r.Total)
+	}
+}
+
+// Each applied pattern fix of a type says how many corrections of that type came after it.
+func TestPatterns_FixSince(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	fixAt := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := s.AppendCorrections([]evals.Correction{
+		corr("a1", "verify_before_concluding", evals.KindError, fixAt.Add(-time.Hour)),
+		corr("a2", "verify_before_concluding", evals.KindError, fixAt.Add(time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendFix(evals.Fix{Schema: evals.FixSchema, FixID: "f1", Kind: evals.KindPattern, FailureType: "verify_before_concluding",
+		Target: evals.Target{Type: "hook", Path: "~/.claude/hooks/verify.sh"}, Text: "t", Status: evals.StatusApplied, At: fixAt, By: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendFix(evals.Fix{Schema: evals.FixSchema, FixID: "f2", Kind: evals.KindPattern, FailureType: "verify_before_concluding",
+		Target: evals.Target{Type: "rule", Path: "r.md"}, Text: "t", Status: evals.StatusProposed, At: fixAt, By: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := Patterns(s, 0, now)
+	v, _ := patternByID(r, "verify_before_concluding")
+	if len(v.Fixes) != 1 || v.Fixes[0].Since != 1 || v.Fixes[0].Where != "~/.claude/hooks/verify.sh" {
+		t.Errorf("fixes %+v; want the applied one, one correction since", v.Fixes)
+	}
+}
+
+// Torn lines in corrections and in reviews are counted; the readable patterns are still listed.
+func TestPatterns_Unreadable(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{corr("a1", "verify_before_concluding", evals.KindError, now)}); err != nil {
+		t.Fatal(err)
+	}
+	appendRaw(t, filepath.Join(s.Dir, "corrections.jsonl"), `{"schema":"correction/v1","torn`)
+	appendRaw(t, filepath.Join(s.Dir, "reviews.jsonl"), `{"schema":"review/v1","torn`)
+	r, err := Patterns(s, 0, now)
+	if err != nil || r.Unreadable != 2 || len(r.Patterns) != 1 {
+		t.Errorf("report %+v, %v", r, err)
+	}
+}
+
+// A pattern's corrections, newest first, as reviewed (dropped ones included, so a drop can be undone), with the
+// standing reviews.
+func TestPatternCorrections(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{
+		corr("a1", "verify_before_concluding", evals.KindError, now.Add(-2*time.Hour)),
+		corr("a2", "verify_before_concluding", evals.KindError, now.Add(-time.Hour)),
+		corr("b1", "scope_to_what_was_given", evals.KindError, now),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = Review(s, evals.CaseKey("a1", "2", 0), evals.VerdictDrop, nil, nil, now)
+	list, reviews, err := PatternCorrections(s, "verify_before_concluding", 0, now)
+	if err != nil || len(list.Items) != 2 || list.Items[0].SessionID != "a2" || reviews[evals.CaseKey("a1", "2", 0)].Verdict != evals.VerdictDrop {
+		t.Errorf("list %+v, reviews %+v, %v", list.Items, reviews, err)
+	}
+}
+
+func appendRaw(t *testing.T, path, line string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) // #nosec G304 -- the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(line + "\n")
+	_ = f.Close()
+}
+
+// The shared wording: the week strip scales to the busiest week (an empty week is a space); the fix line says
+// "none", or the latest applied fix and what came since; ages read as people say them.
+func TestPatternWording(t *testing.T) {
+	if got := WeekStrip([]int{0, 1, 8}); got != " ▁█" {
+		t.Errorf("strip = %q", got)
+	}
+	if got := WeekStrip([]int{0, 0}); got != "  " {
+		t.Errorf("empty strip = %q", got)
+	}
+	if got := FixLine(Pattern{ID: "x"}); got != "none" {
+		t.Errorf("no fix = %q", got)
+	}
+	if got := FixLine(Pattern{ID: PatternPreferences}); got != "-" {
+		t.Errorf("preferences = %q", got)
+	}
+	p := Pattern{ID: "x", Fixes: []PatternFix{{Since: 0}, {Since: 5}}}
+	if got := FixLine(p); got != "applied · 0 since" {
+		t.Errorf("latest fix = %q", got)
+	}
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		at   time.Time
+		want string
+	}{{now.Add(-30 * time.Second), "now"}, {now.Add(-5 * time.Minute), "5m ago"}, {now.Add(-2 * time.Hour), "2h ago"},
+		{now.Add(-3 * 24 * time.Hour), "3d ago"}, {now.Add(-9 * 24 * time.Hour), "Dec 11"}, {time.Time{}, "-"}} {
+		if got := Ago(c.at, now); got != c.want {
+			t.Errorf("Ago(%v) = %q, want %q", now.Sub(c.at), got, c.want)
+		}
+	}
+}

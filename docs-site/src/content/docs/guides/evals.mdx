@@ -47,6 +47,20 @@ said; `aimux evals corrections` prints the same list, `--json` for scripts. Line
 read as a correction are counted and turn the overview's Evals line into a warning. Recorded text is shown with
 terminal control characters removed; `--json` gives each record as it is.
 
+## Patterns
+
+```bash
+aimux evals patterns              # the last 30 days
+aimux evals patterns --since all
+```
+
+One row per failure type, plus one for preferences and one for corrections with no type yet: how many corrections
+fall in the window, how many await review, a strip of the last 13 weeks (each bar one week, the busiest full
+height, a gap for a quiet week), the newest, and FIX: `none` when the type has no applied fix, else the latest fix
+and how many corrections of that type came after it (`applied · 3 since`). That count is recurrence, not proof: no
+new correction can mean nothing relevant happened, and a new one may be another problem of the same type. Dropped
+corrections are left out; a retyped one counts under its new type.
+
 ## Reviewing
 
 ```bash

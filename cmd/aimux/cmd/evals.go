@@ -33,7 +33,7 @@ func newEvalsCmd() *cobra.Command {
 			"sessions and records where you corrected the agent; corrections lists them. Files are kept in\n" +
 			"~/.aimux/evaluations (yours alone).",
 	}
-	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd())
+	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd(), newEvalsPatternsCmd())
 	return cmd
 }
 
@@ -458,4 +458,63 @@ func reviewFlags(asJSON bool) error {
 		return errors.New("aimux evals review asks for a decision on each correction and has no --json form; use aimux evals corrections --json to read them")
 	}
 	return nil
+}
+
+func newEvalsPatternsCmd() *cobra.Command {
+	var since string
+	cmd := &cobra.Command{
+		Use:   "patterns",
+		Short: "Your corrections grouped by failure type, with their trend and fixes",
+		Long: "One row per failure type (and one for preferences and one for corrections with no type yet): how many " +
+			"corrections in the window, how many await review, a 13-week strip, the newest, and the latest applied fix " +
+			"with how many corrections came after it. Dropped corrections are left out.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			window, err := parseWindow(since)
+			if err != nil {
+				return err
+			}
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("find the home directory: %w", err)
+			}
+			now := time.Now()
+			report, err := controller.Patterns(evals.Store{Dir: evals.DefaultStoreDir(home)}, window, now)
+			if err != nil {
+				return err
+			}
+			return writePatterns(cmd.OutOrStdout(), report, now, jsonOutput)
+		},
+	}
+	cmd.Flags().StringVar(&since, "since", "30d", "Count corrections captured within this window (90m, 24h, 7d), or all")
+	return cmd
+}
+
+// writePatterns prints the patterns table, or the report as JSON.
+func writePatterns(w io.Writer, r controller.PatternReport, now time.Time, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	var b strings.Builder
+	if len(r.Patterns) == 0 {
+		b.WriteString("No corrections in this window. aimux evals detect reads finished sessions.\n")
+	} else {
+		fmt.Fprintf(&b, "%d corrections · %d new\n\n", r.Total, r.New)
+		tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "PATTERN\tALL\tNEW\t13 WEEKS\tLAST\tFIX")
+		for _, p := range r.Patterns {
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\n", plainText(p.Label), p.All, p.New, controller.WeekStrip(p.Weeks[:]),
+				controller.Ago(p.Newest, now), controller.FixLine(p))
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if r.Unreadable > 0 {
+		fmt.Fprintf(&b, "%d lines could not be read and are not counted.\n", r.Unreadable)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
