@@ -33,7 +33,7 @@ func newEvalsCmd() *cobra.Command {
 			"sessions and records where you corrected the agent; corrections lists them. Files are kept in\n" +
 			"~/.aimux/evaluations (yours alone).",
 	}
-	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd(), newEvalsPatternsCmd(), newEvalsSortCmd())
+	cmd.AddCommand(newEvalsDetectCmd(), newEvalsCorrectionsCmd(), newEvalsReviewCmd(), newEvalsTypesCmd(), newEvalsPatternsCmd(), newEvalsSortCmd(), newEvalsNoteCmd(), newEvalsFixesCmd(), newEvalsFixCmd())
 	return cmd
 }
 
