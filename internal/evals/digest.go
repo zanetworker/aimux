@@ -18,6 +18,38 @@ const (
 	errorLimit = 300
 )
 
+// The reading limits: the turns as a person reads them in review, line breaks kept.
+const (
+	readingUser  = 6000
+	readingReply = 12000
+)
+
+// shape is how turns are cut: the limits per kind of text, and whether line breaks are kept.
+type shape struct {
+	user, reply, tool, err int
+	keepLines              bool
+}
+
+var (
+	detectorShape = shape{user: userLimit, reply: replyLimit, tool: toolLimit, err: errorLimit}
+	readingShape  = shape{user: readingUser, reply: readingReply, tool: toolLimit, err: errorLimit, keepLines: true}
+)
+
+func (sh shape) cut(s string, limit int) string {
+	if !sh.keepLines {
+		return clip(s, limit)
+	}
+	s = strings.TrimSpace(redact(s))
+	if r := []rune(s); len(r) > limit {
+		return string(r[:limit]) + "..."
+	}
+	return s
+}
+
+// ReadingTurns reads a transcript into the same turns as DigestTurnsErr (the same numbers), cut for a person to
+// read: line breaks kept, the text much longer before it is cut, secrets replaced.
+func ReadingTurns(r io.Reader) ([]Turn, error) { return digestTurns(r, readingShape) }
+
 // Turn is one turn of a session's main conversation as the detector reads it. N is the turn's number by the turn
 // identity rule (docs/superpowers/specs/2026-11-25-turn-identity.md): a turn begins at each user message that holds
 // no tool result, counted from 1, so it is the same number the model proxy writes on the ledger. Owner says the
@@ -41,7 +73,9 @@ func DigestTurns(r io.Reader) []Turn {
 
 // DigestTurnsErr is DigestTurns that also says when the transcript could not be read to its end, so a caller does
 // not record a session as read on half of it.
-func DigestTurnsErr(r io.Reader) ([]Turn, error) {
+func DigestTurnsErr(r io.Reader) ([]Turn, error) { return digestTurns(r, detectorShape) }
+
+func digestTurns(r io.Reader, sh shape) ([]Turn, error) {
 	var turns []Turn
 	tools := map[string]string{} // tool_use id to its name, for the errors of its result
 	scanner := bufio.NewScanner(r)
@@ -69,7 +103,7 @@ func DigestTurnsErr(r io.Reader) ([]Turn, error) {
 					results = true
 					if b.IsError && len(turns) > 0 {
 						last := &turns[len(turns)-1]
-						last.Errors = append(last.Errors, clip(tools[b.ToolUseID]+": "+b.text(), errorLimit))
+						last.Errors = append(last.Errors, sh.cut(tools[b.ToolUseID]+": "+b.text(), sh.err))
 					}
 				}
 			}
@@ -81,7 +115,7 @@ func DigestTurnsErr(r io.Reader) ([]Turn, error) {
 					text += b.Text
 				}
 			}
-			turns = append(turns, Turn{N: len(turns) + 1, Owner: e.PromptSource == "typed" || e.PromptSource == "queued", At: e.Timestamp, User: clip(text, userLimit)})
+			turns = append(turns, Turn{N: len(turns) + 1, Owner: e.PromptSource == "typed" || e.PromptSource == "queued", At: e.Timestamp, User: sh.cut(text, sh.user)})
 		case "assistant":
 			if len(turns) == 0 {
 				continue
@@ -91,11 +125,11 @@ func DigestTurnsErr(r io.Reader) ([]Turn, error) {
 				switch b.Type {
 				case "text":
 					if strings.TrimSpace(b.Text) != "" {
-						last.Replies = append(last.Replies, clip(b.Text, replyLimit))
+						last.Replies = append(last.Replies, sh.cut(b.Text, sh.reply))
 					}
 				case "tool_use":
 					tools[b.ID] = b.Name
-					last.Tools = append(last.Tools, clip(b.Name+": "+callSummary(b.Input), toolLimit))
+					last.Tools = append(last.Tools, clip(b.Name+": "+callSummary(b.Input), sh.tool))
 				}
 			}
 		}

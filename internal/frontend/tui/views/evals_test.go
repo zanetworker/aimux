@@ -351,3 +351,185 @@ func TestEvalsView_EmptyPatternAndSentenceWidth(t *testing.T) {
 		}
 	}
 }
+
+func readingView(t *testing.T) (*EvalsView, []evals.Correction) {
+	t.Helper()
+	v := newEvalsTestView(100, 40)
+	if _, ok := v.OpenSelected(); !ok {
+		t.Fatal("no pattern opened")
+	}
+	items := []evals.Correction{evalsCorrection(1, "but did you run it?"), evalsCorrection(2, "second"), evalsCorrection(3, "third")}
+	v.SetCorrections(controller.CorrectionList{Items: items}, nil)
+	return v, items
+}
+
+// Enter opens the selected correction to read: its stored excerpts at once, while the transcript is read, then the
+// context in sections (what was asked, the agent's whole answer as Markdown with the tools the turn used, what the
+// owner said, how the agent answered), ending in the question the owner decides.
+func TestEvalsView_Reading(t *testing.T) {
+	v, items := readingView(t)
+	key, ok := v.StartReading()
+	if !ok || key != items[0].CaseKey || !v.Reading() {
+		t.Fatalf("StartReading: %q %v", key, ok)
+	}
+	out := v.View()
+	for _, want := range []string{"1 of 3", "Reading the transcript", "All tests pass, the branch is ready."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("before the context, missing %q:\n%s", want, out)
+		}
+	}
+	v.SetContext("another-key", controller.CorrectionContext{Found: true, Asked: "WRONG"})
+	if strings.Contains(v.View(), "WRONG") {
+		t.Error("a context read for another correction was shown")
+	}
+	v.SetContext(key, controller.CorrectionContext{Found: true, Turn: 2, Asked: "run the suite", Tools: []string{"Bash ×2", "Read"},
+		Answer: "## Result\nAll tests pass, the branch is ready.\n\n- go test ./...", YouSaid: "but did you run it?", Then: "You are right, I did not."})
+	out = v.View()
+	flat := strings.Join(strings.Fields(out), " ")
+	for _, want := range []string{"YOU ASKED", "run the suite", "THE AGENT ANSWERED · turn 2 · Bash ×2, Read", "Result", "go test ./...",
+		"YOU SAID", "but did you run it?", "THEN THE AGENT", "You are right, I did not.", "IS THIS A verify_before_concluding MISTAKE?",
+		"y keep", "x drop"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "## Result") {
+		t.Errorf("the answer's Markdown was not rendered:\n%s", out)
+	}
+	// Moving reads the next one: the context is cleared until its own arrives.
+	v.Move(1)
+	if v.ReadingKey() != items[1].CaseKey || strings.Contains(v.View(), "You are right, I did not.") {
+		t.Errorf("after j: key %q, old context still shown", v.ReadingKey())
+	}
+	if !v.Back() || v.Reading() || v.Level() != EvalsPattern {
+		t.Errorf("Esc did not return to the list: reading %v, level %q", v.Reading(), v.Level())
+	}
+}
+
+// Without the transcript the stored excerpts stay, with why; a long answer scrolls with J and K; no line is wider
+// than the screen.
+func TestEvalsView_ReadingMissingAndScroll(t *testing.T) {
+	v, items := readingView(t)
+	key, _ := v.StartReading()
+	v.SetContext(key, controller.CorrectionContext{Missing: "the session's transcript is gone: the stored excerpts only",
+		Asked: items[0].Request, Answer: items[0].WrongResponse.Excerpt, YouSaid: items[0].Said.Text})
+	if out := v.View(); !strings.Contains(out, "transcript is gone") || !strings.Contains(out, "All tests pass") {
+		t.Errorf("missing context:\n%s", out)
+	}
+	long := strings.Repeat("a long line of the answer that wraps over the width of the screen ", 120)
+	v.SetContext(key, controller.CorrectionContext{Found: true, Turn: 2, Asked: "q", Answer: long, YouSaid: "s"})
+	top := v.View()
+	v.ScrollDetail(3)
+	if v.View() == top {
+		t.Error("J did not scroll the reading page")
+	}
+	for _, l := range strings.Split(top, "\n") {
+		if lipgloss.Width(l) > 100 {
+			t.Errorf("a line %d wide on a 100-column screen", lipgloss.Width(l))
+		}
+	}
+	if !strings.Contains(strings.Join(strings.Fields(top), " "), "a long line of the answer that wraps over the width") {
+		t.Error("the answer was cut instead of wrapped")
+	}
+}
+
+// Reading is only for a list of corrections: on the patterns there is nothing to read.
+func TestEvalsView_ReadingNeedsACorrection(t *testing.T) {
+	v := newEvalsTestView(100, 40)
+	if _, ok := v.StartReading(); ok || v.Reading() {
+		t.Error("reading started on the patterns")
+	}
+}
+
+// A heading and the line under it stay two lines.
+func TestEvalsView_ReadingKeepsLines(t *testing.T) {
+	v, _ := readingView(t)
+	key, _ := v.StartReading()
+	v.SetContext(key, controller.CorrectionContext{Found: true, Asked: "q", Answer: "## Result\nAll tests pass.", YouSaid: "s"})
+	for _, l := range strings.Split(v.View(), "\n") {
+		if strings.Contains(l, "Result") && strings.Contains(l, "All tests pass") {
+			t.Errorf("heading and text on one line: %q", l)
+		}
+	}
+}
+
+// Reading, a decision is about the correction on screen only, whatever was marked in the list; when the list is
+// read again and another correction takes the row, the old context and scroll go.
+func TestEvalsView_ReadingTargetsAndRefresh(t *testing.T) {
+	v, items := readingView(t)
+	v.ToggleMark() // marks items[0]
+	v.Move(1)
+	key, _ := v.StartReading()
+	if got := v.Targets(); len(got) != 1 || got[0] != key || key != items[1].CaseKey {
+		t.Errorf("targets %v while reading %s; want that one alone", got, key)
+	}
+	v.SetContext(key, controller.CorrectionContext{Found: true, Asked: "q", Answer: "OLD ANSWER", YouSaid: "s"})
+	v.ScrollDetail(4)
+	// The queue drops the decided one: items[2] takes its row.
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{items[0], items[2]}}, nil)
+	if strings.Contains(v.View(), "OLD ANSWER") || v.DetailOffset() != 0 {
+		t.Errorf("the previous correction's context survived the refresh (offset %d)", v.DetailOffset())
+	}
+	if k, need := v.NeedsContext(); !need || k != items[2].CaseKey {
+		t.Errorf("needs context for %q (%v), want %q", k, need, items[2].CaseKey)
+	}
+}
+
+// After a decision while reading a pattern, the view moves past the decided correction only if it is still on the
+// row once the list is read again (a retype takes it out of the pattern, and the next one is already there).
+func TestEvalsView_AdvancePastDecided(t *testing.T) {
+	v, items := readingView(t)
+	key, _ := v.StartReading()
+	v.AdvancePast(key)
+	v.SetCorrections(controller.CorrectionList{Items: items}, nil) // kept: still listed
+	if v.ReadingKey() != items[1].CaseKey {
+		t.Errorf("after a keep: reading %q, want the next", v.ReadingKey())
+	}
+	v.AdvancePast(v.ReadingKey())
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{items[0], items[2]}}, nil) // retyped: gone
+	if v.ReadingKey() != items[2].CaseKey {
+		t.Errorf("after a retype: reading %q, want %q, not one further", v.ReadingKey(), items[2].CaseKey)
+	}
+}
+
+// The reading header keeps the labels the list shows: a preference, and a type sort proposed.
+func TestEvalsView_ReadingLabels(t *testing.T) {
+	v, items := readingView(t)
+	pref := items[0]
+	pref.Kind = evals.KindPreference
+	v.SetCorrections(controller.CorrectionList{Items: []evals.Correction{pref, items[1]}},
+		map[string]evals.Review{items[1].CaseKey: {By: "sort"}})
+	v.StartReading()
+	if !strings.Contains(v.View(), "preference") {
+		t.Errorf("no preference label:\n%s", v.View())
+	}
+	v.Move(1)
+	if !strings.Contains(v.View(), "(proposed)") {
+		t.Errorf("no proposed label:\n%s", v.View())
+	}
+}
+
+// A Markdown hard line break (two trailing spaces) does not repeat text.
+func TestMarkdownWrapped_HardBreak(t *testing.T) {
+	got := strings.Join(markdownWrapped("first line  \nsecond line", 100), "\n")
+	if strings.Count(got, "first") != 1 || strings.Count(got, "second") != 1 {
+		t.Errorf("text repeated: %q", got)
+	}
+}
+
+// While the type picker is open the row never moves under it: no advance, and if its correction leaves the row
+// the picker closes, so a type is never set on another correction.
+func TestEvalsView_PickerHoldsItsCorrection(t *testing.T) {
+	v, items := readingView(t)
+	key, _ := v.StartReading()
+	v.AdvancePast(key)
+	v.StartTypePick([]string{"a_type"})
+	v.SetCorrections(controller.CorrectionList{Items: items}, nil)
+	if !v.Picking() || v.ReadingKey() != key {
+		t.Errorf("the refresh moved the row under the open picker: picking %v, row %q", v.Picking(), v.ReadingKey())
+	}
+	v.SetCorrections(controller.CorrectionList{Items: items[1:]}, nil) // its correction is gone
+	if v.Picking() {
+		t.Error("the picker stayed open on another correction")
+	}
+}

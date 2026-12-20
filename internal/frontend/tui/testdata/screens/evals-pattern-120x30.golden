@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Evals                                                     Permission alerts need `aimux remote hooks install`
- ❯ j/k move  J/K scroll  y keep  x drop  t type  space mark  s session  w window  Esc back
+ ❯ j/k move  Enter read  J/K scroll  y keep  x drop  t type  space mark  s session  w window  Esc back
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 verify_before_concluding · 2 corrections · 2 new
 ❯   Dec 20 11:00 aimux            you said it passed, but you never ran the e2e tests                           new
@@ -27,4 +27,4 @@ verify_before_concluding · 2 corrections · 2 new
 
 
 
- j/k:move  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back
+ j/k:move  Enter:read  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back

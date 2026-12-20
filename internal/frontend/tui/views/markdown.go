@@ -227,12 +227,16 @@ func renderTable(lines []string, maxWidth int) []string {
 	}
 
 	colWidths := make([]int, numCols)
-	for _, r := range rows {
+	for i, r := range rows {
 		if r.isSep {
 			continue
 		}
 		for j := 0; j < numCols && j < len(r.cells); j++ {
+			// A body cell is measured as drawn, its inline markers (backticks, **) removed; a header cell as written.
 			w := utf8.RuneCountInString(r.cells[j])
+			if isBody := sepIdx <= 0 || i >= sepIdx; isBody {
+				w = lipgloss.Width(renderInlineMarkdown(r.cells[j]))
+			}
 			if w > colWidths[j] {
 				colWidths[j] = w
 			}
@@ -297,15 +301,13 @@ func renderTable(lines []string, maxWidth int) []string {
 					cell = string(cellRunes[:colWidths[j]])
 				}
 			}
-			// Pad to column width
-			pad := colWidths[j] - utf8.RuneCountInString(cell)
-			padded := cell + strings.Repeat(" ", pad)
-
+			// Pad to column width, measuring a body cell as drawn.
 			line.WriteString(" ")
 			if isHeader {
-				line.WriteString(mdTableHeaderStyle.Render(padded))
+				line.WriteString(mdTableHeaderStyle.Render(cell + strings.Repeat(" ", max(0, colWidths[j]-utf8.RuneCountInString(cell)))))
 			} else {
-				line.WriteString(renderInlineMarkdown(padded))
+				drawn := renderInlineMarkdown(cell)
+				line.WriteString(drawn + strings.Repeat(" ", max(0, colWidths[j]-lipgloss.Width(drawn))))
 			}
 			line.WriteString(" ")
 			line.WriteString(bs.Render("│"))

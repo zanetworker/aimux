@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Evals                                                     Permission alerts need `aimux remote hooks install`
- ❯ j/k move  J/K scroll  y keep  x drop  t type  space mark  s session  w window  Esc back
+ ❯ j/k move  Enter read  J/K scroll  y keep  x drop  t type  space mark  s session  w window  Esc back
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 REVIEW QUEUE · 1 of 4 new
 ❯   Dec 18 10:00 aimux            I only asked for the README                                                   new
@@ -27,4 +27,4 @@ REVIEW QUEUE · 1 of 4 new
 
 
 
- j/k:move  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back
+ j/k:move  Enter:read  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back

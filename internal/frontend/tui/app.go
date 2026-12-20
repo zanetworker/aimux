@@ -827,7 +827,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.showSystemActionPreview(msg)
 	case systemActionDoneMsg:
 		return a.showSystemActionDone(msg)
-	case evalsPatternsMsg, evalsCorrectionsMsg, evalsTypesMsg, evalsReviewedMsg:
+	case evalsPatternsMsg, evalsCorrectionsMsg, evalsTypesMsg, evalsReviewedMsg, evalsContextMsg:
 		return a.evalsMessage(msg)
 	case systemMsg:
 		// Two reads can be in flight; the one taken earlier never replaces the one taken later.

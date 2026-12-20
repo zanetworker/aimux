@@ -558,3 +558,84 @@ func TestSortEdges(t *testing.T) {
 		t.Errorf("nothing left, nothing typed:\n%s", b.String())
 	}
 }
+
+// The review prints a correction with its context in sections, the answer's lines kept and long answers cut with a
+// count; without the transcript it prints the stored excerpts and says why.
+func TestWriteReviewItem(t *testing.T) {
+	turn := "315"
+	ft := "dont_overstate_or_assume_facts"
+	c := evals.Correction{Project: "aimux", TurnID: &turn, FailureType: &ft, Kind: evals.KindError,
+		CapturedAt: time.Date(2026, 12, 19, 22, 31, 0, 0, time.UTC), Request: "q", WrongResponse: evals.Excerpt{Excerpt: "short"}, Said: evals.Said{Text: "s"}}
+	var b strings.Builder
+	ctx := controller.CorrectionContext{Found: true, Turn: 315, Asked: "will there be a TUI?", Tools: []string{"Bash ×2"},
+		Answer: "Yes.\n\n- the TUI\n- the CLI", YouSaid: "but in the tui?", Then: "You are right."}
+	if err := writeReviewItem(&b, 1, 43, c, ctx); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{"1 of 43", "dont_overstate_or_assume_facts", "── YOU ASKED", "  will there be a TUI?",
+		"── THE AGENT ANSWERED · turn 315 · Bash ×2", "  Yes.\n\n  - the TUI\n  - the CLI\n", "── YOU SAID", "  but in the tui?", "── THEN THE AGENT", "  You are right."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	b.Reset()
+	ctx.Answer = strings.Repeat("line\n", 100)
+	_ = writeReviewItem(&b, 1, 1, c, ctx)
+	if strings.Count(b.String(), "  line\n") != reviewAnswerLines || !strings.Contains(b.String(), "(40 more lines)") {
+		t.Errorf("a long answer was not cut at %d lines with a count:\n%s", reviewAnswerLines, b.String())
+	}
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, c, controller.CorrectionContext{Missing: "the session's transcript is gone: the stored excerpts only", Asked: "q", Answer: "short", YouSaid: "s"})
+	if !strings.Contains(b.String(), "transcript is gone") || !strings.Contains(b.String(), "  short") || strings.Contains(b.String(), "THEN THE AGENT") {
+		t.Errorf("without context:\n%s", b.String())
+	}
+}
+
+// Tool names from a transcript are printed plain, with no terminal controls.
+func TestWriteReviewItem_PlainTools(t *testing.T) {
+	var b strings.Builder
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Found: true, Turn: 2, Tools: []string{"Bash\x1b[31m"}, Answer: "a"})
+	if strings.Contains(b.String(), "\x1b") {
+		t.Errorf("a terminal control was printed: %q", b.String())
+	}
+}
+
+// The answer is cut after exactly reviewAnswerLines lines; the question is never cut; blank lines stay blank.
+func TestWriteReviewItem_Limits(t *testing.T) {
+	var b strings.Builder
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Answer: strings.Repeat("l\n", reviewAnswerLines)})
+	if strings.Contains(b.String(), "more lines") || strings.Count(b.String(), "  l\n") != reviewAnswerLines {
+		t.Errorf("an answer of exactly %d lines was cut:\n%s", reviewAnswerLines, b.String())
+	}
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Answer: strings.Repeat("l\n", reviewAnswerLines+1)})
+	if !strings.Contains(b.String(), "(1 more lines)") {
+		t.Errorf("one line over was not cut:\n%s", b.String())
+	}
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Asked: strings.Repeat("q ", 10), Answer: "a\n\nb"})
+	if !strings.Contains(b.String(), "  a\n\n  b\n") {
+		t.Errorf("blank line not kept blank: %q", b.String())
+	}
+	long := strings.TrimSpace(strings.Repeat("q\n", reviewAnswerLines+5))
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Asked: long, Answer: "a"})
+	if strings.Contains(b.String(), "more lines") {
+		t.Errorf("the question was cut:\n%s", b.String())
+	}
+}
+
+// With no turn and no tools the heading is bare; with no excerpt there is no excerpt section.
+func TestWriteReviewItem_BareHeading(t *testing.T) {
+	var b strings.Builder
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Answer: "a"})
+	if !strings.Contains(b.String(), "── THE AGENT ANSWERED\n") || strings.Contains(b.String(), "DETECTOR PICKED") {
+		t.Errorf("bare: %q", b.String())
+	}
+	b.Reset()
+	_ = writeReviewItem(&b, 1, 1, evals.Correction{}, controller.CorrectionContext{Answer: "a", Excerpt: "Read: /x"})
+	if !strings.Contains(b.String(), "── THE PART THE DETECTOR PICKED\n  Read: /x\n") {
+		t.Errorf("excerpt: %q", b.String())
+	}
+}

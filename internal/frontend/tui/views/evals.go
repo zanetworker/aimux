@@ -47,6 +47,11 @@ type EvalsView struct {
 	picking []string // the types offered, while choosing one
 	pickRow int
 	loaded  bool // corrections read for the open level
+
+	reading bool                          // the selected correction is open to read, full screen
+	ctx     *controller.CorrectionContext // its context, once read
+	ctxKey  string                        // the correction the context was read for
+	advance string                        // a correction just decided while reading: move past it once the list is read again
 }
 
 // NewEvalsView starts on the patterns, window 30d, waiting for a reading.
@@ -102,6 +107,7 @@ func (v *EvalsView) enter(level string) {
 	v.level, v.items, v.reviews, v.loaded = level, nil, nil, false
 	v.row, v.rowOff, v.detail, v.picking = 0, 0, 0, nil
 	v.marked = map[string]bool{}
+	v.reading, v.ctx, v.ctxKey = false, nil, ""
 }
 
 // SetCorrections takes the corrections of the open level, keeping the selection on the same correction when it is
@@ -118,6 +124,14 @@ func (v *EvalsView) SetCorrections(list controller.CorrectionList, reviews map[s
 		}
 	}
 	v.row = min(v.row, max(len(v.items)-1, 0))
+	if v.advance != "" && v.picking == nil && v.row < len(v.items) && v.items[v.row].CaseKey == v.advance && v.row+1 < len(v.items) {
+		v.row++
+	}
+	v.advance = ""
+	if v.row >= len(v.items) || v.items[v.row].CaseKey != selected {
+		v.ctx, v.ctxKey, v.detail = nil, "", 0 // another correction took the row
+		v.picking = nil                        // a type chosen now would land on it
+	}
 	for k := range v.marked {
 		if !v.has(k) {
 			delete(v.marked, k)
@@ -146,6 +160,7 @@ func (v *EvalsView) Move(n int) {
 	default:
 		if row := clamp(v.row+n, 0, len(v.items)-1); row != v.row {
 			v.row, v.detail = row, 0
+			v.ctx, v.ctxKey = nil, ""
 		}
 	}
 }
@@ -173,6 +188,9 @@ func (v *EvalsView) ClearMarks() { v.marked = map[string]bool{} }
 
 // Targets is what a decision applies to: the marked corrections, in list order, else the selected one.
 func (v *EvalsView) Targets() []string {
+	if key := v.ReadingKey(); key != "" {
+		return []string{key} // reading, a decision is about the correction on screen only
+	}
 	var out []string
 	for _, c := range v.items {
 		if v.marked[c.CaseKey] {
@@ -207,6 +225,8 @@ func (v *EvalsView) Back() bool {
 	switch {
 	case v.picking != nil:
 		v.picking = nil
+	case v.reading:
+		v.reading, v.detail = false, 0
 	case v.level != EvalsPatterns:
 		v.level, v.items, v.marked = EvalsPatterns, nil, map[string]bool{}
 	default:
@@ -223,6 +243,8 @@ func (v *EvalsView) View() string {
 		lines = []string{healthDimStyle.Render("  Reading your corrections...")}
 	case v.level == EvalsPatterns:
 		lines = v.patternLines()
+	case v.reading && v.picking == nil:
+		lines = v.readingLines()
 	default:
 		lines = v.correctionLines()
 	}
