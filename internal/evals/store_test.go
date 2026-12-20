@@ -97,21 +97,21 @@ func TestAppendFixIf(t *testing.T) {
 		return Fix{Schema: FixSchema, FixID: id, Kind: KindPattern, FailureType: "scope_to_what_was_given",
 			Target: Target{Type: "rule", Path: "/r.md"}, Text: "x", Status: StatusProposed, At: at, By: "owner"}
 	}
-	wrote, err := s.AppendFixIf(fix("f1"), func(latest map[string]Fix, all []Fix) bool { return len(all) == 0 })
+	wrote, err := s.AppendFixIf(fix("f1"), func(latest map[string]Fix, all []Fix, _ []string) bool { return len(all) == 0 })
 	if err != nil || !wrote {
 		t.Fatalf("first: wrote %v, err %v", wrote, err)
 	}
-	wrote, err = s.AppendFixIf(fix("f2"), func(latest map[string]Fix, all []Fix) bool { return len(all) == 0 })
+	wrote, err = s.AppendFixIf(fix("f2"), func(latest map[string]Fix, all []Fix, _ []string) bool { return len(all) == 0 })
 	if err != nil || wrote {
 		t.Fatalf("a failing check wrote: %v, %v", wrote, err)
 	}
-	if _, err := s.AppendFixIf(Fix{FixID: "bad"}, func(map[string]Fix, []Fix) bool { return true }); err == nil {
+	if _, err := s.AppendFixIf(Fix{FixID: "bad"}, func(map[string]Fix, []Fix, []string) bool { return true }); err == nil {
 		t.Error("an invalid fix was accepted")
 	}
 	f, _ := os.OpenFile(filepath.Join(s.Dir, "fixes.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
 	_, _ = f.WriteString(`{"schema":"fix/v1","torn`)
 	_ = f.Close()
-	wrote, err = s.AppendFixIf(fix("f3"), func(latest map[string]Fix, all []Fix) bool { _, ok := latest["f1"]; return ok })
+	wrote, err = s.AppendFixIf(fix("f3"), func(latest map[string]Fix, all []Fix, _ []string) bool { _, ok := latest["f1"]; return ok })
 	if err != nil || !wrote {
 		t.Fatalf("after a tear: wrote %v, err %v", wrote, err)
 	}

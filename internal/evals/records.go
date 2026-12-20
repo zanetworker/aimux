@@ -219,8 +219,16 @@ func (f Fix) Validate() error {
 		if strings.TrimSpace(f.Why) == "" {
 			bad("a proposed fix has no why")
 		}
+		if strings.TrimSpace(f.Text) == "" {
+			bad("a proposed fix has no text")
+		}
 		if len(f.Cases) == 0 {
 			bad("a proposed fix names no cases")
+		}
+		for _, k := range f.Cases {
+			if !keyPattern.MatchString(k) {
+				bad("case %q is not a case key", k)
+			}
 		}
 		if f.Target.Type == "hook" && (f.Hook == nil || f.Hook.Trigger == "" || f.Hook.Condition == "" || f.Hook.FalsePositives == "") {
 			bad("a proposed hook needs its trigger, condition and false positives")
@@ -229,10 +237,13 @@ func (f Fix) Validate() error {
 			switch {
 			case f.Applied == nil || f.Applied.At.IsZero():
 				bad("an applied proposal does not say when it was applied")
-			case f.Applied.What == "" && f.Evidence.Commit == nil:
+			case strings.TrimSpace(f.Applied.What) == "" && f.Evidence.Commit == nil:
 				bad("an applied proposal does not say what changed or name a commit")
 			}
 		}
+	}
+	if f.Evidence.Commit != nil && strings.TrimSpace(*f.Evidence.Commit) == "" {
+		bad("the commit is blank")
 	}
 	for i, c := range f.Changes {
 		if !targetTypes[c.Target.Type] || c.Target.Path == "" || c.Text == "" {

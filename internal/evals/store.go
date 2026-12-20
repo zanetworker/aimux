@@ -1,6 +1,7 @@
 package evals
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -390,9 +391,41 @@ func (s Store) AppendReviewIf(r Review, ok func(latest map[string]Review) bool) 
 	})
 }
 
-// AppendFixIf appends f only when ok holds for the fixes on file (each fix at its latest line, and every line),
-// checked and written under the fixes file's lock, the lock every fix write takes. It says whether it wrote.
-func (s Store) AppendFixIf(f Fix, ok func(latest map[string]Fix, all []Fix) bool) (bool, error) {
+// FixHistory reads fixes.jsonl as status changes need it: every valid fix line, and every complete line (whole JSON)
+// that is not a valid fix, since such a line may be a decision on some fix. A torn line, which is not whole JSON, is
+// an unfinished write and never a decision, so it is left out of both.
+func (s Store) FixHistory() (all []Fix, unreadable []string, err error) {
+	data, err := os.ReadFile(s.fixesPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read fixes: %w", err)
+	}
+	all, unreadable = fixHistory(data)
+	return all, unreadable, nil
+}
+
+func fixHistory(data []byte) (all []Fix, unreadable []string) {
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var f Fix
+		if err := json.Unmarshal(line, &f); err == nil && f.Validate() == nil {
+			all = append(all, f)
+		} else if json.Valid(line) {
+			unreadable = append(unreadable, string(line))
+		}
+	}
+	return all, unreadable
+}
+
+// AppendFixIf appends f only when ok holds for the fixes on file (each fix at its latest line, every line, and the
+// complete lines that are not valid fixes, as FixHistory reads them), checked and written under the fixes file's
+// lock, the lock every fix write takes. It says whether it wrote.
+func (s Store) AppendFixIf(f Fix, ok func(latest map[string]Fix, all []Fix, unreadable []string) bool) (bool, error) {
 	if err := f.Validate(); err != nil {
 		return false, fmt.Errorf("fix %s: %w", f.FixID, err)
 	}
@@ -401,8 +434,12 @@ func (s Store) AppendFixIf(f Fix, ok func(latest map[string]Fix, all []Fix) bool
 		return false, err
 	}
 	return s.appendIf(s.fixesPath(), line, func(r io.ReaderAt) bool {
-		all, _ := ReadLines[Fix](io.NewSectionReader(r, 0, 1<<62))
-		return ok(LatestFixes(all), all)
+		data, err := io.ReadAll(io.NewSectionReader(r, 0, 1<<62))
+		if err != nil {
+			return false
+		}
+		all, unreadable := fixHistory(data)
+		return ok(LatestFixes(all), all, unreadable)
 	})
 }
 

@@ -68,3 +68,22 @@ func TestAppliedFlags(t *testing.T) {
 		t.Errorf("what: %+v %v %v", a, commit, err)
 	}
 }
+
+// Approving covers everything on the page: further changes and a hook's spec are shown with the primary change.
+func TestWriteFixPage_ShowsEveryChange(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	open := evals.Fix{FixID: "f-1", Status: evals.StatusProposed, At: now, Target: evals.Target{Type: "hook", Path: "/h/hooks/verify.py"},
+		Text: "check claims", Why: "w", Hook: &evals.Hook{Trigger: "PreToolUse Write", Condition: "a claim with no source", FalsePositives: "quotes"},
+		Changes: []evals.Change{{Target: evals.Target{Type: "rule", Path: "/h/settings.json"}, Text: "register the hook"}}}
+	var b bytes.Buffer
+	_ = writeFixPage(&b, controller.FixPage{Label: "t", Now: now, Open: &open}, false)
+	for _, want := range []string{"trigger: PreToolUse Write", "checks: a claim with no source", "false positives: quotes",
+		"also: rule · /h/settings.json", "register the hook"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q:\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "aimux evals propose") {
+		t.Errorf("the page points at a command that does not exist yet:\n%s", b.String())
+	}
+}

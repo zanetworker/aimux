@@ -142,7 +142,11 @@ func writeFixPage(w io.Writer, p controller.FixPage, asJSON bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(p)
 	}
-	out := fmt.Sprintf("%s · %d kept · %d not reviewed · %d projects\n\nPAST FIXES\n", plainText(p.Label), p.Kept, p.Unreviewed, p.Projects)
+	out := fmt.Sprintf("%s · %d kept · %d not reviewed · %d projects\n", plainText(p.Label), p.Kept, p.Unreviewed, p.Projects)
+	if p.Unreadable > 0 {
+		out += fmt.Sprintf("%d lines could not be read and are not counted.\n", p.Unreadable)
+	}
+	out += "\nPAST FIXES\n"
 	if len(p.Past) == 0 {
 		out += "  none applied\n"
 	}
@@ -166,11 +170,18 @@ func writeFixPage(w io.Writer, p controller.FixPage, asJSON bool) error {
 	}
 	out += "\nPROPOSAL\n"
 	if p.Open == nil {
-		out += "  No open proposal. aimux evals propose " + p.Type + " drafts one.\n"
+		out += "  No open proposal.\n"
 	} else {
 		f := p.Open
-		out += fmt.Sprintf("  %s · %s · %s  (%s, %s)\n  %s\n  why: %s\n", f.Status, f.Target.Type, plainText(f.Target.Path), f.FixID,
-			f.At.Local().Format("Jan 02 15:04"), plainText(f.Text), plainText(f.Why))
+		out += fmt.Sprintf("  %s · %s · %s  (%s, %s)\n  %s\n", f.Status, f.Target.Type, plainText(f.Target.Path), f.FixID,
+			f.At.Local().Format("Jan 02 15:04"), plainText(f.Text))
+		if h := f.Hook; h != nil {
+			out += fmt.Sprintf("  trigger: %s\n  checks: %s\n  false positives: %s\n", plainText(h.Trigger), plainText(h.Condition), plainText(h.FalsePositives))
+		}
+		for _, c := range f.Changes {
+			out += fmt.Sprintf("  also: %s · %s\n    %s\n", c.Target.Type, plainText(c.Target.Path), plainText(c.Text))
+		}
+		out += fmt.Sprintf("  why: %s\n", plainText(f.Why))
 	}
 	_, err := io.WriteString(w, out)
 	return err

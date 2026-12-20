@@ -34,6 +34,7 @@ type FixPage struct {
 	Notes      []evals.Note `json:"notes"`
 	Uncarried  []evals.Note `json:"uncarried"`
 	Open       *evals.Fix   `json:"open,omitempty"`
+	Unreadable int          `json:"unreadable"`
 	Now        time.Time    `json:"now"`
 }
 
@@ -53,7 +54,7 @@ func effectiveAt(f evals.Fix) time.Time {
 func OpenFix(all []evals.Fix, failureType string) (evals.Fix, bool) {
 	superseded := map[string]bool{}
 	for _, f := range all {
-		if f.Supersedes != "" {
+		if f.Supersedes != "" && f.FailureType == failureType {
 			superseded[f.Supersedes] = true
 		}
 	}
@@ -88,22 +89,23 @@ func knownType(store evals.Store, rows []reviewed, id string) bool {
 
 // ReadFixPage reads the fix page of one failure type.
 func ReadFixPage(store evals.Store, failureType string, now time.Time) (FixPage, error) {
-	rows, _, _, err := readReviewed(store)
+	rows, _, unreadable, err := readReviewed(store)
 	if err != nil {
 		return FixPage{}, err
 	}
 	if !knownType(store, rows, failureType) {
 		return FixPage{}, fmt.Errorf("%q is not a failure type", failureType)
 	}
-	fixes, _, err := store.Fixes()
+	fixes, fixProblems, err := store.Fixes()
 	if err != nil {
 		return FixPage{}, err
 	}
-	notes, _, err := store.Notes()
+	notes, noteProblems, err := store.Notes()
 	if err != nil {
 		return FixPage{}, err
 	}
-	page := FixPage{Type: failureType, Label: patternLabel(failureType), Past: []PastFix{}, Notes: []evals.Note{}, Uncarried: []evals.Note{}, Now: now}
+	page := FixPage{Type: failureType, Label: patternLabel(failureType), Past: []PastFix{}, Notes: []evals.Note{}, Uncarried: []evals.Note{}, Now: now,
+		Unreadable: unreadable + len(fixProblems) + len(noteProblems)}
 	projects := map[string]bool{}
 	var mine []reviewed
 	for _, r := range rows {
@@ -111,7 +113,9 @@ func ReadFixPage(store evals.Store, failureType string, now time.Time) (FixPage,
 			continue
 		}
 		mine = append(mine, r)
-		projects[r.c.Project] = true
+		if r.c.Project != "" {
+			projects[r.c.Project] = true
+		}
 		if r.verdict == evals.VerdictKeep {
 			page.Kept++
 		} else {
@@ -187,13 +191,20 @@ func AddNote(store evals.Store, failureType, text string, now time.Time) (evals.
 // when the change took effect (not in the future, not before the approval) and what changed or the commit. The new
 // line repeats the whole proposal and is written only if the fix is still open and in the status it was read in.
 func SetFixStatus(store evals.Store, fixID, status string, applied *evals.Applied, commit *string, now time.Time) error {
-	fixes, _, err := store.Fixes()
+	if commit != nil {
+		trimmed := strings.TrimSpace(*commit)
+		commit = &trimmed
+	}
+	fixes, unreadable, err := store.FixHistory()
 	if err != nil {
 		return err
 	}
 	f, ok := evals.LatestFixes(fixes)[fixID]
 	if !ok || f.Kind != evals.KindPattern {
 		return fmt.Errorf("no pattern fix %q", fixID)
+	}
+	if names(unreadable, fixID, f.FailureType) {
+		return fmt.Errorf("a line of fixes.jsonl about %s cannot be read; it may be a later decision on it, so nothing is changed", fixID)
 	}
 	if open, isOpen := OpenFix(fixes, f.FailureType); !isOpen || open.FixID != fixID {
 		return fmt.Errorf("%s: %w", fixID, ErrFixNotOpen)
@@ -232,7 +243,10 @@ func SetFixStatus(store evals.Store, fixID, status string, applied *evals.Applie
 			next.Evidence.Commit = commit
 		}
 	}
-	wrote, err := store.AppendFixIf(next, func(latest map[string]evals.Fix, all []evals.Fix) bool {
+	wrote, err := store.AppendFixIf(next, func(latest map[string]evals.Fix, all []evals.Fix, unreadable []string) bool {
+		if names(unreadable, fixID, f.FailureType) {
+			return false
+		}
 		open, isOpen := OpenFix(all, f.FailureType)
 		return isOpen && open.FixID == fixID && latest[fixID].Status == from
 	})
@@ -243,4 +257,14 @@ func SetFixStatus(store evals.Store, fixID, status string, applied *evals.Applie
 		return fmt.Errorf("%s changed meanwhile: %w", fixID, ErrFixNotOpen)
 	}
 	return nil
+}
+
+// names says whether any of the lines mentions the fix id or the failure type, as a JSON string.
+func names(lines []string, fixID, failureType string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, `"`+fixID+`"`) || strings.Contains(l, `"`+failureType+`"`) {
+			return true
+		}
+	}
+	return false
 }

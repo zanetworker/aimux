@@ -228,3 +228,68 @@ func TestPatterns_CountsFromAppliedAt(t *testing.T) {
 		t.Errorf("fixes %+v; want one counted from six hours ago, 2 since", p.Fixes)
 	}
 }
+
+// A complete line in fixes.jsonl that cannot be read and names the fix (or its type) may be a later decision on it,
+// so a status change is refused; a torn line (an unfinished write, never a decision) does not block.
+func TestSetFixStatus_UnreadableHistory(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	path := func(s evals.Store) string { return s.Dir + "/fixes.jsonl" }
+	t.Run("a broken line naming the fix blocks", func(t *testing.T) {
+		s := patternStore(t)
+		if err := s.AppendFix(proposal("p1", now.Add(-time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+		appendRaw(t, path(s), `{"schema":"fix/v1","fix_id":"p1","status":"dropped"}`) // valid JSON, not a valid fix
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+			t.Errorf("approved over an unreadable line about it: %v", err)
+		}
+	})
+	t.Run("a broken line about another type does not", func(t *testing.T) {
+		s := patternStore(t)
+		_ = s.AppendFix(proposal("p1", now.Add(-time.Hour)))
+		appendRaw(t, path(s), `{"schema":"fix/v1","fix_id":"q9","failure_type":"another_type","status":"x"}`)
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err != nil {
+			t.Errorf("blocked by another type's line: %v", err)
+		}
+	})
+	t.Run("a torn line does not", func(t *testing.T) {
+		s := patternStore(t)
+		_ = s.AppendFix(proposal("p1", now.Add(-time.Hour)))
+		appendRaw(t, path(s), `{"schema":"fix/v1","fix_id":"p1","stat`)
+		if err := SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now); err != nil {
+			t.Errorf("blocked by a torn line: %v", err)
+		}
+	})
+}
+
+// A blank commit is no evidence; a superseding fix of another type does not close this one; the page counts
+// unreadable lines and leaves corrections with no project out of the project count.
+func TestFixes_ReviewRound1(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	_ = s.AppendFix(proposal("p1", now.Add(-2*time.Hour)))
+	_ = SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now.Add(-time.Hour))
+	blank := "   "
+	if err := SetFixStatus(s, "p1", evals.StatusApplied, &evals.Applied{At: now}, &blank, now); err == nil {
+		t.Error("a blank commit was accepted as evidence")
+	}
+	other := proposal("o1", now)
+	other.FailureType, other.Supersedes = "another_type", "p1"
+	if _, ok := OpenFix([]evals.Fix{proposal("p1", now), other}, fixType); !ok {
+		t.Error("another type's fix closed this one")
+	}
+	c1 := corr("s1", fixType, evals.KindError, now.Add(-time.Hour))
+	c2 := corr("s2", fixType, evals.KindError, now.Add(-time.Hour))
+	c2.Project = ""
+	if _, err := s.AppendCorrections([]evals.Correction{c1, c2}); err != nil {
+		t.Fatal(err)
+	}
+	appendRaw(t, s.Dir+"/notes.jsonl", `{"schema":"note/v1","broken"}`)
+	page, err := ReadFixPage(s, fixType, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Projects != 1 || page.Unreadable != 1 {
+		t.Errorf("projects %d unreadable %d; want 1 and 1", page.Projects, page.Unreadable)
+	}
+}

@@ -301,3 +301,23 @@ func TestFix_ProposalRules(t *testing.T) {
 		}
 	}
 }
+
+// A proposal needs text, and each case key must be a case key.
+func TestFix_ProposalTextAndCaseKeys(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	f := Fix{Schema: FixSchema, FixID: "f1", Kind: KindPattern, FailureType: "scope_to_what_was_given",
+		Target: Target{Type: "rule", Path: "/r.md"}, Text: "  ", Status: StatusProposed, At: at, By: ByPropose,
+		Why: "w", Cases: []string{"aaaaaaaaaaaa"}}
+	if err := f.Validate(); err == nil || !strings.Contains(err.Error(), "text") {
+		t.Errorf("blank text: %v", err)
+	}
+	f.Text, f.Cases = "x", []string{"not-a-key"}
+	if err := f.Validate(); err == nil || !strings.Contains(err.Error(), "case") {
+		t.Errorf("bad case key: %v", err)
+	}
+	blank := " "
+	f.Cases, f.Status, f.Applied, f.Evidence.Commit = []string{"aaaaaaaaaaaa"}, StatusApplied, &Applied{At: at}, &blank
+	if err := f.Validate(); err == nil {
+		t.Error("a blank commit passed as evidence")
+	}
+}
