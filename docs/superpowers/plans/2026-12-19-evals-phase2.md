@@ -108,3 +108,4 @@ the review queue (phase 3), Codex transcripts in the digest (after Claude Code's
 ## Sorting the untyped (after phase 3)
 
 - `aimux evals sort`: 586 corrections had no type after the move from CL. `controller.SortUntyped` sends the untyped, undecided errors to the model in batches with aimux's types; each proposal is a retype by `sort`, so the correction stays new for the owner to confirm (`y`) or correct (`t`); the TUI marks it "(proposed)". Guards flipped by hand: 5 caught, 1 equivalent (removed).
+- Review round 1 on sort, fixed: a decision made while a call runs wins (reviews re-read before recording); unreadable review lines stop the run; an unplaceable correction is set aside per prompt version so older ones get their turn; corrections sent are counted even when the reply is unusable; a null answer counts as answered; the queue marks proposals. Survivors pinned; one equivalent (exactly the limit).

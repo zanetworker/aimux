@@ -43,12 +43,22 @@ func SortUntyped(ctx context.Context, o SortOptions) (SortReport, error) {
 	if err != nil {
 		return report, err
 	}
+	// An owner's decision the sorter cannot read could be overridden: unreadable review lines stop the run.
+	if _, problems, err := o.Store.Reviews(); err != nil {
+		return report, err
+	} else if len(problems) > 0 {
+		return report, fmt.Errorf("%d lines of reviews.jsonl could not be read; sorting could override a decision in them (aimux evals review names the problem lines)", len(problems))
+	}
 	rows, _, _, err := readReviewed(o.Store)
 	if err != nil {
 		return report, err
 	}
+	skipped := o.Store.SortSkipped()
 	var todo []evals.Correction
 	for _, r := range rows {
+		if skipped[r.c.CaseKey] == evals.SortPromptVersion {
+			continue // this prompt could not place it before
+		}
 		if r.verdict == "" && r.c.Kind == evals.KindError && r.c.FailureType == nil {
 			todo = append(todo, r.c)
 		}
@@ -67,18 +77,36 @@ func SortUntyped(ctx context.Context, o SortOptions) (SortReport, error) {
 		}
 		items := todo[start:min(len(todo), start+batch)]
 		got, problems, err := evals.Sort(ctx, o.Model, o.ModelName, items, types)
+		report.Read += len(items) // sent, whatever came back
 		if err != nil {
 			return report, fmt.Errorf("sort corrections %d to %d: %w", start+1, start+len(items), err)
 		}
-		report.Read += len(items)
 		report.Problems = append(report.Problems, problems...)
+		// A decision made while the call ran wins: re-read the reviews and drop proposals for corrections decided since.
+		reviews, _, err := o.Store.Reviews()
+		if err != nil {
+			return report, err
+		}
+		decided := evals.LatestReviews(reviews)
+		var unplaced []string
 		for _, a := range got {
+			if _, changed := decided[a.CaseKey]; changed {
+				report.Problems = append(report.Problems, fmt.Sprintf("case %s was decided while sorting; its proposal is dropped", a.CaseKey))
+				continue
+			}
+			if a.Type == "" {
+				unplaced = append(unplaced, a.CaseKey)
+				continue
+			}
 			ft := a.Type
 			if err := o.Store.AppendReview(evals.Review{Schema: evals.ReviewSchema, CaseKey: a.CaseKey, Verdict: evals.VerdictRetype,
 				FailureType: &ft, At: o.Now(), By: "sort"}); err != nil {
 				return report, err
 			}
 			report.Sorted++
+		}
+		if err := o.Store.MarkSortSkipped(unplaced, evals.SortPromptVersion); err != nil {
+			return report, err
 		}
 	}
 	return report, nil

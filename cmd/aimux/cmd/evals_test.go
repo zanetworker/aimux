@@ -546,3 +546,15 @@ func TestWriteSortReport(t *testing.T) {
 		}
 	}
 }
+
+// sort's edges: a batch of exactly 1 is fine; a report with nothing left or nothing typed says neither.
+func TestSortEdges(t *testing.T) {
+	if err := sortFlags(1, 1); err != nil {
+		t.Errorf("batch 1: %v", err)
+	}
+	var b strings.Builder
+	_ = writeSortReport(&b, controller.SortReport{Read: 2}, false)
+	if strings.Contains(b.String(), "left") || strings.Contains(b.String(), "aimux evals review") {
+		t.Errorf("nothing left, nothing typed:\n%s", b.String())
+	}
+}

@@ -15,7 +15,7 @@ import (
 type EvalsReader struct {
 	Patterns    func(window time.Duration) (controller.PatternReport, error)
 	Corrections func(id string, window time.Duration) (controller.CorrectionList, map[string]evals.Review, error)
-	Queue       func(window time.Duration) (controller.CorrectionList, error)
+	Queue       func(window time.Duration) (controller.CorrectionList, map[string]evals.Review, error)
 	Review      func(keys []string, verdict string, failureType, kind *string) error
 	Types       func() ([]string, error)
 	Now         func() time.Time // the clock ages are told by
@@ -31,8 +31,13 @@ func EvalsReaderOver(store evals.Store, now func() time.Time) EvalsReader {
 		Corrections: func(id string, w time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
 			return controller.PatternCorrections(store, id, w, now())
 		},
-		Queue: func(w time.Duration) (controller.CorrectionList, error) {
-			return controller.ReviewQueue(store, w, now())
+		Queue: func(w time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
+			list, err := controller.ReviewQueue(store, w, now())
+			if err != nil {
+				return list, nil, err
+			}
+			reviews, _, err := store.Reviews() // so a proposal by sort is marked as one
+			return list, evals.LatestReviews(reviews), err
 		},
 		Review: func(keys []string, verdict string, ft, kind *string) error {
 			for _, k := range keys {
@@ -107,8 +112,8 @@ func (a App) readEvals() tea.Cmd {
 		})
 	case views.EvalsQueue:
 		cmds = append(cmds, func() tea.Msg {
-			list, err := r.Queue(0) // every undecided correction, whatever its age: what the reminder counts
-			return evalsCorrectionsMsg{level: views.EvalsQueue, list: list, err: err}
+			list, reviews, err := r.Queue(0) // every undecided correction, whatever its age: what the reminder counts
+			return evalsCorrectionsMsg{level: views.EvalsQueue, list: list, reviews: reviews, err: err}
 		})
 	}
 	return tea.Batch(cmds...)

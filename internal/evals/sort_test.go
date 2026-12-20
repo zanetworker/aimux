@@ -47,7 +47,9 @@ func TestSort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].CaseKey != items[0].CaseKey || got[0].Type != "verify_before_concluding" || got[1].Type != "new:does_more_than_asked" {
+	// The null answer comes back as an empty type (not placeable), so the caller can remember it.
+	if len(got) != 3 || got[0].CaseKey != items[0].CaseKey || got[0].Type != "verify_before_concluding" || got[1].Type != "new:does_more_than_asked" ||
+		got[2].CaseKey != items[2].CaseKey || got[2].Type != "" {
 		t.Errorf("assignments %+v", got)
 	}
 	if len(problems) != 2 {

@@ -310,3 +310,53 @@ func (s Store) AddFailureType(t FailureType) error {
 	}
 	return os.Rename(tmp.Name(), s.typesPath())
 }
+
+func (s Store) sortSkippedPath() string { return filepath.Join(s.Dir, "sort-skipped.json") }
+
+// SortSkipped is the corrections the sorter answered it could not place, with the prompt version that answered.
+// A missing file is none.
+func (s Store) SortSkipped() map[string]string {
+	out := map[string]string{}
+	data, err := os.ReadFile(s.sortSkippedPath())
+	if err != nil {
+		return out
+	}
+	_ = json.Unmarshal(data, &out)
+	return out
+}
+
+// MarkSortSkipped records corrections the sorter could not place under a prompt version, so the next run with the
+// same prompt moves on to others. Written whole through a temporary file.
+func (s Store) MarkSortSkipped(keys []string, version string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	skipped := s.SortSkipped()
+	for _, k := range keys {
+		skipped[k] = version
+	}
+	data, err := json.Marshal(skipped)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.Dir, "sort-skipped-*.json")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), s.sortSkippedPath())
+}

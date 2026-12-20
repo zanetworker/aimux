@@ -13,7 +13,8 @@ import (
 // SortPromptVersion names the sorting prompt, recorded beside what it decided.
 const SortPromptVersion = "sort/1"
 
-// Assignment is a type the model proposes for one correction: a type from the list, or new:<id>.
+// Assignment is a type the model proposes for one correction: a type from the list, or new:<id>; "" when the model
+// answered that the correction is not a mistake it can place (null).
 type Assignment struct {
 	CaseKey string
 	Type    string
@@ -69,6 +70,8 @@ func Sort(ctx context.Context, m Model, model string, items []Correction, types 
 		case done[a.CaseKey]:
 			problems = append(problems, fmt.Sprintf("case %s was answered twice; the first answer stands", a.CaseKey))
 		case a.Type == nil:
+			out = append(out, Assignment{CaseKey: a.CaseKey}) // answered: not placeable
+			done[a.CaseKey] = true
 		default:
 			id, proposed := strings.CutPrefix(*a.Type, "new:")
 			if !typePattern.MatchString(id) || (!proposed && !types.Has(id)) {
