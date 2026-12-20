@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode"
@@ -157,7 +159,7 @@ func TestReadCorrections_LastWeek(t *testing.T) {
 		someCorrection("s2", time.Now().Add(-30*24*time.Hour))}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readCorrections(home, systemFindingsWindow, time.Now())
+	got, err := readCorrections(t.Context(), home, systemFindingsWindow, time.Now())
 	if err != nil || len(got.Items) != 1 || got.Items[0].SessionID != "s1" {
 		t.Fatalf("corrections %+v, err %v; want the one from the last week", got, err)
 	}
@@ -185,7 +187,7 @@ func TestCorrectionsReaders_NoHome(t *testing.T) {
 	if got, err := CorrectionsReader("")(t.Context(), 0); err == nil || len(got.Items) != 0 {
 		t.Errorf("dashboard reader with no home: %+v, %v; want an error and nothing read", got, err)
 	}
-	if got, err := readCorrections("", 0, time.Now()); err == nil || len(got.Items) != 0 {
+	if got, err := readCorrections(t.Context(), "", 0, time.Now()); err == nil || len(got.Items) != 0 {
 		t.Errorf("System screens with no home: %+v, %v", got, err)
 	}
 }
@@ -208,5 +210,36 @@ func TestWriteCorrections_Plain(t *testing.T) {
 	}
 	if !strings.Contains(j.String(), `\u001b[31m`) {
 		t.Errorf("--json changed the record: %s", j.String())
+	}
+}
+
+// A store that stalls (here a named pipe no one writes) costs the corrections, not the caller's deadline; a normal
+// read still returns its corrections.
+func TestReadCorrections_HonoursTheDeadline(t *testing.T) {
+	home := t.TempDir()
+	dir := evals.DefaultStoreDir(home)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "corrections.jsonl"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := CorrectionsReader(home)(ctx, 0)
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("a stalled store: err %v after %v; want an error at the deadline", err, time.Since(start))
+	}
+	// Unblock the pipe so its reader ends.
+	if w, err := os.OpenFile(filepath.Join(dir, "corrections.jsonl"), os.O_WRONLY, 0); err == nil { // #nosec G304 -- the test's own pipe
+		_ = w.Close()
+	}
+	ok := t.TempDir()
+	if _, err := (evals.Store{Dir: evals.DefaultStoreDir(ok)}).AppendCorrections([]evals.Correction{someCorrection("s1", time.Now())}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := CorrectionsReader(ok)(t.Context(), 0); err != nil || len(got.Items) != 1 {
+		t.Errorf("a normal read: %+v, %v", got, err)
 	}
 }

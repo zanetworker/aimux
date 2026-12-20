@@ -377,6 +377,8 @@ func (v *SystemView) pageBody(id string) string {
 		switch {
 		case s.CorrectionsErr != "":
 			note("The corrections could not be read: " + s.CorrectionsErr)
+		case len(s.Corrections.Items) == 0 && s.Corrections.Unreadable > 0:
+			note("No readable corrections in the last 7 days; the list may be incomplete.")
 		case len(s.Corrections.Items) == 0:
 			note("No corrections recorded in the last 7 days. aimux evals detect reads your finished sessions and records where you corrected the agent.")
 		default:

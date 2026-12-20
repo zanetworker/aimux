@@ -307,3 +307,16 @@ func TestParseMeterOptions(t *testing.T) {
 		t.Errorf("no grouping: %+v, %v", opts, err)
 	}
 }
+
+// A negative day count is refused, however large: it must not wrap into a positive window.
+func TestParseMeterOptions_NegativeDays(t *testing.T) {
+	now := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	for _, since := range []string{"-7d", "-200000d", "0d"} {
+		if _, err := ParseMeterOptions(since, "", "", now); err == nil {
+			t.Errorf("%s accepted", since)
+		}
+	}
+	if o, err := ParseMeterOptions("7d", "", "", now); err != nil || !o.Since.Equal(now.Add(-7*24*time.Hour)) {
+		t.Errorf("7d: %+v, %v", o, err)
+	}
+}

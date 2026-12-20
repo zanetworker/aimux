@@ -106,7 +106,7 @@ func ParseMeterOptions(since, by, session string, now time.Time) (MeterOptions, 
 	if days, ok := strings.CutSuffix(since, "d"); ok {
 		var n int
 		// Bounded so the multiplication cannot overflow a duration.
-		if n, err = strconv.Atoi(days); err == nil && n <= 36500 {
+		if n, err = strconv.Atoi(days); err == nil && n > 0 && n <= 36500 {
 			back = time.Duration(n) * 24 * time.Hour
 		} else if err == nil {
 			back = 0

@@ -424,7 +424,10 @@ function Evals() {
   const items = list.data?.items ?? [];
   return (
     <Section title="Corrections" command="aimux evals corrections" error={list.error}>
-      {list.data && items.length === 0 && (
+      {list.data && items.length === 0 && list.data.unreadable > 0 && (
+        <Note>No readable corrections in the last 7 days; the list may be incomplete.</Note>
+      )}
+      {list.data && items.length === 0 && list.data.unreadable === 0 && (
         <Note>No corrections recorded in the last 7 days. <Fix>aimux evals detect</Fix> reads your finished sessions and records where you corrected the agent.</Note>
       )}
       {items.length > 0 && (
