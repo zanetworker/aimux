@@ -18,10 +18,10 @@ Claude Code talks to one model API. The inference proxy puts that API on your Ma
 
 <Steps>
 
-1. Start it and leave it running. It listens on `127.0.0.1:7385`, and the first start stores its key in the Keychain item `aimux-model-proxy`:
+1. Start it with its Anthropic engine, so Claude models keep working beside Codex, and leave it running. It listens on `127.0.0.1:7385`, and the first start stores its key in the Keychain item `aimux-model-proxy`:
 
    ```sh
-   aimux model proxy serve
+   aimux model proxy serve --anthropic
    ```
 
    Once it runs as a launchd job, `aimux enable inference-proxy` keeps it on and `aimux setup --apply` restarts it when its settings change.

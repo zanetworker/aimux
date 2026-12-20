@@ -37,6 +37,8 @@ One set of words works for every agent; aimux turns each into the agent's own fl
 
 Set one with `--mode` or in the launcher. `default_mode` in the [config](/configuration/) applies when you ask for none, except for a profile that starts clean. The dashboard's launch dialog sends the mode you pick and ignores `default_mode`.
 
+A remote launch into an OpenShell sandbox applies no mode yet: the agent starts with its own default permissions whatever you pick, so `plan` does not keep a remote session read-only. Use a `runs: sandbox` [profile](/guides/profiles/) for limits that hold.
+
 ## Choose where the session opens
 
 Typed at a terminal, `aimux spawn` starts the agent right there (`--session here`), as if you had typed the agent's own command. The launcher, the dashboard and scripts (`--json`, `--wait`, `--deliver`) start it in a detached tmux session you can reattach later. `--session iterm` opens a split pane in your iTerm2 window.

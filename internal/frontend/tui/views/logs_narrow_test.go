@@ -246,3 +246,33 @@ func TestRenderTurnHeader_DropsPartsInOrder(t *testing.T) {
 		t.Error("cost and label must stay once time has gone: " + msg)
 	}
 }
+
+// A view with no size yet lays out for 80 columns rather than cutting everything to nothing.
+func TestRenderTurn_UnsizedViewShowsEverything(t *testing.T) {
+	start := time.Date(2026, 12, 20, 12, 44, 0, 0, time.UTC)
+	turn := TraceTurn{Number: 1, Timestamp: start, CostUSD: 0.29, TokensIn: 24600, TokensOut: 9700,
+		Actions: []trace.ToolSpan{{Name: "Bash", Success: false}}}
+	v := NewLogsView(0, "", nil)
+	v.turns = []TraceTurn{turn}
+	if s := ansi.Strip(v.renderStats()); !strings.Contains(s, "1 errors") || !strings.Contains(s, "$0.29") {
+		t.Errorf("unsized stats = %q, want the whole line", s)
+	}
+	lines := v.renderTurn(turn, true, true)
+	if h := ansi.Strip(lines[0]); !strings.Contains(h, "24.6k/9.7k tok") {
+		t.Errorf("unsized header = %q, want every figure", h)
+	}
+}
+
+// When even cost and label do not fit, the header keeps both and is cut at the pane's edge; it
+// never drops the cost or the label to make room.
+func TestRenderTurnHeader_NeverDropsCostOrLabel(t *testing.T) {
+	turn := TraceTurn{Number: 1, CostUSD: 0.29, TokensIn: 24600, TokensOut: 9700,
+		Actions: []trace.ToolSpan{{Name: "Read", Success: true}}}
+	v := NewLogsView(0, "", nil)
+	v.annotations = map[int]string{1: "good"}
+	bare := lipgloss.Width(ansi.Strip(turnHeaderStyle.Render(" ▾ Turn 1")) + " $0.29 [GOOD]")
+	h := ansi.Strip(v.renderTurnHeader(turn, false, true, bare-1))
+	if !strings.Contains(h, "$0.29") || !strings.Contains(h, "[GOOD") {
+		t.Errorf("header one column short of cost and label = %q, want both kept and the end cut", h)
+	}
+}

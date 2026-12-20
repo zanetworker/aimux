@@ -154,7 +154,7 @@ const tiles = [
 			<section class="local">
 				<h2>Local, read-only, yours.</h2>
 				<p>
-					aimux runs on your machine and only reads what your agents write. Nothing leaves it unless you export it. It is built for people running several agents at once; it supports Claude Code and Codex today, and it does not plan or orchestrate work for them.
+					aimux runs on your machine and only reads what your agents write. Your sessions leave it only when you export them, or when you set <code>OPENAI_API_KEY</code> for semantic search, which sends session text to OpenAI to build its index; leave the key unset and search stays local. It is built for people running several agents at once; it supports Claude Code and Codex today, and it does not plan or orchestrate work for them.
 				</p>
 			</section>
 
