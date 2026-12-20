@@ -163,3 +163,86 @@ func TestRenderTurnHeader_KeepsTheLabelInsideThePane(t *testing.T) {
 		t.Errorf("wide header = %q, want every figure kept", h)
 	}
 }
+
+// Below twenty columns the trace still stays inside its pane: the turn, its diff, the stats line
+// and the header are cut at the pane's real width instead of being laid out for 80 columns.
+func TestRenderTurn_PanesNarrowerThanTwentyStayInside(t *testing.T) {
+	start := time.Date(2026, 12, 20, 12, 44, 0, 0, time.UTC)
+	turn := TraceTurn{
+		Number: 1, Timestamp: start, EndTime: start.Add(140 * time.Second), CostUSD: 0.29, TokensIn: 24600, TokensOut: 9700,
+		UserLines: []string{"add idempotency keys"},
+		Actions: []trace.ToolSpan{{Name: "Edit", FilePath: "/work/payments-api/handlers/charges.go", Success: true,
+			OldString: "func CreateCharge(w http.ResponseWriter, r *http.Request) {", NewString: "\tkey := r.Header.Get(\"Idempotency-Key\")"}},
+	}
+	for _, w := range []int{1, 5, 12, 19} {
+		t.Run(fmt.Sprint(w), func(t *testing.T) {
+			v := NewLogsView(0, "", nil)
+			v.SetSize(w, 40)
+			v.turns = []TraceTurn{turn}
+			lines := append(v.renderTurn(turn, true, true), v.renderStats())
+			for _, l := range lines {
+				if got := lipgloss.Width(l); got > w {
+					t.Errorf("line %d columns wide in a %d-column pane: %q", got, w, ansi.Strip(l))
+				}
+			}
+		})
+	}
+}
+
+// The header gives way in a fixed order: the action bar first, then tokens, then duration, then
+// time; cost and the label never go. A header that fits exactly keeps every part.
+func TestRenderTurnHeader_DropsPartsInOrder(t *testing.T) {
+	start := time.Date(2026, 12, 20, 12, 44, 0, 0, time.UTC)
+	turn := TraceTurn{
+		Number: 1, Timestamp: start, EndTime: start.Add(140 * time.Second), CostUSD: 0.29, TokensIn: 24600, TokensOut: 9700,
+		Actions: []trace.ToolSpan{{Name: "Read", Success: true}, {Name: "Edit", Success: true}},
+	}
+	v := NewLogsView(0, "", nil)
+	v.annotations = map[int]string{1: "good"}
+	full := ansi.Strip(v.renderTurnHeader(turn, false, true, 200))
+	fullW := lipgloss.Width(strings.TrimRight(strings.TrimRight(full, "─"), " "))
+	has := func(w int, want ...string) string {
+		h := ansi.Strip(v.renderTurnHeader(turn, false, true, w))
+		for _, s := range want {
+			if !strings.Contains(h, s) {
+				return fmt.Sprintf("width %d: %q lacks %q", w, h, s)
+			}
+		}
+		return ""
+	}
+	lacks := func(w int, gone ...string) string {
+		h := ansi.Strip(v.renderTurnHeader(turn, false, true, w))
+		for _, s := range gone {
+			if strings.Contains(h, s) {
+				return fmt.Sprintf("width %d: %q still has %q", w, h, s)
+			}
+		}
+		return ""
+	}
+	if msg := has(fullW, "Rd", "tok", "+140s", "12:44", "$0.29", "GOOD"); msg != "" {
+		t.Error("a header that fits exactly lost a part: " + msg)
+	}
+	if msg := has(fullW-1, "tok", "+140s", "12:44", "$0.29", "GOOD"); msg != "" {
+		t.Error(msg)
+	}
+	if msg := lacks(fullW-1, " Rd"); msg != "" {
+		t.Error("the action bar should go first: " + msg)
+	}
+	// Find the width at which tokens go: duration, time, cost and label must still be there.
+	w := fullW - 1
+	for ; w > 0 && strings.Contains(ansi.Strip(v.renderTurnHeader(turn, false, true, w)), "tok"); w-- {
+	}
+	if msg := has(w, "+140s", "12:44", "$0.29", "GOOD"); msg != "" {
+		t.Error("tokens should go before duration and time: " + msg)
+	}
+	for ; w > 0 && strings.Contains(ansi.Strip(v.renderTurnHeader(turn, false, true, w)), "+140s"); w-- {
+	}
+	if msg := has(w, "12:44", "$0.29", "GOOD"); msg != "" {
+		t.Error("duration should go before time: " + msg)
+	}
+	for ; w > 0 && strings.Contains(ansi.Strip(v.renderTurnHeader(turn, false, true, w)), "12:44"); w-- {
+	}
+	if msg := has(w, "$0.29", "GOOD"); msg != "" {
+		t.Error("cost and label must stay once time has gone: " + msg)
+	}
+}

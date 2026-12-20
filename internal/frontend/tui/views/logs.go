@@ -810,8 +810,8 @@ func (v *LogsView) renderStats() string {
 	}
 
 	w := v.width
-	if w < 20 {
-		w = 80
+	if w <= 0 {
+		w = 80 // no size yet
 	}
 	// Cut to the pane, so in the split view the line never runs into the session pane's header.
 	return ansi.Truncate("  "+statsStyle.Render(" "+strings.Join(parts, " | ")+" "), w, "...")
@@ -820,9 +820,26 @@ func (v *LogsView) renderStats() string {
 // --- Turn rendering ---
 
 func (v *LogsView) renderTurn(t TraceTurn, selected, expanded bool) []string {
+	lines := v.renderTurnLines(t, selected, expanded)
+	if v.width > 0 && v.width < minTurnWidth {
+		// Laid out at minTurnWidth, then cut to the pane, so a very narrow trace pane in the split
+		// view still never runs into the session beside it.
+		for i, l := range lines {
+			lines[i] = ansi.Truncate(l, v.width, "")
+		}
+	}
+	return lines
+}
+
+// minTurnWidth is the narrowest a turn is laid out for; a narrower pane shows it cut.
+const minTurnWidth = 20
+
+func (v *LogsView) renderTurnLines(t TraceTurn, selected, expanded bool) []string {
 	w := v.width
-	if w < 20 {
-		w = 80
+	if w <= 0 {
+		w = 80 // no size yet
+	} else if w < minTurnWidth {
+		w = minTurnWidth
 	}
 
 	var lines []string
