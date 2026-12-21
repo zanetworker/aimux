@@ -109,8 +109,8 @@ func (v *EvalsView) StartInput(kind string) {
 // InputFix is the fix the open input was started for.
 func (v *EvalsView) InputFix() string { return v.fix.inputOn }
 
-// PageFix moves the fix page's body a screen down (1) or up (-1): by the rows shown less one, so consecutive screens
-// overlap and no row is skipped.
+// PageFix moves the fix page's body a screen down (1) or up (-1): by the rows shown less one (at least one), so
+// consecutive screens overlap and no row is skipped.
 func (v *EvalsView) PageFix(dir int) {
 	v.ScrollDetail(dir * max(1, v.fix.room-1))
 }
@@ -176,7 +176,7 @@ func (v *EvalsView) fixLines() []string {
 		for len(top) > 1 && v.height-len(top)-len(bottom) < 1 {
 			top = top[:len(top)-1]
 		}
-		room = max(1, v.height-len(top)-len(bottom))
+		room = max(0, v.height-len(top)-len(bottom)) // on the smallest screens the body gives way to the input
 	}
 	v.fix.room = room
 	off := clamp(v.detail, 0, max(0, len(body)-room))
