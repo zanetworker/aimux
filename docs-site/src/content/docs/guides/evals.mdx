@@ -71,7 +71,8 @@ height, a gap for a quiet week), the newest, and FIX: `none` when the type has n
 and how many corrections of that type came after it (`applied · 3 since`). That count is recurrence, not proof: no
 new correction can mean nothing relevant happened, and a new one may be another problem of the same type. Dropped
 corrections are left out; a retyped one counts under its new type. In the TUI the FIX column is red while corrections keep
-coming after the last fix and green when none have, and a sentence under the table says what the selected row means
+coming after the last fix, neutral for a fix's first week with none since (it reads `applied · 0 since · 2h`), and
+green once a week has passed with none, and a sentence under the table says what the selected row means
 in plain words.
 
 ## Sorting the untyped

@@ -94,4 +94,5 @@ export interface FixPageDoc {
   notes: { note_id: string; text: string; at: string }[] | null;
   uncarried: { note_id: string }[] | null;
   open?: ProposalDoc | null;
+  unreadable?: number;
 }

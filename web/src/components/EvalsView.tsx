@@ -107,6 +107,7 @@ function FixPanel({ id }: { id: string }) {
   const last = p.past?.[0];
   return (
     <div style={{ marginTop: 16 }}>
+      {(p.unreadable ?? 0) > 0 && <Note>{p.unreadable} lines could not be read and are not counted.</Note>}
       <h4 style={{ margin: '0 0 6px', fontSize: 13 }}>Fixes · {p.kept} kept · {p.unreviewed} not reviewed · {p.projects} {p.projects === 1 ? 'project' : 'projects'}</h4>
       <dl style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: '6px 12px', fontSize: 12.5, margin: 0 }}>
         <dt style={label}>Latest fix</dt>

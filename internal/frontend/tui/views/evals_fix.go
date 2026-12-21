@@ -197,11 +197,12 @@ func (v *EvalsView) fixBody(p controller.FixPage, width int) []string {
 			break
 		}
 		since := fmt.Sprintf("%d since", f.Since)
-		if f.Since > 0 {
+		switch {
+		case f.Since > 0:
 			since = healthFailStyle.Render(since)
-		} else {
+		case f.Settled:
 			since = healthOKStyle.Render(since)
-		}
+		} // nothing since a fix younger than a week: too soon to say, neither red nor green
 		out = append(out, fmt.Sprintf("  %s  %-9s %s  ", f.At.Local().Format("Jan 02"), f.TargetType, plain(controller.FixPlace(f.Path)))+since)
 	}
 	out = append(out, "", healthTitleStyle.Render("NOTES"))

@@ -19,6 +19,7 @@ type PastFix struct {
 	TargetType string    `json:"target_type"`
 	Path       string    `json:"path"`
 	Since      int       `json:"since"`
+	Settled    bool      `json:"settled"` // a week or more since it took effect (fixSettles)
 }
 
 // FixPage is what the owner sees about one failure type's fixes: how many corrections it has (kept and not yet
@@ -137,7 +138,7 @@ func ReadFixPage(store evals.Store, failureType string, now time.Time) (FixPage,
 				since++
 			}
 		}
-		page.Past = append(page.Past, PastFix{At: at, TargetType: f.Target.Type, Path: f.Target.Path, Since: since})
+		page.Past = append(page.Past, PastFix{At: at, TargetType: f.Target.Type, Path: f.Target.Path, Since: since, Settled: now.Sub(at) >= fixSettles})
 	}
 	sort.Slice(page.Past, func(i, j int) bool { return page.Past[i].At.After(page.Past[j].At) })
 	carried := map[string]bool{}

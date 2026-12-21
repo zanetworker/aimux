@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zanetworker/aimux/internal/evals"
 )
@@ -22,6 +23,17 @@ func FixBrief(f evals.Fix, cases map[string]evals.Correction) (string, error) {
 	if f.Status != evals.StatusApproved {
 		return "", errors.New("only an approved fix has a brief: approve it first")
 	}
+	f.FixID, f.FailureType, f.Text, f.Why = briefSafe(f.FixID), briefSafe(f.FailureType), briefSafe(f.Text), briefSafe(f.Why)
+	f.Target = evals.Target{Type: briefSafe(f.Target.Type), Path: briefSafe(f.Target.Path)}
+	if f.Hook != nil {
+		h := evals.Hook{Trigger: briefSafe(f.Hook.Trigger), Condition: briefSafe(f.Hook.Condition), FalsePositives: briefSafe(f.Hook.FalsePositives)}
+		f.Hook = &h
+	}
+	changes := make([]evals.Change, len(f.Changes))
+	for i, c := range f.Changes {
+		changes[i] = evals.Change{Target: evals.Target{Type: briefSafe(c.Target.Type), Path: briefSafe(c.Target.Path)}, Text: briefSafe(c.Text)}
+	}
+	f.Changes = changes
 	var b strings.Builder
 	fmt.Fprintf(&b, "Apply this approved fix to my agent setup (fix %s, for the failure type %s).\n\n", f.FixID, f.FailureType)
 	b.WriteString("The changes, and nothing else:\n")
@@ -63,7 +75,7 @@ func indent(text string) string {
 
 // fenceSafe is a case's text on one line, cut, with no code fence that could close the evidence block.
 func fenceSafe(s string) string {
-	s = strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "```", "'''")
+	s = strings.ReplaceAll(strings.Join(strings.Fields(briefSafe(s)), " "), "```", "'''")
 	if r := []rune(s); len(r) > briefCaseCut {
 		s = string(r[:briefCaseCut]) + "..."
 	}
@@ -71,14 +83,22 @@ func fenceSafe(s string) string {
 }
 
 // FixBriefFor is the brief of a fix in the store, with its cases read from the corrections.
+// It must be the type's open fix (never one a revision superseded), and an unreadable line of fixes.jsonl that may
+// be a later decision on it refuses the brief, as it refuses a status change.
 func FixBriefFor(store evals.Store, fixID string) (string, error) {
-	fixes, _, err := store.Fixes()
+	fixes, unreadable, err := store.FixHistory()
 	if err != nil {
 		return "", err
 	}
 	f, ok := evals.LatestFixes(fixes)[fixID]
 	if !ok {
 		return "", fmt.Errorf("no fix %q", fixID)
+	}
+	if u, bad := naming(unreadable, fixID, f.FailureType); bad {
+		return "", fmt.Errorf("line %d of fixes.jsonl may be about %s and cannot be read; remove or repair it first", u.Line, fixID)
+	}
+	if open, isOpen := OpenFix(fixes, f.FailureType); !isOpen || open.FixID != fixID {
+		return "", fmt.Errorf("%s: %w", fixID, ErrFixNotOpen)
 	}
 	all, _, err := store.Corrections()
 	if err != nil {
@@ -89,4 +109,20 @@ func FixBriefFor(store evals.Store, fixID string) (string, error) {
 		cases[c.CaseKey] = c
 	}
 	return FixBrief(f, cases)
+}
+
+// briefSafe is a field of a fix as the brief prints it: its lines kept, tabs made spaces, every other control
+// character (escape sequences, bells, C1 controls) and every byte that is not UTF-8 removed, since the brief is printed to a terminal and copied.
+func briefSafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError:
+			return -1 // a control, or a byte that is not UTF-8 (a raw 0x9b is a terminal's CSI)
+		}
+		return r
+	}, s)
 }

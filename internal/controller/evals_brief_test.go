@@ -87,3 +87,77 @@ func TestFixBriefFor(t *testing.T) {
 		t.Errorf("a case's fence escaped the evidence block:\n%s", out)
 	}
 }
+
+// Review round 1: a brief only for the type's open fix (not one a revision superseded), never over an unreadable
+// line that may be a later decision on it, and with no terminal control characters from any field.
+func TestFixBriefFor_Round1(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	approved := func(t *testing.T) (evals.Store, []evals.Correction) {
+		s, cs := keptStore(t, now, "a")
+		f := proposal("f-1", now.Add(-2*time.Hour))
+		f.Cases = []string{cs[0].CaseKey}
+		f.Text = "line \x1b[31mred\x1b[0m\x07 text\nsecond line"
+		f.Why = "why " + string([]byte{0x9b}) + "2J" // a raw CSI byte, not UTF-8
+		if err := s.AppendFix(f); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetFixStatus(s, "f-1", evals.StatusApproved, nil, nil, now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return s, cs
+	}
+	t.Run("controls stripped, lines kept", func(t *testing.T) {
+		s, _ := approved(t)
+		brief, err := FixBriefFor(s, "f-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(brief, "\x1b\x07") || strings.Contains(brief, string([]byte{0x9b})) || strings.ContainsRune(brief, '\uFFFD') ||
+			!strings.Contains(brief, "line [31mred[0m text\n   second line") {
+			t.Errorf("controls or lines: %q", brief)
+		}
+	})
+	t.Run("superseded", func(t *testing.T) {
+		s, cs := approved(t)
+		rev := proposal("f-2", now)
+		rev.Cases, rev.Supersedes = []string{cs[0].CaseKey}, "f-1"
+		if err := s.AppendFix(rev); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := FixBriefFor(s, "f-1"); err == nil {
+			t.Error("a brief for an approval a revision replaced")
+		}
+	})
+	t.Run("unreadable later decision", func(t *testing.T) {
+		s, _ := approved(t)
+		appendRaw(t, s.Dir+"/fixes.jsonl", `{"schema":"fix/v1","fix_id":"f-1","status":"dropped"}`)
+		if _, err := FixBriefFor(s, "f-1"); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+			t.Errorf("a brief over an unreadable line about the fix: %v", err)
+		}
+	})
+}
+
+// Further changes are numbered after the main one; at most three cases go in, a case of exactly the cut length whole.
+func TestFixBrief_Edges(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	f := proposal("f-1", now)
+	f.Status = evals.StatusApproved
+	f.Changes = []evals.Change{{Target: evals.Target{Type: "rule", Path: "/a"}, Text: "x"}, {Target: evals.Target{Type: "rule", Path: "/b"}, Text: "y"}}
+	cases := map[string]evals.Correction{}
+	for i, said := range []string{strings.Repeat("e", briefCaseCut), "two", "three"} {
+		c := corr(string(rune('a'+i))+"s", fixType, evals.KindError, now)
+		c.Said.Text = said
+		cases[c.CaseKey] = c
+		f.Cases = append(f.Cases, c.CaseKey)
+	}
+	brief, err := FixBrief(f, cases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(brief, "2. rule: /a") || !strings.Contains(brief, "3. rule: /b") {
+		t.Errorf("changes not numbered after the main one:\n%s", brief)
+	}
+	if !strings.Contains(brief, "three") || strings.Contains(brief, strings.Repeat("e", briefCaseCut)+"...") || !strings.Contains(brief, strings.Repeat("e", briefCaseCut)) {
+		t.Errorf("three cases, the first whole at exactly the cut:\n%s", brief)
+	}
+}
