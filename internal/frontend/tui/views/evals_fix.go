@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/evals"
@@ -28,7 +29,9 @@ type fixState struct {
 	message string
 	confirm string // the approved fix the owner was warned about revising
 	input   string // "", InputNote or InputApplied
+	inputOn string // the fix an applied input was opened for
 	text    TextInput
+	room    int // the body rows the last drawing showed, for paging
 }
 
 // OpenFixPage opens the selected failure type's fix page; false on a row that is not a failure type (preferences,
@@ -41,7 +44,7 @@ func (v *EvalsView) OpenFixPage() (string, bool) {
 	if p.ID == controller.PatternUntyped || p.ID == controller.PatternPreferences {
 		return "", false
 	}
-	v.level, v.fix = EvalsFix, fixState{typ: p.ID}
+	v.level, v.fix, v.detail = EvalsFix, fixState{typ: p.ID}, 0
 	return p.ID, true
 }
 
@@ -97,10 +100,19 @@ func (v *EvalsView) OpenApproved() bool {
 	return v.fix.page != nil && v.fix.page.Open != nil && v.fix.page.Open.Status == evals.StatusApproved
 }
 
-// StartInput opens a one-line input of the kind given.
+// StartInput opens a one-line input of the kind given; an applied input is bound to the fix open now.
 func (v *EvalsView) StartInput(kind string) {
-	v.fix.input = kind
+	v.fix.input, v.fix.inputOn = kind, v.OpenFixID()
 	v.fix.text.Reset()
+}
+
+// InputFix is the fix the open input was started for.
+func (v *EvalsView) InputFix() string { return v.fix.inputOn }
+
+// PageFix moves the fix page's body a screen down (1) or up (-1): by the rows shown less one, so consecutive screens
+// overlap and no row is skipped.
+func (v *EvalsView) PageFix(dir int) {
+	v.ScrollDetail(dir * max(1, v.fix.room-1))
 }
 
 // Typing says an input is open.
@@ -160,8 +172,13 @@ func (v *EvalsView) fixLines() []string {
 	body := v.fixBody(*p, width)
 	room := len(body)
 	if v.height > 0 {
-		room = max(3, v.height-len(top)-len(bottom))
+		// The input always fits: the header gives way first, down to its title.
+		for len(top) > 1 && v.height-len(top)-len(bottom) < 1 {
+			top = top[:len(top)-1]
+		}
+		room = max(1, v.height-len(top)-len(bottom))
 	}
+	v.fix.room = room
 	off := clamp(v.detail, 0, max(0, len(body)-room))
 	v.detail = off
 	out := append(top, body[off:min(len(body), off+room)]...)
@@ -196,13 +213,11 @@ func (v *EvalsView) fixBody(p controller.FixPage, width int) []string {
 		fresh[n.NoteID] = true
 	}
 	for _, n := range p.Notes {
-		mark := ""
+		head := n.At.Local().Format("Jan 02") + " "
 		if fresh[n.NoteID] {
-			mark = systemWarnStyle.Render("  (new)")
+			head = "(new) " + head // first, so it never pushes a line past the edge
 		}
-		lines := exactLines(n.At.Local().Format("Jan 02")+" "+n.Text, width-2, "  ")
-		lines[len(lines)-1] += mark
-		out = append(out, lines...)
+		out = append(out, exactLines(head+n.Text, width-2, "  ")...)
 	}
 	out = append(out, "", healthTitleStyle.Render("PROPOSAL"))
 	if p.Open == nil {
@@ -229,22 +244,31 @@ func (v *EvalsView) fixBody(p controller.FixPage, width int) []string {
 	return append(out, exactLines(f.Why, width-4, "    ")...)
 }
 
-// exactLines is text as written, for a reader approving it: every line kept with its indentation, each line longer
-// than width wrapped onto the next (never cut), control characters removed, each line under prefix.
+// exactLines is text as written, for a reader approving it: every line kept with its indentation, each line wider
+// than the room wrapped onto the next by the columns its characters take (never cut, never split before a
+// zero-width mark such as an accent), control characters removed, each line under prefix.
 func exactLines(text string, width int, prefix string) []string {
-	width = max(10, width-len(prefix)+2)
+	room := max(10, width-runewidth.StringWidth(prefix)+2)
 	var out []string
 	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-		r := []rune(plainKeepSpaces(line))
-		if len(r) == 0 {
+		line = plainKeepSpaces(line)
+		if line == "" {
 			out = append(out, "")
 			continue
 		}
-		for len(r) > width {
-			out = append(out, prefix+string(r[:width]))
-			r = r[width:]
+		var cur strings.Builder
+		used := 0
+		for _, r := range line {
+			w := runewidth.RuneWidth(r)
+			if w > 0 && used+w > room && used > 0 {
+				out = append(out, prefix+cur.String())
+				cur.Reset()
+				used = 0
+			}
+			cur.WriteRune(r)
+			used += w
 		}
-		out = append(out, prefix+string(r))
+		out = append(out, prefix+cur.String())
 	}
 	return out
 }

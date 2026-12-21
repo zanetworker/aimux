@@ -143,9 +143,9 @@ func (a App) fixKey(k string) (tea.Model, tea.Cmd, bool) {
 	typ, id := v.FixType(), v.OpenFixID()
 	switch k {
 	case "J", "pgdown":
-		v.ScrollDetail(5)
+		v.PageFix(1)
 	case "K", "pgup":
-		v.ScrollDetail(-5)
+		v.PageFix(-1)
 	case "p":
 		expect, withdraw, ok := v.ConfirmPropose()
 		if !ok {
@@ -193,7 +193,7 @@ func (a App) fixInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !done {
 		return a, nil
 	}
-	r, typ, id := a.evalsReader, a.evalsView.FixType(), a.evalsView.OpenFixID()
+	r, typ, id := a.evalsReader, a.evalsView.FixType(), a.evalsView.InputFix()
 	if kind == views.InputNote {
 		add := r.AddNote
 		return a, func() tea.Msg { return evalsFixDoneMsg{"Noted. p revises the proposal with it.", add(typ, text)} }

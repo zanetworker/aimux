@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"context"
 	"path/filepath"
 	"strings"
@@ -357,5 +358,37 @@ func TestEvals_FixPageWithoutProposer(t *testing.T) {
 	h.settle(h.press("p"))
 	if s := h.screen(); !strings.Contains(s, "aimux evals propose") {
 		t.Errorf("no proposer:\n%s", s)
+	}
+}
+
+// On a short terminal, J through the app's key handler pages the fix page without skipping a row.
+func TestEvals_FixPagePagesThroughKeys(t *testing.T) {
+	h := newHarness(t, 100, 16)
+	reader, store := evalsFixture(t)
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, fmt.Sprintf("proposal line %02d", i))
+	}
+	draft := evals.Fix{Schema: evals.FixSchema, FixID: "f-1", Kind: evals.KindPattern, FailureType: "verify_before_concluding",
+		Target: evals.Target{Type: "rule", Path: "/h/.claude/rules/verify.md"}, Text: strings.Join(lines, "\n"),
+		Status: evals.StatusProposed, At: evalsClock().Add(-time.Hour), By: evals.ByPropose, Why: "w", Cases: []string{evals.CaseKey("s1", "2", 0)}}
+	if err := store.AppendFix(draft); err != nil {
+		t.Fatal(err)
+	}
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("f"))
+	seen := map[string]bool{}
+	for range 30 {
+		for _, l := range strings.Split(h.screen(), "\n") {
+			seen[strings.TrimSpace(l)] = true
+		}
+		h.settle(h.press("J"))
+	}
+	for i := range 40 {
+		if l := fmt.Sprintf("proposal line %02d", i); !seen[l] {
+			t.Errorf("J skipped %q", l)
+		}
 	}
 }

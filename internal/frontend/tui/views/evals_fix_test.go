@@ -1,6 +1,7 @@
 package views
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func TestEvalsView_FixPage(t *testing.T) {
 	v := fixView(t, fixPage(openProposal(evals.StatusProposed)))
 	out := strings.Join(strings.Fields(v.View()), " ")
 	for _, want := range []string{"FIX · verify_before_concluding · 4 kept · 39 not reviewed · 13 projects",
-		"PAST FIXES", "skill writing-foundations 30 since", "and 2 more", "NOTES", "every project (new)", "a hook, not a skill",
+		"PAST FIXES", "skill writing-foundations 30 since", "and 2 more", "NOTES", "a hook, not a skill",
 		"PROPOSAL", "proposed · f-1", "hook · /h/.claude/hooks/claims.py", "check each claim for a source", "trigger: Stop",
 		"checks: a claim with no source", "false positives: quotes", "also: rule · /h/.claude/settings.json", "register the hook",
 		"why: it spans 13 projects"} {
@@ -54,8 +55,13 @@ func TestEvalsView_FixPage(t *testing.T) {
 			t.Errorf("missing %q:\n%s", want, v.View())
 		}
 	}
-	if strings.Contains(out, "a hook, not a skill (new)") {
-		t.Error("a carried note is marked new")
+	for _, l := range strings.Split(v.View(), "\n") {
+		switch {
+		case strings.Contains(l, "every project") && !strings.Contains(l, "(new)"):
+			t.Errorf("the note no draft carried is not marked new: %q", l)
+		case strings.Contains(l, "a hook, not a skill") && strings.Contains(l, "(new)"):
+			t.Errorf("a carried note is marked new: %q", l)
+		}
 	}
 	empty := fixView(t, fixPage(nil))
 	if !strings.Contains(empty.View(), "No open proposal. p drafts one") {
@@ -198,5 +204,64 @@ func TestEvalsView_FixPageReadError(t *testing.T) {
 	v.SetFixMessage("Could not read the fixes: disk went away")
 	if out := v.View(); strings.Contains(out, "Reading") || !strings.Contains(out, "disk went away") {
 		t.Errorf("read error:\n%s", out)
+	}
+}
+
+// Wide characters are wrapped by the columns they take: no line passes the screen, and nothing after them is lost.
+func TestEvalsView_FixPageWideCharacters(t *testing.T) {
+	f := openProposal(evals.StatusProposed)
+	f.Target.Path = "/h/" + strings.Repeat("中", 28) + "/END-OF-PATH.md"
+	f.Text = strings.Repeat("文", 28) + "END-OF-TEXT"
+	v := newEvalsTestView(60, 80)
+	v.OpenFixPage()
+	v.SetFixPage(fixPage(f))
+	out := v.View()
+	for _, l := range strings.Split(out, "\n") {
+		if w := lipgloss.Width(l); w > 60 {
+			t.Errorf("a line %d columns wide on a 60-column screen: %q", w, l)
+		}
+	}
+	for _, want := range []string{"END-OF-PATH.md", "END-OF-TEXT"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q was lost:\n%s", want, out)
+		}
+	}
+}
+
+// A page down moves by the rows shown less one, so consecutive screens overlap and no row is skipped; an open input
+// always fits, even on a tiny screen; another fix page starts at the top.
+func TestEvalsView_FixPagePaging(t *testing.T) {
+	f := openProposal(evals.StatusProposed)
+	var text []string
+	for i := range 60 {
+		text = append(text, fmt.Sprintf("proposal line %02d", i))
+	}
+	f.Text = strings.Join(text, "\n")
+	v := newEvalsTestView(80, 9)
+	v.OpenFixPage()
+	v.SetFixPage(fixPage(f))
+	seen := map[string]bool{}
+	for range 40 {
+		for _, l := range strings.Split(v.View(), "\n") {
+			seen[strings.TrimSpace(l)] = true
+		}
+		v.PageFix(1)
+	}
+	for i := range 60 {
+		if l := fmt.Sprintf("proposal line %02d", i); !seen[l] {
+			t.Errorf("paging skipped %q", l)
+		}
+	}
+	tiny := newEvalsTestView(80, 4)
+	tiny.OpenFixPage()
+	tiny.SetFixPage(fixPage(f))
+	tiny.StartInput(InputNote)
+	if out := tiny.View(); !strings.Contains(out, "›") {
+		t.Errorf("the input does not fit a 4-row screen:\n%s", out)
+	}
+	v.Back()
+	v.OpenFixPage()
+	if v.DetailOffset() != 0 {
+		t.Errorf("another fix page opened at offset %d", v.DetailOffset())
 	}
 }
