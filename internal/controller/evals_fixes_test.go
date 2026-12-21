@@ -371,7 +371,7 @@ func TestReadFixPage_Settled(t *testing.T) {
 	if _, err := s.AppendCorrections([]evals.Correction{corr("s1", fixType, evals.KindError, now.Add(-30*24*time.Hour))}); err != nil {
 		t.Fatal(err)
 	}
-	for id, ago := range map[string]time.Duration{"new": 2 * time.Hour, "old": 9 * 24 * time.Hour} {
+	for id, ago := range map[string]time.Duration{"new": 2 * time.Hour, "old": 7 * 24 * time.Hour} { // exactly a week: settled
 		f := proposal(id, now.Add(-ago))
 		f.Status, f.Applied = evals.StatusApplied, &evals.Applied{At: now.Add(-ago), What: "x"}
 		if err := s.AppendFix(f); err != nil {

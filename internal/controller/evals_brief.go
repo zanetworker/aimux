@@ -23,6 +23,13 @@ func FixBrief(f evals.Fix, cases map[string]evals.Correction) (string, error) {
 	if f.Status != evals.StatusApproved {
 		return "", errors.New("only an approved fix has a brief: approve it first")
 	}
+	// A path is a name: cleaning it would name another file than the one approved, so one that needs cleaning is
+	// refused instead.
+	for _, path := range append([]string{f.Target.Path}, changePaths(f.Changes)...) {
+		if briefSafe(path) != path || strings.ContainsAny(path, "\n\t") {
+			return "", fmt.Errorf("target %q holds characters a brief cannot carry; the fix needs a plain path", path)
+		}
+	}
 	f.FixID, f.FailureType, f.Text, f.Why = briefSafe(f.FixID), briefSafe(f.FailureType), briefSafe(f.Text), briefSafe(f.Why)
 	f.Target = evals.Target{Type: briefSafe(f.Target.Type), Path: briefSafe(f.Target.Path)}
 	if f.Hook != nil {
@@ -111,18 +118,25 @@ func FixBriefFor(store evals.Store, fixID string) (string, error) {
 	return FixBrief(f, cases)
 }
 
-// briefSafe is a field of a fix as the brief prints it: its lines kept, tabs made spaces, every other control
+// briefSafe is a field of a fix as the brief prints it: its lines and tabs kept, every other control
 // character (escape sequences, bells, C1 controls) and every byte that is not UTF-8 removed, since the brief is printed to a terminal and copied.
 func briefSafe(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r == '\n':
-			return r
-		case r == '\t':
-			return ' '
+		case r == '\n' || r == '\t':
+			return r // the text's own lines and indentation, as approved
 		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError:
 			return -1 // a control, or a byte that is not UTF-8 (a raw 0x9b is a terminal's CSI)
 		}
 		return r
 	}, s)
+}
+
+// changePaths is the target path of each further change.
+func changePaths(changes []evals.Change) []string {
+	out := make([]string, len(changes))
+	for i, c := range changes {
+		out[i] = c.Target.Path
+	}
+	return out
 }

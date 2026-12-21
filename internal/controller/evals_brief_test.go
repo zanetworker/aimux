@@ -161,3 +161,31 @@ func TestFixBrief_Edges(t *testing.T) {
 		t.Errorf("three cases, the first whole at exactly the cut:\n%s", brief)
 	}
 }
+
+// Review round 2: a target path the brief would have to clean is refused (it would name another file); tabs in text
+// stay tabs; the character filter's edges; no cases, no evidence block.
+func TestFixBrief_Round2(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	f := proposal("f-1", now)
+	f.Status = evals.StatusApproved
+	f.Text = "if x:\n\treturn 1"
+	brief, err := FixBrief(f, nil)
+	if err != nil || !strings.Contains(brief, "\treturn 1") || strings.Contains(brief, "```evidence") {
+		t.Errorf("tabs or an empty evidence block: %q, %v", brief, err)
+	}
+	for _, path := range []string{"/h/a\x1bb.md", "/h/a\u0085b.md"} {
+		g := f
+		g.Target.Path = path
+		if _, err := FixBrief(g, nil); err == nil {
+			t.Errorf("path %q, which the brief would change, was accepted", path)
+		}
+		g = f
+		g.Changes = []evals.Change{{Target: evals.Target{Type: "rule", Path: path}, Text: "x"}}
+		if _, err := FixBrief(g, nil); err == nil {
+			t.Errorf("a further change's path %q was accepted", path)
+		}
+	}
+	if got := briefSafe("a\u0080b\u009fc\u00a0d\x7fe f\x1fg h"); got != "abc\u00a0de fg h" {
+		t.Errorf("briefSafe edges: %q", got)
+	}
+}
