@@ -619,10 +619,11 @@ func TestContract(t *testing.T) {
 	// Every operation and event kind in the contract was exercised; the
 	// /v1/auth operations by TestContract_DeviceLogin, /v1/profiles by
 	// TestContract_Profiles, /v1/route by TestContract_Route, /v1/tools/* by
-	// TestContract_Tools.
+	// TestContract_Tools, /v1/session-context/* by TestContract_SessionContext.
 	var missing []string
 	for path, item := range c.doc.Paths.Map() {
-		if strings.HasPrefix(path, "/v1/auth/") || strings.HasPrefix(path, "/v1/profiles") || strings.HasPrefix(path, "/v1/route") || strings.HasPrefix(path, "/v1/tools") {
+		if strings.HasPrefix(path, "/v1/auth/") || strings.HasPrefix(path, "/v1/profiles") || strings.HasPrefix(path, "/v1/route") || strings.HasPrefix(path, "/v1/tools") ||
+			strings.HasPrefix(path, "/v1/session-context/") {
 			continue
 		}
 		for method, op := range item.Operations() {

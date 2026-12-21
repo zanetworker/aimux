@@ -482,6 +482,9 @@ func (s *Server) build(w *wiring) error {
 	profiles.Install(api, o.Scopes, cfg.RemoteAccess.StepUpLegacy)
 	// Auto: POST /v1/route asks the mode-router decider (nil: always undecided).
 	api.ModeRouter = buildModeRouter(home, cfg.Sessions.APIKey, errOut)
+	// @session: the owner's shared sessions, attachable to a Page question
+	// by local clients with session_context (keyword-only search, no refresh).
+	api.SessionContext = buildSessionContext(home, providers, reader)
 
 	// Open on Mac: only with an iTerm2 driver and terminal input on.
 	api.Handoff = buildHandoff(cfg.RemoteAccess.TerminalInput, drivers, handoffDeps{

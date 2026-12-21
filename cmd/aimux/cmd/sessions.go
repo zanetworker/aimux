@@ -155,6 +155,7 @@ func newSessionsCmd(discover sessionsDiscoverFn, picker sessionsPickerFn, resume
 	cmd.Flags().BoolVar(&live, "live", false, "Only sessions running in a terminal now (^l toggles it in the picker)")
 	cmd.AddCommand(newSessionsStarCmd(discover))
 	cmd.AddCommand(newSessionsIndexCmd())
+	cmd.AddCommand(newSessionsShareCmds(discover, defaultGrants)...)
 	cmd.AddCommand(newSessionsRowsCmd(), newSessionsPreviewCmd(), newSessionsPickerToggleCmd(), newSessionsCopyResumeCmd())
 	return cmd
 }

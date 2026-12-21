@@ -18,6 +18,10 @@ type AskRequest struct {
 	// OriginOnly: the prompt names only the URL's scheme://host[:port]
 	// (a private page asked about without its text).
 	OriginOnly bool
+
+	// Attachment is an owner's session attached to this question (page
+	// engine only); the prompt frames it as untrusted data (attachmentBlock).
+	Attachment *SessionAttachment
 }
 
 // LaneEvent is one thing a lane engine streams back: Type is delta or

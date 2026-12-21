@@ -114,7 +114,7 @@ func startReloadDaemon(t *testing.T, fs *fakeStarter, set ServerSet) *reloadDaem
 	done := make(chan error, 1)
 	opt := DaemonOptions{Status: mon, Reload: &ReloadOptions{Current: copySet(set), Load: src.load, Apply: src.apply}}
 	go func() { done <- Serve(ctx, ln, NewServers(set.Catalog, pool), pool, opt) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() { cancel(); <-done }) //nolint:errcheck // the serve error after cancel is expected
 	return &reloadDaemon{base: "http://" + ln.Addr().String(), port: ln.Addr().(*net.TCPAddr).Port, src: src, fs: fs, pool: pool}
 }
 
@@ -463,7 +463,7 @@ func startServeLike(t *testing.T) (*CatalogUpdater, string, int) {
 	opt := DaemonOptions{Reload: &ReloadOptions{Current: set, Load: load, Apply: func(n ServerSet) { updater.Replace(n.Catalog) }, Changes: updater.Changes()}}
 	servers := NewServers(set.Catalog, pool) // built before any refresh, as serve does
 	go func() { done <- Serve(ctx, ln, servers, pool, opt) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() { cancel(); <-done }) //nolint:errcheck // the serve error after cancel is expected
 	return updater, "http://" + ln.Addr().String(), ln.Addr().(*net.TCPAddr).Port
 }
 
@@ -522,7 +522,7 @@ func TestReload_LogsSkippedCatalogTools(t *testing.T) {
 	done := make(chan error, 1)
 	opt := DaemonOptions{Log: &log, Reload: &ReloadOptions{Current: copySet(set), Load: src.load}}
 	go func() { done <- Serve(ctx, ln, NewServers(set.Catalog, pool), pool, opt) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() { cancel(); <-done }) //nolint:errcheck // the serve error after cancel is expected
 
 	src.change(func(s *ServerSet) {
 		s.Configs["bad"] = ServerConfig{Command: "bad-mcp", Env: map[string]string{"TOKEN": "s3cret"}}

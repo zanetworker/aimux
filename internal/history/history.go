@@ -6,7 +6,9 @@ package history
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1130,4 +1132,26 @@ func (s Session) ResumeDir() string {
 		return s.Cwd
 	}
 	return s.Project
+}
+
+// IsMachinePrompt reports a user-turn text nobody typed (machinePrompt):
+// one of Claude Code's own messages, or only image placeholders.
+func IsMachinePrompt(text string) bool { return machinePrompt(text) }
+
+// ReadMeta is LoadMeta that tells a missing sidecar (an empty Meta, nil)
+// from one that cannot be read or parsed (an error), for callers that must
+// fail closed when visibility is unknown.
+func ReadMeta(sessionFilePath string) (Meta, error) {
+	data, err := os.ReadFile(MetaPath(sessionFilePath)) // #nosec G304
+	if errors.Is(err, fs.ErrNotExist) {
+		return Meta{}, nil
+	}
+	if err != nil {
+		return Meta{}, err
+	}
+	var m Meta
+	if err := json.Unmarshal(data, &m); err != nil {
+		return Meta{}, err
+	}
+	return m, nil
 }

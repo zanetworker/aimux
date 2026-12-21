@@ -190,7 +190,7 @@ func TestProxyStatus_NeverPrintsEnvValues(t *testing.T) {
 	go func() {
 		done <- mcpproxy.Serve(ctx, ln, mcpproxy.NewServers(&mcpproxy.Catalog{}, pool), pool, mcpproxy.DaemonOptions{Status: mon})
 	}()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck // the serve error after cancel is expected
 
 	addr := ln.Addr().String()
 	var all bytes.Buffer

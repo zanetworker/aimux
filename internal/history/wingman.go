@@ -25,8 +25,26 @@ func WingmanRunsDirName() string {
 
 // IsWingmanProjectDir reports whether name, a ~/.claude/projects directory
 // name, is a session dir whose cwd is ~/.aimux/wingman or below it. It
-// compares encoded names, the way Claude encodes a cwd ('/' and '.' to '-').
+// compares encoded names, the way Claude Code encodes a cwd (every
+// character but an ASCII letter or digit to '-'; the older '/' and '.'
+// only encoding is accepted too).
 func IsWingmanProjectDir(name string) bool {
-	base := encodeProjectDir(filepath.Dir(WingmanSessionsDir()))
-	return name == base || strings.HasPrefix(name, base+"-")
+	dir := filepath.Dir(WingmanSessionsDir())
+	for _, base := range []string{claudeDirKey(dir), encodeProjectDir(dir)} {
+		if name == base || strings.HasPrefix(name, base+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+// claudeDirKey is Claude Code's folder name for a cwd
+// (discovery.ProjectDirKey, which history cannot import).
+func claudeDirKey(cwd string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' { // ASCII only: the ranges hold no other rune
+			return r
+		}
+		return '-'
+	}, cwd)
 }

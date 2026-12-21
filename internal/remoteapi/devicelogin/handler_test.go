@@ -83,7 +83,7 @@ func (r *rig) do(method, path string, body any, creds string, headers ...string)
 	case strings.HasPrefix(creds, "Bearer "):
 		req.Header.Set("Authorization", creds)
 	case creds != "":
-		req.AddCookie(&http.Cookie{Name: cookieName, Value: creds})
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: creds}) //nolint:gosec // G124: a request cookie in a test; Secure and HttpOnly apply to Set-Cookie
 	}
 	for _, h := range headers {
 		k, v, _ := strings.Cut(h, ": ")

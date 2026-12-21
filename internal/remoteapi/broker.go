@@ -204,6 +204,16 @@ type TurnOptions struct {
 	// Page is the page the turn was asked from, handed to the engine as
 	// profilerun.WithPage; nil for none.
 	Page *profilerun.AskRequest
+	// Attachment is an owner's session attached to the question (checked
+	// and extracted by the API), handed to the engine as
+	// profilerun.WithAttachment. It is never in the turn's text, so the
+	// turn log (turn_started) holds the question only.
+	Attachment *profilerun.SessionAttachment
+	// Admitted, if set, runs once the broker has admitted the turn (not a
+	// retry of an earlier key, session not busy) and before the engine
+	// gets it; an error refuses the turn. The API records an attachment's
+	// conversation flag there.
+	Admitted func() error
 }
 
 // StartWith is Start with the turn's options.
@@ -239,6 +249,12 @@ func (b *Broker) StartWith(session, text, key string, opt TurnOptions) (string, 
 		b.mu.Unlock()
 		return "", acprun.ErrBusy
 	}
+	if opt.Admitted != nil {
+		if err := opt.Admitted(); err != nil {
+			b.mu.Unlock()
+			return "", err
+		}
+	}
 	turn := newID()
 	ctx, cancel := context.WithCancel(context.Background())
 	if opt.Model != "" {
@@ -258,6 +274,9 @@ func (b *Broker) StartWith(session, text, key string, opt TurnOptions) (string, 
 	}
 	if opt.Page != nil {
 		ctx = profilerun.WithPage(ctx, opt.Page)
+	}
+	if opt.Attachment != nil {
+		ctx = profilerun.WithAttachment(ctx, opt.Attachment)
 	}
 	links := &turnLinks{}
 	ctx = profilerun.WithTurnLinks(ctx, links.set)

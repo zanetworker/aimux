@@ -401,8 +401,7 @@ func (p *profileWiring) adopt(errOut io.Writer) {
 		}
 		p.sandbox.Adopt(id, m, nil) // the store keeps no page
 		if !m.Started && !m.Hidden {
-			m.Hidden = true
-			if err := p.store.Put(id, m); err != nil {
+			if err := p.store.SetHidden(id); err != nil { // Hidden only: never a stale whole Meta
 				_, _ = fmt.Fprintf(errOut, "profile session %s: hide the session that never started: %v\n", id, err)
 			}
 		}

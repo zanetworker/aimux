@@ -22,7 +22,7 @@ type Turn struct {
 	OutputLines []string
 	TokensIn    int64
 	TokensOut   int64
-	CostUSD     float64 // calculated from tokens + model
+	CostUSD     float64       // calculated from tokens + model
 	Model       string        // model used for this turn
 	PromptID    string        // Claude Code prompt.id; used to join session-file replies
 	Subagent    subagent.Info // subagent identity (empty for main thread)
@@ -31,6 +31,14 @@ type Turn struct {
 	// assistant messages joined by a blank line); empty when the provider
 	// does not record it, in which case OutputLines is the reply.
 	OutputText string
+
+	// UserText is the user's input as written (indentation and blank
+	// lines kept); empty when the provider does not record it.
+	UserText string
+	// OutputRaw is the reply's text blocks as written, joined by a blank
+	// line (OutputText trims each); empty when the provider does not
+	// record it.
+	OutputRaw string
 }
 
 // Duration returns the wall-clock duration of this turn.

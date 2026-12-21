@@ -66,7 +66,7 @@ func startInstallDaemon(t *testing.T, fx *installFX) *installDaemon {
 	go func() {
 		done <- Serve(ctx, ln, NewServers(served, pool), pool, DaemonOptions{Status: mon, Reload: reload})
 	}()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() { cancel(); <-done }) //nolint:errcheck // the serve error after cancel is expected
 
 	fx.lc.loaded = true // the launchd agent runs this daemon
 	fx.in.Port = port

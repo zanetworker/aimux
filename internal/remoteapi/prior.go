@@ -74,6 +74,9 @@ func (a *API) pagePrior(ctx context.Context, client, prof string, req newSession
 		if err != nil {
 			continue // no transcript yet, or unreadable: nothing to carry
 		}
+		if a.withheld(id) {
+			continue
+		}
 		for _, t := range d.Turns {
 			turns = append(turns, pageTurn{Turn: t, profile: m.Profile})
 		}
@@ -169,4 +172,17 @@ func reachesWeb(m profile.Manifest) bool {
 		return false
 	}
 	return m.Network.Default == "allow" || slices.Contains(m.Network.Allow, "web")
+}
+
+// withheld reports whether a page conversation must not be carried to
+// another mode, read after its history was. Only a session this build
+// tracked from its start (Meta.AttachTracked: it marks Attached before
+// every attachment turn) that never had one attached may carry; its
+// record is read again here, so a turn marked while the history was read
+// is seen. A store that cannot be read, a record that is gone, an older
+// build's session (whatever its transcript shows), an attached one or one
+// hidden since it was listed is withheld.
+func (a *API) withheld(id string) bool {
+	m, ok, err := a.ProfileSessions.Lookup(id)
+	return err != nil || !ok || !m.AttachTracked || m.Attached || m.Hidden
 }

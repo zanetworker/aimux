@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zanetworker/aimux/internal/filelock"
 	"github.com/zanetworker/aimux/internal/runcheck"
 )
 
@@ -38,6 +39,16 @@ type Meta struct {
 	// Run is a research-with-work session's stage state (run engine);
 	// nil for every other session and for files from before runs.
 	Run *RunState `json:",omitempty"`
+	// Attached: a turn of this conversation was asked with one of the
+	// owner's sessions attached (set before that turn starts). The
+	// conversation keeps that context, so none of its turns is ever
+	// carried to another mode, however long it grows.
+	Attached bool `json:",omitempty"`
+	// AttachTracked: the session was recorded by a build that marks
+	// Attached before every attachment turn, so a false Attached can be
+	// trusted. A session without it (an older build's) is never carried
+	// to another mode.
+	AttachTracked bool `json:",omitempty"`
 }
 
 // Run stages, in order; a run ends in StageDone or StageFailed.
@@ -84,14 +95,51 @@ func (s *Store) Put(session string, m Meta) error {
 	if session == "" {
 		return errors.New("profile session: empty session id")
 	}
+	return s.update(func(all map[string]Meta) error {
+		all[session] = m
+		return nil
+	})
+}
+
+// update runs one read-modify-write of the store file under an exclusive
+// lock on a sibling lock file (held across processes: two remote serves
+// may share the file), reading the file afresh under it, so no writer
+// saves over another's change. save replaces the file atomically.
+func (s *Store) update(change func(all map[string]Meta) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		return fmt.Errorf("profile sessions: %w", err)
+	}
+	unlock, err := filelock.Lock(s.Path + ".lock")
+	if err != nil {
+		return fmt.Errorf("profile sessions: %w", err)
+	}
+	defer unlock()
 	all, err := s.load()
 	if err != nil {
 		return err
 	}
-	all[session] = m
+	if err := change(all); err != nil {
+		return err
+	}
 	return s.save(all)
+}
+
+// updateMeta changes one recorded session's Meta under update; a session
+// not in the store is an error. change reports whether it changed
+// anything (nothing is written otherwise).
+func (s *Store) updateMeta(session string, change func(m *Meta) bool) error {
+	return s.update(func(all map[string]Meta) error {
+		m, ok := all[session]
+		if !ok {
+			return fmt.Errorf("profile session %s is not recorded", session)
+		}
+		if change(&m) {
+			all[session] = m
+		}
+		return nil
+	})
 }
 
 // Get returns session's Meta; ok is false for a session started without a
@@ -99,6 +147,12 @@ func (s *Store) Put(session string, m Meta) error {
 func (s *Store) Get(session string) (Meta, bool) {
 	m, ok, err := s.lookup(session)
 	return m, ok && err == nil
+}
+
+// Lookup is Get that fails on an unreadable file and says whether the
+// session is recorded.
+func (s *Store) Lookup(session string) (Meta, bool, error) {
+	return s.lookup(session)
 }
 
 // lookup is Get that tells an unreadable file apart from a missing session.
@@ -207,38 +261,42 @@ func (s *Store) All() (map[string]Meta, error) {
 // MarkStarted records that session's first turn started (Meta.Started),
 // keeping the rest of its Meta. A session not in the store is an error.
 func (s *Store) MarkStarted(session string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	all, err := s.load()
-	if err != nil {
-		return err
-	}
-	m, ok := all[session]
-	if !ok {
-		return fmt.Errorf("profile session %s is not recorded", session)
-	}
-	if m.Started {
-		return nil
-	}
-	m.Started = true
-	all[session] = m
-	return s.save(all)
+	return s.updateMeta(session, func(m *Meta) bool {
+		if m.Started {
+			return false
+		}
+		m.Started = true
+		return true
+	})
+}
+
+// SetHidden records that the owner hid session (Meta.Hidden), changing
+// nothing else of its Meta. A session not in the store is an error.
+func (s *Store) SetHidden(session string) error {
+	return s.updateMeta(session, func(m *Meta) bool {
+		m.Hidden = true
+		return true
+	})
+}
+
+// MarkAttached records that a turn of session is asked with an attached
+// session (Meta.Attached), keeping the rest of its Meta. A session not in
+// the store is an error.
+func (s *Store) MarkAttached(session string) error {
+	return s.updateMeta(session, func(m *Meta) bool {
+		if m.Attached {
+			return false
+		}
+		m.Attached = true
+		return true
+	})
 }
 
 // SetRun records session's run state, keeping the rest of its Meta. A
 // session not in the store is an error.
 func (s *Store) SetRun(session string, r RunState) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	all, err := s.load()
-	if err != nil {
-		return err
-	}
-	m, ok := all[session]
-	if !ok {
-		return fmt.Errorf("profile session %s is not recorded", session)
-	}
-	m.Run = &r
-	all[session] = m
-	return s.save(all)
+	return s.updateMeta(session, func(m *Meta) bool {
+		m.Run = &r
+		return true
+	})
 }

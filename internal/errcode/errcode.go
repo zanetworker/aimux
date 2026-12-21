@@ -21,6 +21,13 @@ const (
 	RunWriterFailed       = "run_writer_failed"        // research-with-work: writing the answer failed
 	ServerPortInUse       = "server_port_in_use"       // a managed server's port is taken by a process aimux did not start
 	ServerCrashLoop       = "server_crash_loop"        // a managed server crashed 5 times in 5 minutes and is not restarted
+	// A question with a session attached (sessioncontext).
+	AttachmentNotAllowed = "attachment_not_allowed" // this client may not attach sessions
+	AttachmentMode       = "attachment_mode"        // a session can only be attached in Page
+	AttachmentExpired    = "attachment_expired"     // the reference is unknown, expired or another client's
+	AttachmentNotShared  = "attachment_not_shared"  // the session is no longer shared or eligible
+	AttachmentBlocked    = "attachment_blocked"     // its context holds what looks like a credential, or the scan failed
+	AttachmentFailed     = "attachment_failed"      // its context could not be read
 )
 
 var messages = map[string]string{
@@ -37,6 +44,12 @@ var messages = map[string]string{
 	RunWriterFailed:       "Writing the answer failed after the lookups: try again",
 	ServerPortInUse:       "A server's port is in use by a process aimux did not start: check aimux servers status",
 	ServerCrashLoop:       "A server keeps crashing and is no longer restarted: check aimux servers status, then aimux servers restart",
+	AttachmentNotAllowed:  "This client may not attach sessions",
+	AttachmentMode:        "A question with a session attached runs in Page only: switch to Page or remove the session",
+	AttachmentExpired:     "The session reference expired: pick the session again",
+	AttachmentNotShared:   "That session is no longer shared: share it with aimux sessions share, or pick another",
+	AttachmentBlocked:     "That session's recent turns look like they hold a credential, so nothing was sent: pick another session",
+	AttachmentFailed:      "That session's context could not be read: pick another session",
 }
 
 // Message is code's message for a person; "" for an unknown code.

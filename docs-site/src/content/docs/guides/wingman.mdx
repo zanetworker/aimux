@@ -60,6 +60,17 @@ aimux tools review
 
 Add a notes folder with `aimux tools add notes --folder ~/notes`, then approve `notes:readonly`. After `aimux servers migrate`, add sources in `servers.yaml` and `tool-sets.yaml` instead (see [Servers](/guides/servers/)).
 
+## Bring in an earlier session
+
+Ask about what an earlier Claude Code session found or decided. Share its project once, and the panel's `@session` picker lists that project's sessions (the panel needs a Wingman build with the picker):
+
+```bash
+aimux sessions share --project aimux
+aimux sessions shared
+```
+
+aimux builds a short context from the session on your Mac, up to three exchanges from its latest turns without tool output, leaving out any exchange that contains code, refuses it if it looks like it holds a credential, and answers in Page: no tools, no web. `aimux sessions unshare --project aimux` stops it.
+
 ## Check it works
 
 ```bash

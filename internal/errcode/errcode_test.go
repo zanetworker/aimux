@@ -38,7 +38,8 @@ func TestOf_UncodedAndNil(t *testing.T) {
 
 // Every code has a message for a person, and no unknown code gets one.
 func TestMessage_EveryCode(t *testing.T) {
-	for _, c := range []string{ToolGatewayNotRunning, GatewayBackendDown, ImageInvalid, ProfileUnavailable, SandboxGatewayDown, SandboxReplaced, ConversationLost, ServerPortInUse, ServerCrashLoop} {
+	for _, c := range []string{ToolGatewayNotRunning, GatewayBackendDown, ImageInvalid, ProfileUnavailable, SandboxGatewayDown, SandboxReplaced, ConversationLost, ServerPortInUse, ServerCrashLoop,
+		AttachmentNotAllowed, AttachmentMode, AttachmentExpired, AttachmentNotShared, AttachmentBlocked, AttachmentFailed} {
 		if Message(c) == "" {
 			t.Errorf("%s has no message", c)
 		}

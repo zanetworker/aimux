@@ -134,7 +134,7 @@ func startStatusDaemon(t *testing.T, start Starter, servers []string) statusDaem
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, ln, NewServers(cat, pool), pool, DaemonOptions{Status: mon}) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() { cancel(); <-done }) //nolint:errcheck // the serve error after cancel is expected
 	base := "http://" + ln.Addr().String()
 	return statusDaemon{base: base, pool: pool, mon: mon, mcp: base + "/mcp/slack"}
 }
@@ -688,7 +688,7 @@ func TestServe_StatusReportsWhichServersHaveAnEndpoint(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, ln, NewServers(cat, pool), pool, DaemonOptions{Status: mon}) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck // the serve error after cancel is expected
 
 	resp, err := http.Get("http://" + ln.Addr().String() + "/status")
 	if err != nil {

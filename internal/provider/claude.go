@@ -862,6 +862,7 @@ func (c *Claude) ParseTraceTail(filePath string, n int) ([]trace.Turn, error) {
 type claudeContentBlock struct {
 	blockType     string
 	text          string
+	raw           string // a text block as written (text is trimmed)
 	toolName      string
 	toolSnippet   string
 	toolInput     string
@@ -1067,11 +1068,13 @@ func (e *claudeJSONLEntry) parseClaudeAssistant(raw map[string]json.RawMessage) 
 		switch blockType {
 		case "text":
 			text, _ := block["text"].(string)
+			raw := text
 			text = strings.TrimSpace(text)
 			if text != "" {
 				e.blocks = append(e.blocks, claudeContentBlock{
 					blockType: "text",
 					text:      text,
+					raw:       raw,
 				})
 			}
 		case "tool_use":
@@ -1200,6 +1203,7 @@ func parseClaudeJSONL(data string) []trace.Turn {
 				current = &trace.Turn{
 					Number:    turnNum,
 					Timestamp: e.timestamp,
+					UserText:  e.textContent,
 				}
 				for _, line := range strings.Split(e.textContent, "\n") {
 					trimmed := strings.TrimSpace(line)
@@ -1256,6 +1260,10 @@ func parseClaudeJSONL(data string) []trace.Turn {
 						current.OutputText += "\n\n"
 					}
 					current.OutputText += block.text
+					if current.OutputRaw != "" {
+						current.OutputRaw += "\n\n"
+					}
+					current.OutputRaw += block.raw
 					for _, line := range strings.Split(block.text, "\n") {
 						trimmed := strings.TrimRight(line, " \t\r")
 						if strings.TrimSpace(trimmed) != "" {

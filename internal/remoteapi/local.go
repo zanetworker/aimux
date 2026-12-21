@@ -313,13 +313,14 @@ func turnOf(t trace.Turn) Turn {
 	user := strings.Join(t.UserLines, "\n")
 	question := profilerun.QuestionOf(user)
 	return Turn{
-		Number:   t.Number,
-		Time:     t.Timestamp,
-		User:     history.Shorten(question, maxTextLen),
-		Reply:    shortenLines(replyOf(t), maxTextLen),
-		Tools:    tools,
-		Image:    profilerun.ImageOf(user),
-		question: question,
+		Number:     t.Number,
+		Time:       t.Timestamp,
+		User:       history.Shorten(question, maxTextLen),
+		Reply:      shortenLines(replyOf(t), maxTextLen),
+		Tools:      tools,
+		Image:      profilerun.ImageOf(user),
+		Attachment: profilerun.AttachmentOf(user),
+		question:   question,
 	}
 }
 

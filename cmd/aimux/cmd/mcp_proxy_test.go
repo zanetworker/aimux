@@ -205,7 +205,7 @@ func TestProxyRefreshCmd_InterruptClosesStartedServers(t *testing.T) {
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	select {
-	case <-exited:
+	case <-exited: //nolint:errcheck // only the exit matters here, not its status
 	case <-time.After(10 * time.Second):
 		_ = cmd.Process.Kill()
 		t.Fatal("refresh did not exit after the interrupt")

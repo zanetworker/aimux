@@ -51,8 +51,10 @@ func TestStore_File0600(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v, want 0600", fi.Mode().Perm())
 	}
+	// Only the file and its lock file (kept on purpose: every process
+	// locks the same file) remain; no temp file is left behind.
 	entries, _ := os.ReadDir(filepath.Dir(s.Path))
-	if len(entries) != 1 {
+	if len(entries) != 2 || entries[0].Name() != "profiles.json" || entries[1].Name() != "profiles.json.lock" {
 		t.Fatalf("temp files left behind: %v", entries)
 	}
 	// A corrupt file is an error on Put, never silently overwritten.

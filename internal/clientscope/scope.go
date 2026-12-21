@@ -48,6 +48,10 @@ type Client struct {
 	// /v1/tools/approve), each time after a step-up of one of StepUpKinds.
 	// On by default only for wingman (with mac-confirm).
 	ToolsApprove bool `yaml:"tools_approve"`
+	// SessionContext lets a local client attach the owner's shared
+	// sessions to a question (GET /v1/session-context/catalog, attachment
+	// on a question). On by default only for wingman; never for device.
+	SessionContext bool `yaml:"session_context"`
 }
 
 // DefaultPath is where the scopes file lives.
@@ -68,8 +72,9 @@ func Defaults() Scopes {
 			TurnsPerMinute: 20,
 			// Approving a changed tool from the panel needs the person at
 			// the Mac to click Approve in aimux's dialog each time.
-			ToolsApprove: true,
-			StepUpKinds:  []string{StepUpMacConfirm},
+			ToolsApprove:   true,
+			StepUpKinds:    []string{StepUpMacConfirm},
+			SessionContext: true,
 		},
 		"device": {
 			Profiles:    append(append([]string(nil), base...), "coding"),
@@ -109,6 +114,7 @@ type fileClient struct {
 	TurnsPerMinute *int     `yaml:"turns_per_minute"`
 	StepUpKinds    []string `yaml:"step_up_kinds"`
 	ToolsApprove   *bool    `yaml:"tools_approve"`
+	SessionContext *bool    `yaml:"session_context"`
 }
 
 // Load reads path. A missing file yields Defaults(). A file entry overrides only
@@ -160,6 +166,9 @@ func Load(path string) (Scopes, error) {
 		if f.ToolsApprove != nil {
 			c.ToolsApprove = *f.ToolsApprove
 		}
+		if f.SessionContext != nil {
+			c.SessionContext = *f.SessionContext
+		}
 		out.Clients[name] = c
 	}
 	return out, nil
@@ -208,6 +217,9 @@ func (f fileClient) validate(name string) error {
 	}
 	if name == deviceClient && f.StepUpKinds != nil && len(f.StepUpKinds) == 0 {
 		return fmt.Errorf("client %q: step_up_kinds must not be empty", name)
+	}
+	if name == deviceClient && f.SessionContext != nil && *f.SessionContext {
+		return fmt.Errorf("client %q: session_context is for local clients only", name)
 	}
 	// The dialog appears on the Mac: a remote device's request would be
 	// approved by whoever is at the Mac, not by the person on the device.

@@ -61,10 +61,11 @@ func newPriorRig(t *testing.T) *priorRig {
 }
 
 // seed records a session of client on url (with page text, so a request
-// without page text starts a new one) and its history.
+// without page text starts a new one) and its history, as this build
+// records it (AttachTracked).
 func (pr *priorRig) seed(id, client, prof, instance, url string, turns ...Turn) {
 	pr.t.Helper()
-	m := profilerun.Meta{Profile: prof, Client: client, Instance: instance, URL: url, Created: priorT0, WithPage: true}
+	m := profilerun.Meta{Profile: prof, Client: client, Instance: instance, URL: url, Created: priorT0, WithPage: true, AttachTracked: true}
 	if err := pr.store.Put(id, m); err != nil {
 		pr.t.Fatal(err)
 	}

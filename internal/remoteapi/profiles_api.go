@@ -171,6 +171,10 @@ type newSessionRequest struct {
 
 	// Image, with Profile, is one image pasted into the question (checkImage).
 	Image *imageInput `json:"image"`
+
+	// Attachment, with a page profile, is one of the owner's shared
+	// sessions attached to the question (checkAttachment).
+	Attachment *attachmentRequest `json:"attachment"`
 }
 
 // imageInput is an image attached to a question: its mime type and its
@@ -307,7 +311,7 @@ func (a *API) newProfileSession(w http.ResponseWriter, r *http.Request, req newS
 	if !checkPrior(w, req.Prior) {
 		return
 	}
-	if !checkImage(w, req.Image) {
+	if !checkImage(w, req.Image) || !checkAttachment(w, req.Attachment) {
 		return
 	}
 	all, ok := a.loadProfiles(w)
@@ -342,9 +346,23 @@ func (a *API) newProfileSession(w http.ResponseWriter, r *http.Request, req newS
 		writeError(w, http.StatusNotFound, "not_supported", errors.New("starting profile sessions is not available"))
 		return
 	}
+	if req.Attachment != nil && !a.attachmentAllowed(w, r, m.Runs) {
+		return
+	}
 	done, ok := a.reserveTurn(w, client)
 	if !ok {
 		return
+	}
+	// The attachment is resolved and extracted before any session starts:
+	// a refusal leaves nothing behind.
+	var att *profilerun.SessionAttachment
+	if req.Attachment != nil {
+		var err error
+		if att, err = a.attach(r.Context(), client, req.Attachment); err != nil {
+			done(false)
+			a.writeProfileFailure(w, req.Profile, err)
+			return
+		}
 	}
 	var earlier []profilerun.Exchange
 	if req.Prior == nil { // absent: aimux picks it (and a run profile's earlier answers); an explicit [] stays empty
@@ -360,13 +378,15 @@ func (a *API) newProfileSession(w http.ResponseWriter, r *http.Request, req newS
 	if req.URL != "" {
 		page = &profilerun.AskRequest{URL: req.URL, Title: req.Title, Page: req.PageText, OriginOnly: req.OriginOnly}
 	}
-	turn, err := a.Broker.StartWith(id, req.Text, req.Key, TurnOptions{Model: req.Model, Prior: req.Prior, Earlier: earlier, Image: req.Image.image(), Caller: client, Page: page})
+	turn, err := a.Broker.StartWith(id, req.Text, req.Key, TurnOptions{Model: req.Model, Prior: req.Prior, Earlier: earlier, Image: req.Image.image(), Caller: client, Page: page, Attachment: att, Admitted: a.markAttachedFor(id, att)})
 	done(err == nil)
 	if err != nil {
 		a.writeProfileFailure(w, req.Profile, err)
 		return
 	}
-	a.routeFeedback(client, m.Name, req.Routed)
+	if att == nil { // a turn with an attachment skips the router and leaves no decision feedback
+		a.routeFeedback(client, m.Name, req.Routed)
+	}
 	writeJSON(w, http.StatusAccepted, a.accepted(id, turn))
 }
 
@@ -426,7 +446,8 @@ func (a *API) profileSession(ctx context.Context, client string, m profile.Manif
 // startProfileSession makes a new engine session and records it; one the
 // store cannot record is cancelled.
 func (a *API) startProfileSession(ctx context.Context, client string, m profile.Manifest, req newSessionRequest) (string, error) {
-	meta := profilerun.Meta{Profile: m.Name, Digest: m.Digest(), Client: client, Instance: req.Instance, URL: req.URL, Title: req.Title, Created: a.now(), WithPage: req.PageText != "", OriginOnly: req.OriginOnly}
+	meta := profilerun.Meta{Profile: m.Name, Digest: m.Digest(), Client: client, Instance: req.Instance, URL: req.URL, Title: req.Title, Created: a.now(), WithPage: req.PageText != "", OriginOnly: req.OriginOnly,
+		AttachTracked: true} // this build marks Attached before every attachment turn
 	id, err := a.NewProfileSession(ctx, meta, req.PageText)
 	if err != nil {
 		return "", err
@@ -687,7 +708,9 @@ func (a *API) hideProfileSession(w http.ResponseWriter, r *http.Request, req met
 		return true
 	}
 	m.Hidden = true
-	if err := a.ProfileSessions.Put(id, m); err != nil {
+	// Only Hidden is written, under the store's lock: writing the whole
+	// Meta read above back could undo a flag set since (Attached).
+	if err := a.ProfileSessions.SetHidden(id); err != nil {
 		a.logf("hide profile session %s: %v", id, err)
 		writeError(w, http.StatusInternalServerError, "internal", errors.New("the session could not be hidden on the Mac"))
 		return true
@@ -745,6 +768,9 @@ var openToConfined = map[string]bool{
 	"GET /v1/tools/{set}/diff": true, "POST /v1/tools/approve": true,
 	"GET /v1/sessions": true, "POST /v1/sessions": true,
 	"POST /v1/route": true, "POST /v1/route/label": true,
+	// Checked in the handler against the socket's client and its
+	// session_context capability.
+	"GET /v1/session-context/catalog": true,
 }
 
 // ownSessionRoutes are the session routes a confined client may use on

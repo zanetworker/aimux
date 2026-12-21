@@ -30,6 +30,7 @@ import (
 	"github.com/zanetworker/aimux/internal/push"
 	"github.com/zanetworker/aimux/internal/remoteapi/chatqueue"
 	"github.com/zanetworker/aimux/internal/remoteapi/devicelogin"
+	"github.com/zanetworker/aimux/internal/sessioncontext"
 	"github.com/zanetworker/aimux/internal/sessionstate"
 	"github.com/zanetworker/aimux/internal/terminput"
 	"github.com/zanetworker/aimux/internal/toolgateway"
@@ -262,9 +263,14 @@ type API struct {
 	// answers every question undecided (source unavailable), so the client
 	// asks the person instead.
 	ModeRouter *decide.Decider
+	// SessionContext, if set, serves the session catalog and attachments
+	// on questions, for local clients whose scope has session_context; nil
+	// answers 403 attachment_not_allowed.
+	SessionContext *sessioncontext.Service
 
-	limits     limiter      // per-client sessions and turns (clientscope limits)
-	routeCalls routeLimiter // per-client /v1/route calls
+	limits       limiter      // per-client sessions and turns (clientscope limits)
+	routeCalls   routeLimiter // per-client /v1/route calls
+	catalogCalls routeLimiter // per-client session catalog calls
 
 	createMu sync.Mutex         // guards created and flights; never held across a creation
 	created  map[string]string  // client key -> new session id
@@ -322,6 +328,7 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/sessions", a.audited(devicelogin.ActionNewSession, false, a.newSession))
 	mux.HandleFunc("GET /v1/search", a.search)
 	mux.HandleFunc("GET /v1/projects", a.projects)
+	mux.HandleFunc("GET /v1/session-context/catalog", a.sessionCatalog)
 	mux.HandleFunc("GET /v1/profiles", a.listProfiles)
 	mux.HandleFunc("GET /v1/profiles/{name}", a.getProfile)
 	mux.HandleFunc("GET /v1/tools", a.listTools)
@@ -444,6 +451,12 @@ var codedStatus = map[string]int{
 	errcode.SandboxReplaced:       http.StatusConflict,
 	errcode.ConversationLost:      http.StatusConflict,
 	errcode.ImageInvalid:          http.StatusBadRequest,
+	errcode.AttachmentNotAllowed:  http.StatusForbidden,
+	errcode.AttachmentMode:        http.StatusBadRequest,
+	errcode.AttachmentExpired:     http.StatusGone,
+	errcode.AttachmentNotShared:   http.StatusForbidden,
+	errcode.AttachmentBlocked:     http.StatusUnprocessableEntity,
+	errcode.AttachmentFailed:      http.StatusConflict,
 }
 
 // publicError is what an error body says of err: a coded error's message
@@ -730,7 +743,7 @@ func (a *API) newSession(w http.ResponseWriter, r *http.Request) {
 		a.newProfileSession(w, r, req)
 		return
 	}
-	if req.Image != nil || req.Prior != nil {
+	if req.Image != nil || req.Prior != nil || req.Attachment != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", errNeedProfile)
 		return
 	}
@@ -786,8 +799,8 @@ func (a *API) accepted(session, turn string) TurnAccepted {
 		Events: fmt.Sprintf("/v1/sessions/%s/events?after=%d", session, after)}
 }
 
-// errNeedProfile refuses an image or prior outside a profile session.
-var errNeedProfile = errors.New("image and prior need a profile session (POST /v1/sessions with profile)")
+// errNeedProfile refuses an image, prior or attachment outside a profile session.
+var errNeedProfile = errors.New("image, prior and attachment need a profile session (POST /v1/sessions with profile)")
 
 // errNotAProject refuses a new session outside the recent project folders.
 var errNotAProject = errors.New("cwd must be one of the recent projects from /v1/projects")
@@ -814,6 +827,8 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		// Image and Prior are only read to be refused (errNeedProfile).
 		Image *imageInput `json:"image"`
 		Prior []string    `json:"prior"`
+		// Attachment: a shared session, on the client's own page session only.
+		Attachment *attachmentRequest `json:"attachment"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Errorf("body must be JSON with a text field: %w", err))
@@ -828,6 +843,9 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Image != nil || req.Prior != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", errNeedProfile)
+		return
+	}
+	if !checkAttachment(w, req.Attachment) {
 		return
 	}
 	session := r.PathValue("id")
@@ -849,6 +867,24 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	opt := TurnOptions{Model: req.Model, Caller: client}
+	if req.Attachment != nil {
+		if m, found := a.profileMeta(session); found && m.Client != client {
+			done(false)
+			writeError(w, http.StatusNotFound, "not_found", errNotFound) // another client's session, as confinement answers
+			return
+		}
+		if !a.attachmentAllowed(w, r, a.sessionRuns(session)) {
+			done(false)
+			return
+		}
+		att, err := a.attach(r.Context(), client, req.Attachment)
+		if err != nil {
+			done(false)
+			a.writeProfileFailure(w, "page", err)
+			return
+		}
+		opt.Attachment, opt.Admitted = att, a.markAttachedFor(session, att)
+	}
 	if profiled { // a run profile keeps no conversation: carry the page's, as POST /v1/sessions does
 		if m, found := a.ProfileSessions.Get(session); found && !a.keepsContext(m.Profile) {
 			if m.URL == "" { // no page to group by: the session's own turns

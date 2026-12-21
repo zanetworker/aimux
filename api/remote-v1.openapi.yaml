@@ -108,7 +108,8 @@ info:
     URLs). Local clients other than `cli` reach only health, the contract,
     the profiles, the tool sets (`GET /v1/tools`; the diff and approve
     routes also need `tools_approve`, and approve a step-up, `mac-confirm`
-    for a local client), the session list, new sessions, `POST /v1/route`, `POST /v1/route/label` and, for the sessions
+    for a local client), the session list, new sessions, `POST /v1/route`, `POST /v1/route/label`,
+    `GET /v1/session-context/catalog` (which also needs `session_context`) and, for the sessions
     they started, the detail, events, messages, cancel and meta (any
     other session is `404 not_found`); every other route, describe and
     the queue routes included, is `403 forbidden_for_client`. A follow-up message counts
@@ -260,6 +261,8 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Limit" }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -409,6 +412,8 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Limit" }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -976,6 +981,37 @@ paths:
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/session-context/catalog:
+    get:
+      summary: List the owner's shared sessions to attach to a question (@session)
+      description: >
+        The sessions the owner shared with `aimux sessions share` (a project's
+        local Claude Code sessions, or single sessions; never hidden, automated,
+        subagent, archived or other machines' sessions), newest first, each
+        under an opaque `ref` valid for 5 minutes and only for the client that
+        listed it. Entries carry a label (a written title, never the first
+        prompt), the project's alias and the last activity: never a path, a
+        session id or a snippet. For a local client whose scope has
+        `session_context` (on for wingman), checked against the client its
+        socket names; any other caller gets `403 attachment_not_allowed`.
+        Rate limited to 30 calls a minute per client (`429 client_limit`).
+        `q` ranks the shared sessions by keyword only, on the index as the
+        background refresh left it: no embedding call, no index refresh.
+      operationId: sessionCatalog
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Keywords to find among the shared sessions." }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, default: 20 }, description: "At most 50 are returned; larger values give 50." }
+      responses:
+        "200":
+          description: The shared sessions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionCatalog" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Limit" }
+        "500": { $ref: "#/components/responses/Error" }
+
   /v1/route:
     post:
       summary: Pick the mode a question needs (Auto)
@@ -1281,6 +1317,12 @@ components:
             - pins_busy                # 503: POST /v1/tools/approve: another approval held the pins lock for 5 s; try again
             - confirm_pending          # 503: POST /v1/tools/approve: an approval is already waiting in the dialog on the Mac; answer it, then try again
             - pin_stale                # 409: POST /v1/tools/approve: a tool's live definition is not the one the client showed (or is not listed); nothing approved
+            - attachment_not_allowed   # 403: the caller may not attach sessions (not a local client with session_context)
+            - attachment_mode          # 400: a session can only be attached to a question in a page profile (runs acp); web, workspace and both refuse it
+            - attachment_expired       # 410: the attachment ref is unknown, expired (5 minutes), another client's, or from before a restart; list the catalog again
+            - attachment_not_shared    # 403: the session is no longer shared or no longer eligible (hidden, moved)
+            - attachment_blocked       # 422: the session's context holds what looks like a credential (the message names the kind), or the secret scan failed (the message says so); it never repeats the value
+            - attachment_failed        # 409: the session's context could not be read, or it has no completed exchange
 
     Health:
       type: object
@@ -1510,6 +1552,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/TurnTool" }
         image: { type: boolean, description: "Present and true when the question was asked with an attached image (POST /v1/sessions image); absent otherwise. The image itself is never in history." }
+        attachment: { type: boolean, description: "Present and true when the question was asked with a session attached (attachment); absent otherwise. The attached context is never in history, and such a turn, and every turn of a conversation that had one, is never carried to another mode as prior or earlier answers." }
         links:
           type: array
           items: { type: string }
@@ -1716,6 +1759,7 @@ components:
         text: { type: string, minLength: 1 }
         key: { type: string, description: "Idempotency key for retries." }
         model: { type: string, enum: [sonnet, opus], description: "This turn's model in a profile session; omitted keeps the profile's default. Any other value is 400 bad_request." }
+        attachment: { $ref: "#/components/schemas/Attachment" }
 
     TerminalMessageRequest:
       type: object
@@ -1882,7 +1926,7 @@ components:
         pageText: { type: string, description: "With profile: the page's text for a new session, at most 512 KiB (else 413 page_too_large). Ignored when the session continues, except by a sandbox session that lost its transcript in both the sandbox and the archive: it starts the conversation again under the same id with this page and sends an aimux_notice saying so (which can come alongside a held-tools aimux_notice)." }
         model: { type: string, enum: [sonnet, opus], description: "With profile: this turn's model; omitted keeps the profile's default. Any other value is 400 bad_request." }
         instance: { type: string, pattern: "^[A-Za-z0-9-]{1,64}$", description: "With profile: the caller's instance (Wingman's per-browser-profile id), recorded on the session, so two browsers on one page keep separate conversations. Omitted continues only sessions started without one. Not matching the pattern is 400 bad_request." }
-        prior: { type: array, maxItems: 5, items: { type: string, maxLength: 2000 }, description: "Only with profile (without one, or on POST /v1/sessions/{id}/messages, it is 400 bad_request): the page's earlier questions asked in another mode (Auto or a mode change), oldest first, questions only and never answers. The turn's prompt lists them before the question as untrusted context. At most 5 of at most 2000 characters each (else 400 bad_request). Default when absent (or null): aimux computes it. The page conversation is every session of the same client and instance on the same url (any profile, with or without page text, not hidden); when its most recent answered turn (one that ended with assistant text, complete or partial) ran in another profile than this request, or this request's profile is a run profile (research-with-work, which keeps no conversation between turns), prior is that conversation's questions as stored in session history (each line trimmed, blank lines dropped), oldest first, distinct in that form (first kept), without this question (compared in the same form), the last 5, each cut to 2000 characters; otherwise it is empty. For a profile that reaches the web on its own (network allow web, or default allow; not a run profile), or when its reach cannot be read, prior is empty: an earlier question from any mode may hold something asked where private sources were in reach, and the research-with-work pipeline's outbound check is the only path from private context to the web. With the computed prior, a run profile's follow-up also gets the conversation's answered turns as questions with their answers (oldest first, the last 5, each question cut to 2000 characters and each answer to at most 4000 of the characters history keeps; POST /v1/sessions/{id}/messages to such a session gets the same), seen only by its workspace and writing stages, never by its web stage, and counted as private by the query check. An explicit prior, including [], overrides the default and carries no answers." }
+        prior: { type: array, maxItems: 5, items: { type: string, maxLength: 2000 }, description: "Only with profile (without one, or on POST /v1/sessions/{id}/messages, it is 400 bad_request): the page's earlier questions asked in another mode (Auto or a mode change), oldest first, questions only and never answers. The turn's prompt lists them before the question as untrusted context. At most 5 of at most 2000 characters each (else 400 bad_request). Default when absent (or null): aimux computes it. The page conversation is every session of the same client and instance on the same url (any profile, with or without page text, not hidden); when its most recent answered turn (one that ended with assistant text, complete or partial) ran in another profile than this request, or this request's profile is a run profile (research-with-work, which keeps no conversation between turns), prior is that conversation's questions as stored in session history (each line trimmed, blank lines dropped), oldest first, distinct in that form (first kept), without this question (compared in the same form), the last 5, each cut to 2000 characters; otherwise it is empty. A session of the conversation that had a session attached (recorded on the session when the attachment turn is admitted) is left out whole, every turn of it, so none of its questions or answers is ever carried to another mode; so is a session recorded by an earlier aimux build (older conversations are not carried to other modes), and one whose record cannot be read or is gone. For a profile that reaches the web on its own (network allow web, or default allow; not a run profile), or when its reach cannot be read, prior is empty: an earlier question from any mode may hold something asked where private sources were in reach, and the research-with-work pipeline's outbound check is the only path from private context to the web. With the computed prior, a run profile's follow-up also gets the conversation's answered turns as questions with their answers (oldest first, the last 5, each question cut to 2000 characters and each answer to at most 4000 of the characters history keeps; POST /v1/sessions/{id}/messages to such a session gets the same), seen only by its workspace and writing stages, never by its web stage, and counted as private by the query check. An explicit prior, including [], overrides the default and carries no answers." }
         originOnly: { type: boolean, description: "With profile: a sandbox session's first prompt names only the URL's scheme://host[:port], while the session is still kept and continued under the full url. Requests with and without it never continue each other's session. Wingman sets it for Research on a private page without its text." }
         routed:
           type: object
@@ -1902,6 +1946,59 @@ components:
           properties:
             mimeType: { type: string, enum: [image/png, image/jpeg, image/webp, image/gif] }
             data: { type: string, maxLength: 1572864, description: "The image bytes in standard base64." }
+        attachment: { $ref: "#/components/schemas/Attachment" }
+
+    Attachment:
+      type: object
+      additionalProperties: false
+      required: [type, ref]
+      description: >
+        One of the owner's shared sessions attached to the question, by its
+        catalog ref (GET /v1/session-context/catalog), separate from the
+        question text. Only a local client with session_context
+        (403 attachment_not_allowed), and only with a page profile, or on
+        POST /v1/sessions/{id}/messages to the client's own page session
+        (else 400 attachment_mode, before anything starts). aimux resolves
+        the ref again when used (410 attachment_expired, 403
+        attachment_not_shared) and extracts the session's context on the
+        Mac: its last 3 completed user and assistant exchanges (no recap:
+        summaries can carry code or a secret cut in half), 2,500 tokens and 12 KiB in
+        all, without tool calls or results, shell commands, diffs, file
+        contents, reasoning, images or system messages. Exchanges containing
+        code (a ``` or ~~~ anywhere, or a tab or a run of 4 spaces anywhere
+        in a line, so also in lists and quotes) are left out whole, shown as
+        "[exchange with code omitted]". Only the session's last 6 turns are
+        considered: the up to 3 exchanges without code among them are
+        attached, and when none is left the attachment is 409
+        attachment_failed. A
+        secret scan runs before it is cut and after it is put together; a
+        hit or a scan failure is 422 attachment_blocked. The page model gets
+        it in its own block framed as untrusted data, the question last.
+        Such a turn skips the router (routed is not recorded), is not
+        indexed, archived or auto-named, and is never carried to another
+        mode. Events and history show only the question.
+      properties:
+        type: { type: string, enum: [session] }
+        ref: { type: string, pattern: "^[A-Za-z0-9_-]{1,80}$" }
+
+    SessionCatalog:
+      type: object
+      additionalProperties: false
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/SessionCatalogEntry" }
+
+    SessionCatalogEntry:
+      type: object
+      additionalProperties: false
+      required: [ref, label, project, time]
+      properties:
+        ref: { type: string, description: "Opaque; valid 5 minutes, for the client that listed it only." }
+        label: { type: string, description: "The session's written title (the owner's, /rename, aimux's or Claude Code's), at most 80 bytes, or \"Untitled session\"; never its first prompt." }
+        project: { type: string, description: "The shared project's alias (a single shared session: its folder's name)." }
+        time: { type: string, format: date-time, description: "The session's last activity." }
 
     RouteRequest:
       type: object

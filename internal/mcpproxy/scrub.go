@@ -90,3 +90,26 @@ func secretEnv(environ []string) map[string]string {
 // mixed runs) in text from outside the proxy, which knows no configured
 // values to hide.
 func ScrubTokens(s string) string { return (&scrubber{}).scrub(s) }
+
+// ContainsTokenShape reports whether s holds a well-known API key or token
+// shape (tokenShapes). Unlike ScrubTokens it ignores long mixed runs, which
+// commit hashes and ids also match: a caller that blocks on a hit
+// (sessioncontext) needs high confidence.
+func ContainsTokenShape(s string) bool {
+	for _, re := range tokenShapes {
+		if re.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// SecretEnvValues is the values secretEnv picks from environ, so other
+// packages can look for the secrets this process holds.
+func SecretEnvValues(environ []string) []string {
+	var out []string
+	for _, v := range secretEnv(environ) {
+		out = append(out, v)
+	}
+	return out
+}

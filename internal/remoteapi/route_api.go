@@ -75,7 +75,7 @@ func (a *API) route(w http.ResponseWriter, r *http.Request) {
 	client := a.clientOf(r)
 	// An override never reaches the model, so it costs nothing and is not counted.
 	if !override {
-		if wait, ok := a.routeCalls.admit(client, a.now()); !ok {
+		if wait, ok := a.routeCalls.admit(client, a.now(), routesPerMinute); !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 			writeError(w, http.StatusTooManyRequests, "client_limit", errRouteLimit)
 			return
@@ -241,14 +241,15 @@ func noteRoute(w http.ResponseWriter, r *http.Request, ra routeAudit) {
 	}
 }
 
-// routeLimiter counts each client's /v1/route calls in the last minute.
+// routeLimiter counts each client's calls of one route in the last minute
+// (/v1/route, the session catalog).
 type routeLimiter struct {
 	mu    sync.Mutex
 	calls map[string][]time.Time // oldest first
 }
 
 // admit counts one call of client at now, or says how long to wait.
-func (l *routeLimiter) admit(client string, now time.Time) (wait time.Duration, ok bool) {
+func (l *routeLimiter) admit(client string, now time.Time, perMinute int) (wait time.Duration, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.calls == nil {
@@ -258,7 +259,7 @@ func (l *routeLimiter) admit(client string, now time.Time) (wait time.Duration, 
 	for len(recent) > 0 && now.Sub(recent[0]) >= time.Minute {
 		recent = recent[1:]
 	}
-	if len(recent) >= routesPerMinute {
+	if len(recent) >= perMinute {
 		l.calls[client] = recent
 		return recent[0].Add(time.Minute).Sub(now), false
 	}

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/zanetworker/aimux/internal/acprun"
+	"github.com/zanetworker/aimux/internal/errcode"
 )
 
 // Engine runs the sessions of one kind of profile (Manifest.Runs).
@@ -81,6 +82,12 @@ func (r *Router) Send(ctx context.Context, session, text string, onEvent func(ac
 	if err != nil {
 		return "", err
 	}
+	if AttachmentFrom(ctx) != nil {
+		// An attached session reaches only the tool-free page engine.
+		if runs, rerr := r.runsOf(m, profiled); rerr != nil || runs != "acp" {
+			return "", errcode.Wrap(errcode.AttachmentMode, fmt.Errorf("session %s does not run in page", session))
+		}
+	}
 	if !profiled {
 		return r.Fallback(ctx, session, text, onEvent)
 	}
@@ -90,6 +97,14 @@ func (r *Router) Send(ctx context.Context, session, text string, onEvent func(ac
 		}
 	}
 	return e.Send(ctx, session, text, onEvent)
+}
+
+// runsOf is a profiled session's Manifest.Runs; "" for a session without Meta.
+func (r *Router) runsOf(m Meta, profiled bool) (string, error) {
+	if !profiled || r.Runs == nil {
+		return "", nil
+	}
+	return r.Runs(m.Profile)
 }
 
 // Cancel stops session's turn.
