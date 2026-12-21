@@ -51,6 +51,9 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	smokeEvals := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	if err := smokeEvals.AddFailureType(evals.FailureType{ID: "verify_before_concluding", Description: "d"}); err != nil {
+		t.Fatal(err)
+	}
 	s := NewServer(0)
 	// Keep /focus off the real process table and osascript: report no pane.
 	s.SetFocuser(controller.Focuser{
@@ -89,6 +92,9 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		},
 		PatternCorrections: func(_ context.Context, id string, w time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
 			return controller.PatternCorrections(smokeEvals, id, w, time.Now())
+		},
+		FixPage: func(_ context.Context, typ string) (controller.FixPage, error) {
+			return controller.ReadFixPage(smokeEvals, typ, time.Now())
 		},
 	})
 	s.SetController(controller.New(cfg))
@@ -147,6 +153,7 @@ func TestAPISmoke_AllEndpoints(t *testing.T) {
 		"/api/evals/corrections",
 		"/api/evals/corrections?type=untyped&since=all",
 		"/api/evals/patterns",
+		"/api/evals/fixes?type=verify_before_concluding",
 		"/api/evals/patterns?since=all",
 		"/api/system/overview",
 		"/api/actions",

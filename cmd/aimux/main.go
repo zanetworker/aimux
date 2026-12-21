@@ -426,6 +426,7 @@ func createWebServer(port int) *web.Server {
 		Corrections:        cmd.CorrectionsReader(home),
 		Patterns:           cmd.PatternsReader(home),
 		PatternCorrections: cmd.PatternCorrectionsReader(home),
+		FixPage:            cmd.FixPageReader(home),
 		System:             cmd.SystemReader(home, version, cwd),
 		Actions:            cmd.ActionRunners(home, version),
 		LedgerDir:          filepath.Join(home, ".aimux", "ledger"),

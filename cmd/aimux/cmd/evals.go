@@ -596,6 +596,15 @@ func PatternCorrectionsReader(home string) func(context.Context, string, time.Du
 	}
 }
 
+// FixPageReader reads a failure type's fix page for the dashboard, as aimux evals fixes does.
+func FixPageReader(home string) func(context.Context, string) (controller.FixPage, error) {
+	return func(ctx context.Context, typ string) (controller.FixPage, error) {
+		return evalsAside(ctx, home, "the fixes", func(store evals.Store) (controller.FixPage, error) {
+			return controller.ReadFixPage(store, typ, time.Now())
+		})
+	}
+}
+
 func newEvalsSortCmd() *cobra.Command {
 	var model string
 	var limit, batch int

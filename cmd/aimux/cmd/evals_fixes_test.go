@@ -150,3 +150,13 @@ func TestSetupRoots(t *testing.T) {
 		t.Errorf("roots %v lack ~/.claude", roots)
 	}
 }
+
+// The brief command is registered under evals fix.
+func TestEvalsFixBriefRegistered(t *testing.T) {
+	for _, c := range newEvalsFixCmd().Commands() {
+		if c.Name() == "brief" {
+			return
+		}
+	}
+	t.Error("aimux evals fix brief is not registered")
+}

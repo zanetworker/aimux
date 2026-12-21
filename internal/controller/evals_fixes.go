@@ -19,6 +19,7 @@ type PastFix struct {
 	TargetType string    `json:"target_type"`
 	Path       string    `json:"path"`
 	Since      int       `json:"since"`
+	Settled    bool      `json:"settled"` // a week or more since it took effect (fixSettles)
 }
 
 // FixPage is what the owner sees about one failure type's fixes: how many corrections it has (kept and not yet
@@ -37,6 +38,9 @@ type FixPage struct {
 	Unreadable int          `json:"unreadable"`
 	Now        time.Time    `json:"now"`
 }
+
+// ErrNotAFailureType is returned for a type that is neither in aimux's list nor carried by any correction.
+var ErrNotAFailureType = errors.New("is not a failure type")
 
 // ErrFixNotOpen is returned for a status change on a fix that is no longer open (applied, dropped or superseded).
 var ErrFixNotOpen = errors.New("the fix is not open")
@@ -94,7 +98,7 @@ func ReadFixPage(store evals.Store, failureType string, now time.Time) (FixPage,
 		return FixPage{}, err
 	}
 	if !knownType(store, rows, failureType) {
-		return FixPage{}, fmt.Errorf("%q is not a failure type", failureType)
+		return FixPage{}, fmt.Errorf("%q %w", failureType, ErrNotAFailureType)
 	}
 	fixes, fixProblems, err := store.Fixes()
 	if err != nil {
@@ -134,7 +138,7 @@ func ReadFixPage(store evals.Store, failureType string, now time.Time) (FixPage,
 				since++
 			}
 		}
-		page.Past = append(page.Past, PastFix{At: at, TargetType: f.Target.Type, Path: f.Target.Path, Since: since})
+		page.Past = append(page.Past, PastFix{At: at, TargetType: f.Target.Type, Path: f.Target.Path, Since: since, Settled: now.Sub(at) >= fixSettles})
 	}
 	sort.Slice(page.Past, func(i, j int) bool { return page.Past[i].At.After(page.Past[j].At) })
 	carried := map[string]bool{}
@@ -178,7 +182,7 @@ func AddNote(store evals.Store, failureType, text string, now time.Time) (evals.
 		return evals.Note{}, err
 	}
 	if !knownType(store, rows, failureType) {
-		return evals.Note{}, fmt.Errorf("%q is not a failure type", failureType)
+		return evals.Note{}, fmt.Errorf("%q %w", failureType, ErrNotAFailureType)
 	}
 	n := evals.Note{Schema: evals.NoteSchema, NoteID: newID("n-"), FailureType: failureType, Text: text, At: now, By: "owner"}
 	if err := store.AppendNote(n); err != nil {

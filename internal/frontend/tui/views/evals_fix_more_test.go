@@ -117,11 +117,27 @@ func TestEvalsView_FixPageColours(t *testing.T) {
 	if !strings.Contains(out, healthFailStyle.Render("3 since")) || !strings.Contains(out, systemWarnStyle.Render(evals.StatusProposed)) {
 		t.Errorf("red since or amber proposed missing:\n%q", out)
 	}
-	page.Past[0].Since = 0
+	page.Past[0].Since, page.Past[0].Settled = 0, true // a week or more old
 	page.Open = openProposal(evals.StatusApproved)
 	v.SetFixPage(page)
 	out = v.View()
 	if !strings.Contains(out, healthOKStyle.Render("0 since")) || !strings.Contains(out, healthOKStyle.Render(evals.StatusApproved)) {
 		t.Errorf("green since or green approved missing:\n%q", out)
+	}
+}
+
+// A past fix younger than a week with nothing since is neither green nor red on the fix page.
+func TestEvalsView_FixPageUnsettledNeutral(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(prev)
+	page := fixPage(nil)
+	page.Past = []controller.PastFix{{At: evalsNow, TargetType: "skill", Path: "/s/SKILL.md", Since: 0, Settled: false}}
+	v := newEvalsTestView(100, 0)
+	v.OpenFixPage()
+	v.SetFixPage(page)
+	out := v.View()
+	if strings.Contains(out, healthOKStyle.Render("0 since")) || strings.Contains(out, healthFailStyle.Render("0 since")) || !strings.Contains(out, "0 since") {
+		t.Errorf("an unsettled fix is coloured or missing:\n%q", out)
 	}
 }

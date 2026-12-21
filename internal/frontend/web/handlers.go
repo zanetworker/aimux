@@ -1506,6 +1506,29 @@ func (s *Server) handleEvalsPatterns(w http.ResponseWriter, r *http.Request) {
 	writeMachine(w, r, "the patterns", read)
 }
 
+// handleEvalsFixes serves a failure type's fix page: controller.ReadFixPage, what `aimux evals fixes <type> --json`
+// prints. Query: type (required). Read only: proposing, notes and approval stay in the CLI and the TUI for now.
+func (s *Server) handleEvalsFixes(w http.ResponseWriter, r *http.Request) {
+	typ := r.URL.Query().Get("type")
+	var read func(context.Context) (controller.FixPage, error)
+	if s.machine.FixPage != nil {
+		if typ == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "say which failure type: ?type=<id>"})
+			return
+		}
+		read = func(ctx context.Context) (controller.FixPage, error) {
+			page, err := s.machine.FixPage(ctx, typ)
+			if errors.Is(err, controller.ErrNotAFailureType) {
+				return page, notFound{err}
+			}
+			return page, err
+		}
+	}
+	writeMachine(w, r, "the fixes", read)
+}
+
 // handleSystemOverview serves the System tab's first screen: controller.SystemOverview over one reading of the
 // machine, the same reading and the same answer as the TUI's System view.
 func (s *Server) handleSystemOverview(w http.ResponseWriter, r *http.Request) {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"github.com/zanetworker/aimux/internal/clipboard"
 	"regexp"
 	"time"
 
@@ -32,6 +33,9 @@ type EvalsReader struct {
 	// Propose drafts with the open fix the owner was shown ("" for none) and whether they agreed to withdraw an
 	// approval.
 	Propose func(ctx context.Context, failureType, expect string, withdraw bool) (controller.ProposeResult, error)
+	// Brief is an approved fix's brief for the session that applies it; Copy puts text on the clipboard.
+	Brief func(fixID string) (string, error)
+	Copy  func(text string) error
 }
 
 // EvalsReaderOver is the reader of one store, on the given clock (time.Now for the owner's).
@@ -42,6 +46,8 @@ func EvalsReaderOver(store evals.Store, now func() time.Time) EvalsReader {
 			return controller.Patterns(store, w, now())
 		},
 		FixPage: func(t string) (controller.FixPage, error) { return controller.ReadFixPage(store, t, now()) },
+		Brief:   func(id string) (string, error) { return controller.FixBriefFor(store, id) },
+		Copy:    clipboard.Copy,
 		AddNote: func(t, text string) error { _, err := controller.AddNote(store, t, text, now()); return err },
 		SetStatus: func(id, status string, applied *evals.Applied, commit *string) error {
 			t := now()
@@ -161,6 +167,19 @@ func (a App) fixKey(k string) (tea.Model, tea.Cmd, bool) {
 		return a, func() tea.Msg {
 			res, err := propose(context.Background(), typ, expect, withdraw)
 			return evalsProposedMsg{typ, res, err}
+		}, true
+	case "c":
+		if !v.OpenApproved() {
+			v.SetFixMessage("Approve the proposal (y) before copying its brief.")
+			return a, nil, true
+		}
+		brief, cp := r.Brief, r.Copy
+		return a, func() tea.Msg {
+			text, err := brief(id)
+			if err == nil {
+				err = cp(text)
+			}
+			return evalsFixDoneMsg{"Brief copied: paste it into a session in the repository that holds the target.", err}
 		}, true
 	case "n":
 		v.StartInput(views.InputNote)

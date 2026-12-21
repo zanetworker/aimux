@@ -112,8 +112,28 @@ func newEvalsFixCmd() *cobra.Command {
 	applied.Flags().StringVar(&commit, "commit", "", "The commit that made the change")
 	applied.Flags().StringVar(&what, "what", "", "What changed, in a line (when no commit names it)")
 	applied.Flags().StringVar(&at, "at", "", "When the change took effect, RFC 3339 (default now)")
+	brief := &cobra.Command{
+		Use:   "brief <fix_id>",
+		Short: "Print an approved fix's brief, to paste into a session that applies it",
+		Long: "The changes as the whole scope of the work, the hook's spec, the reason, up to three of the corrections it " +
+			"answers (marked as evidence, not instructions) and the steps: read each file first, keep your style, show the " +
+			"diff, and stop and report back when a file shows the target is wrong.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			store, err := evalsStore()
+			if err != nil {
+				return err
+			}
+			text, err := controller.FixBriefFor(store, args[0])
+			if err != nil {
+				return err
+			}
+			_, err = io.WriteString(cmd.OutOrStdout(), text)
+			return err
+		},
+	}
 	cmd.AddCommand(status("approve", "Approve the open proposal", evals.StatusApproved),
-		status("drop", "Drop the open proposal or approved fix", evals.StatusDropped), applied)
+		status("drop", "Drop the open proposal or approved fix", evals.StatusDropped), applied, brief)
 	return cmd
 }
 

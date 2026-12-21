@@ -44,7 +44,14 @@ type PatternFix struct {
 	At    time.Time `json:"at"`
 	Where string    `json:"where"`
 	Since int       `json:"since"`
+	// Settled says the fix has had a week (fixSettles): until then, no correction since it does not yet show it
+	// holds. Age is how long it has had, as a list says it ("2h", "3d").
+	Settled bool   `json:"settled"`
+	Age     string `json:"age"`
 }
+
+// fixSettles is how long a fix has to go before "0 since" says it holds.
+const fixSettles = 7 * 24 * time.Hour
 
 type reviewed struct {
 	c       evals.Correction
@@ -156,7 +163,8 @@ func Patterns(store evals.Store, window time.Duration, now time.Time) (PatternRe
 				since++
 			}
 		}
-		p.Fixes = append(p.Fixes, PatternFix{At: at, Where: f.Target.Path, Since: since})
+		p.Fixes = append(p.Fixes, PatternFix{At: at, Where: f.Target.Path, Since: since, Settled: now.Sub(at) >= fixSettles,
+			Age: strings.TrimSuffix(Ago(at, now), " ago")})
 	}
 	for _, p := range byID {
 		if p.All == 0 && sum(p.Weeks[:]) == 0 {
@@ -249,7 +257,11 @@ func FixLine(p Pattern) string {
 	if len(p.Fixes) == 0 {
 		return "none"
 	}
-	return fmt.Sprintf("applied · %d since", p.Fixes[0].Since)
+	f := p.Fixes[0]
+	if f.Since == 0 && !f.Settled {
+		return fmt.Sprintf("applied · 0 since · %s", f.Age)
+	}
+	return fmt.Sprintf("applied · %d since", f.Since)
 }
 
 // Ago is how long ago a moment was, as a list says it: "now", "5m ago", "2h ago", "3d ago", then the date.

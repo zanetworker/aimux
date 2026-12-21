@@ -59,7 +59,7 @@ func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
 			"until they are repaired", reviewProblems)
 	}
 	if !knownType(o.Store, rows, o.Type) {
-		return ProposeResult{}, fmt.Errorf("%q is not a failure type", o.Type)
+		return ProposeResult{}, fmt.Errorf("%q %w", o.Type, ErrNotAFailureType)
 	}
 	fixes, unreadable, err := o.Store.FixHistory()
 	if err != nil {

@@ -363,3 +363,23 @@ func TestProjectCount(t *testing.T) {
 		}
 	}
 }
+
+// The fix page's past fixes say whether each has settled, as the FIX column does.
+func TestReadFixPage_Settled(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{corr("s1", fixType, evals.KindError, now.Add(-30*24*time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	for id, ago := range map[string]time.Duration{"new": 2 * time.Hour, "old": 7 * 24 * time.Hour} { // exactly a week: settled
+		f := proposal(id, now.Add(-ago))
+		f.Status, f.Applied = evals.StatusApplied, &evals.Applied{At: now.Add(-ago), What: "x"}
+		if err := s.AppendFix(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := ReadFixPage(s, fixType, now)
+	if err != nil || len(page.Past) != 2 || page.Past[0].Settled || !page.Past[1].Settled {
+		t.Errorf("past %+v, err %v; want the newer unsettled and the older settled", page.Past, err)
+	}
+}

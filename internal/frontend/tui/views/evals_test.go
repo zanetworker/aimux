@@ -294,7 +294,7 @@ func TestEvalsView_Colours(t *testing.T) {
 	mixed := NewEvalsView()
 	mixed.SetSize(120, 30)
 	mixed.SetPatterns(controller.PatternReport{Total: 2, Patterns: []controller.Pattern{
-		{ID: "holding", Label: "holding", All: 1, Fixes: []controller.PatternFix{{Since: 0}}},
+		{ID: "holding", Label: "holding", All: 1, Fixes: []controller.PatternFix{{Since: 0, Settled: true}}},
 		{ID: "unfixed", Label: "unfixed", All: 1},
 		{ID: "quiet", Label: "quiet", All: 0}}})
 	out = mixed.View()
@@ -531,5 +531,20 @@ func TestEvalsView_PickerHoldsItsCorrection(t *testing.T) {
 	v.SetCorrections(controller.CorrectionList{Items: items[1:]}, nil) // its correction is gone
 	if v.Picking() {
 		t.Error("the picker stayed open on another correction")
+	}
+}
+
+// A new fix with nothing since is drawn neutral, not green: it has not held long enough to say.
+func TestEvalsView_NewFixNeutral(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(prev)
+	v := NewEvalsView()
+	v.SetSize(120, 30)
+	v.SetPatterns(controller.PatternReport{Total: 1, Patterns: []controller.Pattern{{ID: "fresh", Label: "fresh", All: 1,
+		Fixes: []controller.PatternFix{{Since: 0, Settled: false, Age: "2h"}}}}})
+	out := v.View()
+	if strings.Contains(out, healthOKStyle.Render("applied · 0 since · 2h")) || !strings.Contains(out, "applied · 0 since · 2h") {
+		t.Errorf("a new fix is green or missing:\n%q", out)
 	}
 }

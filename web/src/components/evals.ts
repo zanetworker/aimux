@@ -28,10 +28,35 @@ export function weekStrip(weeks: number[]): string {
 
 // fixLine is the FIX column: "-" for the rows that are not a failure type, "none" without an applied fix, else the
 // latest fix and how many corrections came after it (recurrence, not proof).
-export function fixLine(p: { id: string; fixes: { since: number }[] | null }): string {
+export function fixLine(p: { id: string; fixes: { since: number; settled?: boolean; age?: string }[] | null }): string {
   if (p.id === 'preferences' || p.id === 'untyped') return '-';
   if (!p.fixes || p.fixes.length === 0) return 'none';
-  return `applied · ${p.fixes[0].since} since`;
+  const f = p.fixes[0];
+  // A fix younger than a week with nothing since has not yet shown it holds: it says how long it has had.
+  if (f.since === 0 && f.settled === false) return `applied · 0 since · ${f.age ?? ''}`;
+  return `applied · ${f.since} since`;
+}
+
+// ProposalDoc is an open fix as /api/evals/fixes serves it.
+export interface ProposalDoc {
+  fix_id: string;
+  status: string;
+  target: { type: string; path: string };
+  text: string;
+  hook?: { trigger: string; condition: string; false_positives: string } | null;
+  changes?: { target: { type: string; path: string }; text: string }[] | null;
+  why?: string;
+}
+
+// proposalLines is everything approving a fix covers, one entry per part, its text as written (the page keeps line
+// breaks): status and id, target, text, the hook's spec, every further change, and why.
+export function proposalLines(f: ProposalDoc | null | undefined): string[] {
+  if (!f) return [];
+  const out = [`${f.status} · ${f.fix_id}`, `${f.target.type} · ${f.target.path}`, f.text];
+  if (f.hook) out.push(`trigger: ${f.hook.trigger}`, `checks: ${f.hook.condition}`, `false positives: ${f.hook.false_positives}`);
+  for (const c of f.changes ?? []) out.push(`also: ${c.target.type} · ${c.target.path}`, c.text);
+  if (f.why) out.push(`why: ${f.why}`);
+  return out;
 }
 
 // saidText is the owner's words as a list shows them: a paste wrapper becomes "[pasted]" before its text.
@@ -57,4 +82,17 @@ export function lastSeen(iso: string | undefined, at: number): string {
   const t = iso ? Date.parse(iso) : NaN;
   if (!Number.isFinite(t) || new Date(t).getUTCFullYear() < 2) return '-';
   return ago(iso, at);
+}
+
+// FixPageDoc is a failure type's fix page as /api/evals/fixes serves it.
+export interface FixPageDoc {
+  type: string;
+  kept: number;
+  unreviewed: number;
+  projects: number;
+  past: { at: string; target_type: string; path: string; since: number }[] | null;
+  notes: { note_id: string; text: string; at: string }[] | null;
+  uncarried: { note_id: string }[] | null;
+  open?: ProposalDoc | null;
+  unreadable?: number;
 }
