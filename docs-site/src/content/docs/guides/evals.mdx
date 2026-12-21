@@ -141,7 +141,8 @@ from, and a hook must name its trigger, the condition it checks and its expected
 checked before anything is written: a known kind of target, a path inside your setup (`~/.claude` and the folders
 your plugins install from), a reason, and cases from the examples. It becomes the type's open proposal, replacing
 the open draft; the model may instead decline when the evidence is thin, and then nothing is written. To revise,
-write a note and propose again.
+write a note and propose again. In the TUI, `f` on a failure type opens the same page, with `p` to propose or revise,
+`n` for a note, `y` and `x` to approve or drop, and `A` to mark applied.
 Notes and fixes are kept in `notes.jsonl` and `fixes.jsonl` beside the corrections, one line per change.
 
 ## What it costs

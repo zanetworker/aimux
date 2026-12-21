@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"context"
+	"regexp"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -22,6 +24,14 @@ type EvalsReader struct {
 	// Context reads a correction's context from its transcript; nil when this build cannot open transcripts, and
 	// a correction is then read on its stored excerpts.
 	Context func(c evals.Correction) controller.CorrectionContext
+	// The fix page: its reading, a note, a status change, and a proposal (nil when this build cannot reach the model
+	// proxy; aimux evals propose drafts one in a terminal).
+	FixPage   func(failureType string) (controller.FixPage, error)
+	AddNote   func(failureType, text string) error
+	SetStatus func(fixID, status string, applied *evals.Applied, commit *string) error
+	// Propose drafts with the open fix the owner was shown ("" for none) and whether they agreed to withdraw an
+	// approval.
+	Propose func(ctx context.Context, failureType, expect string, withdraw bool) (controller.ProposeResult, error)
 }
 
 // EvalsReaderOver is the reader of one store, on the given clock (time.Now for the owner's).
@@ -30,6 +40,15 @@ func EvalsReaderOver(store evals.Store, now func() time.Time) EvalsReader {
 		Now: now,
 		Patterns: func(w time.Duration) (controller.PatternReport, error) {
 			return controller.Patterns(store, w, now())
+		},
+		FixPage: func(t string) (controller.FixPage, error) { return controller.ReadFixPage(store, t, now()) },
+		AddNote: func(t, text string) error { _, err := controller.AddNote(store, t, text, now()); return err },
+		SetStatus: func(id, status string, applied *evals.Applied, commit *string) error {
+			t := now()
+			if applied != nil && applied.At.IsZero() {
+				applied.At = t // took effect now, on the reader's clock
+			}
+			return controller.SetFixStatus(store, id, status, applied, commit, t)
 		},
 		Corrections: func(id string, w time.Duration) (controller.CorrectionList, map[string]evals.Review, error) {
 			return controller.PatternCorrections(store, id, w, now())
@@ -92,6 +111,109 @@ type evalsReviewedMsg struct {
 	err     error
 	decided string // the correction being read when the decision was made, or ""
 }
+
+type evalsFixPageMsg struct {
+	page controller.FixPage
+	err  error
+}
+
+type evalsFixDoneMsg struct {
+	message string
+	err     error
+}
+
+type evalsProposedMsg struct {
+	typ string
+	res controller.ProposeResult
+	err error
+}
+
+// readFixPage reads the open fix page off the UI thread.
+func (a App) readFixPage() tea.Cmd {
+	if a.evalsReader == nil || a.evalsReader.FixPage == nil {
+		return nil
+	}
+	read, typ := a.evalsReader.FixPage, a.evalsView.FixType()
+	return func() tea.Msg { page, err := read(typ); return evalsFixPageMsg{page, err} }
+}
+
+// fixKey handles a key on the fix page.
+func (a App) fixKey(k string) (tea.Model, tea.Cmd, bool) {
+	v, r := a.evalsView, a.evalsReader
+	typ, id := v.FixType(), v.OpenFixID()
+	switch k {
+	case "J", "pgdown":
+		v.PageFix(1)
+	case "K", "pgup":
+		v.PageFix(-1)
+	case "p":
+		expect, withdraw, ok := v.ConfirmPropose()
+		if !ok {
+			return a, nil, true
+		}
+		if r.Propose == nil {
+			v.SetFixMessage("This build cannot reach the model proxy here: run aimux evals propose " + typ + " in a terminal.")
+			return a, nil, true
+		}
+		v.SetFixBusy(true)
+		v.SetFixMessage("")
+		propose := r.Propose
+		return a, func() tea.Msg {
+			res, err := propose(context.Background(), typ, expect, withdraw)
+			return evalsProposedMsg{typ, res, err}
+		}, true
+	case "n":
+		v.StartInput(views.InputNote)
+	case "A":
+		if !v.OpenApproved() {
+			v.SetFixMessage("Approve the proposal (y) before marking it applied.")
+			return a, nil, true
+		}
+		v.StartInput(views.InputApplied)
+	case "y", "x":
+		if id == "" {
+			v.SetFixMessage("No open proposal to approve or drop.")
+			return a, nil, true
+		}
+		status, said := evals.StatusApproved, "Approved. A marks it applied once a session has made the change."
+		if k == "x" {
+			status, said = evals.StatusDropped, "Dropped."
+		}
+		set := r.SetStatus
+		return a, func() tea.Msg { return evalsFixDoneMsg{said, set(id, status, nil, nil)} }, true
+	default:
+		return a, nil, false
+	}
+	return a, nil, true
+}
+
+// fixInputKey takes a key while the fix page's input is open; Esc is the app's Back.
+func (a App) fixInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	kind, text, done := a.evalsView.InputKey(msg)
+	if !done {
+		return a, nil
+	}
+	r, typ, id := a.evalsReader, a.evalsView.FixType(), a.evalsView.InputFix()
+	if kind == views.InputNote {
+		add := r.AddNote
+		return a, func() tea.Msg { return evalsFixDoneMsg{"Noted. p revises the proposal with it.", add(typ, text)} }
+	}
+	// A line that looks like a commit is the commit; anything else says what changed. It took effect now (the reader
+	// fills the time from its clock).
+	applied, commit := &evals.Applied{}, (*string)(nil)
+	if commitLike.MatchString(text) {
+		commit = &text
+	} else {
+		applied.What = text
+	}
+	set := r.SetStatus
+	return a, func() tea.Msg {
+		return evalsFixDoneMsg{"Marked applied: the FIX column counts corrections from now.", set(id, evals.StatusApplied, applied, commit)}
+	}
+}
+
+// commitLike is a git commit id as typed: 7 to 40 hex digits.
+var commitLike = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 type evalsContextMsg struct {
 	key string
@@ -172,6 +294,33 @@ func (a App) evalsMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case evalsContextMsg:
 		a.evalsView.SetContext(m.key, m.ctx)
+	case evalsFixPageMsg:
+		if m.err != nil {
+			a.evalsView.SetFixMessage("Could not read the fixes: " + m.err.Error())
+			return a, nil
+		}
+		a.evalsView.SetFixPage(m.page)
+	case evalsFixDoneMsg:
+		if m.err != nil {
+			a.evalsView.SetFixMessage(m.err.Error())
+		} else {
+			a.evalsView.SetFixMessage(m.message)
+		}
+		return a, a.readFixPage()
+	case evalsProposedMsg:
+		if m.typ != a.evalsView.FixType() {
+			return a, nil // the owner left the page; the proposal, if written, shows when it is opened again
+		}
+		a.evalsView.SetFixBusy(false)
+		switch {
+		case m.err != nil:
+			a.evalsView.SetFixMessage("No proposal: " + m.err.Error())
+		case m.res.Fix == nil:
+			a.evalsView.SetFixMessage("No proposal: " + m.res.Declined)
+		default:
+			a.evalsView.SetFixMessage("Proposed. y approves it, x drops it, n writes a note and p revises.")
+		}
+		return a, a.readFixPage()
 	case evalsTypesMsg:
 		if m.err != nil {
 			a.statusHint = "Could not read the failure types: " + m.err.Error()
@@ -202,7 +351,9 @@ func (a App) review(verdict string, failureType, kind *string) tea.Cmd {
 		return nil
 	}
 	r, decided := *a.evalsReader, a.evalsView.ReadingKey()
-	return func() tea.Msg { return evalsReviewedMsg{err: r.Review(keys, verdict, failureType, kind), decided: decided} }
+	return func() tea.Msg {
+		return evalsReviewedMsg{err: r.Review(keys, verdict, failureType, kind), decided: decided}
+	}
 }
 
 // evalsKey handles a key on the Evals view; handled is false for keys the app's own switch takes (Esc, quit).
@@ -229,6 +380,16 @@ func (a App) evalsKey(k string) (tea.Model, tea.Cmd, bool) {
 		default:
 			return a, nil, k != "esc"
 		}
+		return a, nil, true
+	}
+	if v.Level() == views.EvalsFix {
+		return a.fixKey(k)
+	}
+	if k == "f" && v.Level() == views.EvalsPatterns {
+		if _, ok := v.OpenFixPage(); ok {
+			return a, a.readFixPage(), true
+		}
+		a.statusHint = "Fixes are kept per failure type; preferences and untyped corrections have none"
 		return a, nil, true
 	}
 	if v.Reading() {

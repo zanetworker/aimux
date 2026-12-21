@@ -408,3 +408,35 @@ func TestProposeInput_CapWithoutAFix(t *testing.T) {
 		t.Errorf("%d examples, want %d", len(in.Examples), maxExamples)
 	}
 }
+
+// A caller that names the open fix it saw is refused when another is open now, and an approved fix is revised only
+// when the caller says to withdraw that approval.
+func TestProposeFix_ExpectAndWithdraw(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	s, cs := keptStore(t, now, "a")
+	open := proposal("p1", now.Add(-time.Hour))
+	open.Cases = []string{cs[0].CaseKey}
+	_ = s.AppendFix(open)
+	_ = SetFixStatus(s, "p1", evals.StatusApproved, nil, nil, now.Add(-30*time.Minute))
+	client, calls := proposerScript(t, strings.Replace(proposeOK(root), "CASE", cs[0].CaseKey, 1), "")
+	base := ProposeOptions{Store: s, Type: fixType, Model: client, Roots: []string{root}, Now: func() time.Time { return now }}
+	none := ""
+	o := base
+	o.Expect = &none // the owner saw no open fix
+	if _, err := ProposeFix(t.Context(), o); !errors.Is(err, ErrFixChanged) {
+		t.Errorf("expected none, p1 open: %v", err)
+	}
+	p1 := "p1"
+	o.Expect = &p1
+	if _, err := ProposeFix(t.Context(), o); err == nil || !strings.Contains(err.Error(), "withdraw") {
+		t.Errorf("approved without withdrawing: %v", err)
+	}
+	if n := callCount(calls); n != 0 {
+		t.Errorf("%d model calls before the refusals, want none", n)
+	}
+	o.WithdrawApproval = true
+	if res, err := ProposeFix(t.Context(), o); err != nil || res.Fix == nil || res.Fix.Supersedes != "p1" {
+		t.Errorf("withdrawing: %+v, %v", res, err)
+	}
+}

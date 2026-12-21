@@ -140,6 +140,15 @@ the tools that turn used, what you said, and how the agent answered you, ending 
 and `t` decide and move to the next correction; `j`/`k` move without deciding; `J`/`K` scroll; Esc returns to the
 list. A correction whose transcript is gone (or one migrated without a turn) shows its stored excerpts and says so.
 
+`f` on a failure type opens its **fix page**: how many corrections it has (kept and not yet reviewed) across how many
+projects, the latest applied fix with the corrections since it, your notes (those no draft has seen marked new), and
+the open proposal with everything approving it covers (its text, a hook's trigger, condition and false positives,
+every further change, and why). `p` drafts a proposal from the kept corrections, or revises the open one with your
+notes; on an approved fix the first `p` warns that revising withdraws the approval. `n` writes a note, `y` approves
+the open proposal, `x` drops it, and `A` marks an approved fix applied, asking what changed or for the commit; the
+FIX column then counts corrections from that moment. aimux never edits your setup: a session you choose makes the
+change.
+
 | Key | Patterns | A pattern or the queue |
 |---|---|---|
 | `j`/`k`, PgUp/PgDn, `g`/`G` | Move | Move |

@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Evals                                                     Permission alerts need `aimux remote hooks install`
- ❯ j/k move  Enter open  r review  w window  Esc back
+ ❯ j/k move  Enter open  f fixes  r review  w window  Esc back
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 EVALS · the last 30 days (w) · 4 corrections · 4 not reviewed · r: review queue
 
@@ -27,4 +27,4 @@ EVALS · the last 30 days (w) · 4 corrections · 4 not reviewed · r: review qu
 
 
 
- j/k:move  Enter:open  r:review  w:window  Esc:back
+ j/k:move  Enter:open  f:fixes  r:review  w:window  Esc:back

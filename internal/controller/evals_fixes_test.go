@@ -355,3 +355,11 @@ func TestFixes_KnownTypeUnreadableAndWriteError(t *testing.T) {
 		t.Errorf("a failed write: %v, want the write's own error", err)
 	}
 }
+
+func TestProjectCount(t *testing.T) {
+	for n, want := range map[int]string{0: "0 projects", 1: "1 project", 2: "2 projects"} {
+		if got := ProjectCount(n); got != want {
+			t.Errorf("ProjectCount(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

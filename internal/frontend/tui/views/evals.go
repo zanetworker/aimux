@@ -15,6 +15,7 @@ const (
 	EvalsPatterns = "patterns"
 	EvalsPattern  = "pattern"
 	EvalsQueue    = "queue"
+	EvalsFix      = "fix" // a failure type's fixes: past ones, notes, the open proposal
 )
 
 // evalsWindows are the windows w cycles through; 30d is where the view starts.
@@ -52,6 +53,8 @@ type EvalsView struct {
 	ctx     *controller.CorrectionContext // its context, once read
 	ctxKey  string                        // the correction the context was read for
 	advance string                        // a correction just decided while reading: move past it once the list is read again
+
+	fix fixState // the fix page
 }
 
 // NewEvalsView starts on the patterns, window 30d, waiting for a reading.
@@ -225,6 +228,11 @@ func (v *EvalsView) Back() bool {
 	switch {
 	case v.picking != nil:
 		v.picking = nil
+	case v.fix.input != "":
+		v.fix.input = ""
+		v.fix.text.Reset()
+	case v.level == EvalsFix:
+		v.level, v.fix = EvalsPatterns, fixState{}
 	case v.reading:
 		v.reading, v.detail = false, 0
 	case v.level != EvalsPatterns:
@@ -243,6 +251,8 @@ func (v *EvalsView) View() string {
 		lines = []string{healthDimStyle.Render("  Reading your corrections...")}
 	case v.level == EvalsPatterns:
 		lines = v.patternLines()
+	case v.level == EvalsFix:
+		lines = v.fixLines()
 	case v.reading && v.picking == nil:
 		lines = v.readingLines()
 	default:

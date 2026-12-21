@@ -827,7 +827,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.showSystemActionPreview(msg)
 	case systemActionDoneMsg:
 		return a.showSystemActionDone(msg)
-	case evalsPatternsMsg, evalsCorrectionsMsg, evalsTypesMsg, evalsReviewedMsg, evalsContextMsg:
+	case evalsPatternsMsg, evalsCorrectionsMsg, evalsTypesMsg, evalsReviewedMsg, evalsContextMsg, evalsFixPageMsg, evalsFixDoneMsg, evalsProposedMsg:
 		return a.evalsMessage(msg)
 	case systemMsg:
 		// Two reads can be in flight; the one taken earlier never replaces the one taken later.
@@ -1525,6 +1525,11 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// All other keys are forwarded to the PTY subprocess.
 		if a.zoomed && a.sessionView != nil && a.sessionView.Active() {
 			return a.handleZoomedKey(msg)
+		}
+		// A line typed on the fix page (a note, evidence) is the owner's text: it goes to the input before anything
+		// logs keys.
+		if a.currentView == viewEvals && a.evalsView.Typing() && msg.String() != "esc" {
+			return a.fixInputKey(msg)
 		}
 		debuglog.Log("tui: key %q NOT routed to zoomed handler: zoomed=%v sessionView=%v active=%v",
 			msg.String(), a.zoomed, a.sessionView != nil, a.sessionView != nil && a.sessionView.Active())

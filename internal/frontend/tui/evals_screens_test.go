@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -293,5 +295,100 @@ func TestEvals_ReadingWithoutTranscripts(t *testing.T) {
 	h.settle(h.press("enter"))
 	if screen := h.screen(); !strings.Contains(screen, "All tests pass, the branch is ready.") || !strings.Contains(screen, "transcripts are not read") {
 		t.Errorf("without transcripts:\n%s", screen)
+	}
+}
+
+// f opens a failure type's fix page; y approves the open proposal, n keeps a note, A marks the fix applied with what
+// changed, and p drafts a new proposal through the reader, all recorded in the store.
+func TestScreen_EvalsFixPage(t *testing.T) {
+	h := newHarness(t, 120, 40)
+	reader, store := evalsFixture(t)
+	draft := evals.Fix{Schema: evals.FixSchema, FixID: "f-1", Kind: evals.KindPattern, FailureType: "verify_before_concluding",
+		Target: evals.Target{Type: "rule", Path: "/h/.claude/rules/verify.md"}, Text: "run the tests before saying they pass",
+		Status: evals.StatusProposed, At: evalsClock().Add(-time.Hour), By: evals.ByPropose, Why: "it spans projects", Cases: []string{evals.CaseKey("s1", "2", 0)}}
+	if err := store.AppendFix(draft); err != nil {
+		t.Fatal(err)
+	}
+	proposed := 0
+	reader.Propose = func(_ context.Context, typ, _ string, _ bool) (controller.ProposeResult, error) {
+		proposed++
+		return controller.ProposeResult{Declined: "need more kept corrections for " + typ}, nil
+	}
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("f"))
+	if s := h.screen(); !strings.Contains(s, "FIX · verify_before_concluding") || !strings.Contains(s, "run the tests before saying they pass") {
+		t.Fatalf("fix page:\n%s", s)
+	}
+	h.golden("evals-fix-120x40")
+	h.settle(h.press("y"))
+	latest := func() evals.Fix { all, _, _ := store.Fixes(); return evals.LatestFixes(all)["f-1"] }
+	if latest().Status != evals.StatusApproved {
+		t.Fatalf("after y: %s", latest().Status)
+	}
+	h.settle(h.press("n", "u", "s", "e", " ", "a", " ", "h", "o", "o", "k", "enter"))
+	if notes, _, _ := store.Notes(); len(notes) != 1 || notes[0].Text != "use a hook" {
+		t.Errorf("notes %+v", notes)
+	}
+	h.settle(h.press("A", "d", "o", "n", "e", "enter"))
+	// What was typed never reaches the debug log (the logger is not set up in tests; the routing is checked by
+	// the input being taken before the zoom handling, see TestEvals_FixInputBeforeLogging).
+	if f := latest(); f.Status != evals.StatusApplied || f.Applied == nil || f.Applied.What != "done" {
+		t.Errorf("after A: %+v", f)
+	}
+	h.settle(h.press("p"))
+	if s := h.screen(); proposed != 1 || !strings.Contains(s, "need more kept corrections for verify_before_concluding") {
+		t.Errorf("after p (%d calls):\n%s", proposed, s)
+	}
+	h.settle(h.press("esc"))
+	if s := h.screen(); strings.Contains(s, "FIX ·") {
+		t.Errorf("Esc did not leave the fix page:\n%s", s)
+	}
+}
+
+// Without a proposer in this build, p says where to propose instead.
+func TestEvals_FixPageWithoutProposer(t *testing.T) {
+	h := newHarness(t, 120, 40)
+	reader, _ := evalsFixture(t)
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("f"))
+	h.settle(h.press("p"))
+	if s := h.screen(); !strings.Contains(s, "aimux evals propose") {
+		t.Errorf("no proposer:\n%s", s)
+	}
+}
+
+// On a short terminal, J through the app's key handler pages the fix page without skipping a row.
+func TestEvals_FixPagePagesThroughKeys(t *testing.T) {
+	h := newHarness(t, 100, 16)
+	reader, store := evalsFixture(t)
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, fmt.Sprintf("proposal line %02d", i))
+	}
+	draft := evals.Fix{Schema: evals.FixSchema, FixID: "f-1", Kind: evals.KindPattern, FailureType: "verify_before_concluding",
+		Target: evals.Target{Type: "rule", Path: "/h/.claude/rules/verify.md"}, Text: strings.Join(lines, "\n"),
+		Status: evals.StatusProposed, At: evalsClock().Add(-time.Hour), By: evals.ByPropose, Why: "w", Cases: []string{evals.CaseKey("s1", "2", 0)}}
+	if err := store.AppendFix(draft); err != nil {
+		t.Fatal(err)
+	}
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("f"))
+	seen := map[string]bool{}
+	for range 30 {
+		for _, l := range strings.Split(h.screen(), "\n") {
+			seen[strings.TrimSpace(l)] = true
+		}
+		h.settle(h.press("J"))
+	}
+	for i := range 40 {
+		if l := fmt.Sprintf("proposal line %02d", i); !seen[l] {
+			t.Errorf("J skipped %q", l)
+		}
 	}
 }

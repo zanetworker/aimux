@@ -147,7 +147,7 @@ func writeFixPage(w io.Writer, p controller.FixPage, asJSON bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(p)
 	}
-	out := fmt.Sprintf("%s · %d kept · %d not reviewed · %d projects\n", plainText(p.Label), p.Kept, p.Unreviewed, p.Projects)
+	out := fmt.Sprintf("%s · %d kept · %d not reviewed · %s\n", plainText(p.Label), p.Kept, p.Unreviewed, controller.ProjectCount(p.Projects))
 	if p.Unreadable > 0 {
 		out += fmt.Sprintf("%d lines could not be read and are not counted.\n", p.Unreadable)
 	}
@@ -250,24 +250,7 @@ func newEvalsProposeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
-			key := keyring.Stored(modelproxy.KeyService).Lookup
-			proxy, err := proveDetectProxy(cmd.Context(), home, key)
-			if err != nil {
-				return err
-			}
-			// Gathering the inputs reads transcripts and can take a while: the proxy is proven again right before
-			// the call, so the corrections never go to a listener that took its place meanwhile.
-			reprove := func(ctx context.Context) error {
-				again, err := proveDetectProxy(ctx, home, key)
-				if err == nil && again != proxy {
-					err = fmt.Errorf("the model proxy moved from %s to %s while the proposal was prepared", proxy, again)
-				}
-				return err
-			}
-			client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "propose"}
-			res, err := controller.ProposeFix(cmd.Context(), controller.ProposeOptions{Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
-				Type: args[0], Model: client, ModelName: model, Skills: controller.TurnSkills(transcriptOpener(home)),
-				Roots: setupRoots(home), Now: time.Now, BeforeCall: reprove})
+			res, err := Proposer(home, model)(cmd.Context(), args[0], nil, false)
 			if err != nil {
 				return err
 			}
@@ -276,4 +259,29 @@ func newEvalsProposeCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&model, "model", "sonnet", "The model that drafts")
 	return cmd
+}
+
+// Proposer drafts a fix for a failure type through the owner's model proxy: proved before the inputs are gathered
+// and again right before the call. The CLI's propose and the TUI's p both use it.
+func Proposer(home, model string) func(ctx context.Context, failureType string, expect *string, withdraw bool) (controller.ProposeResult, error) {
+	return func(ctx context.Context, failureType string, expect *string, withdraw bool) (controller.ProposeResult, error) {
+		key := keyring.Stored(modelproxy.KeyService).Lookup
+		proxy, err := proveDetectProxy(ctx, home, key)
+		if err != nil {
+			return controller.ProposeResult{}, err
+		}
+		// Gathering the inputs reads transcripts and can take a while: the proxy is proven again right before the
+		// call, so the corrections never go to a listener that took its place meanwhile.
+		reprove := func(ctx context.Context) error {
+			again, err := proveDetectProxy(ctx, home, key)
+			if err == nil && again != proxy {
+				err = fmt.Errorf("the model proxy moved from %s to %s while the proposal was prepared", proxy, again)
+			}
+			return err
+		}
+		client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "propose"}
+		return controller.ProposeFix(ctx, controller.ProposeOptions{Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
+			Type: failureType, Model: client, ModelName: model, Skills: controller.TurnSkills(transcriptOpener(home)),
+			Roots: setupRoots(home), Now: time.Now, BeforeCall: reprove, Expect: expect, WithdrawApproval: withdraw})
+	}
 }

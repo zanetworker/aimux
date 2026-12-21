@@ -33,6 +33,11 @@ type ProposeOptions struct {
 	// BeforeCall runs right before the model call, after every input is gathered (the caller proves its proxy
 	// again there); an error stops the proposal.
 	BeforeCall func(context.Context) error
+	// Expect, when set, is the open fix the owner was shown ("" for none): another open fix now means the owner has
+	// not seen what would be replaced, and nothing is drafted. WithdrawApproval says the owner agreed to revise an
+	// approved fix, which withdraws its approval; without it an approved fix is not revised (when Expect is set).
+	Expect           *string
+	WithdrawApproval bool
 }
 
 // ProposeResult is the fix written, or the model's words when it declined.
@@ -67,6 +72,12 @@ func ProposeFix(ctx context.Context, o ProposeOptions) (ProposeResult, error) {
 	openID := ""
 	if open != nil {
 		openID = open.FixID
+	}
+	if o.Expect != nil && *o.Expect != openID {
+		return ProposeResult{}, ErrFixChanged
+	}
+	if o.Expect != nil && open != nil && open.Status == evals.StatusApproved && !o.WithdrawApproval {
+		return ProposeResult{}, fmt.Errorf("revising %s withdraws its approval; confirm that first", open.FixID)
 	}
 	if u, bad := naming(unreadable, openID, o.Type); bad {
 		return ProposeResult{}, fmt.Errorf("line %d of fixes.jsonl may be about %s and cannot be read; remove or repair it first", u.Line, o.Type)
