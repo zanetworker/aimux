@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/evals"
@@ -46,7 +47,7 @@ func TestEvalsView_FixPage(t *testing.T) {
 	out := strings.Join(strings.Fields(v.View()), " ")
 	for _, want := range []string{"FIX · verify_before_concluding · 4 kept · 39 not reviewed · 13 projects",
 		"PAST FIXES", "skill writing-foundations 30 since", "and 2 more", "NOTES", "every project (new)", "a hook, not a skill",
-		"PROPOSAL", "proposed · hook · /h/.claude/hooks/claims.py", "check each claim for a source", "trigger: Stop",
+		"PROPOSAL", "proposed · f-1", "hook · /h/.claude/hooks/claims.py", "check each claim for a source", "trigger: Stop",
 		"checks: a claim with no source", "false positives: quotes", "also: rule · /h/.claude/settings.json", "register the hook",
 		"why: it spans 13 projects"} {
 		if !strings.Contains(out, want) {
@@ -75,21 +76,21 @@ func TestEvalsView_FixPageNeedsAType(t *testing.T) {
 // ahead at once. While a draft is being made, p does nothing.
 func TestEvalsView_ConfirmRevise(t *testing.T) {
 	v := fixView(t, fixPage(openProposal(evals.StatusApproved)))
-	if v.ConfirmPropose() {
+	if _, _, ok := v.ConfirmPropose(); ok {
 		t.Error("an approved fix was revised without asking")
 	}
 	if !strings.Contains(v.View(), "Revising withdraws the approval") {
 		t.Errorf("no warning:\n%s", v.View())
 	}
-	if !v.ConfirmPropose() {
+	if _, _, ok := v.ConfirmPropose(); !ok {
 		t.Error("the second p did not go ahead")
 	}
 	v.SetFixPage(fixPage(openProposal(evals.StatusProposed)))
-	if !v.ConfirmPropose() {
+	if _, _, ok := v.ConfirmPropose(); !ok {
 		t.Error("a proposed fix needed confirming")
 	}
 	v.SetFixBusy(true)
-	if v.ConfirmPropose() || !strings.Contains(v.View(), "Drafting a proposal") {
+	if _, _, ok := v.ConfirmPropose(); ok || !strings.Contains(v.View(), "Drafting a proposal") {
 		t.Error("p went ahead while a draft was being made")
 	}
 }
@@ -120,5 +121,82 @@ func TestEvalsView_FixInput(t *testing.T) {
 	}
 	if !v.Back() || v.Level() != EvalsPatterns {
 		t.Error("Esc did not return to the patterns")
+	}
+}
+
+// p waits for the page; the confirmation belongs to the approved fix it was given for, and asks again for another.
+func TestEvalsView_ConfirmBoundToFix(t *testing.T) {
+	v := newEvalsTestView(110, 40)
+	v.OpenFixPage()
+	if _, _, ok := v.ConfirmPropose(); ok {
+		t.Error("p went ahead before the page was read")
+	}
+	v.SetFixPage(fixPage(openProposal(evals.StatusApproved)))
+	if _, _, ok := v.ConfirmPropose(); ok {
+		t.Fatal("no warning first")
+	}
+	other := openProposal(evals.StatusApproved)
+	other.FixID = "f-2"
+	v.SetFixPage(fixPage(other))
+	if _, _, ok := v.ConfirmPropose(); ok {
+		t.Error("a confirmation given for f-1 was taken for f-2")
+	}
+	expect, withdraw, ok := v.ConfirmPropose()
+	if !ok || expect != "f-2" || !withdraw {
+		t.Errorf("second p on f-2: %q %v %v", expect, withdraw, ok)
+	}
+	v.SetFixPage(fixPage(nil))
+	if expect, withdraw, ok := v.ConfirmPropose(); !ok || expect != "" || withdraw {
+		t.Errorf("no open fix: %q %v %v", expect, withdraw, ok)
+	}
+}
+
+// On a short screen the page scrolls with J and K, the header and an open input stay in view, and long paths and
+// text are wrapped, never cut.
+func TestEvalsView_FixPageScrollAndExact(t *testing.T) {
+	f := openProposal(evals.StatusProposed)
+	f.Target.Path = "/h/.claude/hooks/" + strings.Repeat("deep/", 30) + "claims.py"
+	f.Text = "line one\n    indented code line\nline three " + strings.Repeat("word ", 40) + "END"
+	v := newEvalsTestView(60, 14)
+	v.OpenFixPage()
+	v.SetFixPage(fixPage(f))
+	var all []string
+	seen := map[string]bool{}
+	for range 40 {
+		for _, l := range strings.Split(v.View(), "\n") {
+			if lipgloss.Width(l) > 60 {
+				t.Fatalf("a line wider than the screen: %q", l)
+			}
+			if !seen[l] {
+				seen[l], all = true, append(all, l)
+			}
+		}
+		v.ScrollDetail(3)
+	}
+	flat := strings.Join(all, "")
+	for _, want := range []string{"claims.py", "    indented code line", "END", "why:", "false positives: quotes", "register the hook"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("never shown while scrolling: %q", want)
+		}
+	}
+	if !strings.Contains(strings.ReplaceAll(flat, " ", ""), strings.Repeat("deep/", 30)) {
+		t.Error("the long path was cut")
+	}
+	if !strings.HasPrefix(v.View(), "FIX ·") {
+		t.Error("the header scrolled away")
+	}
+	v.StartInput(InputNote)
+	if !strings.Contains(v.View(), "NOTE") {
+		t.Errorf("the open input is off the screen:\n%s", v.View())
+	}
+}
+
+// A first read that fails shows why, not "Reading".
+func TestEvalsView_FixPageReadError(t *testing.T) {
+	v := newEvalsTestView(110, 40)
+	v.OpenFixPage()
+	v.SetFixMessage("Could not read the fixes: disk went away")
+	if out := v.View(); strings.Contains(out, "Reading") || !strings.Contains(out, "disk went away") {
+		t.Errorf("read error:\n%s", out)
 	}
 }

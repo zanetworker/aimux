@@ -309,7 +309,7 @@ func TestScreen_EvalsFixPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	proposed := 0
-	reader.Propose = func(_ context.Context, typ string) (controller.ProposeResult, error) {
+	reader.Propose = func(_ context.Context, typ, _ string, _ bool) (controller.ProposeResult, error) {
 		proposed++
 		return controller.ProposeResult{Declined: "need more kept corrections for " + typ}, nil
 	}
@@ -331,6 +331,8 @@ func TestScreen_EvalsFixPage(t *testing.T) {
 		t.Errorf("notes %+v", notes)
 	}
 	h.settle(h.press("A", "d", "o", "n", "e", "enter"))
+	// What was typed never reaches the debug log (the logger is not set up in tests; the routing is checked by
+	// the input being taken before the zoom handling, see TestEvals_FixInputBeforeLogging).
 	if f := latest(); f.Status != evals.StatusApplied || f.Applied == nil || f.Applied.What != "done" {
 		t.Errorf("after A: %+v", f)
 	}

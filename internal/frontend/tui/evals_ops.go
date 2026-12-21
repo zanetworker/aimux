@@ -29,7 +29,9 @@ type EvalsReader struct {
 	FixPage   func(failureType string) (controller.FixPage, error)
 	AddNote   func(failureType, text string) error
 	SetStatus func(fixID, status string, applied *evals.Applied, commit *string) error
-	Propose   func(ctx context.Context, failureType string) (controller.ProposeResult, error)
+	// Propose drafts with the open fix the owner was shown ("" for none) and whether they agreed to withdraw an
+	// approval.
+	Propose func(ctx context.Context, failureType, expect string, withdraw bool) (controller.ProposeResult, error)
 }
 
 // EvalsReaderOver is the reader of one store, on the given clock (time.Now for the owner's).
@@ -140,8 +142,13 @@ func (a App) fixKey(k string) (tea.Model, tea.Cmd, bool) {
 	v, r := a.evalsView, a.evalsReader
 	typ, id := v.FixType(), v.OpenFixID()
 	switch k {
+	case "J", "pgdown":
+		v.ScrollDetail(5)
+	case "K", "pgup":
+		v.ScrollDetail(-5)
 	case "p":
-		if !v.ConfirmPropose() {
+		expect, withdraw, ok := v.ConfirmPropose()
+		if !ok {
 			return a, nil, true
 		}
 		if r.Propose == nil {
@@ -151,12 +158,15 @@ func (a App) fixKey(k string) (tea.Model, tea.Cmd, bool) {
 		v.SetFixBusy(true)
 		v.SetFixMessage("")
 		propose := r.Propose
-		return a, func() tea.Msg { res, err := propose(context.Background(), typ); return evalsProposedMsg{typ, res, err} }, true
+		return a, func() tea.Msg {
+			res, err := propose(context.Background(), typ, expect, withdraw)
+			return evalsProposedMsg{typ, res, err}
+		}, true
 	case "n":
 		v.StartInput(views.InputNote)
 	case "A":
-		if id == "" {
-			v.SetFixMessage("No open fix to mark applied.")
+		if !v.OpenApproved() {
+			v.SetFixMessage("Approve the proposal (y) before marking it applied.")
 			return a, nil, true
 		}
 		v.StartInput(views.InputApplied)

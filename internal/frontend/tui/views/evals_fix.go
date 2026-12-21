@@ -26,7 +26,7 @@ type fixState struct {
 	page    *controller.FixPage
 	busy    bool
 	message string
-	confirm bool
+	confirm string // the approved fix the owner was warned about revising
 	input   string // "", InputNote or InputApplied
 	text    TextInput
 }
@@ -69,19 +69,32 @@ func (v *EvalsView) SetFixBusy(b bool) { v.fix.busy = b }
 // SetFixMessage shows a line under the page's header (what happened, or what went wrong).
 func (v *EvalsView) SetFixMessage(s string) { v.fix.message = s }
 
-// ConfirmPropose says whether p may draft now: never while a draft is being made; on an approved fix, only on the
-// second press, since revising withdraws the approval.
-func (v *EvalsView) ConfirmPropose() bool {
-	if v.fix.busy {
-		return false
+// ConfirmPropose says whether p may draft now, with the open fix the owner was shown ("" for none) and whether they
+// agreed to withdraw its approval. Never while a draft is being made or before the page is read; an approved fix
+// only on a second press for that same fix, since revising withdraws its approval.
+func (v *EvalsView) ConfirmPropose() (expect string, withdraw, ok bool) {
+	if v.fix.busy || v.fix.page == nil {
+		return "", false, false
 	}
-	if v.fix.page != nil && v.fix.page.Open != nil && v.fix.page.Open.Status == evals.StatusApproved && !v.fix.confirm {
-		v.fix.confirm = true
-		v.fix.message = "Revising withdraws the approval of the open fix. Press p again to revise it."
-		return false
+	open := v.fix.page.Open
+	if open == nil {
+		return "", false, true
 	}
-	v.fix.confirm = false
-	return true
+	if open.Status != evals.StatusApproved {
+		return open.FixID, false, true
+	}
+	if v.fix.confirm != open.FixID {
+		v.fix.confirm = open.FixID
+		v.fix.message = "Revising withdraws the approval of " + open.FixID + ". Press p again to revise it."
+		return "", false, false
+	}
+	v.fix.confirm = ""
+	return open.FixID, true, true
+}
+
+// OpenApproved says the open fix is approved, so it can be marked applied.
+func (v *EvalsView) OpenApproved() bool {
+	return v.fix.page != nil && v.fix.page.Open != nil && v.fix.page.Open.Status == evals.StatusApproved
 }
 
 // StartInput opens a one-line input of the kind given.
@@ -109,43 +122,70 @@ func (v *EvalsView) InputKey(msg tea.KeyMsg) (kind, text string, done bool) {
 	return "", "", false
 }
 
-// fixLines draws the fix page.
+// fixLines draws the fix page: the header and any message stay at the top, an open input at the bottom, and the
+// body between them scrolls (J/K), so everything approving covers can be read on any screen.
 func (v *EvalsView) fixLines() []string {
 	width := v.width
 	if width == 0 {
 		width = 100
 	}
 	p := v.fix.page
-	if p == nil {
-		return []string{healthTitleStyle.Render("FIX · " + plain(v.fix.typ)), healthDimStyle.Render("  Reading...")}
+	title := "FIX · " + plain(v.fix.typ)
+	if p != nil {
+		title = fmt.Sprintf("FIX · %s · %d kept · %d not reviewed · %s", plain(p.Label), p.Kept, p.Unreviewed, controller.ProjectCount(p.Projects))
 	}
-	out := []string{healthTitleStyle.Render(fmt.Sprintf("FIX · %s · %d kept · %d not reviewed · %s", plain(p.Label), p.Kept, p.Unreviewed, controller.ProjectCount(p.Projects)))}
-	if p.Unreadable > 0 {
-		out = append(out, healthDimStyle.Render(fmt.Sprintf("  %d lines could not be read and are not counted.", p.Unreadable)))
+	top := []string{healthTitleStyle.Render(title)}
+	if p != nil && p.Unreadable > 0 {
+		top = append(top, healthDimStyle.Render(fmt.Sprintf("  %d lines could not be read and are not counted.", p.Unreadable)))
 	}
 	switch {
 	case v.fix.busy:
-		out = append(out, systemWarnStyle.Render("  Drafting a proposal through your model proxy..."))
+		top = append(top, systemWarnStyle.Render("  Drafting a proposal through your model proxy..."))
 	case v.fix.message != "":
-		out = append(out, systemWarnStyle.Render("  "+plain(v.fix.message)))
+		top = append(top, systemWarnStyle.Render("  "+plain(v.fix.message)))
+	case p == nil:
+		top = append(top, healthDimStyle.Render("  Reading..."))
 	}
-	out = append(out, "", healthTitleStyle.Render("PAST FIXES"))
+	var bottom []string
+	if v.fix.input != "" {
+		label := "NOTE (Enter keeps it, Esc cancels)"
+		if v.fix.input == InputApplied {
+			label = "WHAT CHANGED, or the commit (Enter marks it applied now, Esc cancels)"
+		}
+		bottom = []string{healthTitleStyle.Render(label), "  › " + v.fix.text.BeforeCursor() + "█" + v.fix.text.AfterCursor()}
+	}
+	if p == nil {
+		return append(top, bottom...)
+	}
+	body := v.fixBody(*p, width)
+	room := len(body)
+	if v.height > 0 {
+		room = max(3, v.height-len(top)-len(bottom))
+	}
+	off := clamp(v.detail, 0, max(0, len(body)-room))
+	v.detail = off
+	out := append(top, body[off:min(len(body), off+room)]...)
+	return append(out, bottom...)
+}
+
+// fixBody is the scrolling part of the fix page.
+func (v *EvalsView) fixBody(p controller.FixPage, width int) []string {
+	out := []string{"", healthTitleStyle.Render("PAST FIXES")}
 	if len(p.Past) == 0 {
 		out = append(out, healthDimStyle.Render("  none applied"))
 	}
 	for i, f := range p.Past {
 		if i == fixPastShown {
-			out = append(out, healthDimStyle.Render(fmt.Sprintf("  and %d more", len(p.Past)-fixPastShown)))
+			out = append(out, healthDimStyle.Render(fmt.Sprintf("  and %d more (aimux evals fixes %s lists them)", len(p.Past)-fixPastShown, plain(p.Type))))
 			break
 		}
-		line := fmt.Sprintf("  %s  %-9s %s  ", f.At.Local().Format("Jan 02"), f.TargetType, plain(controller.FixPlace(f.Path)))
 		since := fmt.Sprintf("%d since", f.Since)
 		if f.Since > 0 {
 			since = healthFailStyle.Render(since)
 		} else {
 			since = healthOKStyle.Render(since)
 		}
-		out = append(out, line+since)
+		out = append(out, fmt.Sprintf("  %s  %-9s %s  ", f.At.Local().Format("Jan 02"), f.TargetType, plain(controller.FixPlace(f.Path)))+since)
 	}
 	out = append(out, "", healthTitleStyle.Render("NOTES"))
 	if len(p.Notes) == 0 {
@@ -160,46 +200,62 @@ func (v *EvalsView) fixLines() []string {
 		if fresh[n.NoteID] {
 			mark = systemWarnStyle.Render("  (new)")
 		}
-		for i, l := range wrapPlain(n.Text, width-12) {
-			if i == 0 {
-				out = append(out, "  "+n.At.Local().Format("Jan 02")+" "+strings.TrimPrefix(l, "  ")+mark)
-				continue
-			}
-			out = append(out, "         "+l)
-		}
+		lines := exactLines(n.At.Local().Format("Jan 02")+" "+n.Text, width-2, "  ")
+		lines[len(lines)-1] += mark
+		out = append(out, lines...)
 	}
 	out = append(out, "", healthTitleStyle.Render("PROPOSAL"))
 	if p.Open == nil {
-		out = append(out, healthDimStyle.Render("  No open proposal. p drafts one from the kept corrections."))
-	} else {
-		f := p.Open
-		status := f.Status
-		if status == evals.StatusApproved {
-			status = healthOKStyle.Render(status)
-		} else {
-			status = systemWarnStyle.Render(status)
-		}
-		out = append(out, fmt.Sprintf("  %s · %s · %s  %s", status, f.Target.Type, plain(f.Target.Path),
-			healthDimStyle.Render(f.FixID+" · "+f.At.Local().Format("Jan 02 15:04"))))
-		out = append(out, markdownWrapped(f.Text, width-2)...)
-		if h := f.Hook; h != nil {
-			out = append(out, wrapPlain("trigger: "+h.Trigger, width-2)...)
-			out = append(out, wrapPlain("checks: "+h.Condition, width-2)...)
-			out = append(out, wrapPlain("false positives: "+h.FalsePositives, width-2)...)
-		}
-		for _, c := range f.Changes {
-			out = append(out, "  also: "+c.Target.Type+" · "+plain(c.Target.Path))
-			out = append(out, wrapPlain(c.Text, width-4)...)
-		}
-		out = append(out, healthDimStyle.Render("  why:"))
-		out = append(out, wrapPlain(f.Why, width-2)...)
+		return append(out, healthDimStyle.Render("  No open proposal. p drafts one from the kept corrections."))
 	}
-	if v.fix.input != "" {
-		label := "NOTE (Enter keeps it, Esc cancels)"
-		if v.fix.input == InputApplied {
-			label = "WHAT CHANGED, or the commit (Enter marks it applied now, Esc cancels)"
+	f := p.Open
+	status := systemWarnStyle.Render(f.Status)
+	if f.Status == evals.StatusApproved {
+		status = healthOKStyle.Render(f.Status)
+	}
+	out = append(out, "  "+status+healthDimStyle.Render(" · "+f.FixID+" · "+f.At.Local().Format("Jan 02 15:04")))
+	out = append(out, exactLines(f.Target.Type+" · "+f.Target.Path, width-2, "  ")...)
+	out = append(out, exactLines(f.Text, width-4, "    ")...)
+	if h := f.Hook; h != nil {
+		out = append(out, exactLines("trigger: "+h.Trigger, width-2, "  ")...)
+		out = append(out, exactLines("checks: "+h.Condition, width-2, "  ")...)
+		out = append(out, exactLines("false positives: "+h.FalsePositives, width-2, "  ")...)
+	}
+	for _, c := range f.Changes {
+		out = append(out, exactLines("also: "+c.Target.Type+" · "+c.Target.Path, width-2, "  ")...)
+		out = append(out, exactLines(c.Text, width-4, "    ")...)
+	}
+	out = append(out, healthDimStyle.Render("  why:"))
+	return append(out, exactLines(f.Why, width-4, "    ")...)
+}
+
+// exactLines is text as written, for a reader approving it: every line kept with its indentation, each line longer
+// than width wrapped onto the next (never cut), control characters removed, each line under prefix.
+func exactLines(text string, width int, prefix string) []string {
+	width = max(10, width-len(prefix)+2)
+	var out []string
+	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		r := []rune(plainKeepSpaces(line))
+		if len(r) == 0 {
+			out = append(out, "")
+			continue
 		}
-		out = append(out, "", healthTitleStyle.Render(label), "  › "+v.fix.text.BeforeCursor()+"█"+v.fix.text.AfterCursor())
+		for len(r) > width {
+			out = append(out, prefix+string(r[:width]))
+			r = r[width:]
+		}
+		out = append(out, prefix+string(r))
 	}
 	return out
+}
+
+// plainKeepSpaces is a line with control characters removed and tabs made four spaces, its spaces kept.
+func plainKeepSpaces(s string) string {
+	s = strings.ReplaceAll(s, "\t", "    ")
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, s)
 }

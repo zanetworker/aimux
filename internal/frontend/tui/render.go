@@ -336,7 +336,7 @@ const (
 	healthKeysHint           = "Esc:back  :health to refresh"
 	pluginKeysHint           = "j/k:scroll  d/u:page  r:refresh  Esc:back"
 	evalsPatternsKeysHint    = "j/k:move  Enter:open  f:fixes  r:review  w:window  Esc:back"
-	evalsFixKeysHint         = "p:propose/revise  n:note  y:approve  x:drop  A:applied  Esc:back"
+	evalsFixKeysHint         = "p:propose/revise  n:note  y:approve  x:drop  A:applied  J/K:scroll  Esc:back"
 	evalsInputKeysHint       = "Enter:keep  Esc:cancel"
 	evalsCorrectionsKeysHint = "j/k:move  Enter:read  J/K:scroll  y:keep  x:drop  t:type  space:mark  s:session  w:window  Esc:back"
 	evalsPickKeysHint        = "j/k:move  Enter:pick  Esc:cancel"

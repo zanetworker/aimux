@@ -1526,6 +1526,11 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.zoomed && a.sessionView != nil && a.sessionView.Active() {
 			return a.handleZoomedKey(msg)
 		}
+		// A line typed on the fix page (a note, evidence) is the owner's text: it goes to the input before anything
+		// logs keys.
+		if a.currentView == viewEvals && a.evalsView.Typing() && msg.String() != "esc" {
+			return a.fixInputKey(msg)
+		}
 		debuglog.Log("tui: key %q NOT routed to zoomed handler: zoomed=%v sessionView=%v active=%v",
 			msg.String(), a.zoomed, a.sessionView != nil, a.sessionView != nil && a.sessionView.Active())
 		// Fallback: if zoomed was set to false but session view is still showing,
@@ -1556,10 +1561,6 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 	if a.currentView == viewEvals {
-		// While the fix page's input is open, every key but Esc edits the line.
-		if a.evalsView.Typing() && msg.String() != "esc" {
-			return a.fixInputKey(msg)
-		}
 		// Esc closes a type choice, then a pattern or the queue; on the patterns it leaves the view.
 		if msg.String() == "esc" && a.evalsView.Back() {
 			return a, a.readEvals()

@@ -250,7 +250,7 @@ func newEvalsProposeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the home directory: %w", err)
 			}
-			res, err := Proposer(home, model)(cmd.Context(), args[0])
+			res, err := Proposer(home, model)(cmd.Context(), args[0], nil, false)
 			if err != nil {
 				return err
 			}
@@ -263,8 +263,8 @@ func newEvalsProposeCmd() *cobra.Command {
 
 // Proposer drafts a fix for a failure type through the owner's model proxy: proved before the inputs are gathered
 // and again right before the call. The CLI's propose and the TUI's p both use it.
-func Proposer(home, model string) func(ctx context.Context, failureType string) (controller.ProposeResult, error) {
-	return func(ctx context.Context, failureType string) (controller.ProposeResult, error) {
+func Proposer(home, model string) func(ctx context.Context, failureType string, expect *string, withdraw bool) (controller.ProposeResult, error) {
+	return func(ctx context.Context, failureType string, expect *string, withdraw bool) (controller.ProposeResult, error) {
 		key := keyring.Stored(modelproxy.KeyService).Lookup
 		proxy, err := proveDetectProxy(ctx, home, key)
 		if err != nil {
@@ -282,6 +282,6 @@ func Proposer(home, model string) func(ctx context.Context, failureType string) 
 		client := &llm.Client{Primary: &llm.CLI{Bin: "claude", Timeout: 5 * time.Minute, BaseURL: proxy}, Label: "propose"}
 		return controller.ProposeFix(ctx, controller.ProposeOptions{Store: evals.Store{Dir: evals.DefaultStoreDir(home)},
 			Type: failureType, Model: client, ModelName: model, Skills: controller.TurnSkills(transcriptOpener(home)),
-			Roots: setupRoots(home), Now: time.Now, BeforeCall: reprove})
+			Roots: setupRoots(home), Now: time.Now, BeforeCall: reprove, Expect: expect, WithdrawApproval: withdraw})
 	}
 }
