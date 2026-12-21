@@ -152,6 +152,21 @@ Ready for review: commit 4a19aef40d95 on task/t-5288ea92fbb6b35c
   What it spent: aimux cost --session b37c8ec1-be18-4d1a-8cb5-36f413db7379
 ```
 
+### Run until nothing waits
+
+```bash
+aimux tasks start --all              # starts no step that could take the run past $20
+aimux tasks start --all --max-usd 50
+```
+
+`--all` keeps going, one step at a time, until no task of the repository waits: each fix, each review, and each fix a review sends back, across tasks, each step reported as above. Before each step after the first it checks the cap: what the run spent so far, plus the most one step of it has cost, must stay within `--max-usd` (20 US dollars unless set). The cap is a threshold for starting steps, not a hard limit: a session already running is not stopped at it, so a step that costs more than any before it can take the run past the cap; `--timeout` bounds each session. It refuses a model proxy whose ledger is off, and stops after a step whose spend the ledger cannot fully show (no record of a session that ran, calls with no price, or a ledger that lost lines), since the cap cannot be kept then; after a step that fails, rather than retry it again and again; and on Ctrl+C. It ends with one line:
+
+```text
+Stopped after 4 steps, $6.20 of $20.00 spent: no task waits.
+```
+
+With `--json` each step prints its line, and the last line is the run: `steps`, `spent_usd`, `max_usd` and `stop` (`done`, `cap`, `spend_unknown`, `failed` or `interrupted`). It runs in the foreground, on your machine, under the same guard rails as a single step. Those are not a sandbox: run it while you are around, on issues you trust. Unattended overnight runs wait for task sandboxes.
+
 A crashed session, or one past its timeout, leaves the task waiting, and the next `aimux tasks start` tries it again in the same worktree. What the failed session changed is committed at once, as its own commit, so the next session's work reads apart from it. The command then exits 1, so a script can tell.
 
 Before a fix runs, its worktree must hold no changes but credential files: anything else is yours, and the task waits for you rather than commit it. A fix that goes back after a review must also start from the branch that holds the reviewed fix. Files git ignores when a session starts (a local database, a config of yours) are never committed by it, even if the session takes away the rule that ignored them.

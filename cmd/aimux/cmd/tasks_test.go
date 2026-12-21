@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1075,5 +1076,191 @@ func TestTasksAccept_RefusesATaskNotApproved(t *testing.T) {
 	}
 	if _, err := runTasks(t, env, "accept", "t-nope"); err == nil || !strings.Contains(err.Error(), "no task t-nope") {
 		t.Errorf("accept of an unknown task: %v", err)
+	}
+}
+
+// aimux tasks start --all runs steps until nothing waits, within a spending cap. A session whose spend the ledger
+// cannot show stops the run after it, since the cap cannot be kept; the run says what it did and why it stopped.
+func TestTasksStartAll_StopsWhenItCannotCountTheSpend(t *testing.T) {
+	env := tasksRig(t, reviewConfig)
+	env.ProxyEnv = func(context.Context, parts.PartSettings, string) (proxySession, error) {
+		return proxySession{Env: []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/test-key"}, Hidden: []string{"test-key"}}, nil
+	}
+	t.Setenv("FAKE_ISSUE", `{"number":21,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	if out, err := runTasks(t, env, "create", "21"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	out, err := runTasks(t, env, "start", "--all")
+	if err != nil {
+		t.Fatalf("start --all: %v\n%s", err, out)
+	}
+	for _, want := range []string{"Ready for review", "Stopped after 1 step", "could not be counted", "$20.00"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("start --all lacks %q:\n%s", want, out)
+		}
+	}
+	t.Setenv("FAKE_REVIEW", `{"findings":[]}`)
+	js, err := runTasks(t, env, "start", "--all", "--json") // the review step, then the same stop
+	var res struct {
+		Steps int    `json:"steps"`
+		Stop  string `json:"stop"`
+	}
+	if err != nil || json.Unmarshal([]byte(lastLine(js)), &res) != nil || res.Steps != 1 || res.Stop != "spend_unknown" {
+		t.Errorf("start --all --json: %v\n%s", err, js)
+	}
+}
+
+func TestTasksStartAll_Refusals(t *testing.T) {
+	env := tasksRig(t, reviewConfig)
+	for _, cap := range []string{"0", "-1", "NaN", "+Inf"} {
+		if _, err := runTasks(t, env, "start", "--all", "--max-usd", cap); err == nil || !strings.Contains(err.Error(), "--max-usd must be above zero") {
+			t.Errorf("--max-usd %s: %v", cap, err)
+		}
+	}
+	if _, err := runTasks(t, env, "start", "--max-usd", "5"); err == nil || !strings.Contains(err.Error(), "--all") {
+		t.Errorf("--max-usd without --all: %v", err)
+	}
+	out, err := runTasks(t, env, "start", "--all")
+	if err != nil || !strings.Contains(out, "No task is waiting") {
+		t.Errorf("nothing waiting: %v\n%s", err, out)
+	}
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return lines[len(lines)-1]
+}
+
+// meteredClaude is fakeClaude that also records one model call of its session in the ledger at $FAKE_LEDGER, as the
+// model proxy would: 1M input tokens of claude-opus-5-5, so each session spends $4.00.
+const meteredClaude = `#!/bin/sh
+sid=""; prev=""
+for a in "$@"; do [ "$prev" = "--session-id" ] && sid="$a"; prev="$a"; done
+mkdir -p "$FAKE_LEDGER"
+n=$(( $(cat "$FAKE_LEDGER/fake.jsonl" 2>/dev/null | wc -l) + 1 ))
+printf '{"schema":"aimux.ledger/1","kind":"model_call","seq":%d,"writer":"fake","session":"%s","call":"c%d","at":"2026-12-21T07:00:00Z","gen_ai.request.model":"claude-opus-5-5","gen_ai.response.model":"claude-opus-5-5","gen_ai.usage.input_tokens":1000000,"gen_ai.usage.output_tokens":0,"aimux.outcome":"ok"}\n' "$n" "$sid" "$n" >> "$FAKE_LEDGER/fake.jsonl"
+cat > /dev/null
+printf 'package app // fixed %s\n' "$sid" > app.go
+`
+
+// startAllRig is a rig with n waiting tasks whose sessions the ledger prices at $4.00 each.
+func startAllRig(t *testing.T, n int) tasksEnv {
+	t.Helper()
+	env := tasksRig(t, roleConfig)
+	metered := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(metered, []byte(meteredClaude), 0o700); err != nil { // #nosec G306 -- an executable test script
+		t.Fatal(err)
+	}
+	env.Claude = metered
+	t.Setenv("FAKE_LEDGER", filepath.Join(env.Home, ".aimux", "ledger"))
+	for i := range n {
+		t.Setenv("FAKE_ISSUE", fmt.Sprintf(`{"number":%d,"title":"t%d","body":"","state":"OPEN","labels":[{"name":"bug"}]}`, 30+i, i))
+		if out, err := runTasks(t, env, "create", strconv.Itoa(30+i)); err != nil {
+			t.Fatalf("create: %v\n%s", err, out)
+		}
+	}
+	return env
+}
+
+func TestTasksStartAll_RunsEveryWaitingTask(t *testing.T) {
+	env := startAllRig(t, 2)
+	out, err := runTasks(t, env, "start", "--all")
+	if err != nil || strings.Count(out, "Ready for review") != 2 || !strings.Contains(out, "Stopped after 2 steps, $8.00 of $20.00 spent: no task waits.") {
+		t.Fatalf("start --all: %v\n%s", err, out)
+	}
+}
+
+func TestTasksStartAll_StopsAtTheCap(t *testing.T) {
+	env := startAllRig(t, 2)
+	out, err := runTasks(t, env, "start", "--all", "--max-usd", "6")
+	if err != nil || strings.Count(out, "Ready for review") != 1 || !strings.Contains(out, "Stopped after 1 step, $4.00 of $6.00 spent: the next step could take the run past its cap") {
+		t.Fatalf("start --all --max-usd 6: %v\n%s", err, out)
+	}
+}
+
+// The model proxy is checked again before every step: one that stopped answering, or another listener on its
+// port, ends the run before a session gets its credentials.
+func TestTasksStartAll_ChecksTheProxyBeforeEachStep(t *testing.T) {
+	env := startAllRig(t, 2)
+	calls := 0
+	env.ProxyEnv = func(context.Context, parts.PartSettings, string) (proxySession, error) {
+		calls++
+		if calls > 1 {
+			return proxySession{}, errors.New("the model proxy on port 7385 did not prove it holds the key")
+		}
+		return proxySession{Env: []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/test-key"}, Hidden: []string{"test-key"}}, nil
+	}
+	out, err := runTasks(t, env, "start", "--all")
+	if err == nil || !strings.Contains(err.Error(), "did not prove") || strings.Count(out, "Ready for review") != 1 || !strings.Contains(out, "Stopped after 1 step") {
+		t.Fatalf("a proxy that fails its check before step 2: %v\n%s", err, out)
+	}
+}
+
+// A session that ran and changed nothing still spent: with no ledger record of it, the run stops.
+func TestTasksStartAll_ASessionThatRanAndChangedNothingIsCounted(t *testing.T) {
+	env := tasksRig(t, roleConfig)
+	t.Setenv("FAKE_CHANGE", "none")
+	for _, n := range []string{"41", "42"} {
+		t.Setenv("FAKE_ISSUE", `{"number":`+n+`,"title":"t","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+		if out, err := runTasks(t, env, "create", n); err != nil {
+			t.Fatalf("create: %v\n%s", err, out)
+		}
+	}
+	out, err := runTasks(t, env, "start", "--all")
+	if err != nil || !strings.Contains(out, "Stopped after 1 step") || !strings.Contains(out, "could not be counted") {
+		t.Fatalf("a blocked session with no ledger record: %v\n%s", err, out)
+	}
+}
+
+// --all refuses a model proxy whose ledger is off: the run's spend could not be counted, so its cap not kept.
+func TestTasksStartAll_RefusesAProxyWithItsLedgerOff(t *testing.T) {
+	env := startAllRig(t, 1)
+	env.ProxyEnv = func(context.Context, parts.PartSettings, string) (proxySession, error) {
+		return proxySession{Env: []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/test-key"}, Hidden: []string{"test-key"}, LedgerOff: true}, nil
+	}
+	out, err := runTasks(t, env, "start", "--all")
+	if err == nil || !strings.Contains(err.Error(), "ledger is off") || strings.Contains(out, "Ready for review") {
+		t.Fatalf("a proxy with its ledger off: %v\n%s", err, out)
+	}
+}
+
+// The review model's proxy answer is held to the same rule: a ledger that is off refuses the run.
+func TestTasksStartAll_RefusesTheReviewProxyWithItsLedgerOff(t *testing.T) {
+	env := tasksRig(t, reviewConfig)
+	env.ProxyEnv = func(_ context.Context, _ parts.PartSettings, model string) (proxySession, error) {
+		return proxySession{Env: []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/test-key"}, Hidden: []string{"test-key"}, LedgerOff: model == "codex:gpt-6.3-astra"}, nil
+	}
+	if _, err := runTasks(t, env, "start", "--all"); err == nil || !strings.Contains(err.Error(), "ledger is off") {
+		t.Fatalf("a review proxy with its ledger off: %v", err)
+	}
+}
+
+// A write the ledger failed leaves no trace in the file: the proxy counts it. A count that changed since the step
+// before (failures, or a restart that reset it) means that step's spend may be short, and the run stops.
+func TestTasksStartAll_StopsWhenTheProxyLostLedgerWrites(t *testing.T) {
+	env := startAllRig(t, 2)
+	var failed uint64 // one more failed write on each check: the first check sees none
+	env.ProxyEnv = func(context.Context, parts.PartSettings, string) (proxySession, error) {
+		defer func() { failed++ }()
+		return proxySession{Env: []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/test-key"}, Hidden: []string{"test-key"}, LedgerFailed: failed}, nil
+	}
+	out, err := runTasks(t, env, "start", "--all")
+	if err == nil || !strings.Contains(err.Error(), "lost") || strings.Count(out, "Ready for review") != 1 || !strings.Contains(out, "Stopped after 1 step") {
+		t.Fatalf("lost ledger writes during step 1: %v\n%s", err, out)
+	}
+}
+
+// A proxy that restarted between steps reset its count of failed writes: a write the step lost before the
+// restart would not show, so a new start time stops the run too.
+func TestTasksStartAll_StopsWhenTheProxyRestarted(t *testing.T) {
+	env := startAllRig(t, 2)
+	started := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	env.ProxyEnv = func(context.Context, parts.PartSettings, string) (proxySession, error) {
+		defer func() { started = started.Add(time.Minute) }() // each check sees a newer start: a restart
+		return proxySession{Env: []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:7385/k/test-key"}, Hidden: []string{"test-key"}, StartedAt: started}, nil
+	}
+	out, err := runTasks(t, env, "start", "--all")
+	if err == nil || !strings.Contains(err.Error(), "restarted") || strings.Count(out, "Ready for review") != 1 {
+		t.Fatalf("a proxy that restarted after step 1: %v\n%s", err, out)
 	}
 }

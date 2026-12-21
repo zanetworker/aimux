@@ -83,7 +83,7 @@ PID   PROVIDER  STATUS   PROJECT       MODEL
 | Start an agent here | `aimux spawn claude` |
 | Resume or jump to a session | `aimux resume <id>`, `aimux jump <id>` |
 | Continue an idle Claude session | `aimux chat <id> "next step?"` |
-| Hand an issue to an agent | `aimux tasks create <issue>`, then `aimux tasks start` |
+| Hand an issue to an agent | `aimux tasks create <issue>`, then `aimux tasks start` (`--all` works through every waiting task within a spending cap) |
 | See what sessions spent | `aimux cost --since 7d` |
 | See what happened in a session | `aimux timeline <id>` |
 | Check everything is healthy | `aimux status`, `aimux findings` |

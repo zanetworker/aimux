@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -53,6 +54,12 @@ type tasksEnv struct {
 type proxySession struct {
 	Env    []string
 	Hidden []string
+	// LedgerOff is a proxy that answers but records no calls: a session through it is not metered.
+	LedgerOff bool
+	// LedgerFailed is how many ledger writes the proxy failed since it started: a lost call leaves no trace in the file.
+	LedgerFailed uint64
+	// StartedAt is when the proxy started: a restart resets LedgerFailed, so a new start time is a change too.
+	StartedAt time.Time
 }
 
 func defaultTasksEnv() tasksEnv {
@@ -322,21 +329,31 @@ func tasksAdd(ctx context.Context, env tasksEnv, number int, kind task.Kind, pri
 
 func newTasksStartCmd(env tasksEnv) *cobra.Command {
 	var timeout time.Duration
+	var all bool
+	var maxUSD float64
 	cmd := &cobra.Command{
 		Use:   "start",
-		Short: "Run the most urgent waiting task of this repository once, and say how it ended",
+		Short: "Run the most urgent waiting task of this repository once (or, with --all, until none waits or a spending threshold)",
 		Long:  tasksStartHelp,
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			return tasksStart(c.Context(), env, timeout, jsonOutput, c.OutOrStdout())
+			if c.Flags().Changed("max-usd") && !all {
+				return errors.New("--max-usd caps a run of every waiting task: use it with --all")
+			}
+			if all && (maxUSD <= 0 || math.IsNaN(maxUSD) || math.IsInf(maxUSD, 0)) {
+				return errors.New("--max-usd must be above zero and finite: a run of every waiting task needs a spending cap")
+			}
+			return tasksStart(c.Context(), env, timeout, jsonOutput, c.OutOrStdout(), all, maxUSD)
 		},
 	}
+	cmd.Flags().BoolVar(&all, "all", false, "keep running steps, one at a time, until no task of this repository waits")
+	cmd.Flags().Float64Var(&maxUSD, "max-usd", 20, "with --all: start no step that could take the run past this many US dollars (a running session is not stopped at it; --timeout bounds each)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print how it ended as JSON")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "how long the session may run")
 	return cmd
 }
 
-func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON bool, out io.Writer) error {
+func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON bool, out io.Writer, all bool, maxUSD float64) error {
 	if !homeOK(env) {
 		return errNoHome
 	}
@@ -382,20 +399,54 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	if err != nil {
 		return err
 	}
-	session, err := env.ProxyEnv(ctx, proxy, model)
+	// proxied checks the model proxy proves it holds the key and has the engines, and gives the sessions' settings.
+	// It runs before every step: a run of every waiting task can last hours, and the proxy may restart meanwhile.
+	// For such a run the proxy must also be metering: its ledger on, and no write lost since the check before the
+	// last step (a lost write leaves no trace in the file; a restart resets the count, which counts as a change).
+	failedBefore, startedBefore, checked := uint64(0), time.Time{}, false
+	metered := func(answers ...proxySession) error {
+		if !all {
+			return nil
+		}
+		for _, a := range answers {
+			if a.LedgerOff {
+				return errors.New("the model proxy's ledger is off, so a run of every waiting task could not count its spend or keep its cap; see: aimux model proxy doctor")
+			}
+			if checked && !a.StartedAt.Equal(startedBefore) {
+				return errors.New("the model proxy restarted during the last step, so a ledger write it lost before then would not show and the cap could not be kept; see: aimux model proxy doctor")
+			}
+			if checked && a.LedgerFailed != failedBefore {
+				return errors.New("the model proxy lost ledger writes during the last step, so what it spent may be short and the cap could not be kept; see: aimux model proxy doctor")
+			}
+			failedBefore, startedBefore, checked = a.LedgerFailed, a.StartedAt, true
+		}
+		return nil
+	}
+	proxied := func(ctx context.Context) (sessionEnv, reviewEnv, hidden []string, err error) {
+		session, err := env.ProxyEnv(ctx, proxy, model)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		answers := []proxySession{session}
+		sessionEnv = append(slices.Clone(session.Env), modelAliasVars...) // names alone: removed
+		hidden = session.Hidden
+		if reviewing {
+			review, err := env.ProxyEnv(ctx, proxy, reviewModel)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			answers = append(answers, review)
+			reviewEnv = append(slices.Clone(review.Env), modelAliasVars...)
+			hidden = append(hidden, review.Hidden...)
+		}
+		if err := metered(answers...); err != nil {
+			return nil, nil, nil, err
+		}
+		return sessionEnv, reviewEnv, hidden, nil
+	}
+	sessionEnv, reviewEnv, hidden, err := proxied(ctx)
 	if err != nil {
 		return err
-	}
-	sessionEnv := append(slices.Clone(session.Env), modelAliasVars...) // names alone: removed
-	var reviewEnv, hidden []string
-	hidden = session.Hidden
-	if reviewing {
-		review, err := env.ProxyEnv(ctx, proxy, reviewModel)
-		if err != nil {
-			return err
-		}
-		reviewEnv = append(slices.Clone(review.Env), modelAliasVars...)
-		hidden = append(hidden, review.Hidden...)
 	}
 	host, _ := harnessconfig.HostFor("claude-code")
 	st, err := openTaskStore(env)
@@ -407,11 +458,25 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	r := &runner.Runner{Store: st, Repo: repo, Worktrees: &worktree.Manager{Root: root, Clone: clone}, Host: host,
 		Binary: env.Claude, Timeout: timeout, PassEnv: env.PassEnv, Model: model, Env: sessionEnv, Hidden: hidden, ReviewModel: reviewModel, ReviewEnv: reviewEnv,
 		Vendor: func(m string) string { return controller.Vendor(proxy, m) }}
-	// Say what runs before it runs, then that it still does, every minute: a session takes minutes and is silent.
-	done := make(chan struct{})
-	var beating sync.WaitGroup
-	if !asJSON {
+	// step runs the next step and says how it ended; noTask is true when nothing waited.
+	stepped := false
+	step := func(ctx context.Context) (res runner.Result, noTask, started bool, err error) {
+		if stepped {
+			if r.Env, r.ReviewEnv, r.Hidden, err = proxied(ctx); err != nil {
+				return res, false, false, err
+			}
+		}
+		stepped = true
+		// Say what runs before it runs, then that it still does, every minute: a session takes minutes and is silent.
+		// OnStart comes just before the session starts, after the checks that end a step without one: from then on
+		// the step spent, however it ends.
+		done := make(chan struct{})
+		var beating sync.WaitGroup
 		r.OnStart = func(res runner.Result) {
+			started = true
+			if asJSON {
+				return
+			}
 			writeStarting(out, res, timeout, env.Home)
 			beating.Add(1)
 			go func() {
@@ -419,17 +484,58 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 				heartbeat(out, done, time.Now())
 			}()
 		}
-	}
-	res, err := r.RunNext(ctx)
-	close(done)
-	beating.Wait() // nothing else writes until it has stopped
-	if errors.Is(err, runner.ErrNoTask) {
-		if asJSON {
-			return json.NewEncoder(out).Encode(map[string]any{"reason": "no_task", "repo": repo})
+		res, err = r.RunNext(ctx)
+		close(done)
+		beating.Wait() // nothing else writes until it has stopped
+		if errors.Is(err, runner.ErrNoTask) {
+			if asJSON {
+				return res, true, false, json.NewEncoder(out).Encode(map[string]any{"reason": "no_task", "repo": repo})
+			}
+			_, err := fmt.Fprintf(out, "No task is waiting for %s. Add one with: aimux tasks create <issue>\n", repo)
+			return res, true, false, err
 		}
-		_, err := fmt.Fprintf(out, "No task is waiting for %s. Add one with: aimux tasks create <issue>\n", repo)
+		return res, false, started, writeStep(ctx, env, st, out, asJSON, repo, res, err)
+	}
+	if !all {
+		_, _, _, err := step(ctx)
 		return err
 	}
+	ledgerDir := filepath.Join(env.Home, ".aimux", "ledger")
+	run, err := controller.RunTaskLoop(ctx, controller.TaskLoop{
+		MaxUSD: maxUSD,
+		Spent:  func(session string) (controller.Price, bool) { return controller.SessionPrice(ledgerDir, session) },
+		Step: func(ctx context.Context) (controller.TaskLoopStep, error) {
+			res, noTask, started, err := step(ctx)
+			return controller.TaskLoopStep{NoTask: noTask, Session: res.Attempt.Session, Ran: started}, err
+		},
+	})
+	return errors.Join(writeRun(out, asJSON, run, maxUSD), err)
+}
+
+// writeRun says how a run of every waiting task ended: its steps, what they spent against the cap, and why it
+// stopped.
+func writeRun(out io.Writer, asJSON bool, run controller.TaskLoopResult, maxUSD float64) error {
+	if asJSON {
+		return json.NewEncoder(out).Encode(map[string]any{"steps": run.Steps, "spent_usd": run.SpentUSD, "max_usd": maxUSD, "stop": run.Stop})
+	}
+	why := map[string]string{
+		controller.LoopDone:         "no task waits",
+		controller.LoopCap:          fmt.Sprintf("the next step could take the run past its cap of $%.2f (the most one step cost: $%.2f); raise it with --max-usd", maxUSD, run.MaxStep),
+		controller.LoopSpendUnknown: "what the last step spent could not be counted from the ledger, so the cap could not be kept; see: aimux cost",
+		controller.LoopFailed:       "it stopped on the error above",
+		controller.LoopInterrupted:  "it was interrupted",
+	}[run.Stop]
+	steps := "steps"
+	if run.Steps == 1 {
+		steps = "step"
+	}
+	_, err := fmt.Fprintf(out, "Stopped after %d %s, $%.2f of $%.2f spent: %s.\n", run.Steps, steps, run.SpentUSD, maxUSD, why)
+	return err
+}
+
+// writeStep says how one step ended (the result of runner.RunNext, err its error), and returns the error the
+// command returns for it.
+func writeStep(ctx context.Context, env tasksEnv, st *store.Store, out io.Writer, asJSON bool, repo string, res runner.Result, err error) error {
 	// A crashed or timed-out session is a failure for whoever runs the command, though the task is safe and waits
 	// to be tried again: the exit code says so, after the result is shown.
 	err = errors.Join(err, failedEnding(res.Reason, err))
@@ -538,7 +644,7 @@ func proxySessionEnv(port func() int, key func(context.Context) (string, error))
 		// Keys for providers the session does not use: the harness would hold them for nothing.
 		// And custom headers, which could carry another gateway's credential through the proxy.
 		env = append(env, "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_CUSTOM_HEADERS")
-		return proxySession{Env: append(env, modelproxy.OtherProviderVars...), Hidden: []string{proxyKey}}, nil
+		return proxySession{Env: append(env, modelproxy.OtherProviderVars...), Hidden: []string{proxyKey}, LedgerOff: live.LedgerOff, LedgerFailed: live.LedgerFailed, StartedAt: live.StartedAt}, nil
 	}
 }
 
@@ -682,7 +788,15 @@ const tasksStartHelp = `Runs the next step of this repository's most urgent task
 - otherwise, with the review role set, a ready fix's review: Claude Code on the review role's model (another
   vendor's than the fix's), in a disposable checkout of the fix's commit. Its P0 or P1 findings send the task
   back for a fix, until a finding the fix was asked to fix comes back, or ten rounds; then it needs you. Whatever the review changes is thrown away.
-It says what it runs before the session starts, and once a minute while it runs. Nothing is pushed.`
+It says what it runs before the session starts, and once a minute while it runs. Nothing is pushed.
+
+With --all it keeps going, one step at a time, until no task of this repository waits: fix, review, fix again,
+across tasks. It starts no step that could take the run past --max-usd (20 US dollars unless set: what it spent
+so far plus the most one step has cost). That is a threshold, not a hard limit: a session already running is not
+stopped at it, so one step can cost more than any before it; --timeout bounds each session. It stops after a step
+whose spend the ledger cannot fully show, refuses a model proxy whose ledger is off, stops after a step that fails,
+and on Ctrl+C; then it says how many steps it ran, what they spent and why it stopped. It runs on your machine
+under the task guard rails, not in a sandbox: run it while you are around, on issues you trust.`
 
 // statusOf is a task's status now, "" when it cannot be read.
 func statusOf(ctx context.Context, st *store.Store, id string) task.Status {
