@@ -38,6 +38,9 @@ type FixPage struct {
 	Now        time.Time    `json:"now"`
 }
 
+// ErrNotAFailureType is returned for a type that is neither in aimux's list nor carried by any correction.
+var ErrNotAFailureType = errors.New("is not a failure type")
+
 // ErrFixNotOpen is returned for a status change on a fix that is no longer open (applied, dropped or superseded).
 var ErrFixNotOpen = errors.New("the fix is not open")
 
@@ -94,7 +97,7 @@ func ReadFixPage(store evals.Store, failureType string, now time.Time) (FixPage,
 		return FixPage{}, err
 	}
 	if !knownType(store, rows, failureType) {
-		return FixPage{}, fmt.Errorf("%q is not a failure type", failureType)
+		return FixPage{}, fmt.Errorf("%q %w", failureType, ErrNotAFailureType)
 	}
 	fixes, fixProblems, err := store.Fixes()
 	if err != nil {
@@ -178,7 +181,7 @@ func AddNote(store evals.Store, failureType, text string, now time.Time) (evals.
 		return evals.Note{}, err
 	}
 	if !knownType(store, rows, failureType) {
-		return evals.Note{}, fmt.Errorf("%q is not a failure type", failureType)
+		return evals.Note{}, fmt.Errorf("%q %w", failureType, ErrNotAFailureType)
 	}
 	n := evals.Note{Schema: evals.NoteSchema, NoteID: newID("n-"), FailureType: failureType, Text: text, At: now, By: "owner"}
 	if err := store.AppendNote(n); err != nil {

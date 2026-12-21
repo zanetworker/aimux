@@ -111,3 +111,41 @@ func TestHandleEvalsPatterns(t *testing.T) {
 		t.Errorf("one pattern: %d %v", code, doc)
 	}
 }
+
+// GET /api/evals/fixes?type= is a failure type's fix page (controller.ReadFixPage), read only: 503 without a reader,
+// 400 without a type, 404 for one that is not a failure type.
+func TestHandleEvalsFixes(t *testing.T) {
+	get := func(s *Server, path string) (int, map[string]any) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.handleEvalsFixes(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		var doc map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &doc)
+		return rec.Code, doc
+	}
+	if code, _ := get(NewServer(0), "/api/evals/fixes?type=x"); code != http.StatusServiceUnavailable {
+		t.Fatalf("no reader: %d", code)
+	}
+	store := evals.Store{Dir: filepath.Join(t.TempDir(), "evaluations")}
+	if err := store.AddFailureType(evals.FailureType{ID: "verify_before_concluding", Description: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controller.AddNote(store, "verify_before_concluding", "a hook", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(0)
+	s.SetMachineReaders(MachineReaders{FixPage: func(_ context.Context, typ string) (controller.FixPage, error) {
+		return controller.ReadFixPage(store, typ, time.Now())
+	}})
+	code, doc := get(s, "/api/evals/fixes?type=verify_before_concluding")
+	notes, _ := doc["notes"].([]any)
+	if code != http.StatusOK || doc["type"] != "verify_before_concluding" || len(notes) != 1 {
+		t.Errorf("fix page: %d %v", code, doc)
+	}
+	if code, _ := get(s, "/api/evals/fixes"); code != http.StatusBadRequest {
+		t.Errorf("no type: %d, want 400", code)
+	}
+	if code, _ := get(s, "/api/evals/fixes?type=not_a_type_here"); code != http.StatusNotFound {
+		t.Errorf("not a failure type: %d, want 404", code)
+	}
+}

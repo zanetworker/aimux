@@ -188,7 +188,7 @@ func TestPatternWording(t *testing.T) {
 	if got := FixLine(Pattern{ID: PatternPreferences}); got != "-" {
 		t.Errorf("preferences = %q", got)
 	}
-	p := Pattern{ID: "x", Fixes: []PatternFix{{Since: 0}, {Since: 5}}}
+	p := Pattern{ID: "x", Fixes: []PatternFix{{Since: 0, Settled: true}, {Since: 5, Settled: true}}} // settled: a week or more old
 	if got := FixLine(p); got != "applied · 0 since" {
 		t.Errorf("latest fix = %q", got)
 	}
@@ -287,5 +287,46 @@ func TestFixPlace(t *testing.T) {
 		if got := FixPlace(in); got != want {
 			t.Errorf("FixPlace(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A fix applied less than a week ago with nothing since says how long it has had: no correction in two hours is not
+// yet a fix that holds. After a week it reads as before; corrections since read the same at any age.
+func TestFixLine_NewFix(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s := patternStore(t)
+	if _, err := s.AppendCorrections([]evals.Correction{corr("s1", fixType, evals.KindError, now.Add(-30*24*time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(id string, at time.Time) {
+		f := proposal(id, at)
+		f.Status, f.Applied = evals.StatusApplied, &evals.Applied{At: at, What: "x"}
+		if err := s.AppendFix(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("f-new", now.Add(-2*time.Hour))
+	r, _ := Patterns(s, 0, now)
+	p, _ := patternByID(r, fixType)
+	if got := FixLine(p); got != "applied · 0 since · 2h" || p.Fixes[0].Settled {
+		t.Errorf("two hours old: %q, settled %v", got, p.Fixes[0].Settled)
+	}
+	r, _ = Patterns(s, 0, now.Add(8*24*time.Hour))
+	p, _ = patternByID(r, fixType)
+	if got := FixLine(p); got != "applied · 0 since" || !p.Fixes[0].Settled {
+		t.Errorf("eight days old: %q, settled %v", got, p.Fixes[0].Settled)
+	}
+	if _, err := s.AppendCorrections([]evals.Correction{corr("s2", fixType, evals.KindError, now.Add(-time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = Patterns(s, 0, now)
+	p, _ = patternByID(r, fixType)
+	if got := FixLine(p); got != "applied · 1 since" {
+		t.Errorf("one since, new: %q", got)
+	}
+	// Exactly a week is settled.
+	r, _ = Patterns(s, 0, now.Add(-2*time.Hour).Add(7*24*time.Hour))
+	if p, _ = patternByID(r, fixType); !p.Fixes[0].Settled {
+		t.Error("a fix applied exactly a week ago is not settled")
 	}
 }

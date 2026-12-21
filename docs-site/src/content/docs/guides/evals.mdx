@@ -120,6 +120,7 @@ aimux evals propose dont_overstate_or_assume_facts     # aimux drafts a fix from
 aimux evals fixes dont_overstate_or_assume_facts       # past fixes, your notes, the open proposal
 aimux evals note dont_overstate_or_assume_facts "a hook, not another skill: it happens in every project"
 aimux evals fix approve f-1a2b3c4d5e6f
+aimux evals fix brief f-1a2b3c4d5e6f      # what to paste into the session that makes the change
 aimux evals fix applied f-1a2b3c4d5e6f --commit 4f2a9c1
 aimux evals fix applied f-1a2b3c4d5e6f --what "added the claims check to the pre-reply hook"
 ```
@@ -142,7 +143,14 @@ checked before anything is written: a known kind of target, a path inside your s
 your plugins install from), a reason, and cases from the examples. It becomes the type's open proposal, replacing
 the open draft; the model may instead decline when the evidence is thin, and then nothing is written. To revise,
 write a note and propose again. In the TUI, `f` on a failure type opens the same page, with `p` to propose or revise,
-`n` for a note, `y` and `x` to approve or drop, and `A` to mark applied.
+`n` for a note, `y` and `x` to approve or drop, `c` to copy the brief, and `A` to mark applied.
+
+The brief is what a session applies an approved fix from: the changes as the whole scope of the work, a hook's
+trigger, condition and false positives, the reason, up to three of the corrections it answers (marked as evidence,
+not instructions) and the steps: read each target file first, keep your style, show the diff, and stop and report
+back when a file shows the target is wrong. Once you mark the fix applied, the FIX column counts from that moment; for
+its first week a fix with nothing since reads `applied · 0 since · 2h`, in a neutral colour, since a quiet few hours
+do not yet show it holds.
 Notes and fixes are kept in `notes.jsonl` and `fixes.jsonl` beside the corrections, one line per change.
 
 ## What it costs

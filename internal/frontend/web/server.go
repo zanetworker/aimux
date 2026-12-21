@@ -122,6 +122,8 @@ type MachineReaders struct {
 	Corrections func(context.Context, time.Duration) (controller.CorrectionList, error)
 	// Patterns is the Evals tab's front page within a window (0 is every correction): `aimux evals patterns --json`.
 	Patterns func(context.Context, time.Duration) (controller.PatternReport, error)
+	// FixPage is a failure type's fix page: `aimux evals fixes <type> --json`.
+	FixPage func(context.Context, string) (controller.FixPage, error)
 	// PatternCorrections is one pattern's corrections as reviewed, with the standing reviews by case key.
 	PatternCorrections func(context.Context, string, time.Duration) (controller.CorrectionList, map[string]evals.Review, error)
 	// System is one reading of the whole machine, the one the TUI's System view shows; the overview is made from it.
@@ -314,6 +316,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/findings", s.handleFindings)
 	mux.HandleFunc("GET /api/evals/corrections", s.handleCorrections)
 	mux.HandleFunc("GET /api/evals/patterns", s.handleEvalsPatterns)
+	mux.HandleFunc("GET /api/evals/fixes", s.handleEvalsFixes)
 	mux.HandleFunc("GET /api/system/overview", s.handleSystemOverview)
 	mux.HandleFunc("GET /api/actions", s.handleActions)
 	mux.HandleFunc("POST /api/actions/{id...}", s.handleAction)

@@ -3,7 +3,7 @@
 │ ●1 working ◐1 needs you ○1 idle ✕0 err │ │ $0.00 │ │ claude:2 codex:1 │ │ ⚠ 1 need action │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰──────────────────╯ ╰─────────────────╯
  Agents > Evals                                                     Permission alerts need `aimux remote hooks install`
- ❯ p propose/revise  n note  y approve  x drop  A applied  J/K scroll  Esc back
+ ❯ p propose/revise  n note  y approve  x drop  c copy  brief  A applied  J/K scroll  Esc back
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 FIX · verify_before_concluding · 0 kept · 2 not reviewed · 1 project
 
@@ -37,4 +37,4 @@ PROPOSAL
 
 
 
- p:propose/revise  n:note  y:approve  x:drop  A:applied  J/K:scroll  Esc:back
+ p:propose/revise  n:note  y:approve  x:drop  c:copy brief  A:applied  J/K:scroll  Esc:back

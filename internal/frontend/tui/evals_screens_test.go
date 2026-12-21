@@ -392,3 +392,33 @@ func TestEvals_FixPagePagesThroughKeys(t *testing.T) {
 		}
 	}
 }
+
+// c copies the brief of an approved fix; before approval it says to approve first and copies nothing.
+func TestEvals_FixPageCopiesBrief(t *testing.T) {
+	h := newHarness(t, 120, 40)
+	reader, store := evalsFixture(t)
+	draft := evals.Fix{Schema: evals.FixSchema, FixID: "f-1", Kind: evals.KindPattern, FailureType: "verify_before_concluding",
+		Target: evals.Target{Type: "rule", Path: "/h/.claude/rules/verify.md"}, Text: "run the tests before saying they pass",
+		Status: evals.StatusProposed, At: evalsClock().Add(-time.Hour), By: evals.ByPropose, Why: "w", Cases: []string{evals.CaseKey("s1", "2", 0)}}
+	if err := store.AppendFix(draft); err != nil {
+		t.Fatal(err)
+	}
+	var copied []string
+	reader.Copy = func(s string) error { copied = append(copied, s); return nil }
+	h.app.SetEvalsReader(reader)
+	h.refresh(fixtureSessions(time.Now())...)
+	h.settle(h.press("E"))
+	h.settle(h.press("f"))
+	h.settle(h.press("c"))
+	if len(copied) != 0 || !strings.Contains(h.screen(), "Approve the proposal") {
+		t.Fatalf("c before approval copied %d, screen:\n%s", len(copied), h.screen())
+	}
+	h.settle(h.press("y"))
+	h.settle(h.press("c"))
+	if len(copied) != 1 || !strings.Contains(copied[0], "run the tests before saying they pass") || !strings.Contains(copied[0], "you said it passed") {
+		t.Fatalf("copied %q", copied)
+	}
+	if !strings.Contains(h.screen(), "Brief copied") {
+		t.Errorf("no confirmation:\n%s", h.screen())
+	}
+}

@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import { Note, Section, Table } from './SystemView';
 import { cell, mono, row, useJSON } from './machine';
 import { ago } from './system';
-import { fixLine, lastSeen, saidText, statusOf, weekStrip, type PatternCorrections, type PatternReport } from './evals';
+import { fixLine, lastSeen, proposalLines, saidText, statusOf, weekStrip, type FixPageDoc, type PatternCorrections, type PatternReport } from './evals';
 
 const windows = ['7d', '30d', '90d', 'all'];
 
@@ -90,7 +90,34 @@ function OnePattern({ id, since, back }: { id: string; since: string; back: () =
           <dt style={label}>You said</dt><dd style={value}>{saidText(chosen.correction.text)}</dd>
         </dl>
       )}
+      {id !== 'untyped' && id !== 'preferences' && <FixPanel id={id} />}
     </Section>
+  );
+}
+
+// FixPanel is the failure type's fixes, read only: the counts, the latest applied fix, the notes (those no draft has
+// seen marked new) and the open proposal with everything approving it covers. Proposing, notes and approval are in
+// the TUI (f) and the CLI (aimux evals propose, note, fix).
+function FixPanel({ id }: { id: string }) {
+  const page = useJSON<FixPageDoc>(`/api/evals/fixes?type=${encodeURIComponent(id)}`, 60_000);
+  const p = page.data;
+  if (page.error) return <Note>Could not read the fixes: {page.error}</Note>;
+  if (!p) return null;
+  const fresh = new Set((p.uncarried ?? []).map(n => n.note_id));
+  const last = p.past?.[0];
+  return (
+    <div style={{ marginTop: 16 }}>
+      <h4 style={{ margin: '0 0 6px', fontSize: 13 }}>Fixes · {p.kept} kept · {p.unreviewed} not reviewed · {p.projects} {p.projects === 1 ? 'project' : 'projects'}</h4>
+      <dl style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: '6px 12px', fontSize: 12.5, margin: 0 }}>
+        <dt style={label}>Latest fix</dt>
+        <dd style={value}>{last ? `${new Date(last.at).toLocaleDateString()} · ${last.target_type} · ${last.path} · ${last.since} since` : 'none applied'}
+          {(p.past?.length ?? 0) > 1 && ` (and ${(p.past?.length ?? 0) - 1} more)`}</dd>
+        <dt style={label}>Notes</dt>
+        <dd style={value}>{(p.notes ?? []).length === 0 ? 'none yet' : (p.notes ?? []).map(n => `${fresh.has(n.note_id) ? '(new) ' : ''}${n.text}`).join('\n')}</dd>
+        <dt style={label}>Proposal</dt>
+        <dd style={{ ...value, ...mono }}>{p.open ? proposalLines(p.open).join('\n') : 'No open proposal. Press f on this type in the TUI, or run aimux evals propose.'}</dd>
+      </dl>
+    </div>
   );
 }
 

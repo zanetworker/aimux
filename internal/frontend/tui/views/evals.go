@@ -368,6 +368,8 @@ func fixStyled(p controller.Pattern) string {
 	switch {
 	case len(p.Fixes) > 0 && p.Fixes[0].Since > 0:
 		return healthFailStyle.Render(text)
+	case len(p.Fixes) > 0 && !p.Fixes[0].Settled:
+		return text // too new to say it holds: neither red nor green
 	case len(p.Fixes) > 0:
 		return healthOKStyle.Render(text)
 	default:
