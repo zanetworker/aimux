@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { Agent } from '../types';
 import { money, totalCost as sumCost } from './money';
+import { gatewayBadge, type RemoteHealth } from './gateway';
 
 interface Props {
   agents: Agent[];
@@ -15,19 +16,21 @@ interface Props {
 }
 
 export function StatsBar({ agents, hooksHint, onLaunch, onHome, onToggleTasks, taskCount, tasksOpen, theme, onToggleTheme }: Props) {
-  const [gatewayStatus, setGatewayStatus] = useState<{ available: boolean; message: string } | null>(null);
+  const [gatewayStatus, setGatewayStatus] = useState<RemoteHealth | null>(null);
 
   useEffect(() => {
     const check = () => {
       fetch('/api/health/remote')
         .then(r => r.json())
-        .then(d => setGatewayStatus({ available: d.available, message: d.message || '' }))
-        .catch(() => setGatewayStatus({ available: false, message: 'health check failed' }));
+        .then(d => setGatewayStatus(d))
+        .catch(() => setGatewayStatus({ status: 'error', available: false, message: 'health check failed' }));
     };
     check();
     const interval = setInterval(check, 30_000);
     return () => clearInterval(interval);
   }, []);
+
+  const gateway = gatewayBadge(gatewayStatus);
 
   const sessions = agents.length;
   const active = agents.filter(a => a.Status === 0).length;
@@ -112,23 +115,23 @@ export function StatsBar({ agents, hooksHint, onLaunch, onHome, onToggleTasks, t
             {theme === 'dark' ? '\u2600' : '\u263D'}
           </button>
         )}
-        {gatewayStatus && (
+        {gateway && (
           <div
-            title={gatewayStatus.available ? 'OpenShell gateway connected' : (gatewayStatus.message || 'OpenShell gateway unreachable')}
+            title={gateway.title}
             style={{
               display: 'flex', alignItems: 'center', gap: 5,
               padding: '4px 10px', borderRadius: 4, fontSize: 11, fontWeight: 500,
-              border: `1px solid ${gatewayStatus.available ? 'var(--teal)' : 'var(--accent)'}`,
-              color: gatewayStatus.available ? 'var(--teal)' : 'var(--accent)',
-              background: gatewayStatus.available ? 'rgba(55,163,163,0.08)' : 'var(--accent-dim)',
-              cursor: gatewayStatus.available ? 'default' : 'help',
+              border: `1px solid ${gateway.available ? 'var(--teal)' : 'var(--accent)'}`,
+              color: gateway.available ? 'var(--teal)' : 'var(--accent)',
+              background: gateway.available ? 'rgba(55,163,163,0.08)' : 'var(--accent-dim)',
+              cursor: gateway.available ? 'default' : 'help',
             }}
           >
             <span style={{
               width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-              background: gatewayStatus.available ? 'var(--teal)' : 'var(--accent)',
+              background: gateway.available ? 'var(--teal)' : 'var(--accent)',
             }} />
-            {gatewayStatus.available ? 'Gateway' : 'Gateway down'}
+            {gateway.label}
           </div>
         )}
         <button
