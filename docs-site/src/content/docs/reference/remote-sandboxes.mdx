@@ -130,6 +130,15 @@ After launching, the sandbox card shows:
 - **Cost**: `--`. A sandbox started this way sends its model calls through the gateway's inference proxy, not aimux's model proxy, so nothing measured them, and the session timeline has no record of it either. A total that includes such a sandbox shows `≥`. A sandbox whose turns go through the model proxy's sandbox entrance (a sandbox profile, such as a long-lived sandbox another tool runs its turns in) shows the spend the ledger recorded in it since it was created, labelled the sandbox's total in its trace, which shows one session; see [Cost tracking](/guides/cost-tracking/)
 - **Session tab**: live PTY terminal connected to the sandbox shell
 
+### Gateway badge
+
+The dashboard header polls `GET /api/health/remote` every 30 seconds and shows the OpenShell gateway state as a badge:
+
+- **Connected** (`status: "connected"`, `available: true`): a teal **Gateway** badge, with the tooltip `OpenShell gateway connected`.
+- **Configured but unreachable** (`status: "error"`, `available: false`): a red **Gateway down** badge, with the server's message as its tooltip (for example, `gateway not running at http://127.0.0.1:8090`).
+- **Unconfigured** (`status: "unconfigured"`): no badge. The remote backend is not set up, so the header shows nothing.
+- **Failed health check**: if the dashboard cannot fetch `/api/health/remote`, it shows the red **Gateway down** badge with the tooltip `health check failed`.
+
 ### Kill
 
 Click the **Kill** button on the card. The card immediately switches to **ERROR / Deleting** state and disappears once the sandbox is fully deleted (typically a few seconds).
