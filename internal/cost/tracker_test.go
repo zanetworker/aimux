@@ -103,10 +103,10 @@ func TestNormalizeModelAliases(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"opus", "claude-opus-5-5"},
-		{"sonnet", "claude-sonnet-5-5"},
+		{"opus", "claude-opus-5-6"},
+		{"sonnet", "claude-sonnet-5-6"},
 		{"haiku", "claude-haiku-5-5"},
-		{"Opus", "claude-opus-5-5"},
+		{"Opus", "claude-opus-5-6"},
 	}
 	for _, tt := range tests {
 		got := normalizeModel(tt.input)
@@ -117,7 +117,7 @@ func TestNormalizeModelAliases(t *testing.T) {
 }
 
 func TestCalculateWithAlias(t *testing.T) {
-	// "opus" alias -> claude-opus-5-5 -> $4/$20
+	// "opus" alias -> claude-opus-5-6 -> $4/$20
 	got := Calculate("opus", 1_000_000, 100_000, 0, 0)
 	if !almostEqual(got, 6.00) {
 		t.Errorf("Opus alias 1M input + 100K output: got $%.4f, want $6.00", got)
@@ -157,11 +157,13 @@ func TestAllModelsHavePricing(t *testing.T) {
 
 // The models in daily use must be priced, or a session shows $0 and some lists hide it.
 func TestCurrentModelsArePriced(t *testing.T) {
-	// Published prices, https://platform.claude.com/docs/en/about-claude/pricing (read 2026-11-23).
+	// Published prices, https://platform.claude.com/docs/en/about-claude/pricing (read 2026-12-26).
 	for _, tc := range []struct {
 		model                                string
 		input, output, cacheRead, cacheWrite float64
 	}{
+		{"claude-opus-5-6", 4, 20, 0.20, 5},
+		{"claude-sonnet-5-6", 2, 10, 0.10, 2.50},
 		{"claude-opus-5-5", 4, 20, 0.20, 5},
 		{"claude-sonnet-5-5", 2, 10, 0.10, 2.50},
 		// Calculate prices at the standard rates; CalculateRequest applies Haiku's long-prompt rates.
@@ -193,7 +195,7 @@ func TestCurrentModelsArePriced(t *testing.T) {
 // A bare alias means the current generation, not the one current when the table was written.
 func TestAliasesPointAtTheCurrentGeneration(t *testing.T) {
 	for alias, want := range map[string]string{
-		"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5",
+		"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5",
 	} {
 		if got := normalizeModel(alias); got != want {
 			t.Errorf("%s resolves to %s, want %s", alias, got, want)
