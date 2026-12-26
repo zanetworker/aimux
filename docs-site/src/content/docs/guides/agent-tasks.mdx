@@ -26,10 +26,11 @@ Hand an issue to an agent and get back a reviewed branch instead of another term
    aimux tasks create 353
    ```
 
-3. Run the most urgent waiting task:
+3. Run the most urgent waiting task, or every waiting task within a spending cap:
 
    ```bash
    aimux tasks start
+   aimux tasks start --all --max-usd 20
    ```
 
 </Steps>
