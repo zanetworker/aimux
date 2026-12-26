@@ -21,12 +21,18 @@ type ModelPricing struct {
 
 // pricing stores per-million-token costs keyed by canonical model name.
 var pricing = map[string]ModelPricing{
-	// Anthropic Claude models (verified 2026-11-23)
+	// Anthropic Claude models (verified 2026-12-26)
 	"claude-fable-5-2": {
 		Input:      8.00,
 		Output:     40.00,
 		CacheRead:  0.20,
 		CacheWrite: 10.00,
+	},
+	"claude-opus-5-6": {
+		Input:      4.00,
+		Output:     20.00,
+		CacheRead:  0.20,
+		CacheWrite: 5.00,
 	},
 	"claude-opus-5-5": {
 		Input:      4.00,
@@ -39,6 +45,12 @@ var pricing = map[string]ModelPricing{
 		Output:     25.00,
 		CacheRead:  0.50,
 		CacheWrite: 6.25,
+	},
+	"claude-sonnet-5-6": {
+		Input:      2.00,
+		Output:     10.00,
+		CacheRead:  0.10,
+		CacheWrite: 2.50,
 	},
 	"claude-sonnet-5-5": {
 		Input:      2.00,
@@ -172,8 +184,8 @@ var longPromptPricing = map[string]longPrompt{
 
 // aliases maps short names to canonical model names.
 var aliases = map[string]string{
-	"opus":   "claude-opus-5-5",
-	"sonnet": "claude-sonnet-5-5",
+	"opus":   "claude-opus-5-6",
+	"sonnet": "claude-sonnet-5-6",
 	"haiku":  "claude-haiku-5-5",
 }
 

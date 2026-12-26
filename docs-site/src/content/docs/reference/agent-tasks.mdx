@@ -14,9 +14,11 @@ This first version runs one step at a time, when you ask, on your own Mac: a fix
 Task sessions run through the [model proxy](/guides/parts/), on the model you give the `implement` role. Name a model and give it the role once:
 
 ```bash
-aimux engine model update vertex-opus vertex:claude-opus-5-5
-aimux engine role update implement vertex-opus
+aimux engine model update opus claude-opus-5-6
+aimux engine role update implement opus
 ```
+
+A plain Claude name runs on your own Claude login, so a subscription covers it; `vertex:<model>` runs on your Google project instead.
 
 The `review` role is set the same way. With it set, every fix is reviewed. Its model must be from another vendor than the fixer's, so the review is a second opinion: `aimux tasks start` refuses Anthropic for both, whether through the `anthropic` or the `vertex` engine.
 
