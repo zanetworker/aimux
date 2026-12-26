@@ -83,6 +83,7 @@ vertex: $212.40 of $300.00 this month (71%) · warns at $240.00 · starts again 
 Roles name the model a kind of work uses: `subagent` for your own subagents that name no model, and `implement` and `review` for an [agent task](/guides/agent-tasks/)'s fix and its review. A role points at an entry under `models`, so changing a model is one line:
 
 ```bash
+aimux engine enable anthropic   # your Claude login
 aimux engine model update opus claude-opus-5-6
 aimux engine role update implement opus
 ```

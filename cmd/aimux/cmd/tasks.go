@@ -380,7 +380,7 @@ func tasksStart(ctx context.Context, env tasksEnv, timeout time.Duration, asJSON
 	model, ok := roleModel(proxy, parts.RoleImplement)
 	if !ok {
 		return fmt.Errorf("no model is set for task fixes yet. Name one and give it the implement role, for example:\n" +
-			"  aimux engine model update opus claude-opus-5-6\n  aimux engine role update implement opus")
+			"  aimux engine enable anthropic\n  aimux engine model update opus claude-opus-5-6\n  aimux engine role update implement opus")
 	}
 	if err := checkTaskEngine(proxy, parts.RoleImplement, model); err != nil {
 		return err
