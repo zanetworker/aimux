@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -114,7 +115,7 @@ func (l *Launchd) job(ctx context.Context, f jobFile, h healthJob, healthDown bo
 			j.LastRun = info.ModTime().Format("2006-01-02 15:04")
 		}
 	}
-	if healthDown && did.state == OK && !did.running {
+	if healthDown && did.state == OK && did.exited {
 		j.State = Unknown
 	}
 	if s := h.state(); s != "" && (did.state != Off || s != OK) {
@@ -209,6 +210,7 @@ func (l *Launchd) files(ctx context.Context) ([]jobFile, error) {
 type launchdFacts struct {
 	state   State
 	running bool
+	exited  bool // a run of it has ended with an exit code
 	problem string
 	logs    []string // where its output and errors go
 }
@@ -226,6 +228,9 @@ func (l *Launchd) run(ctx context.Context, program string, args ...string) (out,
 	return out, stderr.Bytes(), err
 }
 
+// stopSignals are how launchd, a restart or a person ends a job; any other signal is a crash.
+var stopSignals = []string{"Hangup: 1", "Interrupt: 2", "Killed: 9", "Terminated: 15"}
+
 func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
 	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
 	out, errs, err := l.run(ctx, cmp.Or(l.Launchctl, "launchctl"), "print", target)
@@ -236,7 +241,7 @@ func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
 		return launchdFacts{state: Unknown, problem: "launchctl did not answer"}
 	}
 	facts := launchdFacts{state: Unknown}
-	exit := ""
+	exit, signal := "", ""
 	for line := range strings.Lines(string(out)) {
 		// The job's own facts are indented once; deeper ones belong to its parts.
 		key, value, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " = ")
@@ -248,12 +253,17 @@ func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
 			facts.running = value == "running"
 		case "last exit code":
 			exit = clean(value)
+		case "last terminating signal": // in place of an exit code
+			signal = clean(value)
 		case "stdout path", "stderr path":
 			facts.logs = append(facts.logs, value)
 		}
 	}
+	facts.exited = exit != "" && exit != "(never exited)"
 	switch {
-	case exit != "" && exit != "0" && exit != "(never exited)": // also while it runs again: that proves nothing yet
+	case signal != "" && !slices.Contains(stopSignals, signal):
+		facts.state, facts.problem = Failed, "stopped by "+signal
+	case facts.exited && exit != "0": // also while it runs again: that proves nothing yet
 		facts.state, facts.problem = Failed, "exit code "+exit
 	case facts.running || exit == "0":
 		facts.state = OK
@@ -290,6 +300,8 @@ func (l *Launchd) health(ctx context.Context) (map[string]healthJob, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, l.HealthCommand[0], l.HealthCommand[1:]...) // #nosec G204 -- the owner's own setting
 	cmd.WaitDelay = time.Second                                                 // a child of it that holds the pipe open is not waited for
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // with what it started
 	raw, err := cmd.Output()
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("the health command took longer than %s", limit)

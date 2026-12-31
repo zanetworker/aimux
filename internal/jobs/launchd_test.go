@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -225,6 +227,74 @@ func TestList_AFailureStaysWhileTheJobRunsAgain(t *testing.T) {
 	}
 	if a := byName(t, got)["alpha"]; a.State != Failed || !a.Running || a.Problem != "exit code 3" {
 		t.Errorf("alpha = %+v, want failed and running", a)
+	}
+}
+
+// launchd gives the signal in place of an exit code. A crash is a failure; a stop someone asked for is not.
+func TestList_ACrashIsAFailureAndAStopIsNot(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		says    string
+		state   State
+		problem string
+	}{
+		"crashed":                {`\tstate = not running\n\tlast terminating signal = Segmentation fault: 11\n`, Failed, "stopped by Segmentation fault: 11"},
+		"crashed, runs again":    {`\tstate = running\n\tlast terminating signal = Abort trap: 6\n`, Failed, "stopped by Abort trap: 6"},
+		"stopped":                {`\tstate = not running\n\tlast terminating signal = Terminated: 15\n`, Unknown, ""},
+		"restarted by its owner": {`\tstate = running\n\tlast terminating signal = Killed: 9\n`, OK, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l, _ := fixture(t, "")
+			launchctlSays(t, l, "printf '"+tc.says+"'")
+			got, err := l.List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a := byName(t, got)["alpha"]; a.State != tc.state || a.Problem != tc.problem {
+				t.Errorf("alpha = %q %q, want %q %q", a.State, a.Problem, tc.state, tc.problem)
+			}
+		})
+	}
+}
+
+// Running again proves nothing about the run before: with the health command failing, its exit code 0 does not either.
+func TestList_WithoutHealthARunningJobsLastRunIsUnknownToo(t *testing.T) {
+	t.Parallel()
+	l, _ := fixture(t, "exit 3")
+	launchctlSays(t, l, `printf '\tstate = running\n\tlast exit code = 0\n'`)
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := byName(t, got)["alpha"]; a.State != Unknown || !a.Running {
+		t.Errorf("alpha = %+v, want unknown and running", a)
+	}
+}
+
+func TestList_AHealthCommandGivenUpLeavesNothingRunning(t *testing.T) {
+	t.Parallel()
+	l, home := fixture(t, "")
+	pidFile := filepath.Join(home, "child.pid")
+	script := filepath.Join(home, "slow-health")
+	write(t, script, "#!/bin/sh\nsleep 300 &\necho $! > "+pidFile+"\nwait\n", 0o700)
+	l.HealthCommand, l.HealthTimeout = []string{script}, 5*time.Second // time for a slow machine to start its child
+	if _, err := l.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(pidFile) // #nosec G304 -- a file this test wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatal("the health command's child still runs")
+		}
 	}
 }
 
