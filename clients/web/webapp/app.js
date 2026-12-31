@@ -1262,13 +1262,18 @@ function setupVoice() {
 // Routing: #/s/<id> is a session, #/new the new-session sheet, #/all that
 // tab, anything else Now.
 
+// decoded is a part of the address as text, '' when its encoding is damaged.
+function decoded(part) {
+  try { return decodeURIComponent(part); } catch { return ''; }
+}
+
 function route() {
   dictationGen++; // a dictation in progress belongs to the screen being left
   Voice.stopListening();
   const m = location.hash.match(/^#\/s\/(.+)$/);
   const job = location.hash.match(/^#\/jobs\/(.+)$/);
   if (m) showSession(decodeURIComponent(m[1]));
-  else if (job) showTabs('#/jobs', { jobLog: decodeURIComponent(job[1]) });
+  else if (job) showTabs('#/jobs', { jobLog: decoded(job[1]) });
   else if (location.hash === '#/new') showNew();
   else showTabs(TAB_ROUTES[location.hash] ? location.hash : '#/');
 }

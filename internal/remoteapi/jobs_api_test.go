@@ -75,9 +75,26 @@ func TestJobs_TheServersLogHoldsNoHealthOutput(t *testing.T) {
 	r, api, _ := jobsRig(t)
 	buf := &syncBuffer{}
 	api.Log = buf
-	r.do("GET", "/v1/jobs", "", r.pair("iphone"))
-	if log := buf.String(); !strings.Contains(log, "health command failed") || strings.Contains(log, "token abc") || strings.Contains(log, "/Users/") {
+	token := r.pair("iphone")
+	r.do("GET", "/v1/jobs", "", token)
+	r.do("GET", "/v1/jobs/com.me.torn/log", "", token)
+	if log := buf.String(); !strings.Contains(log, "com.me.torn") || !strings.Contains(log, "health command failed") || strings.Contains(log, "token abc") || strings.Contains(log, "/Users/") {
 		t.Errorf("log = %q, want that the health command failed and none of its output", log)
+	}
+}
+
+func TestJobs_NothingIsCached(t *testing.T) {
+	r, _, _ := jobsRig(t)
+	token := r.pair("iphone")
+	for _, p := range []string{"/v1/jobs", "/v1/jobs/com.me.site-map/log"} {
+		resp, err := http.DefaultClient.Do(r.req("GET", p, "", token))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control %q, want no-store", p, got)
+		}
 	}
 }
 

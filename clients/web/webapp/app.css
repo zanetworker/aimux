@@ -299,7 +299,7 @@ button.mic.listening { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(2
 #jobs.log-open { display: flex; flex-direction: column; overflow: hidden; }
 #jobs.log-open .screen-title { flex: 1; min-width: 0; font-size: 22px; overflow-wrap: anywhere; }
 #jobs.log-open .screen-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.job-about .job-problem { max-height: 6em; overflow-y: auto; }
+.job-about { max-height: 30vh; overflow-y: auto; } /* a long description leaves room for the log */
 .job-log {
   margin-top: 14px; padding: 14px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; font-family: var(--mono); font-size: 12px; line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text;

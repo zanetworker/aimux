@@ -28,9 +28,6 @@ import (
 // The real server, a real job file and a device paired as a phone pairs: the phone reads the jobs, and nobody
 // without a session does. The job's label is not loaded in launchd, so its state is off.
 func TestServe_APairedPhoneReadsTheJobs(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("launchd is macOS only")
-	}
 	const label = "com.aimux-test.no-such-job"
 	const host = "mac.tail1.ts.net"
 	var out, errOut syncBuffer
@@ -105,8 +102,11 @@ func TestServe_APairedPhoneReadsTheJobs(t *testing.T) {
 
 	_, body = call("GET", "/v1/health", "", session.Token)
 	var health struct{ Capabilities []string }
-	if _ = json.Unmarshal([]byte(body), &health); !slices.Contains(health.Capabilities, "jobs") {
-		t.Errorf("health offers %v, want jobs", health.Capabilities)
+	if _ = json.Unmarshal([]byte(body), &health); slices.Contains(health.Capabilities, "jobs") != (runtime.GOOS == "darwin") {
+		t.Errorf("health on %s offers %v; want jobs on macOS only", runtime.GOOS, health.Capabilities)
+	}
+	if runtime.GOOS != "darwin" {
+		return
 	}
 	want := `{"jobs":[{"label":"` + label + `","name":"no-such-job","state":"off","running":false,`
 	if status, body := call("GET", "/v1/jobs", "", session.Token); status != 200 || !strings.HasPrefix(body, want) || strings.Contains(body, home) {

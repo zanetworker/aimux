@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"sync"
 	"syscall"
@@ -504,9 +505,11 @@ func (s *Server) build(w *wiring) error {
 		deviceLogin = dl
 	}
 	api.DeviceLogin = deviceLogin
-	api.Jobs = func(ctx context.Context) (jobs.Listing, error) { return controller.ListJobs(ctx, cfg.Jobs, home) }
-	api.JobLog = func(ctx context.Context, job string, lines int) (jobs.Log, error) {
-		return controller.JobLog(ctx, cfg.Jobs, home, job, lines)
+	if runtime.GOOS == "darwin" { // launchd's jobs
+		api.Jobs = func(ctx context.Context) (jobs.Listing, error) { return controller.ListJobs(ctx, cfg.Jobs, home) }
+		api.JobLog = func(ctx context.Context, job string, lines int) (jobs.Log, error) {
+			return controller.JobLog(ctx, cfg.Jobs, home, job, lines)
+		}
 	}
 	sockets := socketClients(o.Scopes)
 	if deviceLogin == nil && len(sockets) > 0 { // local clients' lines need a log of their own

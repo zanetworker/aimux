@@ -50,6 +50,7 @@ const healthDownOnPhone = "Your health command failed on the Mac, so a run that 
 // jobsAllowed answers a request that may not see the jobs. Only one that DeviceLogin's middleware admitted with a
 // session may: a local socket never passes it, whatever its client is called.
 func (a *API) jobsAllowed(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Set("Cache-Control", "no-store") // nothing of it outlives the login
 	_, paired := devicelogin.SessionFrom(r.Context())
 	_, local := r.Context().Value(localClientKey{}).(string)
 	switch {
@@ -109,7 +110,7 @@ func (a *API) jobLog(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, jobs.ErrNoLog):
 		writeError(w, http.StatusNotFound, "not_found", jobs.ErrNoLog)
 	case err != nil:
-		a.logf("log of job %s: %v", r.PathValue("job"), err)
+		a.logf("log of job %s: it could not be read; aimux jobs logs says why", r.PathValue("job")) // no path, as above
 		writeError(w, http.StatusInternalServerError, "internal", errJobLogUnread)
 	default:
 		writeJSON(w, http.StatusOK, JobLogText{Job: log.Job, Lines: append([]string{}, log.Lines...)})

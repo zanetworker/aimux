@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fakeDocument, all, one, cls, fire } from './fakeDocument.test.mjs';
 import { JobsModel, renderJobLog, renderJobs } from './jobs.mjs';
 
-const NOW = Date.UTC(2026, 11, 31, 12, 0);
+const NOW = new Date(2026, 11, 31, 12, 0).getTime(); // local noon: rows say Yesterday by the local day
 const ago = (h) => new Date(NOW - h * 3600000).toISOString();
 const LIST = {
   jobs: [
@@ -154,4 +154,14 @@ test('a log screen says when the job last ran, or that it runs now', async () =>
 test('a job of unknown outcome says so: its dot is as grey as a good one', async () => {
   const model = await loaded({ jobs: [{ label: 'a', name: 'a', state: 'unknown', running: false, schedule: 'daily 07:30', hasLog: false }, LIST.jobs[2]] });
   assert.match(draw(renderJobs(model, ui()).body).textContent, /daily 07:30 · Not known if it worked/);
+});
+
+test('a reply cut off halfway is an error with Try again, and keeps the jobs read before', async () => {
+  const model = await loaded(LIST);
+  model.api = async () => ({});
+  await model.refresh();
+  assert.equal(model.jobs.length, 4);
+  assert.match(draw(renderJobs(model, ui()).body).textContent, /Could not read the jobs/);
+  await model.openLog('com.me.site-map');
+  assert.match(draw(renderJobLog(model, ui()).body).textContent, /Could not read the log/);
 });

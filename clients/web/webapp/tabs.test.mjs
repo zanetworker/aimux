@@ -118,6 +118,20 @@ test('now: a poll asked for while another runs follows it at once, with what is 
   assert.equal(state.timers.length, 1);
 });
 
+test('now: while another poll runs it ends only after the poll that follows', async () => {
+  const releases = [];
+  const { p } = harness({ load: () => new Promise((resolve) => { releases.push(resolve); }) });
+  p.tick();
+  let ended = false;
+  const asked = p.now().then(() => { ended = true; });
+  releases[0]();
+  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  assert.equal(releases.length, 2);
+  assert.equal(ended, false, 'the caller marks its requests as asked for until this ends');
+  releases[1]();
+  await asked;
+});
+
 test('now: a poll that follows is dropped when the page was hidden meanwhile', async () => {
   let loads = 0, release;
   const { p, state } = harness({ load: () => { loads += 1; return new Promise((resolve) => { release = resolve; }); } });

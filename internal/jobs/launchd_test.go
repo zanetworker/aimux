@@ -58,6 +58,10 @@ esac
 
 func write(t *testing.T, path, text string, mode os.FileMode) {
 	t.Helper()
+	// No process starts while the file is open for writing: a child that inherits it makes Linux refuse to run the
+	// script ("text file busy").
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	if err := os.WriteFile(path, []byte(text), mode); err != nil { // #nosec G703 -- a test's temp folder
 		t.Fatal(err)
 	}

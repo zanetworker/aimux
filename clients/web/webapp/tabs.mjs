@@ -40,7 +40,8 @@ export function poller({ load, render, isActive, isVisible, every, setTimer = se
   let timer = null;
   let ticking = false;
   let again = false;
-  async function tick() {
+  let running = null;
+  async function poll() {
     clearTimer(timer);
     if (!isActive() || ticking || !isVisible()) return;
     ticking = true;
@@ -58,9 +59,14 @@ export function poller({ load, render, isActive, isVisible, every, setTimer = se
     }
     if (again) {
       again = false;
-      return tick();
+      return poll();
     }
     later();
+  }
+  function tick() {
+    if (ticking) return Promise.resolve();
+    running = poll();
+    return running;
   }
   // later sets the one timer for the next poll; a poll that is running sets it when it ends.
   function later() {
@@ -68,10 +74,11 @@ export function poller({ load, render, isActive, isVisible, every, setTimer = se
     timer = null;
     if (isActive() && isVisible()) timer = setTimer(tick, typeof every === 'function' ? every() : every);
   }
-  // now polls at once or, while a poll runs, right after it: what is wanted may have changed.
+  // now polls at once or, while a poll runs, right after it: what is wanted may have changed. It ends with that poll.
   function now() {
     if (!ticking) return tick();
     again = true;
+    return running;
   }
   return { tick, now, schedule: () => { if (!ticking) later(); }, stop: () => clearTimer(timer) };
 }
@@ -143,6 +150,7 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
     return b;
   }
 
+  let jobsOffered = true; // until the server says otherwise
   let jobsTop = 0; // how far down the list was when a log opened
   const jobsUI = {
     open: (label) => {
@@ -402,11 +410,13 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
     model,
     // Offers the Jobs tab, when the server has jobs for this device.
     offerJobs(on) {
+      jobsOffered = on;
       document.querySelector('[data-tab="jobs"]').hidden = !on;
       if (!on && active && tab === 'jobs') location.hash = '#/now'; // an old link to them
     },
     // Shows a tab ('now', 'all' or 'jobs'), and polls while it is shown; jobLog opens that job's log.
     show(name, { jobLog = '' } = {}) {
+      if (name === 'jobs' && !jobsOffered) [name, jobLog] = ['now', ''];
       const changed = !active || tab !== name || jobs.log !== null;
       tab = name;
       active = true;

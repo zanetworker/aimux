@@ -5,6 +5,12 @@ import { dot, dotRow, el, errorBanner, relativeTime, section, sectionLabel } fro
 
 const LOG_LINES = 500;
 
+// The list in a reply; a reply cut off halfway has none.
+function whole(list) {
+  if (!Array.isArray(list)) throw new Error('The reply from your Mac was cut off.');
+  return list;
+}
+
 // The jobs as last read, and the open log. A failed read keeps the jobs read before.
 export class JobsModel {
   constructor({ api, now = Date.now }) {
@@ -20,7 +26,7 @@ export class JobsModel {
   async refresh() {
     try {
       const r = await this.api('GET', '/v1/jobs');
-      this.jobs = r.jobs;
+      this.jobs = whole(r.jobs);
       this.warning = r.warning || '';
       this.loaded = true;
       this.error = null;
@@ -35,7 +41,7 @@ export class JobsModel {
     this.log = log;
     try {
       const r = await this.api('GET', '/v1/jobs/' + encodeURIComponent(label) + '/log?lines=' + LOG_LINES);
-      log.lines = r.lines;
+      log.lines = whole(r.lines);
     } catch (e) {
       log.error = e;
     }
