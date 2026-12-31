@@ -617,12 +617,12 @@ func TestContract(t *testing.T) {
 	}
 
 	// Every operation and event kind in the contract was exercised; the
-	// /v1/auth operations by TestContract_DeviceLogin, /v1/profiles by
+	// /v1/auth and /v1/jobs operations by TestContract_DeviceLogin, /v1/profiles by
 	// TestContract_Profiles, /v1/route by TestContract_Route, /v1/tools/* by
 	// TestContract_Tools.
 	var missing []string
 	for path, item := range c.doc.Paths.Map() {
-		if strings.HasPrefix(path, "/v1/auth/") || strings.HasPrefix(path, "/v1/profiles") || strings.HasPrefix(path, "/v1/route") || strings.HasPrefix(path, "/v1/tools") {
+		if strings.HasPrefix(path, "/v1/auth/") || strings.HasPrefix(path, "/v1/profiles") || strings.HasPrefix(path, "/v1/route") || strings.HasPrefix(path, "/v1/tools") || strings.HasPrefix(path, "/v1/jobs") {
 			continue
 		}
 		for method, op := range item.Operations() {
@@ -967,6 +967,15 @@ func TestContract_DeviceLogin(t *testing.T) {
 	if body["session"] != "live" {
 		t.Fatalf("health session %v, want live", body["session"])
 	}
+	// The jobs, which only a paired device reads.
+	withJobs(api)
+	st, body, _ = c.callAs("GET", "/v1/jobs", "", token, "")
+	expect(200, st, body, "jobs")
+	st, body, _ = c.callAs("GET", "/v1/jobs/com.me.site-map/log?lines=20", "", token, "")
+	expect(200, st, body, "a job's log")
+	st, body, _ = c.callAs("GET", "/v1/jobs/nope/log", "", token, "")
+	expect(404, st, body, "the log of no job")
+
 	st, body, _ = c.callAs("POST", "/v1/auth/logout", "", token, "")
 	expect(200, st, body, "logout")
 	st, body, _ = c.callAs("POST", "/v1/auth/logout", "", token, "")
@@ -975,7 +984,7 @@ func TestContract_DeviceLogin(t *testing.T) {
 	var missing []string
 	for path, item := range c.doc.Paths.Map() {
 		for method, op := range item.Operations() {
-			if strings.HasPrefix(path, "/v1/auth/") && !c.ops[op.OperationID] {
+			if (strings.HasPrefix(path, "/v1/auth/") || strings.HasPrefix(path, "/v1/jobs")) && !c.ops[op.OperationID] {
 				missing = append(missing, method+" "+path)
 			}
 		}

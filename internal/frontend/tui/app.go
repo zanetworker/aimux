@@ -1782,6 +1782,9 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.actionSeq++
 			return a, nil
 		}
+		if a.currentView == viewJobs && a.jobsView.Back() { // a log back to the list, before the hidden filter too
+			return a, nil
+		}
 		if a.filterInput.Value() != "" {
 			a.filterInput.Reset()
 			a.agentsView.SetFilter("")
@@ -1806,9 +1809,6 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if a.currentView == viewTasks && a.tasksView.DetailOpen() { // back to the list, not out of the view
 			a.tasksView.CloseDetail()
-			return a, nil
-		}
-		if a.currentView == viewJobs && a.jobsView.Back() { // a log back to the list
 			return a, nil
 		}
 		if a.currentView == viewTaskDiff { // a file back to the files, the files back to the Tasks view

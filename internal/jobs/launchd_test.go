@@ -58,6 +58,10 @@ esac
 
 func write(t *testing.T, path, text string, mode os.FileMode) {
 	t.Helper()
+	// No process starts while the file is open for writing: a child that inherits it makes Linux refuse to run the
+	// script ("text file busy").
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	if err := os.WriteFile(path, []byte(text), mode); err != nil { // #nosec G703 -- a test's temp folder
 		t.Fatal(err)
 	}
@@ -306,6 +310,43 @@ func TestList_AHealthCommandGivenUpLeavesNothingRunning(t *testing.T) {
 	})
 }
 
+// However it ends, it can leave a child that holds its output open. The child goes, or every reading would leave one more.
+func TestList_AChildTheHealthCommandLeftIsStopped(t *testing.T) {
+	t.Parallel()
+	for _, exit := range []string{"0", "3"} {
+		t.Run("exit "+exit, func(t *testing.T) { t.Parallel(); leftChildIsStopped(t, exit) })
+	}
+}
+
+func leftChildIsStopped(t *testing.T, exit string) {
+	t.Helper()
+	l, home := fixture(t, "")
+	pidFile, script := filepath.Join(home, "child.pid"), filepath.Join(home, "careless-health")
+	write(t, script, "#!/bin/sh\nsleep 300 &\necho $! > "+pidFile+"\necho '{\"jobs\":[]}'\nexit "+exit+"\n", 0o700)
+	l.HealthCommand = []string{script}
+	if _, err := l.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(pidFile) // #nosec G304 -- a file this test wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		stat, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output() // #nosec G204 -- a number
+		if len(strings.TrimSpace(string(stat))) == 0 || stat[0] == 'Z' {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the child still runs")
+		}
+	}
+}
+
 func TestList_AHangingLaunchctlOrPlutilDoesNotHangTheList(t *testing.T) {
 	t.Parallel()
 	l, _ := fixture(t, "")
@@ -481,6 +522,19 @@ func TestList_AHealthCommandThatFailsIsNotReplacedByExitCodes(t *testing.T) {
 	}
 }
 
+// Overdue is no word on how the last run went, so a failed one stays failed.
+func TestList_OverdueDoesNotHideAFailure(t *testing.T) {
+	t.Parallel()
+	l, _ := fixture(t, `echo '{"jobs":[{"label":"com.me.gamma","status":"no log","overdue":true}]}'`)
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := byName(t, got)["gamma"]; g.State != Failed || g.Problem != "exit code 78: EX_CONFIG" {
+		t.Errorf("gamma = %q %q, want failed with its exit code", g.State, g.Problem)
+	}
+}
+
 func TestList_AHealthCommandThatHangsIsGivenUp(t *testing.T) {
 	t.Parallel()
 	l, _ := fixture(t, "sleep 30")
@@ -589,8 +643,15 @@ func TestLog_Refusals(t *testing.T) {
 	if _, err := l.Log(context.Background(), "../../etc/passwd", 5); !errors.Is(err, ErrNoJob) {
 		t.Errorf("a path for a name: %v, want ErrNoJob", err)
 	}
-	if _, err := l.Log(context.Background(), "alpha", 5); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("missing log: %v, want ErrNotExist", err)
+	if _, err := l.Log(context.Background(), "alpha", 5); !errors.Is(err, ErrNoLog) {
+		t.Errorf("a log that is not there: %v, want ErrNoLog", err)
+	}
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := byName(t, got)["alpha"]; a.LogPath != "" {
+		t.Errorf("a log that is not there is offered: %q", a.LogPath)
 	}
 }
 

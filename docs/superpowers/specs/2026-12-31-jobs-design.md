@@ -1,6 +1,6 @@
 # Jobs: see and run recurring work, on this Mac or in OpenShell
 
-Status: approved. Step 1 is built in the CLI and the TUI; the phone is next. Roadmap: 8a (schedule and trigger runs), 8b (run work beyond the local machine).
+Status: approved. Step 1 is built in the CLI, the TUI and the web client; the iPhone app is next. Roadmap: 8a (schedule and trigger runs), 8b (run work beyond the local machine).
 
 ## Summary
 

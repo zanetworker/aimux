@@ -3,6 +3,7 @@ import { folderTree } from './folders.mjs';
 import { NowModel } from './nowModel.mjs';
 import { announce } from './sessionInfo.mjs';
 import { renderNow } from './nowView.mjs';
+import { JobsModel, renderJobLog, renderJobs } from './jobs.mjs';
 import { conversationSearch, isWaitingForPermission, queryWords, searchSessions } from './search.mjs';
 import {
   displayTitle, dotRow, el, errorBanner, folderKey, foldLine, icon, isOpenChoice, rowPlace, rowState, saveChoice,
@@ -11,10 +12,11 @@ import {
 
 export { folderKey, isOpenChoice, saveChoice, tabKey } from './rows.mjs';
 
-// The Now and All screens and the tab bar under them, like RootTabs in the iPhone app. One session
+// The Now, All and Jobs screens and the tab bar under them, like RootTabs in the iPhone app. One session
 // list feeds both; Now adds each candidate's activity. Each screen has the one search box.
 
 const POLL_MS = 15000;
+const JOBS_POLL_MS = 60000; // jobs run on schedules, and a reading asks launchd about each
 const MODE_KEY = 'allMode';
 const FOLDERS_KEY = 'openFolders';
 
@@ -37,7 +39,9 @@ export function saveAllMode(store, mode) {
 export function poller({ load, render, isActive, isVisible, every, setTimer = setTimeout, clearTimer = clearTimeout, onError = console.error }) {
   let timer = null;
   let ticking = false;
-  async function tick() {
+  let again = false;
+  let running = null;
+  async function poll() {
     clearTimer(timer);
     if (!isActive() || ticking || !isVisible()) return;
     ticking = true;
@@ -53,7 +57,16 @@ export function poller({ load, render, isActive, isVisible, every, setTimer = se
     } finally {
       ticking = false;
     }
+    if (again) {
+      again = false;
+      return poll();
+    }
     later();
+  }
+  function tick() {
+    if (ticking) return Promise.resolve();
+    running = poll();
+    return running;
   }
   // later sets the one timer for the next poll; a poll that is running sets it when it ends.
   function later() {
@@ -61,7 +74,13 @@ export function poller({ load, render, isActive, isVisible, every, setTimer = se
     timer = null;
     if (isActive() && isVisible()) timer = setTimer(tick, typeof every === 'function' ? every() : every);
   }
-  return { tick, schedule: () => { if (!ticking) later(); }, stop: () => clearTimer(timer) };
+  // now polls at once or, while a poll runs, right after it: what is wanted may have changed. It ends with that poll.
+  function now() {
+    if (!ticking) return tick();
+    again = true;
+    return running;
+  }
+  return { tick, now, schedule: () => { if (!ticking) later(); }, stop: () => clearTimer(timer) };
 }
 
 // api: the page's /v1 helper (method, path, body, opts); opts.interaction marks what the person
@@ -72,9 +91,11 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
   let userAsked = false;
   const store = storage();
   // Only a GET the person caused is marked; a POST or PATCH counts as use on the server by itself.
-  const model = new NowModel({ api: (method, path, body) => api(method, path, body, userAsked && method === 'GET' ? { interaction: true } : undefined), storage: store });
+  const call = (method, path, body) => api(method, path, body, userAsked && method === 'GET' ? { interaction: true } : undefined);
+  const model = new NowModel({ api: call, storage: store });
+  const jobs = new JobsModel({ api: call });
   const $ = (id) => document.getElementById(id);
-  const screens = { now: $('now'), all: $('all') };
+  const screens = { now: $('now'), all: $('all'), jobs: $('jobs') };
   let tab = 'now';
   let active = false;
   let allMode = readAllMode(store);
@@ -120,6 +141,55 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
     render();
   });
 
+  function roundButton(name, label, onClick) {
+    const b = el('button', 'round');
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.append(icon(name));
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  let jobsOffered = true; // until the server says otherwise
+  let jobsTop = 0; // how far down the list was when a log opened
+  const jobsUI = {
+    open: (label) => {
+      if (!jobs.log) jobsTop = screens.jobs.scrollTop;
+      const hash = '#/jobs/' + encodeURIComponent(label);
+      if (location.hash === hash) openJobLog(label); else location.hash = hash; // Try again stays here
+    },
+    refresh: () => userTick(),
+  };
+
+  async function openJobLog(label) {
+    userAsked = true;
+    const reading = jobs.openLog(label);
+    userAsked = false;
+    const { log } = jobs;
+    render();
+    await reading;
+    if (!jobs.loaded) await jobs.refresh(); // opened by its address: the job's name and reason
+    if (!active || tab !== 'jobs' || jobs.log !== log) return;
+    render();
+    const text = screens.jobs.querySelector('.job-log');
+    if (text) text.scrollTop = text.scrollHeight; // the end of a log is what went wrong
+  }
+
+  // Jobs has no search box, and its header changes between the list and a log.
+  function renderJobsScreen() {
+    const out = jobs.log ? renderJobLog(jobs, jobsUI) : renderJobs(jobs, jobsUI);
+    const label = jobs.log?.label;
+    const again = jobs.log ? roundButton('refresh', 'Read the log again', () => openJobLog(label))
+      : roundButton('refresh', 'Read the jobs again', () => userTick());
+    again.dataset.focus = 'jobs:again';
+    const header = screenHeader(out.title || 'Jobs', again, out.summary);
+    if (jobs.log) header.querySelector('.screen-title-row').prepend(roundButton('back', 'All jobs', () => { location.hash = '#/jobs'; }));
+    const body = el('div', 'screen-body');
+    body.append(...out.body);
+    screens.jobs.classList.toggle('log-open', jobs.log !== null); // the log scrolls, its header stays
+    screens.jobs.replaceChildren(header, body);
+  }
+
   function composeButton() {
     const b = el('button', 'round');
     b.type = 'button';
@@ -137,7 +207,9 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
     ui.focus = null;
     ui.rendering = true;
     try {
-      if (tab === 'now') {
+      if (tab === 'jobs') {
+        renderJobsScreen();
+      } else if (tab === 'now') {
         const out = renderNow(model, ui);
         nowShell.trailing.replaceChildren(...headerButtons(), composeButton());
         nowShell.summary.replaceChildren(out.summary);
@@ -157,16 +229,16 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
 
   // Polls every 15 s while the page is visible, one refresh at a time.
   const polling = poller({
-    load: () => (tab === 'now' ? model.refresh() : model.refreshList()),
-    render: () => render(),
-    isActive: () => active,
+    load: () => (tab === 'jobs' ? jobs.refresh() : tab === 'now' ? model.refresh() : model.refreshList()),
+    render: () => { if (!jobs.log) render(); }, // an open log stays as it is while it is read
+    isActive: () => active, // also with a log open: the poll is what notices that the login ended
     isVisible: () => document.visibilityState === 'visible',
-    every: POLL_MS,
+    every: () => (tab === 'jobs' ? JOBS_POLL_MS : POLL_MS),
   });
   const tick = () => polling.tick();
   async function userTick() {
     userAsked = true;
-    try { await polling.tick(); } finally { userAsked = false; }
+    try { await polling.now(); } finally { userAsked = false; }
   }
 
   // Whether a pointer is pressed, for the row menu closing when focus leaves it (nowView.mjs).
@@ -336,9 +408,16 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
   return {
     // The Now state; the chat reads it for its Next bar and refreshes it while open.
     model,
-    // Shows a tab ('now' or 'all'), and polls while it is shown.
-    show(name) {
-      const changed = !active || tab !== name;
+    // Offers the Jobs tab, when the server has jobs for this device.
+    offerJobs(on) {
+      jobsOffered = on;
+      document.querySelector('[data-tab="jobs"]').hidden = !on;
+      if (!on && active && tab === 'jobs') location.hash = '#/now'; // an old link to them
+    },
+    // Shows a tab ('now', 'all' or 'jobs'), and polls while it is shown; jobLog opens that job's log.
+    show(name, { jobLog = '' } = {}) {
+      if (name === 'jobs' && !jobsOffered) [name, jobLog] = ['now', ''];
+      const changed = !active || tab !== name || jobs.log !== null;
       tab = name;
       active = true;
       for (const [key, node] of Object.entries(screens)) node.hidden = key !== name;
@@ -346,8 +425,13 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
         b.classList.toggle('selected', b.dataset.tab === name);
         if (b.dataset.tab === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
       }
-      render();
-      if (changed) userTick();
+      const from = tab === 'jobs' && jobs.log?.label; // back from a log: to its row, where the list was
+      jobs.closeLog();
+      if (from && !jobLog) ui.focus = 'job:' + from;
+      if (jobLog) openJobLog(jobLog); else render();
+      screens.jobs.scrollTop = from && !jobLog ? jobsTop : 0;
+      if (jobLog) polling.schedule(); // the log itself was just asked for
+      else if (changed) userTick();
     },
     hide() {
       active = false;

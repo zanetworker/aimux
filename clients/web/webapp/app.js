@@ -61,7 +61,7 @@ const infoSheet = createInfoSheet({
   alert: (text) => announce($('info-alert'), text),
 });
 
-const TAB_ROUTES = { '#/all': 'all' };
+const TAB_ROUTES = { '#/all': 'all', '#/jobs': 'jobs' };
 let lastTab = '#/'; // where Back returns to
 
 function showView(name) {
@@ -72,13 +72,14 @@ function showView(name) {
   if (name !== 'tabs') tabs.hide();
 }
 
-function showTabs(route) {
+function showTabs(route, opts) {
+  loadHealth();
   if (chat) drafts.set(chat.id, $('prompt').value);
   closeSession();
   lastTab = route;
   showView('tabs');
   document.title = 'aimux';
-  tabs.show(TAB_ROUTES[route] || 'now');
+  tabs.show(TAB_ROUTES[route] || 'now', opts);
 }
 
 // New session: pick one of the recent project folders, say what to do.
@@ -228,13 +229,13 @@ function closeSession() {
   openOnMacError = null;
 }
 
-// /v1/health's links (Jira) for reference links in the chat; read once, absent on failure.
+// /v1/health's links (Jira) for reference links in the chat, and whether there is a Jobs tab; read once, absent on failure.
 let health = null;
 let healthAsked = false;
 function loadHealth() {
   if (healthAsked) return;
   healthAsked = true;
-  api('GET', '/v1/health').then((h) => { health = h; if (chat) scheduleRender(); }, () => { healthAsked = false; });
+  api('GET', '/v1/health').then((h) => { health = h; tabs.offerJobs((h.capabilities || []).includes('jobs')); if (chat) scheduleRender(); }, () => { healthAsked = false; });
 }
 
 async function showSession(id) {
@@ -1261,11 +1262,18 @@ function setupVoice() {
 // Routing: #/s/<id> is a session, #/new the new-session sheet, #/all that
 // tab, anything else Now.
 
+// decoded is a part of the address as text, '' when its encoding is damaged.
+function decoded(part) {
+  try { return decodeURIComponent(part); } catch { return ''; }
+}
+
 function route() {
   dictationGen++; // a dictation in progress belongs to the screen being left
   Voice.stopListening();
   const m = location.hash.match(/^#\/s\/(.+)$/);
+  const job = location.hash.match(/^#\/jobs\/(.+)$/);
   if (m) showSession(decodeURIComponent(m[1]));
+  else if (job) showTabs('#/jobs', { jobLog: decoded(job[1]) });
   else if (location.hash === '#/new') showNew();
   else showTabs(TAB_ROUTES[location.hash] ? location.hash : '#/');
 }

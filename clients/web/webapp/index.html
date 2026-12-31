@@ -33,6 +33,7 @@
   <section id="tabs" hidden>
     <div id="now" class="screen"></div>
     <div id="all" class="screen" hidden></div>
+    <div id="jobs" class="screen" hidden></div>
     <p id="now-status" class="visually-hidden" role="status"></p>
     <nav id="tabbar" aria-label="Screens">
       <div class="tab-pill">
@@ -43,6 +44,10 @@
         <button type="button" class="tab" data-tab="all">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
           <span>All</span>
+        </button>
+        <button type="button" class="tab" data-tab="jobs" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+          <span>Jobs</span>
         </button>
       </div>
     </nav>

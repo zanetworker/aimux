@@ -43,6 +43,12 @@ type loginRig struct {
 // newLoginAPI is a server with every capability and device login on.
 func newLoginAPI(t *testing.T, f *fakeBackend) *loginRig {
 	t.Helper()
+	return newLoginAPIWith(t, f, nil)
+}
+
+// newLoginAPIWith is newLoginAPI with change made to the API before it serves.
+func newLoginAPIWith(t *testing.T, f *fakeBackend, change func(*API)) *loginRig {
+	t.Helper()
 	r := &loginRig{t: t, dir: t.TempDir(), audit: &syncBuffer{}, term: &fakeTerminal{}, clock: &testClock{t: time.Now()},
 		handoff: &handoffRig{state: StateIdle, turn: true}}
 	dl, err := devicelogin.NewServer(devicelogin.Options{
@@ -82,6 +88,9 @@ func newLoginAPI(t *testing.T, f *fakeBackend) *loginRig {
 		RegisterDevice:   func(push.Device) error { return nil },
 		UnregisterDevice: func(string) error { return nil },
 		Handoff:          r.handoff.handoff(),
+	}
+	if change != nil {
+		change(api)
 	}
 	r.srv = httptest.NewServer(api.Handler([]string{testLogin}, []string{"127.0.0.1"}))
 	t.Cleanup(r.srv.Close)
@@ -154,6 +163,8 @@ var routes = []struct {
 	{"POST", "/v1/sessions", `{"cwd":"/w/app","text":"hi"}`, false},
 	{"GET", "/v1/search?q=x", "", false},
 	{"GET", "/v1/projects", "", false},
+	{"GET", "/v1/jobs", "", false},
+	{"GET", "/v1/jobs/j/log", "", false},
 	{"GET", "/v1/profiles", "", false},
 	{"GET", "/v1/profiles/page", "", false},
 	{"POST", "/v1/route", `{"text":"@web x"}`, false},
