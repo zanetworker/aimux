@@ -58,6 +58,7 @@ const (
 	viewProfiles
 	viewTaskDiff
 	viewEvals
+	viewJobs
 )
 
 // tickMsg triggers periodic refresh.
@@ -211,6 +212,9 @@ type App struct {
 	// Tasks view
 	tasksView    *views.TasksView
 	taskDiffView *views.TaskDiffView
+	jobsView     *views.JobsView
+	jobLogSeq    int // the same for logs
+	jobsSeq      int // numbers the jobs readings; only the newest is shown
 	// taskHome is the home the task queue is kept under; queueSeq numbers its reads and queueShown is the newest
 	// one shown, so an older read never replaces it.
 	taskHome               string
@@ -364,6 +368,7 @@ func newApp(cfg config.Config, home, launchDir string, cachedAgents []agent.Agen
 		waterfallView:    views.NewWaterfallView(),
 		tasksView:        views.NewTasksView(),
 		taskDiffView:     views.NewTaskDiffView(),
+		jobsView:         views.NewJobsView(),
 		layout:           NewLayout(0, 0),
 		orchestrator:     orch,
 		activity:         newLocalActivity(providers, home),
@@ -820,6 +825,16 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case taskPatchMsg:
 		return a.openTaskPatch(msg)
 
+	case jobsMsg:
+		if msg.seq == a.jobsSeq {
+			a.jobsView.SetListing(msg.listing, msg.err)
+		}
+		return a, nil
+	case jobLogMsg:
+		if msg.seq == a.jobLogSeq {
+			a.jobsView.SetLog(msg.name, msg.log, msg.err)
+		}
+		return a, nil
 	case profilesMsg:
 		a.profilesView.SetProfiles(msg)
 		return a, nil
@@ -1793,6 +1808,9 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.tasksView.CloseDetail()
 			return a, nil
 		}
+		if a.currentView == viewJobs && a.jobsView.Back() { // a log back to the list
+			return a, nil
+		}
 		if a.currentView == viewTaskDiff { // a file back to the files, the files back to the Tasks view
 			if a.taskDiffView.Back() {
 				return a, nil
@@ -1813,6 +1831,9 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			a.taskDiffView.HandleKey("enter")
 			return a, nil
+		}
+		if a.currentView == viewJobs && msg.String() == "enter" {
+			return a.jobsKey("enter")
 		}
 		if a.currentView == viewTasks && msg.String() == "enter" {
 			if !a.tasksView.OpenDetail() && a.tasksView.SelectedQueueID() != "" {
@@ -2049,6 +2070,8 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "r":
 			return a, a.readWaterfall(a.waterfallOf)
 		}
+	case viewJobs:
+		return a.jobsKey(msg.String())
 	case viewProfiles:
 		switch msg.String() {
 		case "j", "down":
@@ -2159,6 +2182,8 @@ func (a App) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 		return a2, a.discoverTeams
 	case "tasks":
 		return a.openTasks()
+	case "jobs":
+		return a.openJobs()
 	case "costs":
 		return a.navigateTo(viewCosts, "Costs")
 	case "plugins":

@@ -34,6 +34,7 @@ export default defineConfig({
 						{ label: 'Chat with a session', slug: 'guides/chat' },
 						{ label: 'Hand issues to agents', slug: 'guides/agent-tasks' },
 						{ label: 'Google Tasks', slug: 'guides/tasks' },
+						{ label: 'Recurring jobs', slug: 'guides/jobs' },
 						{ label: 'Notifications', slug: 'guides/notifications' },
 					],
 				},

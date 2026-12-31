@@ -16,7 +16,7 @@ var commandAliases = map[string]string{
 
 // allCommands is the full list of available commands.
 var allCommands = []string{
-	"instances", "logs", "traces", "session", "teams", "tasks", "costs",
+	"instances", "logs", "traces", "session", "teams", "tasks", "jobs", "costs",
 	"health", "system", "evals", "profiles", "help", "new", "kill", "export", "export-otel", "send", "quit",
 }
 
