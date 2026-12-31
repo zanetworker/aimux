@@ -48,6 +48,38 @@ aimux never stops a run in progress: a job that is running can be neither run ag
 
 In the TUI, `R` runs the selected job after you confirm with `y`, and `p` pauses or resumes it.
 
+## Run a job in an OpenShell sandbox
+
+A job can run in an [OpenShell](https://github.com/ai-openshell/openshell) sandbox instead of on your Mac. The gateway you name decides where that is: Podman on the Mac, or a Kubernetes cluster. On a remote gateway a run goes on while the Mac sleeps.
+
+```yaml
+# ~/.aimux/config.yaml
+jobs:
+  openshell:
+    - name: web-research
+      gateway: my-cluster              # a name from `openshell gateway list`
+      image: ghcr.io/example/jobs:1.0  # needs /bin/sh and tar
+      schedule: "Sun,Wed 01:00"
+      command: [/jobs/web-research]    # leaves its results in $AIMUX_OUT
+      after: [~/bin/publish-research]  # optional: runs on your Mac, in the folder with the results
+```
+
+```sh
+aimux jobs apply               # give the jobs to launchd; run it again after a change
+aimux jobs run web-research    # try it now
+aimux jobs logs web-research
+```
+
+The job is then in your list like any other, also in the TUI and on the phone. launchd starts it at its time, or at the next wake if the Mac slept. aimux makes a new sandbox, waits for the end, copies the results to `~/.aimux/jobs/web-research/` and runs `after`. The last 10 runs are kept.
+
+- **Nothing runs twice by accident.** If aimux is stopped halfway, the next start joins the run that still goes on, or fetches its results first.
+- **A failed `after` is tried again** at the next start, with the results it already has. The new run follows. If you changed the command in your settings meanwhile, the old results are not given to it: the log says where they are. When 10 runs of a job wait to be finished, it starts no new one until you fix what is in the way. If your Mac went down while `after` ran, it runs again too, so let it check `$AIMUX_RUN`: the name of the run, the same each time.
+- **No secrets in `command`.** Use `providers` for logins; a sandbox gets no GitHub login from aimux, so publish in `after`.
+- **Treat the results as untrusted.** They come from the sandbox, so `after` should not run them. Results with a link that leads out of their folder are not published. Give the program in `after` with its whole path (`~/bin/publish`).
+- **Finished sandboxes** are deleted on a local gateway once the results are on your Mac. On a remote one they stay, and the log has the command that deletes each.
+
+If a job on a local Podman gateway fails with "the sandbox broke before the job ended" after the Mac slept, the clock of the Podman machine may be behind. Compare `podman machine ssh date` with `date`; restarting the machine sets it right.
+
 ## Check from your phone
 
 Set up [phone access](/guides/remote-access/) and open the web client. Its **Jobs** tab shows the same list; tap a job to read its log. Only paired devices see it, because a log can hold anything a job printed.

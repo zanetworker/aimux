@@ -447,3 +447,40 @@ func TestReadRegular_AsStrictAsLaunchctl(t *testing.T) {
 		}
 	}
 }
+
+func TestList_AnOwnJobSaysWhyInItsLog(t *testing.T) {
+	t.Parallel()
+	l, _, set := actFixture(t)
+	set("loaded-com.aimux.job.own")
+	home := filepath.Dir(l.Dir)
+	log := filepath.Join(home, "own.log")
+	write(t, filepath.Join(home, "state"), "\tstate = not running\n\tlast exit code = 1\n\tstdout path = "+log+"\n", 0o600)
+	write(t, filepath.Join(l.Dir, "own.plist"), `{"Label":"com.aimux.job.own"}`, 0o600)
+	problem := func(name string) string {
+		t.Helper()
+		all, err := l.List(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, j := range all.Jobs {
+			if j.Name == name {
+				return j.Problem
+			}
+		}
+		t.Fatalf("no job %s in %+v", name, all.Jobs)
+		return ""
+	}
+	for text, want := range map[string]string{
+		"Error: an old one\nError: the job failed in its sandbox with exit code 3\n": "the job failed in its sandbox with exit code 3",
+		"no reason here\n": "exit code 1",
+	} {
+		write(t, log, text, 0o600)
+		if got := problem("own"); got != want {
+			t.Errorf("after %q: %q, want %q", text, got, want)
+		}
+	}
+	write(t, log, "Error: words of another program\n", 0o600)
+	if got := problem("tidy"); got != "exit code 1" {
+		t.Errorf("a job that is not aimux's: %q", got)
+	}
+}

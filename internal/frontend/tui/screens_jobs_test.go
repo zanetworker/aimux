@@ -359,13 +359,13 @@ func TestJobs_ActingNeedsAJobOnTheList(t *testing.T) {
 	h.settle(h.command("jobs"))
 	h.settle(h.press("enter"))
 	h.settle(h.press("R", "p"))
-	if h.has("off-com.me.oce-map") || h.app.jobAsked != "" {
+	if h.has("off-com.me.oce-map") || h.app.jobAsked != nil {
 		t.Error("a key in a log acts on the job behind it")
 	}
 	none := newHarness(t, 120, 24)
 	none.settle(none.command("jobs"))
 	none.settle(none.press("R", "p"))
-	if none.app.jobAsked != "" {
+	if none.app.jobAsked != nil {
 		t.Error("asks to run no job")
 	}
 }
@@ -444,5 +444,24 @@ func TestJobs_OneReadingAtATime(t *testing.T) {
 	h.settle(read)
 	if !h.app.jobsDue(h.app.jobsReadAt.Add(time.Hour)) {
 		t.Error("no reading is due after it came back")
+	}
+}
+
+func TestJobs_RunMeansTheJobThatWasAskedAbout(t *testing.T) {
+	h := jobsHarness(t, 120, 24)
+	h.withLaunchctl()
+	h.settle(h.command("jobs"))
+	h.settle(h.press("R"))
+	dir := filepath.Join(h.home, "Library", "LaunchAgents")
+	if err := os.Remove(filepath.Join(dir, "com.me.oce-map.plist")); err != nil {
+		t.Fatal(err)
+	}
+	// Meanwhile the name has come to mean another job.
+	if err := os.WriteFile(filepath.Join(dir, "com.aimux.job.oce-map.plist"), []byte(`{"Label":"com.aimux.job.oce-map"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.settle(h.press("y"))
+	if h.has("running-com.aimux.job.oce-map") || !strings.Contains(h.screen(), "no such job") {
+		t.Errorf("another job of that name was started:\n%s", h.screen())
 	}
 }

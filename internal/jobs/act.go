@@ -118,7 +118,7 @@ func (j standing) rests() error {
 	case j.did.silent:
 		return fmt.Errorf("%s: %s", j.file.name, j.did.problem)
 	case j.did.running:
-		return fmt.Errorf("%s: %w, and pausing would stop it", j.file.name, ErrRunning)
+		return fmt.Errorf("%s: %w, and this would stop it", j.file.name, ErrRunning)
 	case j.did.state != Off && !j.did.resting:
 		return fmt.Errorf("%s: launchd does not say that it is at rest; try again in a moment", j.file.name)
 	}
@@ -175,6 +175,10 @@ func (l *Launchd) unload(ctx context.Context, label string) error {
 	return errors.New("launchd still has the job after it was told to unload it")
 }
 
+// copies is the folder job files are loaded from. Only aimux writes there, so a job launchd has from it is one that
+// aimux loaded.
+func (l *Launchd) copies() string { return filepath.Join(filepath.Dir(l.LockPath), "loading") }
+
 // load gives launchd a private copy of a job's file, once the copy says it is that job. launchctl takes only a path, and
 // the file behind the job's own path can be replaced at any moment, by another job or a folder of them.
 func (l *Launchd) load(ctx context.Context, f jobFile) error {
@@ -182,7 +186,10 @@ func (l *Launchd) load(ctx context.Context, f jobFile) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", f.name, err)
 	}
-	dir, err := os.MkdirTemp("", "aimux-job-")
+	if err := os.MkdirAll(l.copies(), 0o700); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(l.copies(), "")
 	if err != nil {
 		return err
 	}

@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -63,8 +64,65 @@ func newJobsCmd() *cobra.Command {
 		newJobActionCmd(controller.JobPause, "Keep a job from starting until you resume it",
 			"The job stays off after a restart too. A job that runs now is not paused, because launchd would stop it."),
 		newJobActionCmd(controller.JobResume, "Let a paused job start at its times again",
-			"The job starts at its next time. One whose file sets RunAtLoad or KeepAlive starts at once."))
+			"The job starts at its next time. One whose file sets RunAtLoad or KeepAlive starts at once."),
+		newJobsApplyCmd(), newJobsExecCmd())
 	return cmd
+}
+
+func newJobsApplyCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "apply",
+		Short: "Schedule the OpenShell jobs from your settings",
+		Long: "Give the jobs in jobs.openshell in ~/.aimux/config.yaml to launchd, change the ones whose schedule changed\n" +
+			"and take back the ones you removed. Your other launchd jobs are not touched.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			if runtime.GOOS != "darwin" {
+				return errors.New("scheduling jobs needs launchd, which is macOS only")
+			}
+			cfg, home, err := jobsSetup()
+			if err != nil {
+				return err
+			}
+			aimux, err := os.Executable()
+			if err != nil {
+				return fmt.Errorf("find the aimux program: %w", err)
+			}
+			did, err := controller.ApplyJobs(cmd.Context(), cfg, home, aimux, os.Getenv("PATH"))
+			if jsonOutput { // also when it stopped halfway
+				return errors.Join(err, writeJSON(cmd.OutOrStdout(), map[string][]string{"changes": append([]string{}, did...)}))
+			}
+			if len(did) == 0 && err == nil {
+				did = []string{"Nothing to change."}
+			}
+			for i := range did {
+				did[i] += "\n"
+			}
+			_, wrote := fmt.Fprint(cmd.OutOrStdout(), strings.Join(did, "")) // also when it stopped halfway
+			return errors.Join(err, wrote)
+		},
+	}
+}
+
+// newJobsExecCmd is what launchd starts at a job's time.
+func newJobsExecCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "exec <job>",
+		Short:  "Run an OpenShell job to its end in this terminal",
+		Hidden: true,
+		Args:   cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			cfg, home, err := jobsSetup()
+			if err != nil {
+				return err
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return controller.ExecJob(ctx, cfg, home, args[0], cmd.OutOrStdout())
+		},
+	}
 }
 
 func newJobsLogsCmd() *cobra.Command {

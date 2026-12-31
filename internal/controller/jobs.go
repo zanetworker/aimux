@@ -16,7 +16,14 @@ import (
 
 // ListJobs reads the launchd jobs on this machine, the ones to look at first on top. It changes nothing.
 func ListJobs(ctx context.Context, cfg config.JobsConfig, home string) (jobs.Listing, error) {
-	return launchdJobs(cfg, home).List(ctx)
+	l, err := launchdJobs(cfg, home).List(ctx)
+	for i, j := range l.Jobs {
+		at := slices.IndexFunc(cfg.Openshell, func(c config.OpenshellJobConfig) bool { return jobs.OwnPrefix+c.Name == j.Label })
+		if at >= 0 && j.Description == "" {
+			l.Jobs[i].Description = "Runs in an OpenShell sandbox on the gateway " + cfg.Openshell[at].Gateway + "."
+		}
+	}
+	return l, err
 }
 
 // JobLog reads the last lines of a job's log, safe to print on a terminal.
@@ -33,9 +40,10 @@ const (
 	JobResume JobAction = "resume"
 )
 
-// JobActsRemotely reports whether a paired phone may act on this job.
+// JobActsRemotely reports whether a paired phone may act on this job. An OpenShell job goes by its label only: aimux
+// gives it the short name that another job may have had when the owner listed that name.
 func JobActsRemotely(cfg config.JobsConfig, name, label string) bool {
-	return slices.Contains(cfg.RemoteRun, name) || slices.Contains(cfg.RemoteRun, label)
+	return slices.Contains(cfg.RemoteRun, label) || (slices.Contains(cfg.RemoteRun, name) && !strings.HasPrefix(label, jobs.OwnPrefix))
 }
 
 // ActOnJobRemotely is ActOnJob for a phone: only on a job the owner listed, and by its label, which is what the audit
@@ -56,6 +64,13 @@ func ActOnJobRemotely(ctx context.Context, cfg config.JobsConfig, home, label st
 // ActOnJob starts, pauses or resumes the job with this name or label and says what happened, in a sentence.
 func ActOnJob(ctx context.Context, cfg config.JobsConfig, home, name string, act JobAction) (string, error) {
 	return actOnJob(ctx, launchdJobs(cfg, home), name, name, act)
+}
+
+// ActOnListedJob is ActOnJob for a job picked from a list, which can be old by now: the name may mean another job.
+func ActOnListedJob(ctx context.Context, cfg config.JobsConfig, home string, j jobs.Job, act JobAction) (string, error) {
+	l := launchdJobs(cfg, home)
+	l.LabelOnly = true
+	return actOnJob(ctx, l, j.Label, j.Name, act)
 }
 
 // actOnJob acts on job and calls it name in what it says.
@@ -82,15 +97,21 @@ func actOnJob(ctx context.Context, l *jobs.Launchd, job, name string, act JobAct
 }
 
 func launchdJobs(cfg config.JobsConfig, home string) *jobs.Launchd {
-	health := make([]string, len(cfg.Launchd.HealthCommand))
-	for i, word := range cfg.Launchd.HealthCommand {
+	return &jobs.Launchd{Dir: filepath.Join(home, "Library", "LaunchAgents"), Prefixes: cfg.Launchd.LabelPrefixes,
+		HealthCommand: atHome(home, cfg.Launchd.HealthCommand), HealthDir: home,
+		LockPath: filepath.Join(home, ".aimux", "jobs.lock")}
+}
+
+// atHome puts the home folder in place of ~/ at the start of each word.
+func atHome(home string, words []string) []string {
+	out := make([]string, len(words))
+	for i, word := range words {
 		if rest, ok := strings.CutPrefix(word, "~/"); ok {
 			word = filepath.Join(home, rest)
 		}
-		health[i] = word
+		out[i] = word
 	}
-	return &jobs.Launchd{Dir: filepath.Join(home, "Library", "LaunchAgents"), Prefixes: cfg.Launchd.LabelPrefixes, HealthCommand: health, HealthDir: home,
-		LockPath: filepath.Join(home, ".aimux", "jobs.lock")}
+	return out
 }
 
 // NoJobs is what a frontend says when there is nothing to list.
