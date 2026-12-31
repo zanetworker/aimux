@@ -52,6 +52,10 @@ type HeaderView struct {
 	// OpenShell status
 	openshellStatus string // e.g. "connected v0.0.66", "disconnected", ""
 
+	// Recurring jobs that need a look
+	jobsFailed  int
+	jobsOverdue int
+
 	// Notification state
 	silenced bool
 
@@ -105,6 +109,11 @@ func (h *HeaderView) SetTaskSummary(pending, active, completed, failed int) {
 	h.taskActive = active
 	h.taskCompleted = completed
 	h.taskFailed = failed
+}
+
+// SetJobs sets how many recurring jobs failed and how many are overdue; with neither the header leaves jobs out.
+func (h *HeaderView) SetJobs(failed, overdue int) {
+	h.jobsFailed, h.jobsOverdue = failed, overdue
 }
 
 // SetSilenced updates the notification mute state.
@@ -260,7 +269,7 @@ func (h *HeaderView) renderSummaryLine() string {
 	// Then the other boxes, label and value on one line (a lost connection
 	// matters more than the cost), then the cost and the providers: the line
 	// is cut from the right.
-	for _, box := range []string{h.openShellBox(), h.k8sBox(), h.renderTaskSummary()} {
+	for _, box := range []string{h.renderJobs(), h.openShellBox(), h.k8sBox(), h.renderTaskSummary()} {
 		if box != "" {
 			line += "  " + strings.ReplaceAll(box, "\n", " ")
 		}
@@ -355,6 +364,10 @@ func (h *HeaderView) renderInfoBoxes() string {
 		boxes = lipgloss.JoinHorizontal(lipgloss.Top, boxes, " ", taskBox)
 	}
 
+	if jobs := h.renderJobs(); jobs != "" {
+		boxes = lipgloss.JoinHorizontal(lipgloss.Top, boxes, " ", boxStyle.Render(jobs))
+	}
+
 	// Attention box (only show when count > 0)
 	if h.attentionCount > 0 {
 		attentionStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B")).Bold(true)
@@ -392,6 +405,21 @@ func (h *HeaderView) renderTaskSummary() string {
 	}
 
 	return labelStyle.Render("Tasks") + "\n" + strings.Join(parts, "  ")
+}
+
+// renderJobs is how many recurring jobs need a look, or "" when none does.
+func (h *HeaderView) renderJobs() string {
+	var parts []string
+	if h.jobsFailed > 0 {
+		parts = append(parts, lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")).Render(fmt.Sprintf("✕%d failed", h.jobsFailed)))
+	}
+	if h.jobsOverdue > 0 {
+		parts = append(parts, lipgloss.NewStyle().Foreground(colorWaiting).Render(fmt.Sprintf("!%d overdue", h.jobsOverdue)))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return lipgloss.NewStyle().Foreground(colorMutedText).Render("Jobs") + "\n" + strings.Join(parts, " ")
 }
 
 // renderK8sStatus returns the formatted K8s connection status.

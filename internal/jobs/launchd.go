@@ -31,6 +31,7 @@ type Launchd struct {
 	Dir           string   // the job files, ~/Library/LaunchAgents
 	Prefixes      []string // list only labels that start with one of these; none lists every job
 	HealthCommand []string // prints {"jobs": [...]}, see healthJob
+	HealthDir     string   // where it runs; "" is where aimux was started, which can be a folder the owner does not trust
 	HealthTimeout time.Duration
 	AskTimeout    time.Duration // for each call of launchctl and plutil; 0 is 10 seconds
 	Launchctl     string        // the program; "" is launchctl
@@ -312,6 +313,7 @@ func (l *Launchd) health(ctx context.Context) (map[string]healthJob, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, l.HealthCommand[0], l.HealthCommand[1:]...) // #nosec G204 -- the owner's own setting
 	cmd.WaitDelay = time.Second                                                 // a child of it that holds the pipe open is not waited for
+	cmd.Dir = l.HealthDir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // with what it started
 	raw, err := cmd.Output()

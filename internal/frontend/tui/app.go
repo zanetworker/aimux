@@ -210,11 +210,13 @@ type App struct {
 	launcherView   *views.LauncherView
 
 	// Tasks view
-	tasksView    *views.TasksView
-	taskDiffView *views.TaskDiffView
-	jobsView     *views.JobsView
-	jobLogSeq    int // the same for logs
-	jobsSeq      int // numbers the jobs readings; only the newest is shown
+	tasksView               *views.TasksView
+	taskDiffView            *views.TaskDiffView
+	jobsView                *views.JobsView
+	jobLogSeq               int       // the same for logs
+	jobsSeq                 int       // numbers the jobs readings; only the newest is shown
+	jobsReadAt              time.Time // when the newest reading started
+	jobsFailed, jobsOverdue int       // as the header shows them
 	// taskHome is the home the task queue is kept under; queueSeq numbers its reads and queueShown is the newest
 	// one shown, so an older read never replaces it.
 	taskHome               string
@@ -593,6 +595,11 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.cfg.Remote.Backend == "openshell" {
 			cmds = append(cmds, a.checkOpenShellStatus)
 		}
+		if a.jobsDue(time.Now()) {
+			m, read := a.readJobs()
+			a = m.(App)
+			cmds = append(cmds, read)
+		}
 		if a.currentView == viewTasks { // the queue changes while a runner works
 			a.queueSeq++
 			detail := a.readQueueDetail(a.tasksView.SelectedQueueID()) // numbers the read on a, before a is returned
@@ -827,7 +834,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case jobsMsg:
 		if msg.seq == a.jobsSeq {
-			a.jobsView.SetListing(msg.listing, msg.err)
+			a.showJobs(msg)
 		}
 		return a, nil
 	case jobLogMsg:
@@ -1660,6 +1667,10 @@ func (a App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "T":
 		if a.currentView == viewAgents {
 			return a.openTasks()
+		}
+	case "L": // J jumps to a session
+		if a.currentView == viewAgents {
+			return a.openJobs()
 		}
 	case "B":
 		if a.currentView == viewAgents {

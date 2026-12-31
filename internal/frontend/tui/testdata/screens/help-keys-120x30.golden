@@ -20,11 +20,11 @@ Agent List
   w                 Open the timeline: every model and tool call on a clock, from the ledger
   c                 Cost dashboard
   T                 Tasks: the queue on this machine, and Kubernetes agents' tasks
+  L                 Recurring jobs: what failed and why, and each job's log (also :jobs)
   S                 Sessions browser (past sessions)
   M / H             System: what is worth a look, harnesses and sandboxes, services, proxy, engines
   E                 Evals: your corrections by pattern, read whole, reviewed in place (also :evals)
   R                 Profiles: every profile, what each means in plain words, how to start it
   M                 System: services, model proxy, engines, model calls
   :new / :n         Launch new agent (provider, dir, options)
-  x                 Kill selected agent (with confirmation)
  j/k:scroll  Esc/q:back  :quit

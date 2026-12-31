@@ -137,3 +137,20 @@ func TestHeader_CostBoxMarksAFloor(t *testing.T) {
 		t.Errorf("a floor in the total:\n%s", out)
 	}
 }
+
+func TestHeader_JobsShowOnlyWhenOneNeedsALook(t *testing.T) {
+	h := NewHeaderView()
+	for _, width := range []int{200, 80} { // boxes, and one line
+		h.SetWidth(width)
+		for _, c := range []struct {
+			failed, overdue int
+			want            string
+		}{{0, 0, ""}, {5, 0, "✕5 failed"}, {0, 2, "!2 overdue"}, {1, 2, "✕1 failed !2 overdue"}} {
+			h.SetJobs(c.failed, c.overdue)
+			view := h.View()
+			if strings.Contains(view, "Jobs") != (c.want != "") || !strings.Contains(view, c.want) {
+				t.Errorf("%d wide, %d failed, %d overdue: want %q in\n%s", width, c.failed, c.overdue, c.want, view)
+			}
+		}
+	}
+}

@@ -212,3 +212,74 @@ func TestJobs_EscLeavesTheLogAndKeepsTheHiddenAgentsFilter(t *testing.T) {
 		t.Errorf("the agents filter is %q, want foo", v)
 	}
 }
+
+func TestJobs_LOpensThemFromTheAgents(t *testing.T) {
+	h := jobsHarness(t, 240, 24)
+	if s := h.screen(); !strings.Contains(s, "L jobs") {
+		t.Errorf("the agents screen does not say how to open the jobs:\n%s", s)
+	}
+	h.settle(h.press("L"))
+	if s := h.screen(); h.app.currentView != viewJobs || !strings.Contains(s, "wiki-tidy") {
+		t.Errorf("L does not open the jobs:\n%s", s)
+	}
+}
+
+// readJobsBehind reads the jobs as the refresh loop does, with the owner elsewhere.
+func (h *harness) readJobsBehind() {
+	m, cmd := h.app.readJobs()
+	h.app = m.(App)
+	h.settle(cmd)
+}
+
+func (h *harness) writeHealth(script string) {
+	h.t.Helper()
+	if err := os.WriteFile(filepath.Join(h.home, "health.sh"), []byte(script), 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestJobs_TheHeaderCountsWhatNeedsALookOnItsOwn(t *testing.T) {
+	h := jobsHarness(t, 200, 24)
+	h.settle(h.send(tickMsg(time.Now())))
+	if s := h.screen(); h.app.currentView != viewAgents || !strings.Contains(s, "✕1 failed !1 overdue") {
+		t.Fatalf("the agents screen does not count the jobs:\n%s", s)
+	}
+	h.writeHealth(`echo '{"jobs":[{"label":"com.me.oce-map","status":"ok"},{"label":"com.me.wiki-tidy","status":"ok"},{"label":"com.me.backup","status":"ok"}]}'`)
+	h.readJobsBehind()
+	if s := h.screen(); strings.Contains(s, "overdue") || strings.Contains(s, "✕1 failed") {
+		t.Errorf("fixed jobs still show in the header:\n%s", s)
+	}
+}
+
+func TestJobs_AreReadAgainAfterFiveMinutes(t *testing.T) {
+	h := newHarness(t, 100, 24)
+	if !h.app.jobsDue(time.Now()) {
+		t.Error("not due before the first reading")
+	}
+	m, _ := h.app.readJobs()
+	at := m.(App).jobsReadAt
+	if m.(App).jobsDue(at.Add(5*time.Minute-time.Second)) || !m.(App).jobsDue(at.Add(5*time.Minute)) {
+		t.Error("due at another time than 5 minutes after the last reading")
+	}
+}
+
+func TestJobs_AReadingThatFellShortKeepsTheCount(t *testing.T) {
+	h := jobsHarness(t, 200, 24)
+	h.readJobsBehind()
+	h.send(jobsMsg{seq: h.app.jobsSeq, err: os.ErrPermission})
+	h.writeHealth("exit 1") // the exit codes still list, but nothing says the jobs recovered
+	h.readJobsBehind()
+	if s := h.screen(); !strings.Contains(s, "✕1 failed !1 overdue") {
+		t.Errorf("the count went away without a good reading:\n%s", s)
+	}
+}
+
+func TestJobs_ReadingBehindDoesNotMoveTheCursorBeforeTheFirstVisit(t *testing.T) {
+	h := jobsHarness(t, 100, 24)
+	h.readJobsBehind()
+	h.writeHealth(`echo '{"jobs":[{"label":"com.me.oce-map","status":"ok"},{"label":"com.me.wiki-tidy","status":"error"},{"label":"com.me.backup","status":"error"}]}'`)
+	h.settle(h.command("jobs"))
+	if j, _ := h.app.jobsView.Selected(); j.State != jobs.Failed {
+		t.Errorf("opened on %s (%s), want the first that failed", j.Name, j.State)
+	}
+}

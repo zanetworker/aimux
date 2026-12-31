@@ -1,7 +1,4 @@
-╭────────────────────────────────────────╮ ╭───────╮ ╭───────────╮
-│ Agents 0                               │ │ Cost  │ │ Providers │
-│ ●0 working ◐0 needs you ○0 idle ✕0 err │ │ $0.00 │ │ -         │
-╰────────────────────────────────────────╯ ╰───────╯ ╰───────────╯
+ Agents 0  ●0 working ◐0 needs you ○0 idle ✕0 err  Jobs ✕1 failed !1 overdue  $…
  Agents > Jobs
  ❯ j/k move  Enter log  r refresh  Esc back
 ────────────────────────────────────────────────────────────────────────────────
@@ -14,6 +11,9 @@
 
     ERROR: collector failed: the cluster asks for a login
     Draws the map.
+
+
+
 
 
 
