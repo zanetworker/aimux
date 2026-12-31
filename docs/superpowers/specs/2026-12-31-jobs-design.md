@@ -1,6 +1,6 @@
 # Jobs: see and run recurring work, on this Mac or in OpenShell
 
-Status: approved. Step 1 is built in the CLI, the TUI and the web client; the iPhone app is next. Roadmap: 8a (schedule and trigger runs), 8b (run work beyond the local machine).
+Status: approved. Steps 1 and 2 are built in the CLI, the TUI and the web client. The OpenShell steps are next; the iPhone app comes last. Roadmap: 8a (schedule and trigger runs), 8b (run work beyond the local machine).
 
 ## Summary
 
@@ -90,12 +90,19 @@ jobs:
 4. **OpenShell on Kubernetes.** The same job, only the gateway changed. Done when a run finishes while the Mac sleeps.
 5. **Move real jobs**, one at a time, starting with `web-research`.
 
-## To settle before step 3 (a spike, about a day)
+## What the OpenShell trial showed
 
-- **Input files.** `--upload` cannot be combined with a command, and an attached `exec` dies with the Mac. Options: a read-only clone inside the sandbox, or the input built into the image.
-- **Collecting results.** `openshell sandbox download` looks able to read from a sandbox whose command has finished; prove it on Podman and on Kubernetes.
-- **Version.** The checks above were made against OpenShell main (`da3104d51`); the Mac has 0.1.7.
-- **Claude login.** Which OpenShell provider works for an unattended `claude -p`, and does it refresh itself?
+On the local gateway (Podman, OpenShell 0.1.7), with small detached sandboxes:
+
+- **The run and its exit code are kept.** After the command ends, `sandbox get -o json` gives phase `Completed` with `exit_code` 0, or phase `Error` with the command's own code. Phase `Error` alone does not say that the sandbox broke.
+- **Results can be collected after the end.** `sandbox download` works on a finished sandbox, and leaves its state as it was. The image must have `tar`.
+- **The command's output is not in `openshell logs`**, so the run writes its output to a file next to its results.
+- **A lost client does not lose the run.** With the client killed 3 seconds into create, the sandbox was still created and ran once.
+- **A name is used once.** A second create under the same name is refused, which backs up the journal's claim.
+- **`sandbox start` runs the command again.** aimux never calls it on a finished run.
+- **Create takes 25 to 70 seconds**, and an image that cannot be pulled fails in create and leaves no sandbox.
+
+Still open: the same on Kubernetes, and which provider keeps an unattended `claude -p` logged in.
 
 ## Not now
 

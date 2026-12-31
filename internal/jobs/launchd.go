@@ -33,6 +33,8 @@ type Launchd struct {
 	HealthCommand []string // prints {"jobs": [...]}, see healthJob
 	HealthDir     string   // where it runs; "" is where aimux was started, which can be a folder the owner does not trust
 	HealthTimeout time.Duration
+	LabelOnly     bool          // a job goes by its label alone, as a phone names it: a name can come to mean another job
+	LockPath      string        // held while a job is changed, so that two aimux do not undo each other
 	AskTimeout    time.Duration // for each call of launchctl and plutil; 0 is 10 seconds
 	Launchctl     string        // the program; "" is launchctl
 	Plutil        string        // the program; "" is plutil
@@ -96,12 +98,13 @@ func (l *Launchd) List(ctx context.Context) (Listing, error) {
 		return Listing{}, err
 	}
 	health, healthErr := l.health(ctx)
+	paused, _ := l.disabled(ctx) // without it, a paused job shows as off
 	out := Listing{Jobs: make([]Job, len(files))}
 	if healthErr != nil {
 		out.Warning = clean(healthErr.Error())
 	}
 	each(len(files), func(i int) {
-		out.Jobs[i] = l.job(ctx, files[i], health[files[i].label], healthErr != nil)
+		out.Jobs[i] = l.job(ctx, files[i], health[files[i].label], healthErr != nil, paused[files[i].label])
 	})
 	slices.SortStableFunc(out.Jobs, func(a, b Job) int {
 		return slices.Index(States, a.State) - slices.Index(States, b.State)
@@ -111,18 +114,22 @@ func (l *Launchd) List(ctx context.Context) (Listing, error) {
 
 // job puts together what launchd and the health command say. With the health command failing (healthDown), an exit
 // code of 0 proves nothing: the owner set that command because exit codes do not tell.
-func (l *Launchd) job(ctx context.Context, f jobFile, h healthJob, healthDown bool) Job {
+func (l *Launchd) job(ctx context.Context, f jobFile, h healthJob, healthDown, disabled bool) Job {
 	did := l.ask(ctx, f.label)
 	j := Job{Name: f.name, Label: f.label, State: did.state, Running: did.running, Problem: did.problem,
 		Schedule: cmp.Or(f.schedule, clean(h.Schedule)), LastRun: clean(h.LastRun),
 		Description: clean(h.Description), LogPath: h.log()}
 	if j.LogPath == "" {
-		j.LogPath = newestLog(did.logs)
+		j.LogPath = newestLog(did.logsOr(f))
 	}
 	if j.LastRun == "" && !did.running { // a finished run wrote its log; a running job may write at any time
 		if info, err := os.Stat(j.LogPath); err == nil {
 			j.LastRun = info.ModTime().Format("2006-01-02 15:04")
 		}
+	}
+	if disabled && did.state == Off { // what its last run did, or that it missed one, needs no look
+		j.Paused = true
+		return j
 	}
 	if healthDown && did.state == OK && did.exited {
 		j.State = Unknown
@@ -147,14 +154,14 @@ func (l *Launchd) Log(ctx context.Context, name string, lines int) (Log, error) 
 	if err != nil {
 		return Log{}, err
 	}
-	i := slices.IndexFunc(files, func(f jobFile) bool { return f.name == name || f.label == name })
+	i := slices.IndexFunc(files, func(f jobFile) bool { return l.goesBy(f, name) })
 	if i < 0 {
 		return Log{}, fmt.Errorf("%w: %s", ErrNoJob, name)
 	}
 	health, _ := l.health(ctx) // without it, launchd names the log
 	path := health[files[i].label].log()
 	if path == "" {
-		path = newestLog(l.ask(ctx, files[i].label).logs)
+		path = newestLog(l.ask(ctx, files[i].label).logsOr(files[i]))
 	}
 	if path == "" {
 		return Log{}, fmt.Errorf("%s: %w", name, ErrNoLog)
@@ -164,6 +171,10 @@ func (l *Launchd) Log(ctx context.Context, name string, lines int) (Log, error) 
 		return Log{}, fmt.Errorf("read the log of %s: %w", name, err)
 	}
 	return Log{Job: files[i].name, Path: path, Lines: tail}, nil
+}
+
+func (l *Launchd) goesBy(f jobFile, name string) bool {
+	return f.label == name || (!l.LabelOnly && f.name == name)
 }
 
 // newestLog is the log written to last, of a job's output and its errors; "" when neither is a file with something
@@ -179,7 +190,12 @@ func newestLog(paths []string) string {
 }
 
 // jobFile is one launchd job file, with the name the job goes by.
-type jobFile struct{ label, name, schedule string }
+type jobFile struct {
+	label, name, schedule, path string
+	logs                        []string // where its output and errors go; launchd names them only while it has the job
+	startsOnLoad                bool     // loading it starts it: RunAtLoad or KeepAlive
+	sure                        bool     // the label is the one inside a regular file, not a guess from the file's name
+}
 
 // files are the jobs to list. A job's name is its label without the prefix, unless two would share it.
 func (l *Launchd) files(ctx context.Context) ([]jobFile, error) {
@@ -222,10 +238,20 @@ func (l *Launchd) files(ctx context.Context) ([]jobFile, error) {
 // launchdFacts is what launchd says about a job.
 type launchdFacts struct {
 	state   State
+	silent  bool // launchctl did not say
 	running bool
+	resting bool // launchctl said that it is not running; neither is a job about to start
 	exited  bool // a run of it has ended with an exit code
 	problem string
 	logs    []string // where its output and errors go
+}
+
+// logsOr are the logs launchd writes, or those in the job file while launchd does not have the job.
+func (d launchdFacts) logsOr(f jobFile) []string {
+	if len(d.logs) > 0 {
+		return d.logs
+	}
+	return f.logs
 }
 
 // run runs launchctl or plutil and gives its output and its errors apart. One that hangs is given up on, so it costs one job's facts
@@ -245,13 +271,12 @@ func (l *Launchd) run(ctx context.Context, program string, args ...string) (out,
 var stopSignals = []string{"Hangup: 1", "Interrupt: 2", "Killed: 9", "Terminated: 15"}
 
 func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
-	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
-	out, errs, err := l.run(ctx, cmp.Or(l.Launchctl, "launchctl"), "print", target)
+	out, errs, err := l.run(ctx, cmp.Or(l.Launchctl, "launchctl"), "print", target(label))
 	if err != nil {
 		if strings.Contains(string(out)+string(errs), "Could not find service") {
 			return launchdFacts{state: Off}
 		}
-		return launchdFacts{state: Unknown, problem: "launchctl did not answer"}
+		return launchdFacts{state: Unknown, silent: true, problem: "launchctl did not answer"}
 	}
 	facts := launchdFacts{state: Unknown}
 	exit, signal := "", ""
@@ -263,7 +288,7 @@ func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
 		}
 		switch key[1:] {
 		case "state":
-			facts.running = value == "running"
+			facts.running, facts.resting = value == "running", value == "not running"
 		case "last exit code":
 			exit = clean(value)
 		case "last terminating signal": // in place of an exit code
@@ -288,14 +313,28 @@ func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
 
 // read reads a job file. launchd goes by the label inside; the file's name stands in when that cannot be read.
 func (l *Launchd) read(ctx context.Context, path string) jobFile {
-	f := jobFile{label: strings.TrimSuffix(filepath.Base(path), ".plist")}
+	f := jobFile{label: strings.TrimSuffix(filepath.Base(path), ".plist"), path: path}
 	raw, _, err := l.run(ctx, cmp.Or(l.Plutil, "plutil"), "-convert", "json", "-o", "-", path)
 	if err != nil {
 		return f
 	}
-	var inside struct{ Label string }
+	var inside struct {
+		Label     string
+		RunAtLoad bool
+		KeepAlive any // true, or the conditions to keep it up
+
+		StandardOutPath, StandardErrorPath string
+	}
 	if json.Unmarshal(raw, &inside) == nil {
+		info, err := os.Stat(path)
+		f.sure = err == nil && info.Mode().IsRegular() && inside.Label != "" && clean(inside.Label) == inside.Label
 		f.label = cmp.Or(clean(inside.Label), f.label)
+		for _, p := range []string{inside.StandardOutPath, inside.StandardErrorPath} {
+			if filepath.IsAbs(p) { // a relative one starts at a folder aimux does not know
+				f.logs = append(f.logs, p)
+			}
+		}
+		f.startsOnLoad = inside.RunAtLoad || (inside.KeepAlive != nil && inside.KeepAlive != false)
 	}
 	f.schedule = schedule(raw)
 	return f
@@ -338,6 +377,9 @@ func (l *Launchd) health(ctx context.Context) (map[string]healthJob, error) {
 	}
 	byLabel := make(map[string]healthJob, len(doc.Jobs))
 	for _, j := range doc.Jobs {
+		if j.Log != "" && !filepath.IsAbs(j.Log) {
+			j.Log = filepath.Join(l.HealthDir, j.Log)
+		}
 		byLabel[j.Label] = j
 	}
 	return byLabel, nil

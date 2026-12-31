@@ -51,9 +51,9 @@ func TestJobs_ReadsUnderHomeAndExpandsTilde(t *testing.T) {
 }
 
 func TestJobTally(t *testing.T) {
-	l := jobs.Listing{Jobs: []jobs.Job{{State: jobs.OK, Running: true}, {State: jobs.OK}, {State: jobs.Failed}, {State: jobs.Off}}}
+	l := jobs.Listing{Jobs: []jobs.Job{{State: jobs.OK, Running: true}, {State: jobs.OK}, {State: jobs.Failed}, {State: jobs.Off}, {State: jobs.Off, Paused: true}}}
 	total, parts := JobTally(l)
-	if got, want := total+": "+strings.Join(parts, ", "), "4 jobs: 1 failed, 2 ok, 1 off, 1 running"; got != want {
+	if got, want := total+": "+strings.Join(parts, ", "), "5 jobs: 1 failed, 2 ok, 1 off, 1 paused, 1 running"; got != want {
 		t.Errorf("tally = %q, want %q", got, want)
 	}
 	if total, parts := JobTally(jobs.Listing{Jobs: []jobs.Job{{State: jobs.OK}}}); total != "1 job" || len(parts) != 1 {
@@ -66,6 +66,8 @@ func TestJobWords(t *testing.T) {
 		"running": {State: jobs.OK, Running: true},
 		"failed":  {State: jobs.Failed, Running: true}, // running again does not hide it
 		"ok":      {State: jobs.OK},
+		"off":     {State: jobs.Off},
+		"paused":  {State: jobs.Off, Paused: true},
 	} {
 		if got := JobWord(j); got != want {
 			t.Errorf("JobWord(%+v) = %q, want %q", j, got, want)
@@ -81,5 +83,98 @@ func TestJobWords(t *testing.T) {
 		if got := JobLastRun(jobs.Job{LastRun: last}, now); got != want {
 			t.Errorf("JobLastRun(%q) = %q, want %q", last, got, want)
 		}
+	}
+}
+
+func TestActOnJobRemotely_OnlyListedJobs(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "Library", "LaunchAgents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"com.me.tidy", "com.me.backup"} {
+		if err := os.WriteFile(filepath.Join(dir, label+".plist"), []byte(`{"Label":"`+label+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\n[ \"$1\" = print ] && printf '\\tstate = not running\\n' || echo \"$@\" >> " + home + "/did\n"
+	if err := os.WriteFile(filepath.Join(bin, "plutil"), []byte("#!/bin/sh\nPATH=/usr/bin:/bin\nfor f; do :; done\ncat \"$f\"\n"), 0o700); err != nil { // #nosec G306 -- a program
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "launchctl"), []byte(script), 0o700); err != nil { // #nosec G306 -- a program
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	cfg := config.JobsConfig{Launchd: config.LaunchdJobsConfig{LabelPrefixes: []string{"com.me."}}}
+	ctx := context.Background()
+	for _, listed := range [][]string{nil, {"tidy"}, {"com.me"}, {""}} {
+		cfg.RemoteRun = listed
+		if _, err := ActOnJobRemotely(ctx, cfg, home, "com.me.backup", JobRun); !errors.Is(err, jobs.ErrNotRemote) {
+			t.Errorf("with %q listed: %v", listed, err)
+		}
+	}
+	cfg.RemoteRun = []string{"backup"}
+	for _, name := range []string{"nope", "backup"} { // a phone names a job by its label
+		if _, err := ActOnJobRemotely(ctx, cfg, home, name, JobRun); !errors.Is(err, jobs.ErrNoJob) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "did")); err == nil {
+		t.Fatal("a refused job was started")
+	}
+	for _, listed := range []string{"tidy", "com.me.tidy"} { // by name or by label
+		cfg.RemoteRun = []string{listed}
+		if said, err := ActOnJobRemotely(ctx, cfg, home, "com.me.tidy", JobRun); err != nil || said != "tidy started." {
+			t.Errorf("with %q listed: %q, %v", listed, said, err)
+		}
+	}
+}
+
+func TestActOnJob_SaysWhatHappened(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "Library", "LaunchAgents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, more := range map[string]string{"tidy": "", "server": `,"RunAtLoad":true`} {
+		if err := os.WriteFile(filepath.Join(dir, "com.me."+name+".plist"), []byte(`{"Label":"com.me.`+name+`"`+more+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := t.TempDir()
+	for name, script := range map[string]string{
+		"plutil": "for f; do :; done\ncat \"$f\"\n",
+		"launchctl": `cd '` + home + `' || exit 1
+case "$1" in
+print) [ -e "off-${2##*/}" ] && { echo "Could not find service" >&2; exit 113; }; printf '\tstate = not running\n';;
+bootout) touch "off-${2##*/}";;
+bootstrap) rm "off-$(basename "$3" .plist)";;
+esac
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nPATH=/usr/bin:/bin\n"+script), 0o700); err != nil { // #nosec G306 -- a program
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	cfg := config.JobsConfig{Launchd: config.LaunchdJobsConfig{LabelPrefixes: []string{"com.me."}}}
+	for _, step := range []struct {
+		name string
+		act  JobAction
+		want string
+	}{
+		{"tidy", JobRun, "tidy started."},
+		{"tidy", JobPause, "tidy is paused. It will not start until you resume it."},
+		{"tidy", JobResume, "tidy is on again. It starts at its next time."},
+		{"server", JobPause, "server is paused. It will not start until you resume it."},
+		{"server", JobResume, "server is on again. It also started now, as its job file asks."},
+	} {
+		if said, err := ActOnJob(context.Background(), cfg, home, step.name, step.act); err != nil || said != step.want {
+			t.Errorf("%s %s = %q, %v; want %q", step.act, step.name, said, err, step.want)
+		}
+	}
+	if said, err := ActOnJob(context.Background(), cfg, home, "tidy", "stop"); err == nil || said != "" {
+		t.Errorf("an unknown action: %q, %v", said, err)
 	}
 }

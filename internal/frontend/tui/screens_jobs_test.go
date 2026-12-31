@@ -30,9 +30,9 @@ func jobsHarness(t *testing.T, width, height int) *harness {
 {"label":"com.me.wiki-tidy","status":"waiting","schedule":"daily 02:00","last_run":"` + at(22*time.Hour+30*time.Minute) + `","log":"` + filepath.Join(h.home, "none.log") + `"},
 {"label":"com.me.backup","status":"overdue-soon","overdue":true,"schedule":"always on","last_run":"` + at(3*24*time.Hour+time.Hour) + `"}]}'`
 	for path, text := range map[string]string{
-		filepath.Join(dir, "com.me.oce-map.plist"):   "",
-		filepath.Join(dir, "com.me.wiki-tidy.plist"): "",
-		filepath.Join(dir, "com.me.backup.plist"):    "",
+		filepath.Join(dir, "com.me.oce-map.plist"):   `{"Label":"com.me.oce-map"}`,
+		filepath.Join(dir, "com.me.wiki-tidy.plist"): `{"Label":"com.me.wiki-tidy"}`,
+		filepath.Join(dir, "com.me.backup.plist"):    `{"Label":"com.me.backup"}`,
 		filepath.Join(h.home, "map.log"):             log.String(),
 		filepath.Join(h.home, "health.sh"):           health,
 	} {
@@ -256,9 +256,9 @@ func TestJobs_AreReadAgainAfterFiveMinutes(t *testing.T) {
 	if !h.app.jobsDue(time.Now()) {
 		t.Error("not due before the first reading")
 	}
-	m, _ := h.app.readJobs()
-	at := m.(App).jobsReadAt
-	if m.(App).jobsDue(at.Add(5*time.Minute-time.Second)) || !m.(App).jobsDue(at.Add(5*time.Minute)) {
+	h.readJobsBehind()
+	at := h.app.jobsReadAt
+	if h.app.jobsDue(at.Add(5*time.Minute-time.Second)) || !h.app.jobsDue(at.Add(5*time.Minute)) {
 		t.Error("due at another time than 5 minutes after the last reading")
 	}
 }
@@ -281,5 +281,168 @@ func TestJobs_ReadingBehindDoesNotMoveTheCursorBeforeTheFirstVisit(t *testing.T)
 	h.settle(h.command("jobs"))
 	if j, _ := h.app.jobsView.Selected(); j.State != jobs.Failed {
 		t.Errorf("opened on %s (%s), want the first that failed", j.Name, j.State)
+	}
+}
+
+// withLaunchctl puts a launchctl on the PATH that keeps its state in files under the harness's home.
+func (h *harness) withLaunchctl() {
+	h.t.Helper()
+	bin := h.t.TempDir()
+	script := strings.ReplaceAll(`#!/bin/sh
+PATH=/usr/bin:/bin
+cd "$HOME" || exit 1
+job="${2##*/}"
+case "$1" in
+print) [ -e "off-$job" ] && { echo "Could not find service" >&2; exit 113; }; [ -e "running-$job" ] && printf '\tstate = running\n' || { [ -e "failed-$job" ] && printf '\tstate = not running\n\tlast exit code = 1\n'; } || printf '\tstate = not running\n\tlast exit code = 0\n';;
+print-disabled) for f in off-*; do [ -e "$f" ] && printf '\t\t"%s" => disabled\n' "${f#off-}"; done; exit 0;;
+kickstart) touch "running-$job";;
+bootout) touch "off-$job";;
+bootstrap) rm -f "off-$(basename "$3" .plist)";;
+esac
+`, "$HOME", h.home)
+	if err := os.WriteFile(filepath.Join(bin, "plutil"), []byte("#!/bin/sh\nPATH=/usr/bin:/bin\nfor f; do :; done\ncat \"$f\"\n"), 0o700); err != nil { // #nosec G306 -- a program
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "launchctl"), []byte(script), 0o700); err != nil { // #nosec G306 -- a program
+		h.t.Fatal(err)
+	}
+	h.t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+}
+
+func (h *harness) has(name string) bool {
+	_, err := os.Stat(filepath.Join(h.home, name))
+	return err == nil
+}
+
+func TestJobs_RunAsksFirst(t *testing.T) {
+	h := jobsHarness(t, 120, 24)
+	h.withLaunchctl()
+	h.settle(h.command("jobs"))
+	h.settle(h.press("R"))
+	if s := h.screen(); !strings.Contains(s, "Run oce-map now? y:run  n:cancel") || h.has("running-com.me.oce-map") {
+		t.Fatalf("R does not ask first:\n%s", s)
+	}
+	h.settle(h.press("n"))
+	if s := h.screen(); h.has("running-com.me.oce-map") || !strings.Contains(s, "Cancelled") {
+		t.Errorf("n does not cancel:\n%s", s)
+	}
+	h.settle(h.press("R", "y"))
+	if s := h.screen(); !h.has("running-com.me.oce-map") || !strings.Contains(s, "oce-map started.") || !strings.Contains(s, "1 running") {
+		t.Errorf("y does not run it, or the list was not read again:\n%s", s)
+	}
+	h.settle(h.press("R", "y"))
+	if s := h.screen(); !strings.Contains(s, "it is running now") {
+		t.Errorf("a refusal is not shown:\n%s", s)
+	}
+}
+
+func TestJobs_PauseAndResumeWithOneKey(t *testing.T) {
+	h := jobsHarness(t, 120, 24)
+	h.withLaunchctl()
+	h.settle(h.command("jobs"))
+	h.settle(h.press("p"))
+	if s := h.screen(); !h.has("off-com.me.oce-map") || !strings.Contains(s, "oce-map is paused.") || !strings.Contains(s, "1 paused") {
+		t.Fatalf("p does not pause:\n%s", s)
+	}
+	if j, _ := h.app.jobsView.Selected(); j.Name != "oce-map" { // it moved down the list, and the cursor with it
+		t.Errorf("selected %s, want oce-map", j.Name)
+	}
+	h.settle(h.press("p"))
+	if s := h.screen(); h.has("off-com.me.oce-map") || !strings.Contains(s, "oce-map is on again.") {
+		t.Errorf("p does not resume:\n%s", s)
+	}
+}
+
+func TestJobs_ActingNeedsAJobOnTheList(t *testing.T) {
+	h := jobsHarness(t, 120, 24)
+	h.withLaunchctl()
+	h.settle(h.command("jobs"))
+	h.settle(h.press("enter"))
+	h.settle(h.press("R", "p"))
+	if h.has("off-com.me.oce-map") || h.app.jobAsked != "" {
+		t.Error("a key in a log acts on the job behind it")
+	}
+	none := newHarness(t, 120, 24)
+	none.settle(none.command("jobs"))
+	none.settle(none.press("R", "p"))
+	if none.app.jobAsked != "" {
+		t.Error("asks to run no job")
+	}
+}
+
+func TestJobs_APoorReadingCountsAJobOnce(t *testing.T) {
+	h := jobsHarness(t, 200, 24)
+	h.withLaunchctl()
+	h.writeHealth(`echo '{"jobs":[{"label":"com.me.oce-map","status":"ok"},{"label":"com.me.wiki-tidy","status":"ok"},{"label":"com.me.backup","overdue":true}]}'`)
+	h.readJobsBehind()
+	if err := os.WriteFile(filepath.Join(h.home, "failed-com.me.backup"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.writeHealth("exit 1")
+	h.readJobsBehind()
+	if s := h.screen(); !strings.Contains(s, "✕1 failed") || strings.Contains(s, "overdue") {
+		t.Errorf("one job is counted as failed and overdue:\n%s", s)
+	}
+}
+
+func TestJobs_AStartedJobIsFollowedToItsEnd(t *testing.T) {
+	h := jobsHarness(t, 120, 24)
+	h.withLaunchctl()
+	h.settle(h.command("jobs"))
+	h.settle(h.press("R", "y"))
+	if err := os.Remove(filepath.Join(h.home, "running-com.me.oce-map")); err != nil {
+		t.Fatal(err)
+	}
+	if h.app.jobsDue(h.app.jobsReadAt.Add(time.Second)) || !h.app.jobsDue(h.app.jobsReadAt.Add(3*time.Second)) {
+		t.Fatal("the list is not read again soon after a start")
+	}
+	h.readJobsBehind()
+	if s := h.screen(); strings.Contains(s, "1 running") {
+		t.Errorf("an ended job still runs on the screen:\n%s", s)
+	}
+	if h.app.jobsDue(h.app.jobsReadAt.Add(time.Minute)) {
+		t.Error("it goes on reading after the job ended")
+	}
+}
+
+func TestJobs_QuittingWaitsForAnAction(t *testing.T) {
+	h := jobsHarness(t, 120, 24)
+	h.withLaunchctl()
+	h.settle(h.command("jobs"))
+	acting := h.press("p")
+	h.settle(h.press("q"))
+	if s := h.screen(); h.app.actionBusy != 1 || !strings.Contains(s, "quit once it has finished") {
+		t.Errorf("busy %d:\n%s", h.app.actionBusy, s)
+	}
+	h.settle(acting)
+	if h.app.actionBusy != 0 || !h.has("off-com.me.oce-map") {
+		t.Errorf("busy %d, paused %v", h.app.actionBusy, h.has("off-com.me.oce-map"))
+	}
+}
+
+func TestJobs_APausedJobLeavesTheHeaderOnAPoorReadingToo(t *testing.T) {
+	h := jobsHarness(t, 200, 24)
+	h.withLaunchctl()
+	h.readJobsBehind()
+	if err := os.WriteFile(filepath.Join(h.home, "off-com.me.oce-map"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.writeHealth("exit 1")
+	h.readJobsBehind()
+	if s := h.screen(); strings.Contains(s, "✕1 failed") {
+		t.Errorf("a paused job is still counted:\n%s", s)
+	}
+}
+
+func TestJobs_OneReadingAtATime(t *testing.T) {
+	h := jobsHarness(t, 120, 24)
+	m, read := h.app.readJobs()
+	h.app = m.(App)
+	if h.app.jobsDue(h.app.jobsReadAt.Add(time.Hour)) {
+		t.Error("another reading is due while one is under way, and would make it worthless")
+	}
+	h.settle(read)
+	if !h.app.jobsDue(h.app.jobsReadAt.Add(time.Hour)) {
+		t.Error("no reading is due after it came back")
 	}
 }

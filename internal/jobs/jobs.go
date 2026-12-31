@@ -1,5 +1,5 @@
 // Package jobs reads the recurring jobs on this machine: what there is, when each last ran, whether it worked and
-// what it logged. It starts, stops and changes nothing.
+// what it logged. It also starts, pauses and resumes one.
 package jobs
 
 import (
@@ -33,6 +33,7 @@ type Job struct {
 	Running     bool   `json:"running"` // a process of it runs now; its State is still the last run's
 	Schedule    string `json:"schedule,omitempty"`
 	LastRun     string `json:"last_run,omitempty"` // local time, 2006-01-02 15:04
+	Paused      bool   `json:"paused,omitempty"`   // the owner turned it off; its State is Off
 	Problem     string `json:"problem,omitempty"`
 	Description string `json:"description,omitempty"`
 	LogPath     string `json:"log,omitempty"`

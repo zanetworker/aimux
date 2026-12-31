@@ -693,3 +693,17 @@ func TestList_TheHealthCommandRunsInItsOwnFolder(t *testing.T) {
 		t.Errorf("alpha = %+v: the command ran where aimux was started", a)
 	}
 }
+
+func TestLog_ARelativePathIsUnderTheHealthCommandsFolder(t *testing.T) {
+	l, home := fixture(t, `echo '{"jobs":[{"label":"com.me.alpha","status":"ok","log":"logs/a.log"}]}'`)
+	if err := os.Mkdir(filepath.Join(home, "logs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, "logs", "a.log"), "right\n", 0o600)
+	t.Chdir(t.TempDir())
+	l.HealthDir = home
+	got, err := l.Log(context.Background(), "alpha", 5)
+	if err != nil || strings.Join(got.Lines, "") != "right" {
+		t.Errorf("log = %+v, %v", got, err)
+	}
+}

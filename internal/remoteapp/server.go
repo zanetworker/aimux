@@ -510,6 +510,10 @@ func (s *Server) build(w *wiring) error {
 		api.JobLog = func(ctx context.Context, job string, lines int) (jobs.Log, error) {
 			return controller.JobLog(ctx, cfg.Jobs, home, job, lines)
 		}
+		api.JobActs = func(name, label string) bool { return controller.JobActsRemotely(cfg.Jobs, name, label) }
+		api.JobAct = func(ctx context.Context, job, action string) (string, error) {
+			return controller.ActOnJobRemotely(ctx, cfg.Jobs, home, job, controller.JobAction(action))
+		}
 	}
 	sockets := socketClients(o.Scopes)
 	if deviceLogin == nil && len(sockets) > 0 { // local clients' lines need a log of their own

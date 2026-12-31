@@ -1,6 +1,7 @@
 package remoteapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -27,6 +28,9 @@ type JobInfo struct {
 	Problem     string     `json:"problem,omitempty"`
 	Description string     `json:"description,omitempty"`
 	HasLog      bool       `json:"hasLog"`
+	Paused      bool       `json:"paused,omitempty"`
+	// CanAct: this device may run, pause and resume it.
+	CanAct bool `json:"canAct,omitempty"`
 }
 
 // JobLogText is GET /v1/jobs/{job}/log.
@@ -35,7 +39,13 @@ type JobLogText struct {
 	Lines []string `json:"lines"`
 }
 
+// JobActed is POST /v1/jobs/{job}/run, /pause and /resume.
+type JobActed struct {
+	Message string `json:"message"`
+}
+
 var (
+	errJobNotActed   = errors.New("the job could not be changed on the Mac; aimux jobs there says why")
 	errJobsNeedLogin = errors.New("jobs need device login: a job's log can hold anything the job printed")
 	errJobLogUnread  = errors.New("the log could not be read on the Mac")
 	errJobsUnread    = errors.New("the jobs could not be read on the Mac")
@@ -85,7 +95,8 @@ func (a *API) listJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	for i, j := range l.Jobs {
 		out.Jobs[i] = JobInfo{Label: j.Label, Name: j.Name, State: j.State, Running: j.Running, Schedule: j.Schedule,
-			Problem: j.Problem, Description: j.Description, HasLog: j.LogPath != ""}
+			Problem: j.Problem, Description: j.Description, HasLog: j.LogPath != "",
+			Paused: j.Paused, CanAct: a.JobAct != nil && a.JobActs != nil && a.JobActs(j.Name, j.Label)}
 		if at, err := time.ParseInLocation("2006-01-02 15:04", j.LastRun, time.Local); err == nil {
 			at = at.UTC() // the phone can be in another time zone
 			out.Jobs[i].LastRun = &at
@@ -114,5 +125,38 @@ func (a *API) jobLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", errJobLogUnread)
 	default:
 		writeJSON(w, http.StatusOK, JobLogText{Job: log.Job, Lines: append([]string{}, log.Lines...)})
+	}
+}
+
+func (a *API) jobAct(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		job := r.PathValue("job")
+		if rec, ok := w.(*statusRecorder); ok {
+			rec.job = job
+		}
+		if !a.jobsAllowed(w, r) {
+			return
+		}
+		if a.JobAct == nil {
+			writeError(w, http.StatusForbidden, "job_not_allowed", jobs.ErrNotRemote)
+			return
+		}
+		// Not cut short when the phone goes away: half a pause would leave the job neither on nor off.
+		said, err := a.JobAct(context.WithoutCancel(r.Context()), job, action)
+		switch {
+		case err == nil:
+			writeJSON(w, http.StatusOK, JobActed{Message: said})
+		case errors.Is(err, jobs.ErrNoJob):
+			writeError(w, http.StatusNotFound, "not_found", jobs.ErrNoJob)
+		case errors.Is(err, jobs.ErrNotRemote):
+			writeError(w, http.StatusForbidden, "job_not_allowed", jobs.ErrNotRemote)
+		case errors.Is(err, jobs.ErrRunning):
+			writeError(w, http.StatusConflict, "job_running", jobs.ErrRunning)
+		case errors.Is(err, jobs.ErrOff):
+			writeError(w, http.StatusConflict, "job_off", jobs.ErrOff)
+		default:
+			a.logf("%s job %s: it did not work; aimux jobs %s says why", action, job, action) // launchctl's words can hold a path
+			writeError(w, http.StatusInternalServerError, "internal", errJobNotActed)
+		}
 	}
 }

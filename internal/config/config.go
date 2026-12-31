@@ -256,6 +256,8 @@ type EnvironmentConfig struct {
 // JobsConfig says which recurring jobs aimux lists.
 type JobsConfig struct {
 	Launchd LaunchdJobsConfig `yaml:"launchd"`
+	// RemoteRun names the jobs a paired phone may run, pause and resume, by name or label; none by default.
+	RemoteRun []string `yaml:"remote_run"`
 }
 
 // LaunchdJobsConfig narrows the launchd jobs listed and can say more about their runs than an exit code. Both are optional.

@@ -3,6 +3,7 @@ package remoteapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -34,6 +35,22 @@ func withJobs(api *API) (asked *[]int) {
 		}
 		return jobs.Log{}, jobs.ErrNoJob
 	}
+	api.JobActs = func(name, _ string) bool { return name == "site-map" }
+	api.JobAct = func(_ context.Context, job, action string) (string, error) {
+		switch job {
+		case "com.me.site-map":
+			return "site-map: " + action, nil
+		case "com.me.busy":
+			return "", fmt.Errorf("busy: %w", jobs.ErrRunning)
+		case "com.me.old":
+			return "", fmt.Errorf("old: %w", jobs.ErrOff)
+		case "com.me.torn":
+			return "", errors.New("launchctl bootout: /Users/me/private: exit status 5")
+		case "com.me.backup":
+			return "", jobs.ErrNotRemote
+		}
+		return "", jobs.ErrNoJob
+	}
 	return asked
 }
 
@@ -57,6 +74,9 @@ func TestJobs_APairedDeviceReadsTheListAndALog(t *testing.T) {
 	if first["label"] != "com.me.site-map" || first["state"] != "failed" || first["problem"] != "exit code 1" || first["hasLog"] != true ||
 		!strings.HasSuffix(first["lastRun"].(string), "Z") {
 		t.Errorf("first = %v", first)
+	}
+	if first["canAct"] != true || second["canAct"] != nil {
+		t.Errorf("canAct: %v, %v; want only the listed job", first["canAct"], second["canAct"])
 	}
 	if second["running"] != true || second["hasLog"] != false || second["lastRun"] != nil {
 		t.Errorf("second = %v", second)
@@ -171,5 +191,60 @@ func TestJobs_OfferedOnlyWhereTheyWork(t *testing.T) {
 		if got := has(api.Handler([]string{testLogin}, []string{"127.0.0.1"})); got != tc.want {
 			t.Errorf("%s: offered = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+func TestJobs_APairedDeviceActsOnAJob(t *testing.T) {
+	r, api, _ := jobsRig(t)
+	token := r.pair("iphone")
+	for path, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		"com.me.site-map/run": {200, ""}, "com.me.site-map/pause": {200, ""}, "com.me.site-map/resume": {200, ""},
+		"nope/run": {404, "not_found"}, "com.me.backup/run": {403, "job_not_allowed"}, "com.me.busy/pause": {409, "job_running"},
+		"com.me.old/run": {409, "job_off"}, "com.me.torn/pause": {500, "internal"},
+	} {
+		status, body := r.do("POST", "/v1/jobs/"+path, "", token)
+		code, _ := body["code"].(string)
+		if text := fmt.Sprint(body); status != want.status || code != want.code || strings.Contains(text, "/Users/") {
+			t.Errorf("%s: %d %v, want %d %s and no path of the Mac", path, status, body, want.status, want.code)
+		}
+		if _, action, _ := strings.Cut(path, "/"); status == 200 && body["message"] != "site-map: "+action {
+			t.Errorf("%s did %v", path, body["message"])
+		}
+	}
+	found := 0
+	for _, l := range auditLines(t, r.audit.String()) {
+		if l["job"] == "com.me.site-map" && l["result"] == "ok" || l["job"] == "com.me.backup" && l["action"] == "job_run" && l["result"] == "http_403" {
+			found++
+		}
+	}
+	if found != 4 {
+		t.Errorf("%d of the 4 audit lines in:\n%s", found, r.audit.String())
+	}
+	api.JobAct = nil
+	if status, body := r.do("POST", "/v1/jobs/com.me.site-map/run", "", token); status != 403 || body["code"] != "job_not_allowed" {
+		t.Errorf("a server that acts on none: %d %v", status, body)
+	}
+}
+
+func TestJobs_ActingNeedsAPairedDevice(t *testing.T) {
+	r, api, _ := jobsRig(t)
+	acted := false
+	api.JobAct = func(context.Context, string, string) (string, error) { acted = true; return "", nil }
+	for _, action := range []string{"run", "pause", "resume"} {
+		p := "/v1/jobs/com.me.site-map/" + action
+		if status, _ := r.do("POST", p, "", ""); status != 401 {
+			t.Errorf("without a session %s: %d", p, status)
+		}
+		for _, client := range []string{"cli", "wingman", "", "device"} {
+			if rec, _ := localDo(t, api.LocalHandler(client), "POST", p, "", nil); rec.Code != 403 {
+				t.Errorf("%s over its socket %s: %d", client, p, rec.Code)
+			}
+		}
+	}
+	if acted {
+		t.Error("a refused request acted")
 	}
 }

@@ -165,3 +165,117 @@ test('a reply cut off halfway is an error with Try again, and keeps the jobs rea
   await model.openLog('com.me.site-map');
   assert.match(draw(renderJobLog(model, ui()).body).textContent, /Could not read the log/);
 });
+
+const LISTED = { ...LIST.jobs[0], canAct: true };
+const buttonsOf = (model, u) => all(draw(renderJobLog(model, u).body), (n) => n.tagName === 'BUTTON').map((b) => b.textContent);
+async function openJob(job, act) {
+  const calls = [];
+  const model = await loaded({ jobs: [job], lines: ['x'] });
+  model.api = async (method, path) => {
+    calls.push(method + ' ' + path);
+    if (method === 'POST') return act();
+    return { jobs: [job], lines: ['x'] };
+  };
+  await model.openLog(job.label);
+  return { model, calls };
+}
+
+test('only a job the owner listed has buttons, and they fit how it stands', async () => {
+  const u = ui();
+  for (const [job, want] of [
+    [LIST.jobs[0], []],
+    [LISTED, ['Run now…', 'Pause']],
+    [{ ...LISTED, state: 'off', paused: true }, ['Resume']],
+    [{ ...LISTED, running: true }, []],
+    [{ ...LISTED, state: 'off' }, []],
+  ]) {
+    const { model } = await openJob(job);
+    assert.deepEqual(buttonsOf(model, u), want);
+  }
+});
+
+test('run asks first; the second tap runs it and says what happened', async () => {
+  const { model, calls } = await openJob(LISTED, () => ({ message: 'site-map started.' }));
+  await model.act('com.me.site-map', 'run');
+  assert.deepEqual(buttonsOf(model, ui()), ['Run it now', 'Cancel']);
+  assert.ok(!calls.some((c) => c.startsWith('POST')));
+  await model.act('com.me.site-map', 'run');
+  assert.ok(calls.includes('POST /v1/jobs/com.me.site-map/run'));
+  assert.match(draw(renderJobLog(model, ui()).body).textContent, /site-map started\./);
+});
+
+test('two quick taps act once, and a refusal is shown', async () => {
+  let release;
+  const { model, calls } = await openJob(LISTED, () => new Promise((_, no) => { release = () => no(new Error('it is running now')); }));
+  const first = model.act('com.me.site-map', 'pause');
+  await model.act('com.me.site-map', 'pause');
+  release();
+  await first;
+  assert.equal(calls.filter((c) => c.startsWith('POST')).length, 1);
+  assert.match(draw(renderJobLog(model, ui()).body).textContent, /it is running now/);
+});
+
+test('a paused job says so, and one without a log still opens when the phone may act on it', async () => {
+  const model = await loaded({ jobs: [{ ...LIST.jobs[3], paused: true, canAct: true }] });
+  const u = ui();
+  const root = draw(renderJobs(model, u).body);
+  assert.match(root.textContent, /Paused/);
+  assert.doesNotMatch(root.textContent, /Not loaded/);
+  fire(one(root, (n) => n.tagName === 'BUTTON'), 'click');
+  assert.deepEqual(u.opened, ['com.me.old']);
+});
+
+test('lines that arrived win over a list that knew of no log', async () => {
+  const model = await loaded({ jobs: [{ ...LISTED, hasLog: false }], lines: ['first line'] });
+  await model.openLog(LISTED.label);
+  assert.match(draw(renderJobLog(model, ui()).body).textContent, /first line/);
+  model.log.lines = [];
+  assert.match(draw(renderJobLog(model, ui()).body).textContent, /written no log yet/);
+});
+
+test('an open log knows when its job stands differently, and follows one it started', async () => {
+  let job = { ...LISTED };
+  const { model } = await openJob(job, () => { job = { ...job, running: true }; return { message: 'started.' }; });
+  const api = model.api;
+  model.api = async (method, path) => (method === 'GET' && path === '/v1/jobs' ? { jobs: [job] } : api(method, path));
+  const before = model.standing();
+  await model.refresh();
+  assert.equal(model.standing(), before);
+  assert.equal(model.following(), false);
+  await model.act(LISTED.label, 'run');
+  await model.act(LISTED.label, 'run');
+  assert.notEqual(model.standing(), before);
+  assert.equal(model.following(), true);
+  job = { ...job, running: false };
+  await model.refresh();
+  assert.equal(model.following(), false);
+});
+
+test('a run started here is over only by a reading that came after it', async () => {
+  const replies = [];
+  const model = new JobsModel({ api: async (method) => (method === 'POST' ? { message: 'started.' } : new Promise((yes, no) => { replies.push({ yes, no }); })) });
+  const list = (running) => ({ jobs: [{ ...LISTED, running }] });
+  const settle = () => new Promise((r) => { setTimeout(r, 0); });
+  model.log = { label: LISTED.label, lines: [], error: null };
+  await model.act(LISTED.label, 'run');
+  const poll = model.refresh(); // asked before the run
+  const acting = model.act(LISTED.label, 'run');
+  await settle();
+  replies[0].yes(list(false));
+  await poll;
+  assert.equal(model.runEnded(), false, 'an answer from before the run says nothing about it');
+  replies[1].no(new Error('offline'));
+  await acting;
+  assert.equal(model.runEnded(), false, 'a failed reading says nothing either');
+  const late = model.refresh(), newest = model.refresh();
+  replies[3].yes(list(true));
+  await newest;
+  replies[2].yes(list(false));
+  await late;
+  assert.equal(model.following(), true, 'an older answer that comes late does not count');
+  const last = model.refresh();
+  replies[4].yes(list(false));
+  await last;
+  assert.equal(model.runEnded(), true);
+  assert.equal(model.runEnded(), false, 'it ends once');
+});
