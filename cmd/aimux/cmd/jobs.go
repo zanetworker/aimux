@@ -45,6 +45,7 @@ func newJobsCmd() *cobra.Command {
 			if ctx.Err() != nil {
 				return errJobsInterrupted
 			}
+			stop() // from here Ctrl+C ends aimux as ever
 			if err != nil {
 				return err
 			}
@@ -81,6 +82,7 @@ func newJobsLogsCmd() *cobra.Command {
 			if ctx.Err() != nil {
 				return errJobsInterrupted
 			}
+			stop() // from here Ctrl+C ends aimux as ever
 			if err != nil {
 				return err
 			}

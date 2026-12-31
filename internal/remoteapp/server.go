@@ -30,10 +30,12 @@ import (
 	"github.com/zanetworker/aimux/internal/acprun"
 	"github.com/zanetworker/aimux/internal/clientscope"
 	"github.com/zanetworker/aimux/internal/config"
+	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/decide"
 	"github.com/zanetworker/aimux/internal/folders"
 	"github.com/zanetworker/aimux/internal/gitremote"
 	"github.com/zanetworker/aimux/internal/history"
+	"github.com/zanetworker/aimux/internal/jobs"
 	"github.com/zanetworker/aimux/internal/remoteapi"
 	"github.com/zanetworker/aimux/internal/remoteapi/chatqueue"
 	"github.com/zanetworker/aimux/internal/remoteapi/devicelogin"
@@ -502,6 +504,10 @@ func (s *Server) build(w *wiring) error {
 		deviceLogin = dl
 	}
 	api.DeviceLogin = deviceLogin
+	api.Jobs = func(ctx context.Context) (jobs.Listing, error) { return controller.ListJobs(ctx, cfg.Jobs, home) }
+	api.JobLog = func(ctx context.Context, job string, lines int) (jobs.Log, error) {
+		return controller.JobLog(ctx, cfg.Jobs, home, job, lines)
+	}
 	sockets := socketClients(o.Scopes)
 	if deviceLogin == nil && len(sockets) > 0 { // local clients' lines need a log of their own
 		path := AuditPath(home)

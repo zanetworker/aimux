@@ -867,6 +867,52 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
 
+  /v1/jobs:
+    get:
+      summary: The launchd jobs on the Mac
+      description: >
+        Read-only (capability `jobs`). The jobs in ~/Library/LaunchAgents,
+        what to look at first on top, as `aimux jobs` lists them. Only a
+        paired device may call it: `403 disabled` with device login off,
+        `403 forbidden_for_client` for a local client. Where a job's log
+        is on the Mac is not returned; `problem` and `description` are the
+        job's own words.
+      operationId: listJobs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobsList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+
+  /v1/jobs/{job}/log:
+    get:
+      summary: The end of a job's log
+      description: >
+        Read-only (capability `jobs`), for paired devices only, as
+        GET /v1/jobs. Terminal escapes are removed; the text is what the job
+        printed, so clients show it as text only. `404 not_found` for an
+        unknown job and for one without a log.
+      operationId: getJobLog
+      parameters:
+        - { name: job, in: path, required: true, description: "The job's `label`.", schema: { type: string } }
+        - { name: lines, in: query, schema: { type: integer, minimum: 1, maximum: 2000, default: 200 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobLog" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+
   /v1/tools:
     get:
       summary: The tool sets the caller's profiles request, and what is granted now
@@ -1222,7 +1268,7 @@ components:
             - ownership_unknown  # 503: Claude's session registry is unreadable
             - too_many_runs      # 503: every run slot is busy (session creation)
             - internal           # 500
-            - disabled           # 403: terminal input is off on the Mac
+            - disabled           # 403: terminal input is off on the Mac; on /v1/jobs: device login is off
             - bad_text           # 400 (terminal messages), 409 (queue): the text holds control characters, or starts with ! or / (see terminalMessage)
             - not_in_terminal    # 409: the session is not open in a terminal
             - not_claude         # 409: the terminal's foreground process is not the session's claude
@@ -1293,7 +1339,7 @@ components:
         acpProtocolVersion: { type: integer, minimum: 1, description: "The Agent Client Protocol version `update` events follow." }
         capabilities:
           type: array
-          items: { type: string, enum: [sessions, search, new_sessions, push, terminal_input, device_login, queue, describe, send_now, profiles, tools, tools_approve] }
+          items: { type: string, enum: [sessions, search, new_sessions, push, terminal_input, device_login, queue, describe, send_now, profiles, tools, tools_approve, jobs] }
         session:
           type: string
           enum: [live, none]
@@ -2014,6 +2060,40 @@ components:
               action: { type: string, description: "approved, upgraded (a v1 pin gained its definition, or a URL pin now records its server's identity; written is true), unchanged, removed or skipped." }
               reason: { type: string }
               hash: { type: string }
+
+    JobsList:
+      type: object
+      additionalProperties: false
+      required: [jobs]
+      properties:
+        jobs:
+          type: array
+          description: Failed and overdue jobs first.
+          items: { $ref: "#/components/schemas/Job" }
+        warning: { type: string, description: "Set when the owner's health command failed: exit code 0 then shows as `unknown`. The reason stays on the Mac." }
+
+    Job:
+      type: object
+      additionalProperties: false
+      required: [label, name, state, running, hasLog]
+      properties:
+        label: { type: string, description: "The launchd label; the `job` of its log's path." }
+        name: { type: string, description: "The label without the owner's prefix." }
+        state: { type: string, enum: [failed, overdue, waiting, unknown, ok, "off"], description: "How the last run went; `off` is not loaded in launchd." }
+        running: { type: boolean, description: "It runs now, whatever `state` says of the run before." }
+        schedule: { type: string, description: "In words: `daily 07:30`." }
+        lastRun: { type: string, format: date-time }
+        problem: { type: string, description: "What went wrong." }
+        description: { type: string }
+        hasLog: { type: boolean }
+
+    JobLog:
+      type: object
+      additionalProperties: false
+      required: [job, lines]
+      properties:
+        job: { type: string, description: "The job's name." }
+        lines: { type: array, items: { type: string } }
 
     ToolsList:
       type: object

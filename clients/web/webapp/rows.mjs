@@ -62,6 +62,7 @@ const ICONS = {
   compose: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   // The chat's icons
   back: 'M15 5l-7 7 7 7',
+  refresh: 'M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4',
   info: 'M12 11v6M12 7.6v.1M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z',
   read: 'M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5',
   edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
@@ -106,7 +107,7 @@ export function descriptionNode(text) {
 }
 
 // Dot, title, the description, one secondary line and the time: the shape every session row shares.
-export function dotRow({ status, title, description, detail, time, locked, onClick, tag = 'button', cls = '' }) {
+export function dotRow({ status, title, description, detail, time, now, locked, onClick, tag = 'button', cls = '' }) {
   const row = el(tag, ('row ' + cls).trim());
   if (tag === 'button') row.type = 'button';
   const text = el('span', 'text');
@@ -123,7 +124,7 @@ export function dotRow({ status, title, description, detail, time, locked, onCli
     lock.removeAttribute('aria-hidden');
     row.append(lock);
   }
-  if (time !== undefined) row.append(el('span', 'time', relativeTime(time)));
+  if (time !== undefined) row.append(el('span', 'time', relativeTime(time, now)));
   if (onClick) row.addEventListener('click', onClick);
   return row;
 }

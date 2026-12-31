@@ -88,7 +88,7 @@ func TestJobs_ALogThatCannotBeReadSaysSo(t *testing.T) {
 	h := jobsHarness(t, 100, 24)
 	h.settle(h.command("jobs"))
 	h.settle(h.press("j", "j", "enter"))
-	if s := h.screen(); !strings.Contains(s, "read the log of wiki-tidy") {
+	if s := h.screen(); !strings.Contains(s, "wiki-tidy: it has written no log") {
 		t.Errorf("screen:\n%s", s)
 	}
 }
@@ -196,5 +196,19 @@ func TestJobs_ALongWarningLeavesTheJobsVisible(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in:\n%s", want, s)
 		}
+	}
+}
+
+func TestJobs_EscLeavesTheLogAndKeepsTheHiddenAgentsFilter(t *testing.T) {
+	h := jobsHarness(t, 100, 24)
+	h.app.filterInput.SetValue("foo")
+	h.settle(h.command("jobs"))
+	h.settle(h.press("enter"))
+	h.press("esc")
+	if s := h.screen(); !strings.Contains(s, "wiki-tidy") || h.app.jobsView.LogOf() != "" {
+		t.Errorf("Esc does not go back to the list:\n%s", s)
+	}
+	if v := h.app.filterInput.Value(); v != "foo" {
+		t.Errorf("the agents filter is %q, want foo", v)
 	}
 }

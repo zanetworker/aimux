@@ -291,7 +291,21 @@ button.mic.listening { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(2
 .snippet { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; text-align: left; }
 .snippet b { color: var(--t-text); font-weight: 700; }
 
-/* Tab bar: Now and All in one glass pill. */
+/* Jobs: the reason under a job's name, and a log as the job printed it. */
+#jobs .row .detail.place { white-space: normal; }
+.job-reason { color: var(--t-text); }
+.job-problem { margin-top: 4px; font-size: 15px; color: var(--t-text); overflow-wrap: anywhere; }
+.job-warning { margin-top: 14px; padding: 0 16px; font-size: 13px; color: var(--t-secondary); overflow-wrap: anywhere; }
+#jobs.log-open { display: flex; flex-direction: column; overflow: hidden; }
+#jobs.log-open .screen-title { flex: 1; min-width: 0; font-size: 22px; overflow-wrap: anywhere; }
+#jobs.log-open .screen-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.job-about .job-problem { max-height: 6em; overflow-y: auto; }
+.job-log {
+  margin-top: 14px; padding: 14px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text;
+}
+
+/* Tab bar: Now, All and Jobs in one glass pill. */
 #tabbar {
   position: absolute; left: 16px; right: 16px; bottom: max(14px, env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 10px; pointer-events: none;

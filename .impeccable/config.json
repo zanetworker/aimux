@@ -26,6 +26,15 @@
         "value": "geist mono",
         "createdAt": "2026-12-20T13:26:16.586Z",
         "reason": "docs follow the live blog-concept global.css (Geist), which the user asked for; DESIGN.md lists Red Hat"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "clients/web/webapp/app.css"
+        ],
+        "createdAt": "2026-12-31T01:17:53.000Z",
+        "reason": "The quote bar of a Markdown blockquote in a reply, not a card accent"
       }
     ]
   }

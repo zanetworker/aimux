@@ -64,6 +64,14 @@ func (h healthJob) state() State {
 	return ""
 }
 
+// log is the log it names, "" when that is not there: not written yet, or rotated away.
+func (h healthJob) log() string {
+	if _, err := os.Stat(h.Log); errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	return h.Log
+}
+
 // each calls do for 0 to n-1, a few at once, and waits for them all.
 func each(n int, do func(i int)) {
 	var wg sync.WaitGroup
@@ -106,7 +114,7 @@ func (l *Launchd) job(ctx context.Context, f jobFile, h healthJob, healthDown bo
 	did := l.ask(ctx, f.label)
 	j := Job{Name: f.name, Label: f.label, State: did.state, Running: did.running, Problem: did.problem,
 		Schedule: cmp.Or(f.schedule, clean(h.Schedule)), LastRun: clean(h.LastRun),
-		Description: clean(h.Description), LogPath: h.Log}
+		Description: clean(h.Description), LogPath: h.log()}
 	if j.LogPath == "" {
 		j.LogPath = newestLog(did.logs)
 	}
@@ -118,7 +126,11 @@ func (l *Launchd) job(ctx context.Context, f jobFile, h healthJob, healthDown bo
 	if healthDown && did.state == OK && did.exited {
 		j.State = Unknown
 	}
-	if s := h.state(); s != "" && (did.state != Off || s != OK) {
+	s := h.state()
+	if s == Overdue && did.state == Failed && h.Status != "ok" && h.Status != "waiting" {
+		s = "" // it does not know how the last run went; launchd does
+	}
+	if s != "" && (did.state != Off || s != OK) {
 		j.State = s
 		j.Problem = strings.TrimLeft(clean(h.ErrorLine), "=->*# ")
 		if s == Overdue && j.Problem == "" {
@@ -139,7 +151,7 @@ func (l *Launchd) Log(ctx context.Context, name string, lines int) (Log, error) 
 		return Log{}, fmt.Errorf("%w: %s", ErrNoJob, name)
 	}
 	health, _ := l.health(ctx) // without it, launchd names the log
-	path := health[files[i].label].Log
+	path := health[files[i].label].log()
 	if path == "" {
 		path = newestLog(l.ask(ctx, files[i].label).logs)
 	}
@@ -303,6 +315,9 @@ func (l *Launchd) health(ctx context.Context) (map[string]healthJob, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // with what it started
 	raw, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) { // it ended and left something running that holds its output open
+		_ = cmd.Cancel()
+	}
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("the health command took longer than %s", limit)
 	}

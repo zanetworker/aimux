@@ -34,6 +34,9 @@ const (
 	// /v1/sessions/{id}/queue/{item}/send-now (Send now, mid-turn); offered
 	// with terminal input.
 	CapSendNow = "send_now"
+	// CapJobs: GET /v1/jobs and /v1/jobs/{job}/log, the launchd jobs on the
+	// Mac; only with device login, and only for paired devices.
+	CapJobs = "jobs"
 	// CapProfiles: /v1/profiles and `profile` on POST /v1/sessions.
 	CapProfiles = "profiles"
 	// CapTools: GET /v1/tools (the tool sets the caller's profiles request).

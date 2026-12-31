@@ -104,10 +104,36 @@ test('schedule waits one pause before the next poll; never two timers, never whi
   assert.deepEqual(state.timers.filter((t) => t.live).map((t) => t.ms), [2000], 'the running poll sets the one next timer');
 });
 
-test('the tab bar has Now and All only: the Search tab is gone', () => {
+test('now: a poll asked for while another runs follows it at once, with what is wanted by then', async () => {
+  const loads = [];
+  let tab = 'now', release;
+  const { p, state } = harness({ load: () => { loads.push(tab); return loads.length === 1 ? new Promise((resolve) => { release = resolve; }) : undefined; } });
+  const first = p.tick();
+  tab = 'jobs';
+  const asked = p.now();
+  p.now();
+  release();
+  await Promise.all([first, asked]);
+  assert.deepEqual(loads, ['now', 'jobs'], 'one more poll, not one per call');
+  assert.equal(state.timers.length, 1);
+});
+
+test('now: a poll that follows is dropped when the page was hidden meanwhile', async () => {
+  let loads = 0, release;
+  const { p, state } = harness({ load: () => { loads += 1; return new Promise((resolve) => { release = resolve; }); } });
+  const first = p.tick();
+  p.now();
+  state.visible = false;
+  release();
+  await first;
+  assert.equal(loads, 1);
+});
+
+test('the tab bar has Now, All and, hidden until the server offers it, Jobs: the Search tab is gone', () => {
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
   const tabs = [...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(tabs, ['now', 'all']);
+  assert.deepEqual(tabs, ['now', 'all', 'jobs']);
+  assert.match(html, /<button[^>]*data-tab="jobs"[^>]* hidden>/);
   assert.equal(/id="search"/.test(html), false, 'no search screen');
 });
 

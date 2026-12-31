@@ -24,6 +24,7 @@ import (
 	"github.com/zanetworker/aimux/internal/folders"
 	"github.com/zanetworker/aimux/internal/harness"
 	"github.com/zanetworker/aimux/internal/history"
+	"github.com/zanetworker/aimux/internal/jobs"
 	"github.com/zanetworker/aimux/internal/macconfirm"
 	"github.com/zanetworker/aimux/internal/profile"
 	"github.com/zanetworker/aimux/internal/profilerun"
@@ -258,6 +259,10 @@ type API struct {
 	// approval. nil makes that kind unusable here.
 	MacConfirm func(ctx context.Context, title, text string) (macconfirm.Answer, error)
 	confirming atomic.Bool // a mac-confirm dialog is open
+	// Jobs and JobLog, if set with DeviceLogin, serve GET /v1/jobs and
+	// GET /v1/jobs/{job}/log to paired devices only.
+	Jobs   func(ctx context.Context) (jobs.Listing, error)
+	JobLog func(ctx context.Context, job string, lines int) (jobs.Log, error)
 	// ModeRouter, if set, answers POST /v1/route (internal/autoroute); nil
 	// answers every question undecided (source unavailable), so the client
 	// asks the person instead.
@@ -322,6 +327,8 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/sessions", a.audited(devicelogin.ActionNewSession, false, a.newSession))
 	mux.HandleFunc("GET /v1/search", a.search)
 	mux.HandleFunc("GET /v1/projects", a.projects)
+	mux.HandleFunc("GET /v1/jobs", a.listJobs)
+	mux.HandleFunc("GET /v1/jobs/{job}/log", a.jobLog)
 	mux.HandleFunc("GET /v1/profiles", a.listProfiles)
 	mux.HandleFunc("GET /v1/profiles/{name}", a.getProfile)
 	mux.HandleFunc("GET /v1/tools", a.listTools)
@@ -542,6 +549,9 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.terminalOn() {
 		caps = append(caps, CapSendNow)
+	}
+	if a.jobsOn() {
+		caps = append(caps, CapJobs)
 	}
 	if a.profilesOn() {
 		caps = append(caps, CapProfiles)
