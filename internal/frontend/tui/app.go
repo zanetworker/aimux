@@ -218,9 +218,9 @@ type App struct {
 	jobsSeq      int                   // numbers the jobs readings; only the newest is shown
 	jobsReadAt   time.Time             // when the newest reading started
 	jobsBad      map[string]jobs.State // the jobs the header counts, by label
-	jobAsked     string                // the job R asked about, waiting for y
+	jobAsked     *jobs.Job             // the job R asked about, waiting for y
 	jobsReading  bool                  // the newest reading has not come back
-	jobFollowed  string                // the job the owner started, until it has ended
+	jobFollowed  string                // the label of the job the owner started, until it has ended
 	// taskHome is the home the task queue is kept under; queueSeq numbers its reads and queueShown is the newest
 	// one shown, so an older read never replaces it.
 	taskHome               string
@@ -1527,7 +1527,7 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.killConfirm {
 			return a.handleKillConfirm(msg)
 		}
-		if a.jobAsked != "" {
+		if a.jobAsked != nil {
 			a.stickyHint = false
 			return a.answerJobRun(msg.String())
 		}

@@ -161,8 +161,8 @@ function jobActions(job, model, ui) {
     return b;
   };
   if (doing.asked) box.append(button('Run it now', 'run', true), button('Cancel', 'cancel'));
-  else if (job.paused) box.append(button('Resume', 'resume', true));
-  else if (!job.running && job.state !== 'off') box.append(button('Run now…', 'run'), button('Pause', 'pause'));
+  else if (job.paused || job.state === 'off') box.append(button('Resume', 'resume', true));
+  else if (!job.running) box.append(button('Run now…', 'run'), button('Pause', 'pause'));
   const said = el('p', 'summary', doing.busy ? 'Working on it…' : doing.error ? doing.error.message : doing.said || '');
   said.setAttribute('role', 'status');
   return [box, said];
@@ -180,7 +180,7 @@ export function renderJobLog(model, ui) {
   if (quiet) summary.append(el('p', 'summary', quiet));
   const actions = job?.canAct ? jobActions(job, model, ui) : [];
   let body;
-  if (job && !job.hasLog && !lines?.length) body = el('p', 'empty', 'It has written no log yet.');
+  if (job && !job.hasLog && !lines?.length && (!error || error.status === 404)) body = el('p', 'empty', 'It has written no log yet.');
   else if (error) body = errorBanner('Could not read the log', error.message, () => ui.open(label));
   else if (lines === null) body = el('p', 'empty', 'Loading the log…');
   else if (!lines.length) body = el('p', 'empty', 'The log is empty.');

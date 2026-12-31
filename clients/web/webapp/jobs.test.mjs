@@ -187,7 +187,7 @@ test('only a job the owner listed has buttons, and they fit how it stands', asyn
     [LISTED, ['Run now…', 'Pause']],
     [{ ...LISTED, state: 'off', paused: true }, ['Resume']],
     [{ ...LISTED, running: true }, []],
-    [{ ...LISTED, state: 'off' }, []],
+    [{ ...LISTED, state: 'off' }, ['Resume']],
   ]) {
     const { model } = await openJob(job);
     assert.deepEqual(buttonsOf(model, u), want);
@@ -278,4 +278,14 @@ test('a run started here is over only by a reading that came after it', async ()
   await last;
   assert.equal(model.runEnded(), true);
   assert.equal(model.runEnded(), false, 'it ends once');
+});
+
+test('a job that is not loaded can be resumed, and a failed read is not called an empty log', async () => {
+  const { model } = await openJob({ ...LISTED, state: 'off', paused: false, hasLog: false });
+  assert.deepEqual(buttonsOf(model, ui()), ['Resume']);
+  model.log.lines = null;
+  model.log.error = new Error('offline');
+  assert.match(draw(renderJobLog(model, ui()).body).textContent, /offline/);
+  model.log.error = Object.assign(new Error('no such log'), { status: 404 });
+  assert.match(draw(renderJobLog(model, ui()).body).textContent, /written no log yet/);
 });

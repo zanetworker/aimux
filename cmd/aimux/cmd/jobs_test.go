@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -228,7 +229,7 @@ func TestJobs_CtrlCStopsTheHealthCommand(t *testing.T) {
 	}
 }
 
-// fakeLaunchctl stands in for launchctl, its state in files under home: off-<label> and running-<label>.
+// fakeLaunchctl stands in for launchctl, its state in files under home: off-<label> (paused), gone-<label> (not loaded) and running-<label>.
 func fakeLaunchctl(t *testing.T) {
 	t.Helper()
 	bin := t.TempDir()
@@ -236,14 +237,14 @@ func fakeLaunchctl(t *testing.T) {
 cd "$HOME" || exit 1
 job="${2##*/}"
 case "$1" in
-print) [ -e "off-$job" ] && { echo "Could not find service" >&2; exit 113; }; [ -e "running-$job" ] && printf '\tstate = running\n' || printf '\tstate = not running\n\tlast exit code = 0\n';;
+print) [ -e "off-$job" ] || [ -e "gone-$job" ] && { echo "Could not find service" >&2; exit 113; }; printf '\targuments = {\n'; awk '/ProgramArguments/{on=1} on&&/<string>/{gsub(/<\/?string>/,""); print "\t\t" $0} /<\/array>/{exit}' "Library/LaunchAgents/$job.plist"; printf '\t}\n\tprogram = %s\n\tpath = %s\n' "$(awk '/ProgramArguments/{on=1} on&&/<string>/{gsub(/<\/?string>/,""); print; exit}' "Library/LaunchAgents/$job.plist")" "$HOME/Library/LaunchAgents/$job.plist"; [ -e "running-$job" ] && printf '\tstate = running\n' || printf '\tstate = not running\n\tlast exit code = 0\n';;
 print-disabled) for f in off-*; do [ -e "$f" ] && printf '\t\t"%s" => disabled\n' "${f#off-}"; done; exit 0;;
 kickstart) touch "running-$job";;
 bootout) touch "off-$job";;
-bootstrap) rm -f "off-$(basename "$3" .plist)";;
+bootstrap) job=$(basename "$3" .plist); rm -f "off-$job" "gone-$job";;
 esac
 `
-	if err := os.WriteFile(filepath.Join(bin, "plutil"), []byte("#!/bin/sh\nPATH=/usr/bin:/bin\nfor f; do :; done\ncat \"$f\"\n"), 0o700); err != nil { // #nosec G306 -- a program
+	if err := os.WriteFile(filepath.Join(bin, "plutil"), []byte("#!/bin/sh\nPATH=/usr/bin:/bin\nfor f; do :; done\ncase \"$(head -c 1 \"$f\")\" in \"{\") cat \"$f\";; *) printf '{\"Label\":\"%s\"}' \"$(basename \"$f\" .plist)\";; esac\n"), 0o700); err != nil { // #nosec G306 -- a program
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(bin, "launchctl"), []byte(script), 0o700); err != nil { // #nosec G306 -- a program
@@ -279,5 +280,62 @@ func TestJobs_RunPauseAndResume(t *testing.T) {
 	var doc map[string]string
 	if err != nil || json.Unmarshal([]byte(out), &doc) != nil || doc["job"] != "tidy" || doc["action"] != "pause" || doc["message"] == "" {
 		t.Errorf("json = %q, %v", out, err)
+	}
+}
+
+func TestJobs_ApplyAndExecAnOpenShellJob(t *testing.T) {
+	jobsHome(t)
+	fakeLaunchctl(t)
+	home := os.Getenv("HOME")
+	bin := filepath.Join(home, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil { // #nosec G703 -- a temp home
+		t.Fatal(err)
+	}
+	openshell := `#!/bin/sh
+PATH=/usr/bin:/bin
+case "$1 $4" in
+"gateway "*) echo '[{"name":"box","is_remote":false}]';;
+*" create"|*" get") echo '{"id":"1","phase":"Completed","exit_code":0}';;
+*" download") mkdir "$7"; echo "hello from the sandbox" > "$7/log";;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "openshell"), []byte(openshell), 0o700); err != nil { // #nosec G703 G306 -- a program
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	settings := func(text string) {
+		if err := os.WriteFile(filepath.Join(home, ".aimux", "config.yaml"), []byte(text), 0o600); err != nil { // #nosec G703 -- a temp home
+			t.Fatal(err)
+		}
+	}
+	settings("jobs:\n  openshell:\n    - {name: digest, gateway: box, image: i, schedule: \"06:00\", command: [/run]}\n")
+	if out, err := runJobs(t, "exec", "digest"); err != nil || !strings.Contains(out, "hello from the sandbox") {
+		t.Errorf("exec = %q, %v", out, err)
+	}
+	if runtime.GOOS != "darwin" {
+		if _, err := runJobs(t, "apply"); err == nil || !strings.Contains(err.Error(), "macOS only") {
+			t.Errorf("apply without launchd: %v", err)
+		}
+		return
+	}
+	if err := os.WriteFile(filepath.Join(home, "gone-com.aimux.job.digest"), nil, 0o600); err != nil { // #nosec G703 -- a temp home
+		t.Fatal(err)
+	}
+	for _, want := range []string{"digest: added\n", "Nothing to change.\n"} {
+		if out, err := runJobs(t, "apply"); err != nil || out != want {
+			t.Errorf("apply = %q, %v; want %q", out, err, want)
+		}
+	}
+	if out, err := runJobs(t, "apply", "--json"); err != nil || strings.Join(strings.Fields(out), "") != `{"changes":[]}` {
+		t.Errorf("json = %q, %v", out, err)
+	}
+	jsonOutput = false
+	settings("jobs:\n  openshell:\n    - {name: digest, gateway: box, image: i, schedule: soon, command: [/run]}\n")
+	if out, err := runJobs(t, "apply", "--json"); err == nil || strings.Contains(out, "Nothing") || !strings.Contains(strings.Join(strings.Fields(out), ""), `{"changes":[]}`) {
+		t.Errorf("a failure in json: %q, %v", out, err)
+	}
+	jsonOutput = false
+	if out, err := runJobs(t, "apply"); err == nil || !strings.Contains(err.Error(), `"soon"`) || strings.Contains(out, "Nothing") {
+		t.Errorf("a schedule that cannot be read: %q, %v", out, err)
 	}
 }

@@ -258,6 +258,21 @@ type JobsConfig struct {
 	Launchd LaunchdJobsConfig `yaml:"launchd"`
 	// RemoteRun names the jobs a paired phone may run, pause and resume, by name or label; none by default.
 	RemoteRun []string `yaml:"remote_run"`
+	// Openshell are the jobs that run in an OpenShell sandbox; `aimux jobs apply` gives them to launchd.
+	Openshell []OpenshellJobConfig `yaml:"openshell"`
+}
+
+// OpenshellJobConfig is a recurring command that runs in a new OpenShell sandbox each time.
+type OpenshellJobConfig struct {
+	Name      string   `yaml:"name"`
+	Gateway   string   `yaml:"gateway"`   // an `openshell gateway list` name
+	Image     string   `yaml:"image"`     // needs /bin/sh and tar
+	Schedule  string   `yaml:"schedule"`  // "Sun,Wed 01:00", "daily 07:30,13:30"
+	Command   []string `yaml:"command"`   // leaves its results in $AIMUX_OUT
+	Policy    string   `yaml:"policy"`    // a sandbox policy file; ~/ is the home folder
+	Providers []string `yaml:"providers"` // OpenShell credential providers
+	After     []string `yaml:"after"`     // runs on this computer in the folder with the results; ~/ at the start of a word is the home folder
+	Timeout   string   `yaml:"timeout"`   // how long to wait for a run, "3h" by default
 }
 
 // LaunchdJobsConfig narrows the launchd jobs listed and can say more about their runs than an exit code. Both are optional.

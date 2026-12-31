@@ -131,7 +131,7 @@ func (l *Launchd) job(ctx context.Context, f jobFile, h healthJob, healthDown, d
 		j.Paused = true
 		return j
 	}
-	if healthDown && did.state == OK && did.exited {
+	if healthDown && did.state == OK && did.exited && !strings.HasPrefix(f.label, OwnPrefix) {
 		j.State = Unknown
 	}
 	s := h.state()
@@ -145,7 +145,24 @@ func (l *Launchd) job(ctx context.Context, f jobFile, h healthJob, healthDown, d
 			j.Problem = "it has not run when it should have"
 		}
 	}
+	if j.State == Failed && strings.HasPrefix(f.label, OwnPrefix) {
+		j.Problem = cmp.Or(lastError(j.LogPath), j.Problem)
+	}
 	return j
+}
+
+// lastError is why a run of an OpenShell job failed: aimux's own last words in its log, which end with "Error: …".
+func lastError(log string) string {
+	lines, err := readTail(log, 50)
+	if err != nil {
+		return ""
+	}
+	for _, line := range slices.Backward(lines) {
+		if why, ok := strings.CutPrefix(line, "Error: "); ok {
+			return clean(why)
+		}
+	}
+	return ""
 }
 
 // Log reads the last lines of the log of the job with this name or label.
@@ -214,7 +231,9 @@ func (l *Launchd) files(ctx context.Context) ([]jobFile, error) {
 	named := map[string]int{}
 	for _, f := range all {
 		f.name = f.label
-		if len(l.Prefixes) > 0 {
+		if own := strings.TrimPrefix(f.label, OwnPrefix); own != f.label && own != "" {
+			f.name = own // aimux's own jobs are always the owner's
+		} else if len(l.Prefixes) > 0 {
 			i := slices.IndexFunc(l.Prefixes, func(p string) bool { return strings.HasPrefix(f.label, p) })
 			if i < 0 {
 				continue
@@ -244,6 +263,9 @@ type launchdFacts struct {
 	exited  bool // a run of it has ended with an exit code
 	problem string
 	logs    []string // where its output and errors go
+	command []string // what it is started with
+	program string   // the file it runs, which need not be the first word of command
+	from    string   // the job file launchd read
 }
 
 // logsOr are the logs launchd writes, or those in the job file while launchd does not have the job.
@@ -280,15 +302,25 @@ func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
 	}
 	facts := launchdFacts{state: Unknown}
 	exit, signal := "", ""
+	command := false
 	for line := range strings.Lines(string(out)) {
+		if line = strings.TrimRight(line, "\r\n"); command && strings.HasPrefix(line, "\t\t") {
+			facts.command = append(facts.command, line[2:])
+			continue
+		}
+		command = line == "\targuments = {"
 		// The job's own facts are indented once; deeper ones belong to its parts.
-		key, value, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " = ")
+		key, value, ok := strings.Cut(line, " = ")
 		if !ok || !strings.HasPrefix(key, "\t") || strings.HasPrefix(key, "\t\t") {
 			continue
 		}
 		switch key[1:] {
 		case "state":
 			facts.running, facts.resting = value == "running", value == "not running"
+		case "program":
+			facts.program = value
+		case "path":
+			facts.from = value
 		case "last exit code":
 			exit = clean(value)
 		case "last terminating signal": // in place of an exit code

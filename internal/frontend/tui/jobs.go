@@ -73,7 +73,7 @@ func (a *App) showJobs(msg jobsMsg) {
 		} else if j.Paused {
 			delete(bad, j.Label)
 		}
-		if j.Name == a.jobFollowed && !j.Running {
+		if j.Label == a.jobFollowed && !j.Running {
 			a.jobFollowed = ""
 		}
 	}
@@ -116,12 +116,12 @@ func (a App) jobsKey(key string) (tea.Model, tea.Cmd) {
 		case !ok:
 			return a, nil
 		case key == "R":
-			a.jobAsked, a.statusHint, a.stickyHint = j.Name, "Run "+j.Name+" now? y:run  n:cancel", true
+			a.jobAsked, a.statusHint, a.stickyHint = &j, "Run "+j.Name+" now? y:run  n:cancel", true
 			return a, nil
 		case j.Paused:
-			return a.actOnJob(j.Name, controller.JobResume)
+			return a.actOnJob(j, controller.JobResume)
 		}
-		return a.actOnJob(j.Name, controller.JobPause)
+		return a.actOnJob(j, controller.JobPause)
 	}
 	a.jobsView.HandleKey(key)
 	return a, nil
@@ -129,30 +129,30 @@ func (a App) jobsKey(key string) (tea.Model, tea.Cmd) {
 
 // jobActedMsg is what came of running, pausing or resuming a job.
 type jobActedMsg struct {
-	name string
-	act  controller.JobAction
-	said string
-	err  error
+	label string
+	act   controller.JobAction
+	said  string
+	err   error
 }
 
 // answerJobRun takes the owner's answer to "Run it now?": y runs it, any other key cancels.
 func (a App) answerJobRun(key string) (tea.Model, tea.Cmd) {
-	name := a.jobAsked
-	a.jobAsked = ""
+	j := *a.jobAsked
+	a.jobAsked = nil
 	if key != "y" || a.currentView != viewJobs {
 		a.statusHint = "Cancelled"
 		return a, nil
 	}
-	return a.actOnJob(name, controller.JobRun)
+	return a.actOnJob(j, controller.JobRun)
 }
 
-func (a App) actOnJob(name string, act controller.JobAction) (tea.Model, tea.Cmd) {
+func (a App) actOnJob(j jobs.Job, act controller.JobAction) (tea.Model, tea.Cmd) {
 	a.statusHint = "Working on it…"
 	a.actionBusy++
 	cfg, home := a.cfg.Jobs, a.taskHome
 	return a, func() tea.Msg {
-		said, err := controller.ActOnJob(context.Background(), cfg, home, name, act)
-		return jobActedMsg{name, act, said, err}
+		said, err := controller.ActOnListedJob(context.Background(), cfg, home, j, act)
+		return jobActedMsg{j.Label, act, said, err}
 	}
 }
 
@@ -161,7 +161,7 @@ func (a App) jobActed(msg jobActedMsg) (tea.Model, tea.Cmd) {
 	a.actionBusy = max(0, a.actionBusy-1)
 	a.statusHint, a.stickyHint = msg.said, true // until the next key
 	if msg.act == controller.JobRun && msg.err == nil {
-		a.jobFollowed = msg.name
+		a.jobFollowed = msg.label
 	}
 	if msg.err != nil {
 		a.statusHint = msg.err.Error()
