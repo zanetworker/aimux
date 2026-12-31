@@ -678,3 +678,18 @@ J
 		t.Errorf("problem = %q, want boom", p)
 	}
 }
+
+func TestList_TheHealthCommandRunsInItsOwnFolder(t *testing.T) {
+	l, home := fixture(t, `[ -e ./here ] && echo '{"jobs":[{"label":"com.me.alpha","status":"error","error_line":"the wrong folder"}]}' || echo '{"jobs":[]}'`)
+	untrusted := t.TempDir() // where aimux was started
+	write(t, filepath.Join(untrusted, "here"), "", 0o600)
+	t.Chdir(untrusted)
+	l.HealthDir = home
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := byName(t, got)["alpha"]; a.State != OK {
+		t.Errorf("alpha = %+v: the command ran where aimux was started", a)
+	}
+}

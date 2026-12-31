@@ -244,7 +244,7 @@ What `aimux jobs` and the TUI's `:jobs` list. Both settings are optional: withou
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `launchd.label_prefixes` | list | `[]` | List only jobs whose label starts with one of these, and leave the prefix out of their names |
-| `launchd.health_command` | list | `[]` | Says how runs went, for scripts whose exit code does not. Program and arguments, run without a shell. `~/` at the start of a word is your home folder. It has 15 seconds |
+| `launchd.health_command` | list | `[]` | Says how runs went, for scripts whose exit code does not. Program and arguments, run without a shell. `~/` at the start of a word is your home folder, which is also where it runs. It has 15 seconds |
 
 The health command prints `{"jobs": [...]}`. Each entry has:
 

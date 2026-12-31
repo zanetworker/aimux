@@ -73,6 +73,7 @@ func (v *HelpView) View() string {
 	v.writeHelp(&b, "w", "Open the timeline: every model and tool call on a clock, from the ledger")
 	v.writeHelp(&b, "c", "Cost dashboard")
 	v.writeHelp(&b, "T", "Tasks: the queue on this machine, and Kubernetes agents' tasks")
+	v.writeHelp(&b, "L", "Recurring jobs: what failed and why, and each job's log (also :jobs)")
 	v.writeHelp(&b, "S", "Sessions browser (past sessions)")
 	v.writeHelp(&b, "M / H", "System: what is worth a look, harnesses and sandboxes, services, proxy, engines")
 	v.writeHelp(&b, "E", "Evals: your corrections by pattern, read whole, reviewed in place (also :evals)")

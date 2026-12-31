@@ -31,7 +31,7 @@ func launchdJobs(cfg config.JobsConfig, home string) *jobs.Launchd {
 		}
 		health[i] = word
 	}
-	return &jobs.Launchd{Dir: filepath.Join(home, "Library", "LaunchAgents"), Prefixes: cfg.Launchd.LabelPrefixes, HealthCommand: health}
+	return &jobs.Launchd{Dir: filepath.Join(home, "Library", "LaunchAgents"), Prefixes: cfg.Launchd.LabelPrefixes, HealthCommand: health, HealthDir: home}
 }
 
 // NoJobs is what a frontend says when there is nothing to list.
