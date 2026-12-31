@@ -7,8 +7,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mattn/go-runewidth"
@@ -18,6 +20,9 @@ import (
 	"github.com/zanetworker/aimux/internal/controller"
 	"github.com/zanetworker/aimux/internal/jobs"
 )
+
+// errJobsInterrupted ends a listing cut short by Ctrl+C, once the health command and what it started are stopped.
+var errJobsInterrupted = errors.New("interrupted")
 
 func newJobsCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -34,7 +39,12 @@ func newJobsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			l, err := controller.ListJobs(cmd.Context(), cfg, home)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			l, err := controller.ListJobs(ctx, cfg, home)
+			if ctx.Err() != nil {
+				return errJobsInterrupted
+			}
 			if err != nil {
 				return err
 			}
@@ -65,7 +75,12 @@ func newJobsLogsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			log, err := controller.JobLog(cmd.Context(), cfg, home, args[0], lines)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			log, err := controller.JobLog(ctx, cfg, home, args[0], lines)
+			if ctx.Err() != nil {
+				return errJobsInterrupted
+			}
 			if err != nil {
 				return err
 			}

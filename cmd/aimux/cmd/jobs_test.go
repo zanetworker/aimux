@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -195,5 +197,33 @@ func TestJobs_WithoutAnyJobs(t *testing.T) {
 	}
 	if out, err := runJobs(t, "--json"); err != nil || !strings.Contains(out, `"jobs": []`) {
 		t.Errorf("json = %q, %v", out, err)
+	}
+}
+
+// The health command runs in a process group of its own, so Ctrl+C reaches it only through aimux.
+func TestJobs_CtrlCStopsTheHealthCommand(t *testing.T) {
+	for _, args := range [][]string{{}, {"logs", "tidy"}} {
+		jobsHome(t)
+		home := os.Getenv("HOME")
+		started := filepath.Join(home, "started")
+		if err := os.WriteFile(filepath.Join(home, "health.sh"), []byte("touch "+started+"\nexec sleep 14\n"), 0o600); err != nil { // #nosec G703 -- a temp home
+			t.Fatal(err)
+		}
+		// Caught here too, so an aimux that ignores the signal fails the test and does not end it.
+		caught := make(chan os.Signal, 1)
+		signal.Notify(caught, os.Interrupt)
+		defer signal.Stop(caught)
+		go func() {
+			for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(started); err == nil { // #nosec G703 -- a temp home
+					_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+					return
+				}
+			}
+		}()
+		out, err := runJobs(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "interrupted") || strings.Contains(out, "tidy  ") {
+			t.Errorf("%v: error %v, want interrupted and no list:\n%s", args, err, out)
+		}
 	}
 }

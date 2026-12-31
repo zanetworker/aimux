@@ -275,27 +275,35 @@ func TestList_WithoutHealthARunningJobsLastRunIsUnknownToo(t *testing.T) {
 func TestList_AHealthCommandGivenUpLeavesNothingRunning(t *testing.T) {
 	t.Parallel()
 	l, home := fixture(t, "")
-	pidFile := filepath.Join(home, "child.pid")
-	script := filepath.Join(home, "slow-health")
-	write(t, script, "#!/bin/sh\nsleep 300 &\necho $! > "+pidFile+"\nwait\n", 0o700)
-	l.HealthCommand, l.HealthTimeout = []string{script}, 5*time.Second // time for a slow machine to start its child
-	if _, err := l.List(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(pidFile) // #nosec G304 -- a file this test wrote
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(end) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatal("the health command's child still runs")
+	pidFile, script := filepath.Join(home, "child.pid"), filepath.Join(home, "slow-health")
+	write(t, script, "#!/bin/sh\nsleep 300 &\necho $! > "+pidFile+".new\nmv "+pidFile+".new "+pidFile+"\nwait\n", 0o700)
+	l.HealthCommand = []string{script}
+	ctx, giveUp := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = l.List(ctx) }()
+	pid := 0
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(time.Minute); !ok(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal(what)
+			}
 		}
 	}
+	wait("the health command did not start", func() bool {
+		raw, err := os.ReadFile(pidFile) // #nosec G304 -- a file this test wrote
+		if err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+		}
+		return pid > 0
+	})
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	giveUp()
+	<-done
+	wait("the health command's child still runs", func() bool {
+		stat, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output() // #nosec G204 -- a number
+		return len(strings.TrimSpace(string(stat))) == 0 || stat[0] == 'Z'
+	})
 }
 
 func TestList_AHangingLaunchctlOrPlutilDoesNotHangTheList(t *testing.T) {
