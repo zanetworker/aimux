@@ -315,7 +315,7 @@ func (l *Launchd) health(ctx context.Context) (map[string]healthJob, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // with what it started
 	raw, err := cmd.Output()
-	if errors.Is(err, exec.ErrWaitDelay) { // it ended and left something running that holds its output open
+	if err != nil && cmd.Process != nil { // it can have left something running that holds its output open
 		_ = cmd.Cancel()
 	}
 	if ctx.Err() != nil {

@@ -306,12 +306,19 @@ func TestList_AHealthCommandGivenUpLeavesNothingRunning(t *testing.T) {
 	})
 }
 
-// It ends well but leaves a child that holds its output open: the child goes, or every reading would leave one more.
+// However it ends, it can leave a child that holds its output open. The child goes, or every reading would leave one more.
 func TestList_AChildTheHealthCommandLeftIsStopped(t *testing.T) {
 	t.Parallel()
+	for _, exit := range []string{"0", "3"} {
+		t.Run("exit "+exit, func(t *testing.T) { t.Parallel(); leftChildIsStopped(t, exit) })
+	}
+}
+
+func leftChildIsStopped(t *testing.T, exit string) {
+	t.Helper()
 	l, home := fixture(t, "")
 	pidFile, script := filepath.Join(home, "child.pid"), filepath.Join(home, "careless-health")
-	write(t, script, "#!/bin/sh\nsleep 300 &\necho $! > "+pidFile+"\necho '{\"jobs\":[]}'\n", 0o700)
+	write(t, script, "#!/bin/sh\nsleep 300 &\necho $! > "+pidFile+"\necho '{\"jobs\":[]}'\nexit "+exit+"\n", 0o700)
 	l.HealthCommand = []string{script}
 	if _, err := l.List(context.Background()); err != nil {
 		t.Fatal(err)
