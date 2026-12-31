@@ -1,0 +1,67 @@
+---
+title: Recurring jobs
+description: See every launchd job on your Mac in one list, which failed and why, and read its log.
+---
+
+Know which of your scheduled jobs broke overnight, and why, without hunting for a log file. aimux lists the launchd jobs on your Mac, the failed ones first. It reads only: it starts, stops and changes no job.
+
+## See what failed
+
+```sh
+aimux jobs
+```
+
+```text
+4 jobs  1 failed · 3 ok · 1 running
+
+NEEDS A LOOK  LAST RUN  SCHEDULE               WHY
+site-map      11h ago   daily 07:30            exit code 1
+Read a log: aimux jobs logs site-map
+
+JOB           LAST RUN  SCHEDULE               STATE
+backup        now       always on              running
+report        3d ago    weekly Mon, Thu 09:00  ok
+wiki-tidy     22h ago   daily 02:00            ok
+```
+
+`LAST RUN` is when a finished job last wrote its log, because launchd keeps no time. It is `now` while a job runs and `-` when the job writes no log.
+
+In the TUI, type `:jobs`. Move with `j` and `k`, press `Enter` to read a job's log and `r` to read the jobs again. Add `--json` for scripts.
+
+## Read a log
+
+```sh
+aimux jobs logs site-map -n 20
+```
+
+You get whichever the job wrote to last, its output or its errors.
+
+## Show only your own jobs
+
+Apps add launchd jobs too. Name the start of your labels to leave the rest out:
+
+```yaml
+# ~/.aimux/config.yaml
+jobs:
+  launchd:
+    label_prefixes: [com.me.]
+```
+
+## Catch scripts that fail and exit 0
+
+aimux judges a run by its exit code. If your scripts exit 0 whatever happens, give aimux a command that knows better:
+
+```yaml
+jobs:
+  launchd:
+    health_command: [python3, ~/scripts/job_health.py]
+```
+
+It prints one JSON document. A job it leaves out is still judged by its exit code:
+
+```json
+{"jobs": [{"label": "com.me.site-map", "status": "error",
+           "error_line": "the cluster asks for a login"}]}
+```
+
+Every field and state is in [Configuration](/configuration/#jobs).

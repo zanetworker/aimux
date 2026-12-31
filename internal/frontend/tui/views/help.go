@@ -135,6 +135,7 @@ func (v *HelpView) View() string {
 	v.writeHelp(&b, ":logs :l", "Trace viewer")
 	v.writeHelp(&b, ":teams :t", "Teams overview")
 	v.writeHelp(&b, ":costs :c", "Cost dashboard")
+	v.writeHelp(&b, ":jobs", "Your recurring jobs: which failed, when each last ran, their logs")
 	v.writeHelp(&b, ":health", "The Health screen by itself (providers + infra); also a section of System")
 	v.writeHelp(&b, ":system", "Services, model proxy, engines and roles, model calls")
 	v.writeHelp(&b, ":quit :q", "Quit")

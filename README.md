@@ -70,6 +70,7 @@ PID   PROVIDER  STATUS   PROJECT       MODEL
 | Evals | The moments you corrected an agent, found in your finished sessions and recorded, so fixes can stay fixed | [Evals](https://aimux.ai/guides/evals/) |
 | Launch | A launcher with profiles, Google Tasks launches, `aimux chat` for idle sessions | [Launch](https://aimux.ai/guides/launch-modes/) |
 | Agent tasks | Hand a repository issue to an agent: it works in its own worktree under guard rails, a second model reviews the fix, and you open its pull request with `aimux tasks accept` or send it back with `aimux tasks revise` | [Agent tasks](https://aimux.ai/guides/agent-tasks/) |
+| Jobs | Your launchd jobs in one list, the failed ones first with the line that says why, and their logs | [Recurring jobs](https://aimux.ai/guides/jobs/) |
 | Remote | OpenShell sandboxes and Kubernetes pods; your sessions on your phone | [Remote access](https://aimux.ai/guides/remote-access/) |
 | MCP | One shared daemon for your MCP servers; session tools for agents | [MCP proxy](https://aimux.ai/guides/mcp-proxy/) |
 | Inference proxy | Claude Code on Codex, Anthropic, Vertex AI or your own gateway from one local address, every call counted (experimental) | [Inference proxy](https://aimux.ai/guides/inference-proxy/) |
@@ -86,6 +87,7 @@ PID   PROVIDER  STATUS   PROJECT       MODEL
 | Hand an issue to an agent | `aimux tasks create <issue>`, then `aimux tasks start` (`--all` works through every waiting task within a spending cap) |
 | See what sessions spent | `aimux cost --since 7d` |
 | See what happened in a session | `aimux timeline <id>` |
+| See which scheduled jobs failed | `aimux jobs`, `aimux jobs logs <job>` |
 | Check everything is healthy | `aimux status`, `aimux findings` |
 | Follow sessions from your phone | `aimux remote serve` |
 
@@ -112,6 +114,7 @@ evals          Find where you corrected your agents, and turn it into fixes that
 export         Export a session trace
 feedback       Send feedback about the CLI
 findings       Show what is worth a look on this machine, each with what to do about it
+jobs           See your recurring jobs: which failed, when each last ran, what it logged
 jump           Bring a running agent's terminal pane to the front
 kill           Kill a running agent
 mcp            MCP server for session search and remote agents

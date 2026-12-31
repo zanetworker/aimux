@@ -75,6 +75,11 @@ tasks:
   default_list: ""
   prompt_template: "Work on the following task: {title}\n\nDetails: {notes}\n\nAdditional instructions: {user_prompt}\n\nWhen done, summarize what you did."
 
+jobs:
+  launchd:
+    label_prefixes: ["com.me."]
+    health_command: ["python3", "~/scripts/job_health.py"]
+
 auto_archive_after: "1h"
 
 badges:
@@ -231,6 +236,39 @@ Google Tasks integration for task-driven agent launches.
 | `mcp_endpoint` | string | | MCP server endpoint URL for tasks |
 | `default_list` | string | | Default task list ID |
 | `prompt_template` | string | see above | Template for agent prompts. Placeholders: `{title}`, `{notes}`, `{user_prompt}` |
+
+## Jobs
+
+What `aimux jobs` and the TUI's `:jobs` list. Both settings are optional: without them you see every job in `~/Library/LaunchAgents`, judged by its exit code. See [Recurring jobs](/guides/jobs/).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `launchd.label_prefixes` | list | `[]` | List only jobs whose label starts with one of these, and leave the prefix out of their names |
+| `launchd.health_command` | list | `[]` | Says how runs went, for scripts whose exit code does not. Program and arguments, run without a shell. `~/` at the start of a word is your home folder. It has 15 seconds |
+
+The health command prints `{"jobs": [...]}`. Each entry has:
+
+| Field | Description |
+|-------|-------------|
+| `label` | The job's launchd label |
+| `status` | `ok`, `error` or `waiting` (for power, or for its turn). With anything else, or no entry for a job, its exit code decides |
+| `overdue` | `true` when the job should have run by now. Shows as `overdue` unless the last run failed |
+| `last_run` | Local time, `2006-01-02 15:04`. Without it, aimux uses the time a finished job last wrote its log, and shows `-` when there is none |
+| `description` | Shown in the TUI |
+| `schedule` | Used when the job file cannot be read |
+| `error_line` | The line that says what broke |
+| `log` | The log's path. Without it, aimux uses the job's output or error file, whichever was written last |
+
+States, in the order they are listed:
+
+| State | Means |
+|-------|-------|
+| `failed` | The last run exited with an error, or the health command says so |
+| `overdue` | The health command says it should have run by now |
+| `waiting` | The health command says it waits |
+| `unknown` | It has not run since you logged in, or nothing says how it went. Exit code 0 also shows this while the health command itself fails |
+| `ok` | The last run went well, or its first run is under way. Shows as `running` while it runs; a job that failed stays `failed` until a run goes well |
+| `off` | launchd has not loaded it, so it will not start |
 
 ## Auto Archive
 

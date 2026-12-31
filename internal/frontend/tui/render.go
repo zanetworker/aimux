@@ -111,6 +111,9 @@ func (a App) mainView() string {
 	case viewEvals:
 		a.evalsView.SetSize(a.width, contentHeight)
 		content = a.evalsView.View()
+	case viewJobs:
+		a.jobsView.SetSize(a.width, contentHeight)
+		content = a.jobsView.View()
 	case viewProfiles:
 		a.profilesView.SetSize(a.width, contentHeight)
 		content = a.profilesView.View()
@@ -343,6 +346,8 @@ const (
 	evalsReadingKeysHint     = "y:keep  x:drop  t:type  j/k:next/previous  J/K:scroll  s:session  Esc:list"
 	systemOverviewKeysHint   = "j/k:move  Enter:open  a:act  1-7:page  r:refresh  Esc:back"
 	systemPageKeysHint       = "j/k:scroll  d/u:page  1-7:page  r:refresh  Esc:overview"
+	jobsKeysHint             = "j/k:move  Enter:log  r:refresh  Esc:back"
+	jobLogKeysHint           = "j/k:scroll  d/u:page  g/G:top/end  r:refresh  Esc:jobs"
 	profilesKeysHint         = "j/k:move  r:refresh  Esc:back"
 	waterfallKeysHint        = "j/k:move  Enter:trace  [/]:turn  0:all  r:refresh  Esc:back"
 )
@@ -404,6 +409,11 @@ func (a App) viewKeysHint() string {
 			return evalsPatternsKeysHint
 		}
 		return evalsCorrectionsKeysHint
+	case viewJobs:
+		if a.jobsView.LogOf() != "" {
+			return jobLogKeysHint
+		}
+		return jobsKeysHint
 	case viewProfiles:
 		return profilesKeysHint
 	case viewWaterfall:

@@ -35,6 +35,7 @@ type Config struct {
 	RemoteAccess     RemoteAccessConfig           `yaml:"remote_access"`      // API for clients on other devices
 	QuickLaunch      QuickLaunchConfig            `yaml:"quick_launch"`       // quick launch directories
 	Tasks            TasksConfig                  `yaml:"tasks"`              // Google Tasks integration
+	Jobs             JobsConfig                   `yaml:"jobs"`               // recurring jobs aimux lists
 	AutoArchiveAfter string                       `yaml:"auto_archive_after"` // idle duration before auto-archiving (e.g. "1h", "30m")
 	Badges           []BadgeRule                  `yaml:"badges"`             // project file badge rules
 	Runtimes         map[string]RuntimeConfig     `yaml:"runtimes"`           // named runtime environments
@@ -252,6 +253,17 @@ type EnvironmentConfig struct {
 	Kubeconfig string `yaml:"kubeconfig"`
 }
 
+// JobsConfig says which recurring jobs aimux lists.
+type JobsConfig struct {
+	Launchd LaunchdJobsConfig `yaml:"launchd"`
+}
+
+// LaunchdJobsConfig narrows the launchd jobs listed and can say more about their runs than an exit code. Both are optional.
+type LaunchdJobsConfig struct {
+	LabelPrefixes []string `yaml:"label_prefixes"` // e.g. ["com.me."]; none lists every job
+	HealthCommand []string `yaml:"health_command"` // prints {"jobs": [...]}; ~/ at the start of a word is the home folder
+}
+
 // TasksConfig holds settings for Google Tasks integration.
 type TasksConfig struct {
 	Backend        string `yaml:"backend"`         // "auto", "mcp", or "api"
@@ -410,6 +422,7 @@ func Load(path string) (Config, error) {
 	if fileCfg.Tasks.Backend != "" || fileCfg.Tasks.DefaultList != "" || fileCfg.Tasks.PromptTemplate != "" {
 		cfg.Tasks = fileCfg.Tasks
 	}
+	cfg.Jobs = fileCfg.Jobs // no defaults to keep; unset lists every launchd job
 	if fileCfg.AutoArchiveAfter != "" {
 		cfg.AutoArchiveAfter = fileCfg.AutoArchiveAfter
 	}

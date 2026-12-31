@@ -1,0 +1,24 @@
+╭────────────────────────────────────────╮ ╭───────╮ ╭───────────╮
+│ Agents 0                               │ │ Cost  │ │ Providers │
+│ ●0 working ◐0 needs you ○0 idle ✕0 err │ │ $0.00 │ │ -         │
+╰────────────────────────────────────────╯ ╰───────╯ ╰───────────╯
+ Agents > Jobs
+ ❯ j/k move  Enter log  r refresh  Esc back
+────────────────────────────────────────────────────────────────────────────────
+  3 jobs  1 failed · 1 overdue · 1 waiting
+
+  STATE    JOB        LAST RUN  SCHEDULE
+> failed   oce-map    11h ago   daily 07:30
+  overdue  backup     3d ago    always on
+  waiting  wiki-tidy  22h ago   daily 02:00
+
+    ERROR: collector failed: the cluster asks for a login
+    Draws the map.
+
+
+
+
+
+
+
+ j/k:move  Enter:log  r:refresh  Esc:back
