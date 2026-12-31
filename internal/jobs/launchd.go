@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -212,21 +213,24 @@ type launchdFacts struct {
 	logs    []string // where its output and errors go
 }
 
-// run runs launchctl or plutil and gives all it prints. One that hangs is given up on, so it costs one job's facts
+// run runs launchctl or plutil and gives its output and its errors apart. One that hangs is given up on, so it costs one job's facts
 // and not the list.
-func (l *Launchd) run(ctx context.Context, program string, args ...string) ([]byte, error) {
+func (l *Launchd) run(ctx context.Context, program string, args ...string) (out, errs []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(l.AskTimeout, 10*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, args...) // #nosec G204 -- launchctl or plutil on a listed job
 	cmd.WaitDelay = time.Second
-	return cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err = cmd.Output()
+	return out, stderr.Bytes(), err
 }
 
 func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
 	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
-	out, err := l.run(ctx, cmp.Or(l.Launchctl, "launchctl"), "print", target)
+	out, errs, err := l.run(ctx, cmp.Or(l.Launchctl, "launchctl"), "print", target)
 	if err != nil {
-		if strings.Contains(string(out), "Could not find service") {
+		if strings.Contains(string(out)+string(errs), "Could not find service") {
 			return launchdFacts{state: Off}
 		}
 		return launchdFacts{state: Unknown, problem: "launchctl did not answer"}
@@ -262,7 +266,7 @@ func (l *Launchd) ask(ctx context.Context, label string) launchdFacts {
 // read reads a job file. launchd goes by the label inside; the file's name stands in when that cannot be read.
 func (l *Launchd) read(ctx context.Context, path string) jobFile {
 	f := jobFile{label: strings.TrimSuffix(filepath.Base(path), ".plist")}
-	raw, err := l.run(ctx, cmp.Or(l.Plutil, "plutil"), "-convert", "json", "-o", "-", path)
+	raw, _, err := l.run(ctx, cmp.Or(l.Plutil, "plutil"), "-convert", "json", "-o", "-", path)
 	if err != nil {
 		return f
 	}
@@ -312,11 +316,11 @@ func (l *Launchd) health(ctx context.Context) (map[string]healthJob, error) {
 
 // readTail is the last n lines of the file at path, read from its last logTail bytes.
 func readTail(path string, n int) ([]string, error) {
-	info, err := os.Stat(path) // before opening: opening a pipe waits for its writer
+	before, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
+	if !before.Mode().IsRegular() { // opening a pipe waits for its writer
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
 	f, err := os.Open(path) // #nosec G304 -- the path comes from the owner's health command or job file
@@ -324,6 +328,10 @@ func readTail(path string, n int) ([]string, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat() // of the file opened: the log can have been rotated since
+	if err != nil {
+		return nil, err
+	}
 	from := max(0, info.Size()-logTail)
 	raw, err := io.ReadAll(io.NewSectionReader(f, from, logTail))
 	if err != nil {

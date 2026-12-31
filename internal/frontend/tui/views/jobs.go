@@ -93,7 +93,7 @@ func (v *JobsView) HandleKey(key string) {
 	all := len(v.listing.Jobs) + len(v.logLines()) // more than either can move
 	by := map[string]int{"j": 1, "down": 1, "k": -1, "up": -1, "d": page, "u": -page, "G": all, "g": -all}[key]
 	if v.logOf != "" {
-		v.up = max(0, min(v.up-by, len(v.logLines())-v.logRows()))
+		v.up = max(0, min(min(v.up, v.maxUp())-by, v.maxUp()))
 		return
 	}
 	v.cursor = max(0, min(v.cursor+by, len(v.listing.Jobs)-1))
@@ -106,6 +106,9 @@ func (v *JobsView) logLines() []string {
 	}
 	return strings.Split(ansi.Wrap(strings.Join(v.log.Lines, "\n"), max(20, v.width-4), ""), "\n")
 }
+
+// maxUp is how far up the open log scrolls: less than before once it was rotated or the terminal grew.
+func (v *JobsView) maxUp() int { return max(0, len(v.logLines())-v.logRows()) }
 
 // logRows is the room an open log has under its title and a blank line.
 func (v *JobsView) logRows() int { return max(1, v.height-2) }
@@ -137,7 +140,7 @@ func (v *JobsView) logView() string {
 		return title + "\n\n" + profileDimStyle.Render("  The log is empty.")
 	}
 	log := v.logLines()
-	end := len(log) - max(0, min(v.up, len(log)-v.logRows())) // the log can have become shorter
+	end := len(log) - min(v.up, v.maxUp())
 	lines := []string{title + "  " + profileDimStyle.Render(fit(v.log.Path, max(0, v.width-lipgloss.Width(title)-2))), ""}
 	for _, l := range log[max(0, end-v.logRows()):end] {
 		lines = append(lines, "  "+l)

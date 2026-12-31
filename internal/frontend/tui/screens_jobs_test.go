@@ -171,6 +171,18 @@ func TestJobs_AShorterLogAfterScrollingUpStillShows(t *testing.T) {
 	if s := h.screen(); !strings.Contains(s, "fresh start") {
 		t.Errorf("the rotated log is not shown:\n%s", s)
 	}
+	var log strings.Builder // it grows again: G goes to its end, wherever the view was before
+	for i := range 25 {
+		fmt.Fprintf(&log, "again %d\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(h.home, "map.log"), []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.settle(h.press("r"))
+	h.press("G")
+	if s := h.screen(); !strings.Contains(s, "again 24") {
+		t.Errorf("G does not reach the end:\n%s", s)
+	}
 }
 
 func TestJobs_ALongWarningLeavesTheJobsVisible(t *testing.T) {

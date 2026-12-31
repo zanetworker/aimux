@@ -248,6 +248,19 @@ func TestList_AHangingLaunchctlOrPlutilDoesNotHangTheList(t *testing.T) {
 	}
 }
 
+func TestList_AWarningFromPlutilDoesNotSpoilItsJSON(t *testing.T) {
+	t.Parallel()
+	l, _ := fixture(t, "")
+	write(t, l.Plutil, "#!/bin/sh\nfor f; do :; done\necho 'a warning' >&2\ncat \"$f\"\n", 0o700)
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := byName(t, got)["alpha"].Schedule; s != "daily 02:00" {
+		t.Errorf("schedule = %q", s)
+	}
+}
+
 func TestLog_ANameNeverMeansAnotherJobsLabel(t *testing.T) {
 	t.Parallel()
 	l, home := fixture(t, "")
