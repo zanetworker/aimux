@@ -121,7 +121,9 @@ In the Session tab, click "Review Diffs" to see changes alongside the live termi
 
 ## Checking recurring jobs
 
-`aimux jobs --json` lists the owner's launchd jobs, failed first: `name`, `state` (`failed`, `overdue`, `waiting`, `unknown`, `ok`, `off`), `running`, `schedule`, `last_run`, `problem`, `log`. `aimux jobs logs <name> -n 50 --json` returns the log's last `lines`. Both only read, and need no setup.
+`aimux jobs --json` lists the owner's launchd jobs, failed first: `name`, `state` (`failed`, `overdue`, `waiting`, `unknown`, `ok`, `off`), `running`, `schedule`, `last_run`, `problem`, `log`. `aimux jobs logs <name> -n 50 --json` returns the log's last `lines`. Both only read, and need no setup. A job the owner paused has `paused: true` and state `off`.
+
+`aimux jobs run|pause|resume <name> --json` act on one job and return `job`, `action` and `message`. Ask the owner first: run starts real work, and a paused job stays off until resumed. A job that runs now is neither run again nor paused; that is an error with exit code 1.
 
 ## Handing an issue to an agent
 

@@ -1,9 +1,9 @@
 ---
 title: Recurring jobs
-description: See every launchd job on your Mac in one list, which failed and why, and read its log.
+description: See every launchd job on your Mac in one list, which failed and why, read its log, and run, pause or resume it.
 ---
 
-Know which of your scheduled jobs broke overnight, and why, without hunting for a log file. aimux lists the launchd jobs on your Mac, the failed ones first. It reads only: it starts, stops and changes no job.
+Know which of your scheduled jobs broke overnight, and why, without hunting for a log file. aimux lists the launchd jobs on your Mac, the failed ones first. It can also run one now, or pause it until you want it back.
 
 ## See what failed
 
@@ -36,9 +36,31 @@ aimux jobs logs site-map -n 20
 
 You get whichever the job wrote to last, its output or its errors.
 
+## Run, pause or resume a job
+
+```sh
+aimux jobs run site-map      # start it now
+aimux jobs pause site-map    # keep it off, also after a restart
+aimux jobs resume site-map   # let it start at its times again
+```
+
+aimux never stops a run in progress: a job that is running can be neither run again nor paused. Resuming starts a job at once only when its job file sets `RunAtLoad` or `KeepAlive`.
+
+In the TUI, `R` runs the selected job after you confirm with `y`, and `p` pauses or resumes it.
+
 ## Check from your phone
 
 Set up [phone access](/guides/remote-access/) and open the web client. Its **Jobs** tab shows the same list; tap a job to read its log. Only paired devices see it, because a log can hold anything a job printed.
+
+To run, pause and resume a job from the phone, list it on your Mac and restart `aimux remote serve`:
+
+```yaml
+# ~/.aimux/config.yaml
+jobs:
+  remote_run: [site-map]
+```
+
+Its log screen then shows the buttons. No job is listed by default, and each action is written to `~/.aimux/logs/remote-audit.log`.
 
 ## Show only your own jobs
 

@@ -23,8 +23,8 @@ func jobsHome(t *testing.T) {
 	t.Setenv("HOME", home)
 	log := filepath.Join(home, "tidy.log")
 	for path, text := range map[string]string{
-		"Library/LaunchAgents/com.me.tidy.plist":   "",
-		"Library/LaunchAgents/com.me.backup.plist": "",
+		"Library/LaunchAgents/com.me.tidy.plist":   `{"Label":"com.me.tidy"}`,
+		"Library/LaunchAgents/com.me.backup.plist": `{"Label":"com.me.backup"}`,
 		"tidy.log":           "start\nstep\nERROR: it broke\n",
 		"health.sh":          `echo '{"jobs":[{"label":"com.me.tidy","status":"error","schedule":"daily 02:00","last_run":"2026-12-30 02:32","error_line":"ERROR: it broke","log":"` + log + `"},{"label":"com.me.backup","status":"ok","schedule":"weekly Sun 04:00"}]}'`,
 		".aimux/config.yaml": "jobs:\n  launchd:\n    label_prefixes: [com.me.]\n    health_command: [/bin/sh, ~/health.sh]\n",
@@ -225,5 +225,59 @@ func TestJobs_CtrlCStopsTheHealthCommand(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "interrupted") || strings.Contains(out, "tidy  ") {
 			t.Errorf("%v: error %v, want interrupted and no list:\n%s", args, err, out)
 		}
+	}
+}
+
+// fakeLaunchctl stands in for launchctl, its state in files under home: off-<label> and running-<label>.
+func fakeLaunchctl(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+cd "$HOME" || exit 1
+job="${2##*/}"
+case "$1" in
+print) [ -e "off-$job" ] && { echo "Could not find service" >&2; exit 113; }; [ -e "running-$job" ] && printf '\tstate = running\n' || printf '\tstate = not running\n\tlast exit code = 0\n';;
+print-disabled) for f in off-*; do [ -e "$f" ] && printf '\t\t"%s" => disabled\n' "${f#off-}"; done; exit 0;;
+kickstart) touch "running-$job";;
+bootout) touch "off-$job";;
+bootstrap) rm -f "off-$(basename "$3" .plist)";;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "plutil"), []byte("#!/bin/sh\nPATH=/usr/bin:/bin\nfor f; do :; done\ncat \"$f\"\n"), 0o700); err != nil { // #nosec G306 -- a program
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "launchctl"), []byte(script), 0o700); err != nil { // #nosec G306 -- a program
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+}
+
+func TestJobs_RunPauseAndResume(t *testing.T) {
+	jobsHome(t)
+	fakeLaunchctl(t)
+	for _, step := range []struct{ act, want, state string }{
+		{"pause", "backup is paused. It will not start until you resume it.\n", "1 paused"},
+		{"resume", "backup is on again. It starts at its next time.\n", "1 ok"},
+		{"run", "backup started.\n", "1 running"},
+	} {
+		if out, err := runJobs(t, step.act, "backup"); err != nil || out != step.want {
+			t.Errorf("%s = %q, %v; want %q", step.act, out, err, step.want)
+		}
+		if out, err := runJobs(t); err != nil || !strings.Contains(out, step.state) {
+			t.Errorf("after %s there is no %q in:\n%s %v", step.act, step.state, out, err)
+		}
+	}
+	for _, act := range []string{"run", "pause"} {
+		if out, err := runJobs(t, act, "backup"); err == nil || !strings.Contains(err.Error(), "backup: it is running now") || strings.Contains(out, "started") {
+			t.Errorf("%s of a running job: %q, %v", act, out, err)
+		}
+	}
+	if _, err := runJobs(t, "run", "nope"); err == nil || !strings.Contains(err.Error(), "no such job: nope") {
+		t.Errorf("unknown job: %v", err)
+	}
+	out, err := runJobs(t, "pause", "tidy", "--json")
+	var doc map[string]string
+	if err != nil || json.Unmarshal([]byte(out), &doc) != nil || doc["job"] != "tidy" || doc["action"] != "pause" || doc["message"] == "" {
+		t.Errorf("json = %q, %v", out, err)
 	}
 }

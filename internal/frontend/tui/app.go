@@ -26,6 +26,7 @@ import (
 	"github.com/zanetworker/aimux/internal/evaluation"
 	"github.com/zanetworker/aimux/internal/frontend/tui/views"
 	"github.com/zanetworker/aimux/internal/history"
+	"github.com/zanetworker/aimux/internal/jobs"
 	aimuxotel "github.com/zanetworker/aimux/internal/otel"
 	"github.com/zanetworker/aimux/internal/plugin"
 	"github.com/zanetworker/aimux/internal/profile"
@@ -210,13 +211,16 @@ type App struct {
 	launcherView   *views.LauncherView
 
 	// Tasks view
-	tasksView               *views.TasksView
-	taskDiffView            *views.TaskDiffView
-	jobsView                *views.JobsView
-	jobLogSeq               int       // the same for logs
-	jobsSeq                 int       // numbers the jobs readings; only the newest is shown
-	jobsReadAt              time.Time // when the newest reading started
-	jobsFailed, jobsOverdue int       // as the header shows them
+	tasksView    *views.TasksView
+	taskDiffView *views.TaskDiffView
+	jobsView     *views.JobsView
+	jobLogSeq    int                   // the same for logs
+	jobsSeq      int                   // numbers the jobs readings; only the newest is shown
+	jobsReadAt   time.Time             // when the newest reading started
+	jobsBad      map[string]jobs.State // the jobs the header counts, by label
+	jobAsked     string                // the job R asked about, waiting for y
+	jobsReading  bool                  // the newest reading has not come back
+	jobFollowed  string                // the job the owner started, until it has ended
 	// taskHome is the home the task queue is kept under; queueSeq numbers its reads and queueShown is the newest
 	// one shown, so an older read never replaces it.
 	taskHome               string
@@ -834,9 +838,12 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case jobsMsg:
 		if msg.seq == a.jobsSeq {
+			a.jobsReading = false
 			a.showJobs(msg)
 		}
 		return a, nil
+	case jobActedMsg:
+		return a.jobActed(msg)
 	case jobLogMsg:
 		if msg.seq == a.jobLogSeq {
 			a.jobsView.SetLog(msg.name, msg.log, msg.err)
@@ -1519,6 +1526,10 @@ func (a App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Kill confirmation prompt
 		if a.killConfirm {
 			return a.handleKillConfirm(msg)
+		}
+		if a.jobAsked != "" {
+			a.stickyHint = false
+			return a.answerJobRun(msg.String())
 		}
 		if a.taskAction != nil {
 			a.stickyHint = false

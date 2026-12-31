@@ -913,6 +913,77 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
 
+  /v1/jobs/{job}/run:
+    post:
+      summary: Start a job now
+      description: >
+        Starts the job and returns; its log shows how it goes. `409
+        job_running` when it runs already, `409 job_off` when it is
+        paused. For paired devices, and only for a job the owner lists in
+        `jobs.remote_run`: `403 job_not_allowed` otherwise. Each call is
+        written to the audit log.
+      operationId: runJob
+      parameters:
+        - { name: job, in: path, required: true, description: "The job's `label`.", schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobActed" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+
+  /v1/jobs/{job}/pause:
+    post:
+      summary: Keep a job from starting
+      description: >
+        It stays off, also after a restart of the Mac, until it is
+        resumed. `409 job_running` while it runs, because pausing would
+        stop the run. For paired devices, and only for a job the owner
+        lists in `jobs.remote_run`: `403 job_not_allowed` otherwise. Each
+        call is written to the audit log.
+      operationId: pauseJob
+      parameters:
+        - { name: job, in: path, required: true, description: "The job's `label`.", schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobActed" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+
+  /v1/jobs/{job}/resume:
+    post:
+      summary: Let a paused job start at its times again
+      description: >
+        A job whose file sets RunAtLoad or KeepAlive starts at once. For
+        paired devices, and only for a job the owner lists in
+        `jobs.remote_run`: `403 job_not_allowed` otherwise. Each call is
+        written to the audit log.
+      operationId: resumeJob
+      parameters:
+        - { name: job, in: path, required: true, description: "The job's `label`.", schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobActed" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+
   /v1/tools:
     get:
       summary: The tool sets the caller's profiles request, and what is granted now
@@ -1283,6 +1354,9 @@ components:
             - unsent_unconfirmed # 409: the box shows a paste marker for this same text, but aimux can't confirm it's its own (Mac input since, or claude restarted); send or clear it at the Mac; nothing was typed
             - no_prompt          # 409: no permission prompt is showing
             - prompt_changed     # 409: a different prompt is showing, or the option is not one of its keys
+            - job_not_allowed    # 403: the owner has not listed the job in jobs.remote_run
+            - job_running        # 409: the job runs now
+            - job_off            # 409: the job is paused or not loaded
             - login_required     # 401: device login is on and the request has no live session (log in, or pair if that fails)
             - pairing_failed     # 401: wrong, expired, used or burned code, or a proof that does not verify
             - pairing_conflict   # 409: the name or device id is already paired
@@ -2086,6 +2160,15 @@ components:
         problem: { type: string, description: "What went wrong." }
         description: { type: string }
         hasLog: { type: boolean }
+        paused: { type: boolean, description: "The owner paused it; its state is `off`." }
+        canAct: { type: boolean, description: "This device may run, pause and resume it." }
+
+    JobActed:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message: { type: string, description: "What happened, in a sentence." }
 
     JobLog:
       type: object

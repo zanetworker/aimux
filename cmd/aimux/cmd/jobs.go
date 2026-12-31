@@ -30,8 +30,8 @@ func newJobsCmd() *cobra.Command {
 		Short: "See your recurring jobs: which failed, when each last ran, what it logged",
 		Long: "List the launchd jobs in ~/Library/LaunchAgents, what needs a look first with the reason. A job's state\n" +
 			"comes from its exit code. For scripts that exit 0 even when they fail, set jobs.launchd.health_command in\n" +
-			"~/.aimux/config.yaml; jobs.launchd.label_prefixes narrows the list to your own jobs. It reads only: it\n" +
-			"starts, stops and changes no job. Exits 0 whether or not a job failed.",
+			"~/.aimux/config.yaml; jobs.launchd.label_prefixes narrows the list to your own jobs. Listing\n" +
+			"changes nothing; run, pause and resume act on one job. Exits 0 whether or not a job failed.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
@@ -57,7 +57,13 @@ func newJobsCmd() *cobra.Command {
 		},
 	}
 	cmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "print JSON")
-	cmd.AddCommand(newJobsLogsCmd())
+	cmd.AddCommand(newJobsLogsCmd(),
+		newJobActionCmd(controller.JobRun, "Start a job now, without waiting for its time",
+			"Starts the job and returns; aimux jobs logs shows how it goes. A job that runs now is left alone."),
+		newJobActionCmd(controller.JobPause, "Keep a job from starting until you resume it",
+			"The job stays off after a restart too. A job that runs now is not paused, because launchd would stop it."),
+		newJobActionCmd(controller.JobResume, "Let a paused job start at its times again",
+			"The job starts at its next time. One whose file sets RunAtLoad or KeepAlive starts at once."))
 	return cmd
 }
 
@@ -99,6 +105,31 @@ func newJobsLogsCmd() *cobra.Command {
 	}
 	cmd.Flags().IntVarP(&lines, "lines", "n", 100, "how many lines from the end")
 	return cmd
+}
+
+func newJobActionCmd(act controller.JobAction, short, long string) *cobra.Command {
+	return &cobra.Command{
+		Use:   string(act) + " <job>",
+		Short: short,
+		Long:  long,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			cfg, home, err := jobsSetup()
+			if err != nil {
+				return err
+			}
+			said, err := controller.ActOnJob(cmd.Context(), cfg, home, args[0], act)
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"job": args[0], "action": string(act), "message": said})
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), said)
+			return err
+		},
+	}
 }
 
 func jobsSetup() (config.JobsConfig, string, error) {

@@ -300,6 +300,16 @@ button.mic.listening { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(2
 #jobs.log-open .screen-title { flex: 1; min-width: 0; font-size: 22px; overflow-wrap: anywhere; }
 #jobs.log-open .screen-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .job-about { max-height: 30vh; overflow-y: auto; } /* a long description leaves room for the log */
+.job-actions { display: flex; gap: 8px; padding: 0 16px; margin-top: 10px; }
+.job-actions:empty { display: none; }
+.job-actions + .summary:empty { display: none; }
+.job-actions + .summary { padding: 0 16px; margin-top: 8px; overflow-wrap: anywhere; }
+#tabs .job-action {
+  min-height: 44px; padding: 0 18px; border: 0; border-radius: 22px; font: inherit; font-size: 15px; font-weight: 600;
+  background: var(--t-fill); color: var(--t-text);
+}
+#tabs .job-action.primary { background: var(--t-text); color: var(--t-bg); }
+#tabs .job-action:disabled { opacity: 0.5; }
 .job-log {
   margin-top: 14px; padding: 14px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; font-family: var(--mono); font-size: 12px; line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text;

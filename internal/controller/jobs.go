@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,63 @@ func JobLog(ctx context.Context, cfg config.JobsConfig, home, name string, lines
 	return launchdJobs(cfg, home).Log(ctx, name, lines)
 }
 
+// JobAction is what a frontend can do to a job.
+type JobAction string
+
+const (
+	JobRun    JobAction = "run"
+	JobPause  JobAction = "pause"
+	JobResume JobAction = "resume"
+)
+
+// JobActsRemotely reports whether a paired phone may act on this job.
+func JobActsRemotely(cfg config.JobsConfig, name, label string) bool {
+	return slices.Contains(cfg.RemoteRun, name) || slices.Contains(cfg.RemoteRun, label)
+}
+
+// ActOnJobRemotely is ActOnJob for a phone: only on a job the owner listed, and by its label, which is what the audit
+// log gets and what cannot come to mean another job.
+func ActOnJobRemotely(ctx context.Context, cfg config.JobsConfig, home, label string, act JobAction) (string, error) {
+	l := launchdJobs(cfg, home)
+	l.LabelOnly = true
+	name, _, err := l.Named(ctx, label)
+	if err != nil {
+		return "", err
+	}
+	if !JobActsRemotely(cfg, name, label) {
+		return "", jobs.ErrNotRemote
+	}
+	return actOnJob(ctx, l, label, name, act)
+}
+
+// ActOnJob starts, pauses or resumes the job with this name or label and says what happened, in a sentence.
+func ActOnJob(ctx context.Context, cfg config.JobsConfig, home, name string, act JobAction) (string, error) {
+	return actOnJob(ctx, launchdJobs(cfg, home), name, name, act)
+}
+
+// actOnJob acts on job and calls it name in what it says.
+func actOnJob(ctx context.Context, l *jobs.Launchd, job, name string, act JobAction) (said string, err error) {
+	switch act {
+	case JobRun:
+		said, err = name+" started.", l.Run(ctx, job)
+	case JobPause:
+		said, err = name+" is paused. It will not start until you resume it.", l.Pause(ctx, job)
+	case JobResume:
+		var starts bool
+		starts, err = l.Resume(ctx, job)
+		said = name + " is on again. It starts at its next time."
+		if starts {
+			said = name + " is on again. It also started now, as its job file asks."
+		}
+	default:
+		err = fmt.Errorf("unknown action %q", act)
+	}
+	if err != nil {
+		return "", err
+	}
+	return said, nil
+}
+
 func launchdJobs(cfg config.JobsConfig, home string) *jobs.Launchd {
 	health := make([]string, len(cfg.Launchd.HealthCommand))
 	for i, word := range cfg.Launchd.HealthCommand {
@@ -31,7 +89,8 @@ func launchdJobs(cfg config.JobsConfig, home string) *jobs.Launchd {
 		}
 		health[i] = word
 	}
-	return &jobs.Launchd{Dir: filepath.Join(home, "Library", "LaunchAgents"), Prefixes: cfg.Launchd.LabelPrefixes, HealthCommand: health, HealthDir: home}
+	return &jobs.Launchd{Dir: filepath.Join(home, "Library", "LaunchAgents"), Prefixes: cfg.Launchd.LabelPrefixes, HealthCommand: health, HealthDir: home,
+		LockPath: filepath.Join(home, ".aimux", "jobs.lock")}
 }
 
 // NoJobs is what a frontend says when there is nothing to list.
@@ -39,9 +98,13 @@ const NoJobs = "No launchd jobs in ~/Library/LaunchAgents. aimux lists launchd j
 
 // JobTally is how many jobs there are and how many of each kind, problems first: ["7 failed", "36 ok", "5 running"].
 func JobTally(l jobs.Listing) (total string, parts []string) {
-	count, running := map[jobs.State]int{}, 0
+	count, running, paused := map[jobs.State]int{}, 0, 0
 	for _, j := range l.Jobs {
-		count[j.State]++
+		if j.Paused {
+			paused++
+		} else {
+			count[j.State]++
+		}
 		if j.Running {
 			running++
 		}
@@ -50,6 +113,9 @@ func JobTally(l jobs.Listing) (total string, parts []string) {
 		if count[s] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", count[s], s))
 		}
+	}
+	if paused > 0 {
+		parts = append(parts, fmt.Sprintf("%d paused", paused))
 	}
 	if running > 0 {
 		parts = append(parts, fmt.Sprintf("%d running", running))
@@ -67,6 +133,9 @@ func JobNeedsALook(j jobs.Job) bool { return j.State == jobs.Failed || j.State =
 func JobWord(j jobs.Job) string {
 	if j.State == jobs.OK && j.Running {
 		return "running"
+	}
+	if j.Paused {
+		return "paused"
 	}
 	return string(j.State)
 }

@@ -52,6 +52,10 @@ const (
 	ActionRoute = "route"
 	// ActionRouteLabel: a thumbs up or down on a routed answer (POST /v1/route/label).
 	ActionRouteLabel = "route_label"
+	// A recurring job started, paused or resumed (POST /v1/jobs/{job}/...).
+	ActionJobRun    = "job_run"
+	ActionJobPause  = "job_pause"
+	ActionJobResume = "job_resume"
 )
 
 // AuditEntry is one audit line. Device is the device's name; Session is the
@@ -63,6 +67,7 @@ type AuditEntry struct {
 	Device  string    `json:"device"`
 	Action  string    `json:"action"`
 	Session string    `json:"session,omitempty"`
+	Job     string    `json:"job,omitempty"` // the launchd label, on job_* lines
 	// Client, Profile, Digest and URLHost are set on lines of local clients
 	// (clientscope names): the profile asked for, its digest, and the host
 	// of the page's URL, never its path or query.

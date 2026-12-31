@@ -39,7 +39,7 @@ func TestScreen_EveryViewFooterNamesItsOwnKeys(t *testing.T) {
 		{"costs", func(h *harness) { h.settle(h.press("c")) }, "Esc:back  ?:help"},
 		{"teams", func(h *harness) { h.settle(h.command("teams")) }, "Esc:back  ?:help"},
 		{"tasks", func(h *harness) { h.settle(h.press("T")) }, "j/k:nav  Enter:open  d:diff  r:round  R:retry  D:drop  g/G:top/bottom  Esc:back"},
-		{"jobs", func(h *harness) { h.settle(h.command("jobs")) }, "j/k:move  Enter:log  r:refresh  Esc:back"},
+		{"jobs", func(h *harness) { h.settle(h.command("jobs")) }, "j/k:move  Enter:log  R:run  p:pause/resume  r:refresh  Esc:back"},
 		{"starred", func(h *harness) { h.settle(h.press("B")) }, "j/k:nav  Enter:resume  C:copy-cmd  *:unpin  s:sort  p:preview  Esc:back"},
 		{"health", func(h *harness) { h.settle(h.command("health")) }, "Esc:back  :health to refresh"},
 		{"plugin", openOnePlugin, "j/k:scroll  d/u:page  r:refresh  Esc:back"},

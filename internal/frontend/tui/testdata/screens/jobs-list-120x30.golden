@@ -3,7 +3,7 @@
 │ ●0 working ◐0 needs you ○0 idle ✕0 err │ │ $0.00 │ │ -         │ │ ✕1 failed !1 overdue │
 ╰────────────────────────────────────────╯ ╰───────╯ ╰───────────╯ ╰──────────────────────╯
  Agents > Jobs
- ❯ j/k move  Enter log  r refresh  Esc back
+ ❯ j/k move  Enter log  R run  p pause/resume  r refresh  Esc back
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   3 jobs  1 failed · 1 overdue · 1 waiting
 
@@ -27,4 +27,4 @@
 
 
 
- j/k:move  Enter:log  r:refresh  Esc:back
+ j/k:move  Enter:log  R:run  p:pause/resume  r:refresh  Esc:back

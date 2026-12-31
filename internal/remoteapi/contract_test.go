@@ -975,6 +975,14 @@ func TestContract_DeviceLogin(t *testing.T) {
 	expect(200, st, body, "a job's log")
 	st, body, _ = c.callAs("GET", "/v1/jobs/nope/log", "", token, "")
 	expect(404, st, body, "the log of no job")
+	for _, action := range []string{"run", "pause", "resume"} {
+		st, body, _ = c.callAs("POST", "/v1/jobs/com.me.site-map/"+action, "", token, "")
+		expect(200, st, body, action)
+		st, body, _ = c.callAs("POST", "/v1/jobs/com.me.busy/"+action, "", token, "")
+		expect(409, st, body, action+" of a running job")
+	}
+	st, body, _ = c.callAs("POST", "/v1/jobs/com.me.backup/run", "", token, "")
+	expect(403, st, body, "a job the owner has not listed")
 
 	st, body, _ = c.callAs("POST", "/v1/auth/logout", "", token, "")
 	expect(200, st, body, "logout")

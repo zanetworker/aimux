@@ -16,6 +16,7 @@ export { folderKey, isOpenChoice, saveChoice, tabKey } from './rows.mjs';
 // list feeds both; Now adds each candidate's activity. Each screen has the one search box.
 
 const POLL_MS = 15000;
+const JOBS_FOLLOW_MS = 5000; // while a run started here goes on
 const JOBS_POLL_MS = 60000; // jobs run on schedules, and a reading asks launchd about each
 const MODE_KEY = 'allMode';
 const FOLDERS_KEY = 'openFolders';
@@ -159,10 +160,30 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
       if (location.hash === hash) openJobLog(label); else location.hash = hash; // Try again stays here
     },
     refresh: () => userTick(),
+    act: async (label, action) => {
+      if (action === 'cancel') jobs.doing = null;
+      const acting = action === 'cancel' ? null : jobs.act(label, action);
+      if (jobs.log?.label === label) renderOpenLog();
+      await acting;
+      if (active && tab === 'jobs' && jobs.log?.label === label) {
+        if (jobs.runEnded()) openJobLog(label, false); // a short run is over by now
+        else renderOpenLog();
+        polling.schedule();
+      }
+    },
   };
 
-  async function openJobLog(label) {
-    userAsked = true;
+  // Draws an open log again and leaves the reader where they are in it.
+  let jobStanding = '';
+  function renderOpenLog() {
+    const at = screens.jobs.querySelector('.job-log')?.scrollTop;
+    render();
+    const text = screens.jobs.querySelector('.job-log');
+    if (text && at !== undefined) text.scrollTop = at;
+  }
+
+  async function openJobLog(label, asked = true) {
+    userAsked = asked; // else it is the poll, which does not keep the login alive
     const reading = jobs.openLog(label);
     userAsked = false;
     const { log } = jobs;
@@ -188,6 +209,7 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
     body.append(...out.body);
     screens.jobs.classList.toggle('log-open', jobs.log !== null); // the log scrolls, its header stays
     screens.jobs.replaceChildren(header, body);
+    jobStanding = jobs.standing();
   }
 
   function composeButton() {
@@ -230,10 +252,15 @@ export function createTabs(api, { headerButtons = () => [] } = {}) {
   // Polls every 15 s while the page is visible, one refresh at a time.
   const polling = poller({
     load: () => (tab === 'jobs' ? jobs.refresh() : tab === 'now' ? model.refresh() : model.refreshList()),
-    render: () => { if (!jobs.log) render(); }, // an open log stays as it is while it is read
+    render: () => {
+      if (!jobs.log) return render();
+      const ended = jobs.runEnded();
+      if (!ended && jobs.standing() === jobStanding) return undefined; // an open log stays as it is while it is read
+      return ended ? openJobLog(jobs.log.label, false) : renderOpenLog(); // the log of a run started here is read to its end
+    },
     isActive: () => active, // also with a log open: the poll is what notices that the login ended
     isVisible: () => document.visibilityState === 'visible',
-    every: () => (tab === 'jobs' ? JOBS_POLL_MS : POLL_MS),
+    every: () => (tab !== 'jobs' ? POLL_MS : jobs.following() ? JOBS_FOLLOW_MS : JOBS_POLL_MS),
   });
   const tick = () => polling.tick();
   async function userTick() {

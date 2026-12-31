@@ -263,6 +263,11 @@ type API struct {
 	// GET /v1/jobs/{job}/log to paired devices only.
 	Jobs   func(ctx context.Context) (jobs.Listing, error)
 	JobLog func(ctx context.Context, job string, lines int) (jobs.Log, error)
+	// JobActs says whether a paired device may run, pause and resume a job,
+	// and JobAct does it: action is run, pause or resume. It refuses a job
+	// JobActs does not allow with jobs.ErrNotRemote. nil allows none.
+	JobActs func(name, label string) bool
+	JobAct  func(ctx context.Context, job, action string) (said string, err error)
 	// ModeRouter, if set, answers POST /v1/route (internal/autoroute); nil
 	// answers every question undecided (source unavailable), so the client
 	// asks the person instead.
@@ -329,6 +334,9 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /v1/projects", a.projects)
 	mux.HandleFunc("GET /v1/jobs", a.listJobs)
 	mux.HandleFunc("GET /v1/jobs/{job}/log", a.jobLog)
+	mux.HandleFunc("POST /v1/jobs/{job}/run", a.audited(devicelogin.ActionJobRun, false, a.jobAct("run")))
+	mux.HandleFunc("POST /v1/jobs/{job}/pause", a.audited(devicelogin.ActionJobPause, false, a.jobAct("pause")))
+	mux.HandleFunc("POST /v1/jobs/{job}/resume", a.audited(devicelogin.ActionJobResume, false, a.jobAct("resume")))
 	mux.HandleFunc("GET /v1/profiles", a.listProfiles)
 	mux.HandleFunc("GET /v1/profiles/{name}", a.getProfile)
 	mux.HandleFunc("GET /v1/tools", a.listTools)
@@ -390,7 +398,7 @@ func (a *API) audited(action string, withSession bool, h http.HandlerFunc) http.
 		}
 		a.DeviceLogin.RecordEntry(r, devicelogin.AuditEntry{Action: act, Session: session, Result: result,
 			QuestionSHA256: rec.route.questionSHA, DecisionID: rec.route.decisionID, Source: rec.route.source,
-			Set: rec.tools.set, Tools: rec.tools.tools, StepUp: rec.tools.stepUp})
+			Job: rec.job, Set: rec.tools.set, Tools: rec.tools.tools, StepUp: rec.tools.stepUp})
 	}
 }
 
@@ -409,6 +417,7 @@ type statusRecorder struct {
 	action string     // set by auditAs
 	route  routeAudit // set by noteRoute
 	tools  toolsAudit // set by noteTools
+	job    string     // set by jobAct
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
