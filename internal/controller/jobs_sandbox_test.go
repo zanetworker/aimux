@@ -15,7 +15,7 @@ import (
 
 func sandboxedJobs() config.JobsConfig {
 	return config.JobsConfig{Openshell: []config.OpenshellJobConfig{{Name: "research", Gateway: "box", Image: "img:1",
-		Schedule: "Sun 01:00", Command: []string{"/jobs/run"}, Policy: "~/p.yaml", After: []string{"~/bin/publish", "now"}, Timeout: "90m"}}}
+		Schedule: "Sun 01:00", Command: []string{"/jobs/run"}, Policy: "~/p.yaml", After: []string{"~/bin/publish", "now"}, Workspace: "nightly-builds-team", Timeout: "90m"}}}
 }
 
 func TestSandboxJob_ReadsTheSettings(t *testing.T) {
@@ -28,10 +28,13 @@ func TestSandboxJob_ReadsTheSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := all[0]
-	if j.Policy != filepath.Join(home, "p.yaml") || j.After[0] != filepath.Join(home, "bin", "publish") || j.Timeout.Minutes() != 90 {
+	if j.Policy != filepath.Join(home, "p.yaml") || j.After[0] != filepath.Join(home, "bin", "publish") || j.Timeout.Minutes() != 90 || j.Workspace != "nightly-builds-team" {
 		t.Errorf("%+v", j)
 	}
 	for wrong, change := range map[string]func(*config.OpenshellJobConfig){
+		"workspace":  func(c *config.OpenshellJobConfig) { c.Workspace = "a b; rm" },
+		"19":         func(c *config.OpenshellJobConfig) { c.Workspace = "twenty-letters-long-" + "x" },
+		"dashes":     func(c *config.OpenshellJobConfig) { c.Workspace = "a--b" },
 		"name":       func(c *config.OpenshellJobConfig) { c.Name = "../up" },
 		"gateway":    func(c *config.OpenshellJobConfig) { c.Gateway = "" },
 		"image":      func(c *config.OpenshellJobConfig) { c.Image = "" },

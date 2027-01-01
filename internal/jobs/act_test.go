@@ -479,6 +479,12 @@ func TestList_AnOwnJobSaysWhyInItsLog(t *testing.T) {
 			t.Errorf("after %q: %q, want %q", text, got, want)
 		}
 	}
+	write(t, log, "Error: an old one\nstarting the next\n", 0o600)
+	write(t, filepath.Join(home, "state"), "\tstate = not running\n\tlast terminating signal = Abort trap: 6\n\tstdout path = "+log+"\n", 0o600)
+	if got := problem("own"); got != "stopped by Abort trap: 6" {
+		t.Errorf("a crash: %q", got)
+	}
+	write(t, filepath.Join(home, "state"), "\tstate = not running\n\tlast exit code = 1\n\tstdout path = "+log+"\n", 0o600)
 	write(t, log, "Error: words of another program\n", 0o600)
 	if got := problem("tidy"); got != "exit code 1" {
 		t.Errorf("a job that is not aimux's: %q", got)

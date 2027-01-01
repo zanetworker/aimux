@@ -179,13 +179,20 @@ func (l *Launchd) unload(ctx context.Context, label string) error {
 // aimux loaded.
 func (l *Launchd) copies() string { return filepath.Join(filepath.Dir(l.LockPath), "loading") }
 
-// load gives launchd a private copy of a job's file, once the copy says it is that job. launchctl takes only a path, and
-// the file behind the job's own path can be replaced at any moment, by another job or a folder of them.
+// errUnsure is a job that launchd may or may not have taken.
+var errUnsure = errors.New("launchd did not say whether it took the job; run this again")
+
 func (l *Launchd) load(ctx context.Context, f jobFile) error {
 	raw, err := readRegular(f.path)
 	if err != nil {
 		return fmt.Errorf("%s: %w", f.name, err)
 	}
+	return l.loadFile(ctx, f, raw)
+}
+
+// loadFile gives launchd a private copy of a job's file, once the copy says it is that job. launchctl takes only a path,
+// and the file behind the job's own path can be replaced at any moment, by another job or a folder of them.
+func (l *Launchd) loadFile(ctx context.Context, f jobFile, raw []byte) error {
 	if err := os.MkdirAll(l.copies(), 0o700); err != nil {
 		return err
 	}
@@ -207,8 +214,18 @@ func (l *Launchd) load(ctx context.Context, f jobFile) error {
 		err = l.launchctl(limited, "bootstrap", domain(), private)
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 5 || !sleep(limited, 200*time.Millisecond) {
-			return err
+			break
 		}
+	}
+	if err == nil {
+		return nil
+	}
+	// It can have taken the job all the same. Only this copy's path shows that it is this one.
+	switch has := l.ask(ctx, f.label); {
+	case has.silent:
+		return fmt.Errorf("%s: %w: %w", f.name, errUnsure, err)
+	case has.from == private:
+		return nil
 	}
 	return err
 }

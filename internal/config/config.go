@@ -266,6 +266,7 @@ type JobsConfig struct {
 type OpenshellJobConfig struct {
 	Name      string   `yaml:"name"`
 	Gateway   string   `yaml:"gateway"`   // an `openshell gateway list` name
+	Workspace string   `yaml:"workspace"` // the gateway's "default" one when empty
 	Image     string   `yaml:"image"`     // needs /bin/sh and tar
 	Schedule  string   `yaml:"schedule"`  // "Sun,Wed 01:00", "daily 07:30,13:30"
 	Command   []string `yaml:"command"`   // leaves its results in $AIMUX_OUT

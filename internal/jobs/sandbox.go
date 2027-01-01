@@ -31,6 +31,7 @@ const maxLogCopy = 1 << 20
 type SandboxJob struct {
 	Name      string
 	Gateway   string // an `openshell gateway list` name
+	Workspace string // the gateway's "default" one when empty
 	Image     string // needs /bin/sh and tar
 	Command   []string
 	Policy    string
@@ -55,10 +56,13 @@ type sandboxRun struct {
 	ID        string    `json:"id,omitempty"`    // the gateway's id for it, once known
 	Token     string    `json:"token,omitempty"` // a label on the sandbox that says it is this run's, until ID is known
 	Gateway   string    `json:"gateway"`
+	Workspace string    `json:"workspace,omitempty"`
 	Started   time.Time `json:"started"`
 	Exit      *int      `json:"exit_code,omitempty"`
-	Collected bool      `json:"collected"` // the results are here
-	Done      bool      `json:"done"`      // published too, or there is nothing to publish
+	Collected bool      `json:"collected"`          // the results are here
+	Logged    bool      `json:"logged,omitempty"`   // its output is in the job's log
+	Released  bool      `json:"released,omitempty"` // its sandbox is gone, or the owner was told to delete it
+	Done      bool      `json:"done"`               // published too, or there is nothing to publish
 	Problem   string    `json:"problem,omitempty"`
 	Refused   bool      `json:"refused,omitempty"` // the results were not fit to publish
 	After     []string  `json:"after,omitempty"`   // the command its results are for
@@ -104,7 +108,6 @@ func (r *SandboxRunner) Run(ctx context.Context, job SandboxJob) error {
 				if err := r.collect(ctx, old); err != nil {
 					return err
 				}
-				r.release(ctx, old)
 			}
 		}
 		if err := gateways.Has(old.Gateway); err != nil && !old.Collected {
@@ -173,7 +176,7 @@ func (r *SandboxRunner) giveUp(run *sandboxRun, why string) error {
 // start writes the run down first and then asks for its sandbox, so a sandbox is never one nobody knows of.
 func (r *SandboxRunner) start(ctx context.Context, job SandboxJob, dir string) (*sandboxRun, error) {
 	now := time.Now()
-	run := &sandboxRun{Token: rand.Text(), Gateway: job.Gateway, After: job.After, Started: now, Sandbox: sandboxName(job.Name)}
+	run := &sandboxRun{Token: rand.Text(), Gateway: job.Gateway, Workspace: job.Workspace, After: job.After, Started: now, Sandbox: sandboxName(job.Name)}
 	run.dir = filepath.Join(dir, now.Format("20060102-150405.000"))
 	if err := os.Mkdir(run.dir, 0o700); err != nil {
 		return nil, err
@@ -182,7 +185,7 @@ func (r *SandboxRunner) start(ctx context.Context, job SandboxJob, dir string) (
 		return nil, err
 	}
 	r.say("starting %s on %s", run.Sandbox, job.Gateway)
-	args := []string{"-g", job.Gateway, "sandbox", "create", "--detach", "--name", run.Sandbox, "--label", "aimux.job=" + job.Name,
+	args := []string{"sandbox", "create", "--detach", "--name", run.Sandbox, "--label", "aimux.job=" + job.Name,
 		"--label", tokenLabel + "=" + run.Token,
 		"--no-auto-providers", "--from", job.Image, "--env", "AIMUX_OUT=" + SandboxOut, "-o", "json"}
 	if job.Policy != "" {
@@ -192,7 +195,7 @@ func (r *SandboxRunner) start(ctx context.Context, job SandboxJob, dir string) (
 		args = append(args, "--provider", p)
 	}
 	args = append(append(args, "--", "/bin/sh", "-c", sandboxShell, "sh"), job.Command...)
-	made, createErr := r.openshell(ctx, 20*time.Minute, args...)
+	made, createErr := r.ask(ctx, 20*time.Minute, run, args...)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -203,7 +206,8 @@ func (r *SandboxRunner) start(ctx context.Context, job SandboxJob, dir string) (
 		}
 		return run, run.save()
 	}
-	if strings.Contains(createErr.Error(), "already exists") { // then the one of that name is not this run's
+	// A name that is taken is not this run's sandbox, and who may not make one in a workspace may not look there either.
+	if said := createErr.Error(); strings.Contains(said, "already exists") || strings.Contains(said, "not a member of") {
 		run.Problem, run.Done = createErr.Error(), true
 		return nil, errors.Join(fmt.Errorf("the sandbox was not made: %w", createErr), run.save())
 	}
@@ -232,7 +236,19 @@ func (r *SandboxRunner) finish(ctx context.Context, job SandboxJob, run *sandbox
 		if err := r.collect(ctx, run); err != nil {
 			return err
 		}
-		r.release(ctx, run)
+	}
+	// Each of these can have been cut off, or fail, after the results came. Neither keeps the run from its end.
+	if !run.Logged {
+		err := r.copyLog(run)
+		if run.Logged = err == nil; err != nil {
+			r.say("could not copy the run's own log, which is with the results: %v", err)
+		}
+	}
+	if !run.Released {
+		run.Released = r.release(ctx, run)
+	}
+	if err := errors.Join(run.save(), ctx.Err()); err != nil {
+		return err
 	}
 	if *run.Exit != 0 {
 		run.Done = true
@@ -336,7 +352,7 @@ func (r *SandboxRunner) wait(ctx context.Context, job SandboxJob, run *sandboxRu
 	}
 }
 
-// collect copies the results home and the run's output into the job's log.
+// collect copies the results home.
 func (r *SandboxRunner) collect(ctx context.Context, run *sandboxRun) error {
 	if _, err := os.Stat(run.results()); err != nil { // else an earlier start got this far: they are there whole, or not at all
 		if err := r.download(ctx, run); err != nil {
@@ -344,10 +360,7 @@ func (r *SandboxRunner) collect(ctx context.Context, run *sandboxRun) error {
 		}
 	}
 	run.Collected = true
-	if err := run.save(); err != nil {
-		return err
-	}
-	return r.copyLog(run)
+	return run.save()
 }
 
 // download fetches the results. OpenShell finds the sandbox by its name, so afterwards it must still be the job's own.
@@ -361,7 +374,7 @@ func (r *SandboxRunner) download(ctx context.Context, run *sandboxRun) error {
 		if err = os.RemoveAll(part); err != nil {
 			return err
 		}
-		if _, err = r.openshell(ctx, 10*time.Minute, "-g", run.Gateway, "sandbox", "download", run.Sandbox, SandboxOut, part); err == nil {
+		if _, err = r.ask(ctx, 10*time.Minute, run, "sandbox", "download", run.Sandbox, SandboxOut, part); err == nil {
 			_, err = r.look(ctx, run)
 		}
 		if err == nil {
@@ -416,22 +429,25 @@ func (r *SandboxRunner) copyLog(run *sandboxRun) error {
 }
 
 // release deletes a collected sandbox on this computer. OpenShell deletes by name and cannot be told an id, so on a
-// gateway others use too the owner does it.
-func (r *SandboxRunner) release(ctx context.Context, run *sandboxRun) {
+// gateway others use too the owner does it. It
+// reports whether there is nothing left to do about it.
+func (r *SandboxRunner) release(ctx context.Context, run *sandboxRun) (settled bool) {
 	local := r.isLocal(ctx, run.Gateway)
 	switch _, err := r.look(ctx, run); { // last, since the name can go to another at any time
 	case errors.Is(err, errNoSandbox):
-		return
+		return true
 	case err != nil:
 		r.say("the sandbox %s may still be on the gateway %s, which did not say: %v", run.Sandbox, run.Gateway, err)
-		return
+		return false
 	case !local:
 		r.say("the sandbox stays on the gateway until you delete it: %s", run.deleteLine())
-		return
+		return true
 	}
-	if _, err := r.openshell(ctx, time.Minute, "-g", run.Gateway, "sandbox", "delete", run.Sandbox); err != nil {
+	if _, err := r.ask(ctx, time.Minute, run, "sandbox", "delete", run.Sandbox); err != nil {
 		r.say("could not delete the finished sandbox: %v", err)
+		return false
 	}
+	return true
 }
 
 func (r *SandboxRunner) isLocal(ctx context.Context, gateway string) bool {
@@ -453,7 +469,7 @@ func (g GatewayList) Has(name string) error {
 // Gateways asks OpenShell, the program at this path or "" for the one on the PATH.
 func Gateways(ctx context.Context, openshell string) (GatewayList, error) {
 	r := SandboxRunner{OpenShell: openshell}
-	out, err := r.openshell(ctx, time.Minute, "gateway", "list", "-o", "json")
+	out, err := r.openshell(ctx, time.Minute, "", "gateway", "list", "-o", "json")
 	if err != nil {
 		return nil, fmt.Errorf("ask which gateways there are: %w", err)
 	}
@@ -505,13 +521,27 @@ func (s sandboxFacts) why() string {
 	return "the gateway does not say why"
 }
 
+// gone is errNoSandbox once it is sure: the gateway says "sandbox not found" also to who may not look into the workspace,
+// while the run may still go on there.
+func (r *SandboxRunner) gone(ctx context.Context, run *sandboxRun) error {
+	names, err := r.ask(ctx, time.Minute, run, "sandbox", "list", "--names")
+	if err == nil && slices.Contains(strings.Fields(string(names)), run.Sandbox) {
+		return errors.New("the gateway both has the sandbox and does not find it")
+	}
+	in := cmp.Or(run.Workspace, "default")
+	if err == nil || strings.Contains(strings.Join(strings.Fields(strings.ReplaceAll(err.Error(), "│", "")), ""), "workspace'"+in+"'notfound") {
+		return errNoSandbox
+	}
+	return fmt.Errorf("cannot look into the workspace %s, where it may still run: %w", in, err)
+}
+
 // look asks how a run's sandbox is, and learns its id the first time. Another sandbox under its name is not its own.
 func (r *SandboxRunner) look(ctx context.Context, run *sandboxRun) (sandboxFacts, error) {
 	var seen sandboxFacts
-	out, err := r.openshell(ctx, time.Minute, "-g", run.Gateway, "sandbox", "get", run.Sandbox, "-o", "json")
+	out, err := r.ask(ctx, time.Minute, run, "sandbox", "get", run.Sandbox, "-o", "json")
 	if err != nil {
 		if strings.Contains(err.Error(), "sandbox not found") {
-			return seen, errNoSandbox
+			return seen, r.gone(ctx, run)
 		}
 		return seen, err
 	}
@@ -531,15 +561,20 @@ func (r *SandboxRunner) look(ctx context.Context, run *sandboxRun) (sandboxFacts
 	return seen, nil
 }
 
-func (r *SandboxRunner) openshell(ctx context.Context, limit time.Duration, args ...string) ([]byte, error) {
+// ask runs openshell on a run's gateway, in its workspace.
+func (r *SandboxRunner) ask(ctx context.Context, limit time.Duration, run *sandboxRun, args ...string) ([]byte, error) {
+	return r.openshell(ctx, limit, run.Workspace, append([]string{"-g", run.Gateway}, args...)...)
+}
+
+func (r *SandboxRunner) openshell(ctx context.Context, limit time.Duration, workspace string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cmp.Or(r.OpenShell, "openshell"), args...) // #nosec G204 -- openshell, with the owner's own settings
 	cmd.WaitDelay = time.Second
-	// The job names its gateway, and its sandboxes are in the default workspace, whoever starts it from wherever.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+	// The job names its gateway and its workspace, whoever starts it from wherever.
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool {
 		return strings.HasPrefix(v, "OPENSHELL_GATEWAY") || strings.HasPrefix(v, "OPENSHELL_WORKSPACE=")
-	})
+	}), "OPENSHELL_WORKSPACE="+cmp.Or(workspace, "default"))
 	var errs strings.Builder
 	cmd.Stderr = &errs
 	out, err := cmd.Output()
@@ -572,7 +607,7 @@ func (r *SandboxRunner) prune(dir string) {
 func (run *sandboxRun) results() string { return filepath.Join(run.dir, "out") }
 
 func (run *sandboxRun) deleteLine() string {
-	return "openshell -g " + run.Gateway + " sandbox delete " + run.Sandbox
+	return "openshell -g " + run.Gateway + " --workspace " + cmp.Or(run.Workspace, "default") + " sandbox delete " + run.Sandbox
 }
 
 // save writes the run down, whole or not at all.

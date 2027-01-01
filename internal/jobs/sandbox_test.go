@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,14 +32,14 @@ func newSandboxFixture(t *testing.T) *sandboxFixture {
 	write(t, filepath.Join(f.home, "openshell"), `#!/bin/sh
 PATH=/usr/bin:/bin
 cd '`+f.home+`' || exit 1
-echo "$@" >> calls
+echo "$@" >> calls; [ "$1" = gateway ] || echo "$OPENSHELL_WORKSPACE" >> workspaces
 [ "$1" = gateway ] && { echo "[{\"name\":\"box\",\"is_remote\":$(cat remote)}]"; exit 0; }
 [ "$1" = -g ] && [ "$2" = box ] || { echo "no gateway" >&2; exit 1; }
 [ -e down ] && { echo "connection refused" >&2; exit 1; }
 verb=$4
 show() { code=null phase=Ready; if [ "$(cat "box-$1/gets")" -ge "$(cat after-gets)" ]; then code=$(cat ends); phase=Completed; [ "$code" = 0 ] || phase=Error; fi
   [ -e phase ] && { phase=$(cat phase) code=null; }
-  [ -e phase-once ] && { phase=$(cat phase-once) code=null; rm phase-once; }
+  [ "$verb" = get ] && [ -e phase-once ] && { phase=$(cat phase-once) code=null; rm phase-once; }
   echo "{\"id\":\"$(cat "box-$1/id")\",\"name\":\"$1\",\"labels\":{\"aimux.run\":\"$(cat "box-$1/run" 2>/dev/null)\"},\"phase\":\"$phase\",\"exit_code\":$code,\"conditions\":[{\"message\":\"$(cat message 2>/dev/null)\"}]}"; }
 case "$verb" in
 create) while [ "$1" != --name ]; do shift; done; n=$2; run=; for a; do case "$a" in aimux.run=*) run=${a#*=};; esac; done
@@ -148,7 +149,7 @@ func TestSandboxRun_ASharedGatewayKeepsItsSandboxes(t *testing.T) {
 	if err := f.run(); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(f.read("calls"), "delete") || !strings.Contains(f.out.String(), "openshell -g box sandbox delete research-") {
+	if strings.Contains(f.read("calls"), "delete") || !strings.Contains(f.out.String(), "openshell -g box --workspace default sandbox delete research-") {
 		t.Errorf("calls:\n%s\nsaid:\n%s", f.read("calls"), f.out)
 	}
 }
@@ -415,7 +416,7 @@ func TestSandboxRun_OnlyTheJobsOwnGatewayCounts(t *testing.T) { // not parallel:
 	if err := f.run(); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.read("env"); strings.Contains(got, "GATEWAY") || strings.Contains(got, "WORKSPACE") || !strings.Contains(got, "THEME") {
+	if got := f.read("env"); strings.Contains(got, "GATEWAY") || strings.Contains(got, "WORKSPACE=x") || !strings.Contains(got, "THEME") {
 		t.Errorf("openshell was told: %s", got)
 	}
 }
@@ -471,8 +472,8 @@ func TestSandboxRun_AnErrorThatSettles(t *testing.T) {
 	f := newSandboxFixture(t)
 	f.r.Poll = 20 * time.Millisecond
 	f.set("phase-once", "Error") // the container ended and its exit code is not there yet
-	if err := f.run(); err != nil {
-		t.Errorf("err = %v", err)
+	if err := f.run(); err != nil || f.has("phase-once") {
+		t.Errorf("err = %v; was the error seen: %v", err, !f.has("phase-once"))
 	}
 	f.set("phase", "Error")
 	f.set("message", "no more memory")
@@ -744,6 +745,152 @@ func TestSandboxRun_ANoteWithoutAnExitCodeStopsNothing(t *testing.T) {
 	write(t, filepath.Join(dir, "run.json"), `{"sandbox":"old-1","gateway":"box","collected":true,"done":true,"problem":"x"}`, 0o600)
 	if err := f.run(); err != nil {
 		t.Fatal(err)
+	}
+	f.ran(1)
+}
+
+func TestSandboxRun_InAWorkspace(t *testing.T) {
+	t.Parallel()
+	f := newSandboxFixture(t)
+	f.set("remote", "true")
+	f.job.Workspace = "nightly"
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	seen := strings.Fields(f.read("workspaces"))
+	if len(seen) < 4 || slices.Contains(seen, "default") {
+		t.Errorf("workspaces asked for: %q", seen)
+	}
+	if !strings.Contains(f.out.String(), "openshell -g box --workspace nightly sandbox delete research-") {
+		t.Errorf("said:\n%s", f.out)
+	}
+	// A run keeps the workspace it was started in, whatever the settings say later.
+	f = newSandboxFixture(t)
+	f.job.Workspace = "nightly"
+	f.interrupted()
+	f.job.Workspace = ""
+	f.set("after-gets", "0")
+	before := strings.Count(f.read("workspaces"), "nightly")
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(f.read("workspaces"), "nightly") == before || !strings.HasSuffix(f.read("workspaces"), "default\n") {
+		t.Errorf("workspaces:\n%s", f.read("workspaces"))
+	}
+}
+
+func TestSandboxRun_StoppedAfterTheResultsCame(t *testing.T) {
+	t.Parallel()
+	f := newSandboxFixture(t)
+	f.interrupted()
+	boxes, _ := filepath.Glob(filepath.Join(f.home, "box-*"))
+	files, _ := filepath.Glob(filepath.Join(f.home, "jobs", f.job.Name, "*", "run.json"))
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, files[0], strings.Replace(string(raw), `"collected": false`, `"exit_code": 0, "collected": true`, 1), 0o600)
+	out := filepath.Join(filepath.Dir(files[0]), "out")
+	if err := os.Mkdir(out, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(out, "log"), "said before the stop\n", 0o600)
+	f.set("after-gets", "0")
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	if f.has(filepath.Base(boxes[0])) || !strings.Contains(f.out.String(), "said before the stop") {
+		t.Errorf("sandbox still there: %v; said:\n%s", f.has(filepath.Base(boxes[0])), f.out)
+	}
+}
+
+// fullAfter is a log that takes no more once it has n lines.
+type fullAfter struct{ n int }
+
+func (w *fullAfter) Write(p []byte) (int, error) {
+	if w.n--; w.n < 0 {
+		return 0, errors.New("no space left")
+	}
+	return len(p), nil
+}
+
+func TestSandboxRun_ALogThatCannotBeWrittenStopsNothing(t *testing.T) {
+	t.Parallel()
+	f := newSandboxFixture(t)
+	f.job.After = []string{"/usr/bin/touch", filepath.Join(f.home, "published")}
+	f.r.Out = &fullAfter{n: 1}
+	if err := f.r.Run(context.Background(), f.job); err != nil || !f.has("published") {
+		t.Errorf("err %v, published %v", err, f.has("published"))
+	}
+}
+
+func TestSandboxRun_NoMemberOfTheWorkspaceIsNotInTheWayLater(t *testing.T) {
+	t.Parallel()
+	f := newSandboxFixture(t)
+	raw := f.read("openshell")
+	write(t, filepath.Join(f.home, "openshell"), strings.Replace(raw, "verb=$4\n", "verb=$4\n[ \"$OPENSHELL_WORKSPACE\" = theirs ] && { echo \"not a member of workspace 'theirs'\" >&2; exit 1; }\n", 1), 0o700)
+	f.job.Workspace = "theirs"
+	if err := f.run(); err == nil || !strings.Contains(err.Error(), "not a member") {
+		t.Errorf("err = %v", err)
+	}
+	f.job.Workspace = ""
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	f.ran(1)
+}
+
+func TestSandboxRun_StoppedWhileItCleansUpItDoesSoLater(t *testing.T) {
+	t.Parallel()
+	f := newSandboxFixture(t)
+	raw := f.read("openshell")
+	write(t, filepath.Join(f.home, "openshell"), strings.Replace(raw, `delete) rm`, `delete) [ -e stuck ] && { rm stuck; touch asked; exec sleep 60; }; rm`, 1), 0o700)
+	f.set("stuck", "")
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		for !f.has("asked") {
+			time.Sleep(time.Millisecond)
+		}
+		stop()
+	}()
+	if err := f.r.Run(ctx, f.job); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	boxes, _ := filepath.Glob(filepath.Join(f.home, "box-*"))
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	if f.has(filepath.Base(boxes[0])) {
+		t.Errorf("its sandbox is still there; said:\n%s", f.out)
+	}
+}
+
+// OpenShell says "sandbox not found" also to who may not look into the workspace.
+func TestSandboxRun_ALostWorkspaceIsNotALostSandbox(t *testing.T) {
+	t.Parallel()
+	for said, starts := range map[string]int{"not a member of workspace 'theirs'": 1, "connection refused": 1, "workspace 'theirs' not found": 2} {
+		f := newSandboxFixture(t)
+		f.job.Workspace = "theirs"
+		f.interrupted()
+		raw := f.read("openshell")
+		write(t, filepath.Join(f.home, "openshell"), strings.Replace(raw, "verb=$4\n", "verb=$4\n[ \"$OPENSHELL_WORKSPACE\" = theirs ] && { [ $verb = get ] && echo 'sandbox not found' >&2 || echo \""+said+"\" >&2; exit 1; }\n", 1), 0o700)
+		f.set("after-gets", "1")
+		f.job.Workspace = ""
+		if err := f.run(); (err == nil) != (starts == 2) {
+			t.Errorf("%s: err = %v", said, err)
+		}
+		f.ran(starts)
+	}
+}
+
+func TestSandboxRun_ASandboxTheListStillHasIsNotGone(t *testing.T) {
+	t.Parallel()
+	f := newSandboxFixture(t)
+	f.interrupted()
+	raw := f.read("openshell")
+	write(t, filepath.Join(f.home, "openshell"), strings.Replace(raw, "case \"$verb\" in\n", "[ $verb = list ] && { ls | sed -n 's/^box-//p'; exit 0; }\n[ $verb = get ] && { echo 'sandbox not found' >&2; exit 1; }\ncase \"$verb\" in\n", 1), 0o700)
+	if err := f.run(); err == nil {
+		t.Error("it took the run for lost")
 	}
 	f.ran(1)
 }

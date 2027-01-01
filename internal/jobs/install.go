@@ -41,7 +41,9 @@ func (in *Installer) Apply(ctx context.Context, want []Scheduled) (did []string,
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", s.Name, err)
 		}
-		files[s.Name] = in.file(s.Name, times)
+		if files[s.Name] = in.file(s.Name, times); len(files[s.Name]) > maxJobFile {
+			return nil, fmt.Errorf("%s: its schedule has too many times", s.Name)
+		}
 	}
 	for _, dir := range []string{in.LogDir, in.Launchd.Dir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -53,22 +55,27 @@ func (in *Installer) Apply(ctx context.Context, want []Scheduled) (did []string,
 		return nil, err
 	}
 	defer unlock()
-	for _, s := range want {
-		if old, err := os.ReadFile(in.path(s.Name)); err == nil && !written(s.Name, old) {
-			return nil, fmt.Errorf("%s was not written by aimux and is in the way of the job %s; move it or rename the job", in.path(s.Name), s.Name)
+	for _, s := range want { // all of them before the first change, and each again at its turn
+		if _, err := in.before(s.Name); err != nil {
+			return nil, err
 		}
 	}
 	paused, err := in.Launchd.disabled(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// A change that has begun goes on to its end also after Ctrl-C: cut off inside, nobody knows what launchd has. Each
+	// step has its own time limit.
+	stopped, ctx := ctx, context.WithoutCancel(ctx)
 	for _, s := range want {
-		path := in.path(s.Name)
-		old, err := os.ReadFile(path) // #nosec G304 -- aimux's own job file
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if stopped.Err() != nil {
+			return did, stopped.Err()
+		}
+		old, err := in.before(s.Name)
+		if err != nil {
 			return did, err
 		}
-		same, had := string(old) == string(files[s.Name]), err == nil
+		same, had := string(old) == string(files[s.Name]), old != nil
 		off := paused[OwnPrefix+s.Name]
 		stands, err := in.ask(ctx, s.Name, old)
 		if err != nil {
@@ -78,10 +85,13 @@ func (in *Installer) Apply(ctx context.Context, want []Scheduled) (did []string,
 			continue
 		}
 		if err := in.unload(ctx, s.Name, stands); err != nil {
-			return did, err
+			return did, errors.Join(err, in.reload(ctx, s.Name, old, err))
 		}
-		if err := writeWhole(path, files[s.Name]); err != nil {
-			return did, errors.Join(err, in.restore(ctx, s.Name, old, stands.state != Off))
+		if err := in.replace(s.Name, old, files[s.Name]); err != nil {
+			if in.still(s.Name, old) == nil {
+				err = errors.Join(err, in.restore(ctx, s.Name, old, old, stands.state != Off))
+			}
+			return did, err
 		}
 		what := s.Name + ": added"
 		if had {
@@ -91,8 +101,10 @@ func (in *Installer) Apply(ctx context.Context, want []Scheduled) (did []string,
 			did = append(did, what+", still paused")
 			continue
 		}
-		if err := in.Launchd.load(ctx, jobFile{name: s.Name, label: OwnPrefix + s.Name, path: path}); err != nil {
-			return did, errors.Join(err, in.restore(ctx, s.Name, old, stands.state != Off))
+		if err := in.load(ctx, s.Name, files[s.Name]); errors.Is(err, errUnsure) {
+			return did, err // the file stays: if launchd has the job, it is this one, and else the next apply loads it
+		} else if err != nil {
+			return did, errors.Join(err, in.restore(ctx, s.Name, files[s.Name], old, stands.state != Off))
 		}
 		did = append(did, what)
 	}
@@ -105,7 +117,10 @@ func (in *Installer) Apply(ctx context.Context, want []Scheduled) (did []string,
 		if files[name] != nil {
 			continue
 		}
-		old, err := os.ReadFile(path) // #nosec G304 -- a job file launchd reads too
+		if stopped.Err() != nil {
+			return did, stopped.Err()
+		}
+		old, err := readRegular(path)
 		if err != nil || !written(name, old) {
 			continue // the owner's, not aimux's
 		}
@@ -114,15 +129,19 @@ func (in *Installer) Apply(ctx context.Context, want []Scheduled) (did []string,
 			return did, err
 		}
 		if err := in.unload(ctx, name, stands); err != nil {
-			return did, err
-		}
-		if err := os.Remove(path); err != nil {
-			return did, err
+			return did, errors.Join(err, in.reload(ctx, name, old, err))
 		}
 		if paused[OwnPrefix+name] { // or a later job of this name would start out paused
-			if err := in.Launchd.launchctl(ctx, "enable", target(OwnPrefix+name)); err != nil {
-				return did, err
+			err = in.Launchd.launchctl(ctx, "enable", target(OwnPrefix+name))
+		}
+		if err == nil {
+			err = in.replace(name, old, nil) // last: the file is how the next apply finds what is left to do
+		}
+		if err != nil {
+			if paused[OwnPrefix+name] {
+				err = errors.Join(err, in.Launchd.launchctl(ctx, "disable", target(OwnPrefix+name)))
 			}
+			return did, err
 		}
 		did = append(did, name+": removed")
 	}
@@ -153,21 +172,72 @@ func (in *Installer) ours(name string, has launchdFacts, file []byte) bool {
 	return from && len(has.command) > 0 && has.program == has.command[0] && bytes.Contains(file, []byte(arguments(has.command)))
 }
 
-// restore puts a job back as it was before a change that failed: its file, nil for none, and whether launchd had it.
-func (in *Installer) restore(ctx context.Context, name string, before []byte, loaded bool) error {
-	if before == nil {
-		if err := os.Remove(in.path(name)); !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	if err := writeWhole(in.path(name), before); err != nil {
+// restore puts a job back as it was before a change that failed: its file, which is now what the change made of it, and
+// whether launchd had it.
+func (in *Installer) restore(ctx context.Context, name string, now, before []byte, loaded bool) error {
+	if err := in.replace(name, now, before); err != nil || !loaded {
 		return err
 	}
-	if !loaded {
+	return in.load(ctx, name, before)
+}
+
+// reload gives launchd a job back that it let go of although unload failed with why.
+func (in *Installer) reload(ctx context.Context, name string, file []byte, why error) error {
+	if errors.Is(why, ErrRunning) || in.Launchd.ask(ctx, OwnPrefix+name).state != Off {
 		return nil
 	}
-	return in.Launchd.load(ctx, jobFile{name: name, label: OwnPrefix + name, path: in.path(name)})
+	if err := in.still(name, file); err != nil { // someone else took it away, and not only from launchd
+		return err
+	}
+	return in.load(ctx, name, file)
+}
+
+// load gives launchd a job with this file, whatever is at the file's path by now.
+func (in *Installer) load(ctx context.Context, name string, file []byte) error {
+	return in.Launchd.loadFile(ctx, jobFile{name: name, label: OwnPrefix + name, path: in.path(name)}, file)
+}
+
+// replace changes a job's file, as long as it is still what it was. nil is no file, before and after.
+func (in *Installer) replace(name string, was, file []byte) error {
+	if err := in.still(name, was); err != nil {
+		return err
+	}
+	switch {
+	case file != nil:
+		return writeWhole(in.path(name), file)
+	case was != nil:
+		return os.Remove(in.path(name))
+	}
+	return nil
+}
+
+// still is an error when a job's file is no longer what it was, nil for none: then it is someone else's now.
+func (in *Installer) still(name string, was []byte) error {
+	now, err := in.read(name)
+	if err == nil && ((now == nil) != (was == nil) || !bytes.Equal(now, was)) {
+		err = fmt.Errorf("%s changed meanwhile, so it was left as it is; run this again", in.path(name))
+	}
+	return err
+}
+
+// before is a job's file as it is now, nil for none. It is an error when it is not aimux's.
+func (in *Installer) before(name string) ([]byte, error) {
+	old, err := in.read(name)
+	if err == nil && old != nil && !written(name, old) {
+		err = fmt.Errorf("%s was not written by aimux and is in the way of the job %s; move it or rename the job", in.path(name), name)
+	}
+	return old, err
+}
+
+func (in *Installer) read(name string) ([]byte, error) {
+	raw, err := readRegular(in.path(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", in.path(name), err)
+	}
+	return raw, nil
 }
 
 // writtenBy is in every job file aimux writes.
