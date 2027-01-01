@@ -50,6 +50,10 @@ This page covers sandboxes started from the TUI and the dashboard. A session sta
 
 In the TUI, press `n`, set the **Runtime** row to `remote`, pick a directory and provider, and press Enter. On the dashboard, click **+ Launch** and set **Runtime** to **remote**. Claude starts on its own and the terminal opens.
 
+## Check the gateway
+
+The dashboard header shows a **Gateway** badge when OpenShell is configured and reachable. If the gateway is configured but down, the badge turns red and reads **Gateway down**, with the reason on hover. If the remote backend is not configured, the header shows no gateway badge.
+
 ## Come back to it, or kill it
 
 Sandboxes survive aimux restarts and network drops. Open the sandbox again and aimux reconnects with `claude --resume <session-id>`. **Kill** deletes the sandbox; the card shows **Deleting** and goes away within seconds.
