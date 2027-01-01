@@ -89,7 +89,9 @@ func newJobsApplyCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("find the aimux program: %w", err)
 			}
-			did, err := controller.ApplyJobs(cmd.Context(), cfg, home, aimux, os.Getenv("PATH"))
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			did, err := controller.ApplyJobs(ctx, cfg, home, aimux, os.Getenv("PATH"))
 			if jsonOutput { // also when it stopped halfway
 				return errors.Join(err, writeJSON(cmd.OutOrStdout(), map[string][]string{"changes": append([]string{}, did...)}))
 			}

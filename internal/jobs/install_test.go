@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestParseSchedule(t *testing.T) {
@@ -286,6 +289,281 @@ func TestInstall_AnotherJobUnderItsLabelIsLeftAlone(t *testing.T) {
 	// After a login launchd has it from its own folder.
 	write(t, file, own[:strings.Index(own, "\tpath = ")]+"\tpath = "+in.path("digest")+"\n", 0o600)
 	if did, err := in.Apply(ctx, nil); err != nil || !slices.Equal(did, []string{"digest: removed"}) {
+		t.Errorf("%q, %v", did, err)
+	}
+}
+
+// rewriteLaunchctl changes the stand-in for launchctl.
+func rewriteLaunchctl(t *testing.T, home, old, new string) {
+	t.Helper()
+	path := filepath.Join(home, "launchctl")
+	raw, err := os.ReadFile(path) // #nosec G304 -- the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, strings.Replace(string(raw), old, new, 1), 0o700)
+}
+
+func TestInstall_CtrlCStopsBetweenJobsAndNotInsideOne(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"bootout", "bootstrap"} {
+		in, is, set, home := installFixture(t)
+		if _, err := in.Apply(context.Background(), []Scheduled{{Name: "one", When: "06:00"}, {Name: "two", When: "06:00"}}); err != nil {
+			t.Fatal(err)
+		}
+		rewriteLaunchctl(t, home, step+`) `, step+`) [ -e hold ] && { rm hold; touch held; while [ ! -e go ]; do sleep 0.01; done; }; `)
+		set("hold")
+		ctx, stop := context.WithCancel(context.Background())
+		go func() {
+			for !is("held") {
+				time.Sleep(time.Millisecond)
+			}
+			stop()
+			time.Sleep(50 * time.Millisecond) // time enough to be cut off, if it were
+			set("go")
+		}()
+		did, err := in.Apply(ctx, []Scheduled{{Name: "one", When: "07:00"}, {Name: "two", When: "07:00"}})
+		if !errors.Is(err, context.Canceled) || !slices.Equal(did, []string{"one: changed"}) {
+			t.Errorf("%s: %q, %v", step, did, err)
+		}
+		for name, hour := range map[string]string{"one": "7", "two": "6"} {
+			file, err := os.ReadFile(in.path(name))
+			if err != nil || !strings.Contains(string(file), "<integer>"+hour+"</integer>") || !is("loaded-com.aimux.job."+name) {
+				t.Errorf("%s: %s is loaded %v, %v, file:\n%s", step, name, is("loaded-com.aimux.job."+name), err, file)
+			}
+		}
+	}
+}
+
+func TestInstall_LaunchdTookItAndSaidNo(t *testing.T) {
+	t.Parallel()
+	in, is, _, home := installFixture(t)
+	rewriteLaunchctl(t, home, `> "loaded-$job"; printf`, `> "loaded-$job"; trap 'exit 1' EXIT; printf`)
+	did, err := in.Apply(context.Background(), []Scheduled{{Name: "digest", When: "06:00"}})
+	if err != nil || !slices.Equal(did, []string{"digest: added"}) || !is("loaded-com.aimux.job.digest") {
+		t.Errorf("%q, %v", did, err)
+	}
+	if _, err := os.Stat(in.path("digest")); err != nil {
+		t.Error("launchd has the job, and its file is gone")
+	}
+}
+
+func TestInstall_LetGoOfAndNotConfirmed(t *testing.T) {
+	t.Parallel()
+	in, is, _, home := installFixture(t)
+	ctx := context.Background()
+	if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	rewriteLaunchctl(t, home, `bootout) `, `bootout) rm -f "loaded-$job"; echo "no answer" >&2; exit 1; `)
+	for _, want := range [][]Scheduled{{{Name: "digest", When: "07:00"}}, nil} {
+		if did, err := in.Apply(ctx, want); err == nil || len(did) != 0 || !is("loaded-com.aimux.job.digest") {
+			t.Errorf("%v: %q, %v, loaded %v", want, did, err, is("loaded-com.aimux.job.digest"))
+		}
+	}
+}
+
+func TestInstall_AFileThatComesDuringTheChangeStays(t *testing.T) {
+	t.Parallel()
+	for _, want := range [][]Scheduled{{{Name: "digest", When: "07:00"}}, nil} {
+		in, _, _, home := installFixture(t)
+		ctx := context.Background()
+		if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err != nil {
+			t.Fatal(err)
+		}
+		rewriteLaunchctl(t, home, `bootout) `, `bootout) echo theirs > '`+in.path("digest")+`'; `)
+		if did, err := in.Apply(ctx, want); err == nil || len(did) != 0 {
+			t.Errorf("%v: %q, %v", want, did, err)
+		}
+		if raw, err := os.ReadFile(in.path("digest")); err != nil || string(raw) != "theirs\n" {
+			t.Errorf("%v: the other file is now %q, %v", want, raw, err)
+		}
+	}
+}
+
+func TestInstall_AFileThatComesMeanwhileIsNotOverwritten(t *testing.T) {
+	t.Parallel()
+	in, _, _, home := installFixture(t)
+	raw, err := os.ReadFile(filepath.Join(home, "launchctl")) // #nosec G304 -- the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := in.path("second")
+	write(t, filepath.Join(home, "launchctl"), strings.Replace(string(raw), `bootstrap) `, `bootstrap) echo theirs > '`+second+`'; `, 1), 0o700)
+	if _, err := in.Apply(context.Background(), []Scheduled{{Name: "first", When: "06:00"}, {Name: "second", When: "06:00"}}); err == nil || !strings.Contains(err.Error(), "not written by aimux") {
+		t.Errorf("err = %v", err)
+	}
+	if raw, err := os.ReadFile(second); err != nil || string(raw) != "theirs\n" { // #nosec G304 -- the test's own file
+		t.Errorf("the other file is now %q, %v", raw, err)
+	}
+}
+
+func TestInstall_AFileThatCannotBeRemovedStaysPaused(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root may remove it")
+	}
+	in, is, _, _ := installFixture(t)
+	ctx := context.Background()
+	if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Launchd.Pause(ctx, "com.aimux.job.digest"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(in.Launchd.Dir, 0o500); err != nil { // #nosec G302 -- a folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(in.Launchd.Dir, 0o700) }) // #nosec G302 -- a folder
+	if _, err := in.Apply(ctx, nil); err == nil || !is("disabled-com.aimux.job.digest") {
+		t.Errorf("err %v, paused %v", err, is("disabled-com.aimux.job.digest"))
+	}
+}
+
+func TestInstall_ARemovalThatFailsCanBeDoneAgain(t *testing.T) {
+	t.Parallel()
+	in, is, set, home := installFixture(t)
+	ctx := context.Background()
+	if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Launchd.Pause(ctx, "com.aimux.job.digest"); err != nil {
+		t.Fatal(err)
+	}
+	set("broken-enable")
+	if _, err := in.Apply(ctx, nil); err == nil {
+		t.Error("the pause is still there, and it says nothing")
+	}
+	if err := os.Remove(filepath.Join(home, "broken-enable")); err != nil {
+		t.Fatal(err)
+	}
+	if did, err := in.Apply(ctx, nil); err != nil || !slices.Equal(did, []string{"digest: removed"}) || is("disabled-com.aimux.job.digest") {
+		t.Errorf("%q, %v, paused %v", did, err, is("disabled-com.aimux.job.digest"))
+	}
+}
+
+// pausedDigest is an installed job that is paused.
+func pausedDigest(t *testing.T) (*Installer, func(string) bool, string) {
+	t.Helper()
+	in, is, _, home := installFixture(t)
+	ctx := context.Background()
+	if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Launchd.Pause(ctx, "com.aimux.job.digest"); err != nil {
+		t.Fatal(err)
+	}
+	return in, is, home
+}
+
+func TestInstall_ARemovalThatFailsStaysPaused(t *testing.T) {
+	t.Parallel()
+	in, is, home := pausedDigest(t)
+	rewriteLaunchctl(t, home, `enable) rm`, `enable) echo theirs > '`+in.path("digest")+`'; rm`)
+	if did, err := in.Apply(context.Background(), nil); err == nil || len(did) != 0 || !is("disabled-com.aimux.job.digest") {
+		t.Errorf("another file: %q, %v, paused %v", did, err, is("disabled-com.aimux.job.digest"))
+	}
+	if raw, err := os.ReadFile(in.path("digest")); err != nil || string(raw) != "theirs\n" {
+		t.Errorf("the other file is now %q, %v", raw, err)
+	}
+
+	in, is, home = pausedDigest(t)
+	rewriteLaunchctl(t, home, `enable) rm -f "disabled-$job"`, `enable) rm -f "disabled-$job"; exit 1`)
+	if _, err := in.Apply(context.Background(), nil); err == nil || !is("disabled-com.aimux.job.digest") {
+		t.Errorf("enabled and said no: %v, paused %v", err, is("disabled-com.aimux.job.digest"))
+	}
+}
+
+func TestInstall_RefusedByLaunchd(t *testing.T) {
+	t.Parallel()
+	for _, had := range []bool{false, true} {
+		for name, c := range map[string]struct {
+			bootstrap, print string
+			file             string // what has to be in the job's file afterwards
+		}{
+			"someone replaces the file while aimux asks": {`touch asked; exit 1; `, `[ -e asked ] && echo theirs > 'PATH'; `, "theirs"},
+			"launchd does not say whether it took it":    {`touch asked; exit 1; `, `[ -e asked ] && exit 1; `, "<integer>7</integer>"},
+		} {
+			in, _, _, home := installFixture(t)
+			ctx := context.Background()
+			if had {
+				if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rewriteLaunchctl(t, home, `bootstrap) `, `bootstrap) `+c.bootstrap)
+			rewriteLaunchctl(t, home, `print) `, `print) `+strings.Replace(c.print, "PATH", in.path("digest"), 1))
+			if did, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "07:00"}}); err == nil || len(did) != 0 {
+				t.Errorf("%s, had %v: %q, %v", name, had, did, err)
+			}
+			if raw, err := os.ReadFile(in.path("digest")); err != nil || !strings.Contains(string(raw), c.file) {
+				t.Errorf("%s, had %v: the file is now %q, %v", name, had, raw, err)
+			}
+		}
+	}
+}
+
+func TestInstall_AnotherRegistrationIsNotThisOne(t *testing.T) {
+	t.Parallel()
+	in, _, _, home := installFixture(t)
+	ctx := context.Background()
+	if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Someone loads the old file meanwhile, so launchd has the job, with the old schedule.
+	rewriteLaunchctl(t, home, `bootstrap) `, `bootstrap) set -- "$1" "$2" '`+in.path("digest")+`'; trap 'exit 1' EXIT; `)
+	if did, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "07:00"}}); err == nil || len(did) != 0 {
+		t.Errorf("%q, %v", did, err)
+	}
+	if raw, err := os.ReadFile(in.path("digest")); err != nil || !strings.Contains(string(raw), "<integer>6</integer>") {
+		t.Errorf("the file is now %q, %v", raw, err)
+	}
+}
+
+func TestInstall_APipeInTheWayDoesNotHoldItUp(t *testing.T) {
+	t.Parallel()
+	for _, want := range [][]Scheduled{{{Name: "digest", When: "07:00"}}, nil} {
+		in, _, _, _ := installFixture(t)
+		if err := syscall.Mkfifo(in.path("digest"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { _, err := in.Apply(context.Background(), want); done <- err }()
+		select {
+		case err := <-done:
+			if (err == nil) != (want == nil) {
+				t.Errorf("%v: %v", want, err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%v: it waits for the pipe", want)
+		}
+	}
+}
+
+func TestInstall_AJobSomeoneElseRemovesMeanwhileStaysAway(t *testing.T) {
+	t.Parallel()
+	for _, want := range [][]Scheduled{{{Name: "digest", When: "07:00"}}, nil} {
+		in, is, _, home := installFixture(t)
+		ctx := context.Background()
+		if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err != nil {
+			t.Fatal(err)
+		}
+		rewriteLaunchctl(t, home, `bootout) `, `bootout) rm -f "loaded-$job" '`+in.path("digest")+`'; exit 1; `)
+		if did, err := in.Apply(ctx, want); err == nil || len(did) != 0 || is("loaded-com.aimux.job.digest") {
+			t.Errorf("%v: %q, %v, loaded %v", want, did, err, is("loaded-com.aimux.job.digest"))
+		}
+	}
+}
+
+func TestInstall_AScheduleTooBigForAJobFileChangesNothing(t *testing.T) {
+	t.Parallel()
+	in, is, _, _ := installFixture(t)
+	times := make([]string, 0, 24*60)
+	for m := range 24 * 60 {
+		times = append(times, fmt.Sprintf("%02d:%02d", m/60, m%60))
+	}
+	did, err := in.Apply(context.Background(), []Scheduled{{Name: "small", When: "06:00"}, {Name: "big", When: "Mon,Tue,Wed,Thu,Fri,Sat,Sun " + strings.Join(times, ",")}})
+	if err == nil || !strings.Contains(err.Error(), "big") || len(did) != 0 || is("loaded-com.aimux.job.small") {
 		t.Errorf("%q, %v", did, err)
 	}
 }

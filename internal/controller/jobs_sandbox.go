@@ -18,6 +18,9 @@ import (
 // sandboxJobName fits a launchd label, a folder and the start of a sandbox's name.
 var sandboxJobName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$`)
 
+// workspaceName is what OpenShell takes, with at most 19 characters.
+var workspaceName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
 // ApplyJobs gives the OpenShell jobs in the settings to launchd, takes back the ones no longer there, and says what
 // it did. aimux is the program launchd starts, path the PATH it gets.
 func ApplyJobs(ctx context.Context, cfg config.JobsConfig, home, aimux, path string) ([]string, error) {
@@ -70,6 +73,8 @@ func sandboxJobs(cfg config.JobsConfig, home string) ([]jobs.SandboxJob, error) 
 			return nil, bad(errors.New("this name is there twice"))
 		case c.Gateway == "":
 			return nil, bad(errors.New("it needs a gateway, one that `openshell gateway list` names"))
+		case c.Workspace != "" && (len(c.Workspace) > 19 || !workspaceName.MatchString(c.Workspace)):
+			return nil, bad(errors.New("the workspace needs 1 to 19 small letters, digits and single dashes"))
 		case c.Image == "":
 			return nil, bad(errors.New("it needs an image"))
 		case len(c.Command) == 0:
@@ -77,7 +82,7 @@ func sandboxJobs(cfg config.JobsConfig, home string) ([]jobs.SandboxJob, error) 
 		case c.Schedule == "":
 			return nil, bad(errors.New("it needs a schedule"))
 		}
-		j := jobs.SandboxJob{Name: c.Name, Gateway: c.Gateway, Image: c.Image, Command: c.Command,
+		j := jobs.SandboxJob{Name: c.Name, Gateway: c.Gateway, Workspace: c.Workspace, Image: c.Image, Command: c.Command,
 			Providers: c.Providers, After: atHome(home, c.After)}
 		if len(j.After) > 0 && !filepath.IsAbs(j.After[0]) {
 			// A path would be looked for in the results, which come from the sandbox, and a bare name on a PATH that can change.

@@ -145,7 +145,7 @@ func (l *Launchd) job(ctx context.Context, f jobFile, h healthJob, healthDown, d
 			j.Problem = "it has not run when it should have"
 		}
 	}
-	if j.State == Failed && strings.HasPrefix(f.label, OwnPrefix) {
+	if j.State == Failed && strings.HasPrefix(f.label, OwnPrefix) && strings.HasPrefix(did.problem, "exit code") { // not a crash
 		j.Problem = cmp.Or(lastError(j.LogPath), j.Problem)
 	}
 	return j
@@ -281,7 +281,8 @@ func (d launchdFacts) logsOr(f jobFile) []string {
 func (l *Launchd) run(ctx context.Context, program string, args ...string) (out, errs []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(l.AskTimeout, 10*time.Second))
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, args...) // #nosec G204 -- launchctl or plutil on a listed job
+	cmd := exec.CommandContext(ctx, program, args...)     // #nosec G204 -- launchctl or plutil on a listed job
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // Ctrl-C in a terminal goes to aimux alone, which knows when to stop
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
