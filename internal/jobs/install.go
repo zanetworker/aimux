@@ -112,24 +112,29 @@ func (in *Installer) Apply(ctx context.Context, want []Scheduled) (did []string,
 	if err != nil {
 		return did, err
 	}
+	var left []error
 	for _, path := range paths {
 		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), OwnPrefix), ".plist")
 		if files[name] != nil {
 			continue
 		}
 		if stopped.Err() != nil {
-			return did, stopped.Err()
+			return did, errors.Join(append(left, stopped.Err())...)
 		}
 		old, err := readRegular(path)
-		if err != nil || !written(name, old) {
+		if !written(name, old) {
 			continue // the owner's, not aimux's
+		}
+		if err != nil {
+			left = append(left, fmt.Errorf("%s: not removed: %w: %s", name, err, path))
+			continue
 		}
 		stands, err := in.ask(ctx, name, old)
 		if err != nil {
-			return did, err
+			return did, errors.Join(append(left, err)...)
 		}
 		if err := in.unload(ctx, name, stands); err != nil {
-			return did, errors.Join(err, in.reload(ctx, name, old, err))
+			return did, errors.Join(append(left, err, in.reload(ctx, name, old, err))...)
 		}
 		if paused[OwnPrefix+name] { // or a later job of this name would start out paused
 			err = in.Launchd.launchctl(ctx, "enable", target(OwnPrefix+name))
@@ -141,11 +146,11 @@ func (in *Installer) Apply(ctx context.Context, want []Scheduled) (did []string,
 			if paused[OwnPrefix+name] {
 				err = errors.Join(err, in.Launchd.launchctl(ctx, "disable", target(OwnPrefix+name)))
 			}
-			return did, err
+			return did, errors.Join(append(left, err)...)
 		}
 		did = append(did, name+": removed")
 	}
-	return did, nil
+	return did, errors.Join(left...)
 }
 
 func (in *Installer) path(name string) string {

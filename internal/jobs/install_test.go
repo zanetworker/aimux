@@ -179,6 +179,43 @@ func TestInstall_LeavesAFileItDidNotWrite(t *testing.T) {
 	}
 }
 
+func TestInstall_SaysWhichJobItCannotRemove(t *testing.T) {
+	t.Parallel()
+	in, is, set, _ := installFixture(t)
+	ctx := context.Background()
+	if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}, {Name: "research", When: "07:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	digest, mine := in.path("digest"), in.path("mine")
+	write(t, mine, `{"Label":"com.other.job"}`, 0o600)
+	for _, path := range []string{digest, mine} {
+		if err := os.Chmod(path, 0o660); err != nil { // #nosec G302 -- what the test is about
+			t.Fatal(err)
+		}
+	}
+	did, err := in.Apply(ctx, nil)
+	if err == nil || !strings.Contains(err.Error(), digest) || !strings.Contains(err.Error(), "other users can write") || strings.Contains(err.Error(), mine) {
+		t.Errorf("err = %v", err)
+	}
+	if !slices.Equal(did, []string{"research: removed"}) || !is("loaded-com.aimux.job.digest") {
+		t.Errorf("did %q", did)
+	}
+	if _, err := in.Apply(ctx, []Scheduled{{Name: "digest", When: "06:00"}}); err == nil {
+		t.Error("it was taken for one that is right")
+	}
+	write(t, in.path("zero"), string(in.file("zero", nil)), 0o600)
+	set("loaded-com.aimux.job.zero") // and launchd has another job there
+	if _, err := in.Apply(ctx, nil); err == nil || !strings.Contains(err.Error(), digest) || !strings.Contains(err.Error(), "aimux.job.zero") {
+		t.Errorf("two that cannot be removed: %v", err)
+	}
+	if err := errors.Join(os.Chmod(digest, 0o600), os.Remove(in.path("zero"))); err != nil {
+		t.Fatal(err)
+	}
+	if did, err := in.Apply(ctx, nil); err != nil || !slices.Equal(did, []string{"digest: removed"}) {
+		t.Errorf("once it is right again: %q, %v", did, err)
+	}
+}
+
 func TestInstall_ARunThatStartsMeanwhileIsNotStopped(t *testing.T) {
 	t.Parallel()
 	in, is, _, _ := installFixture(t)

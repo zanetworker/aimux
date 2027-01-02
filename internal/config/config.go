@@ -272,6 +272,7 @@ type OpenshellJobConfig struct {
 	Command   []string `yaml:"command"`   // leaves its results in $AIMUX_OUT
 	Policy    string   `yaml:"policy"`    // a sandbox policy file; ~/ is the home folder
 	Providers []string `yaml:"providers"` // OpenShell credential providers
+	Inputs    []string `yaml:"inputs"`    // files and folders each run gets a copy of in $AIMUX_IN; ~/ is the home folder
 	After     []string `yaml:"after"`     // runs on this computer in the folder with the results; ~/ at the start of a word is the home folder
 	Timeout   string   `yaml:"timeout"`   // how long to wait for a run, "3h" by default
 }

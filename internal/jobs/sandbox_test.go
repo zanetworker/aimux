@@ -5,10 +5,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -38,6 +41,7 @@ echo "$@" >> calls; [ "$1" = gateway ] || echo "$OPENSHELL_WORKSPACE" >> workspa
 [ -e down ] && { echo "connection refused" >&2; exit 1; }
 verb=$4
 show() { code=null phase=Ready; if [ "$(cat "box-$1/gets")" -ge "$(cat after-gets)" ]; then code=$(cat ends); phase=Completed; [ "$code" = 0 ] || phase=Error; fi
+  [ -e wants-files ] && ! grep -q '/in\.[A-Z0-9]* ' "box-$1/files" 2>/dev/null && { phase=Ready code=null; }
   [ -e phase ] && { phase=$(cat phase) code=null; }
   [ "$verb" = get ] && [ -e phase-once ] && { phase=$(cat phase-once) code=null; rm phase-once; }
   echo "{\"id\":\"$(cat "box-$1/id")\",\"name\":\"$1\",\"labels\":{\"aimux.run\":\"$(cat "box-$1/run" 2>/dev/null)\"},\"phase\":\"$phase\",\"exit_code\":$code,\"conditions\":[{\"message\":\"$(cat message 2>/dev/null)\"}]}"; }
@@ -51,6 +55,10 @@ create) while [ "$1" != --name ]; do shift; done; n=$2; run=; for a; do case "$a
   show "$n";;
 get) n=$5; [ -d "box-$n" ] || { echo "Error: code: 'Some requested entity was not found', message: \"sandbox not found\"" >&2; exit 1; }
   show "$n"; echo $(( $(cat "box-$n/gets") + 1 )) > "box-$n/gets";;
+upload) [ -e upload-stuck ] && { touch asked; exec sleep 60; }; [ -e upload-once ] && { rm upload-once; echo "not ready" >&2; exit 1; }
+  case "$6" in */in.*) [ -e mark-once ] && { rm mark-once; echo "$6 $7" >> "box-$5/files"; echo "cut off" >&2; exit 1; };; esac
+  case "$6$8" in */in.*--no-git-ignore) ;; */in.*|*--no-git-ignore) echo "wrong flags for $6" >&2; exit 1;; esac
+  [ -e "$6" ] || { echo "no $6" >&2; exit 1; }; echo "$6 $7" >> "box-$5/files"; [ -e swap-in ] && echo another > "box-$5/id"; true;;
 download) [ -e no-download ] && { echo "tar: broken" >&2; exit 1; }; [ -e swap ] && echo another > "box-$5/id"; mkdir -p "$7"; echo report > "$7/report.md"; [ -e link ] && ln -s "$(cat link)" "$7/more"; [ -e pipe ] && mkfifo "$7/more"; [ -e link-log ] && { ln -s '`+f.home+`/secret' "$7/log"; exit 0; }; printf 'line 1\nthe end\n' > "$7/log";;
 delete) rm -r "box-$5";;
 esac
@@ -880,6 +888,225 @@ func TestSandboxRun_ALostWorkspaceIsNotALostSandbox(t *testing.T) {
 			t.Errorf("%s: err = %v", said, err)
 		}
 		f.ran(starts)
+	}
+}
+
+// withInputs is a job that gets a folder and a file, and only goes on once it has them.
+func withInputs(t *testing.T) (f *sandboxFixture, want string) {
+	t.Helper()
+	f = newSandboxFixture(t)
+	notes, script := filepath.Join(f.home, "my notes"), filepath.Join(f.home, "run.sh")
+	if err := os.Mkdir(notes, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.set("run.sh", "")
+	f.set("wants-files", "")
+	f.job.Inputs = []string{notes, script}
+	return f, notes + " /sandbox/in/\n" + script + " /sandbox/in/\n"
+}
+
+// got checks the files the one sandbox of the job got: the inputs, and last the mark that they are all there.
+func (f *sandboxFixture) got(want string) {
+	f.t.Helper()
+	lines := strings.SplitAfter(f.read("box-*/files"), "\n")
+	all := strings.Join(lines[:len(lines)-2], "")
+	if mark := lines[len(lines)-2]; all != want || !regexp.MustCompile(`/in\.[A-Z0-9]{26} /sandbox/\n$`).MatchString(mark) {
+		f.t.Errorf("it got:\n%s\nthen %s\nwant:\n%s", all, mark, want)
+	}
+}
+
+func TestSandboxRun_GetsItsInputs(t *testing.T) {
+	t.Parallel()
+	f, want := withInputs(t)
+	f.set("remote", "true") // so its sandbox stays
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	f.got(want)
+	f.ran(1)
+	if calls := f.read("calls"); !strings.Contains(calls, "--env AIMUX_IN=/sandbox/in ") || strings.Count(calls, "sandbox upload") != 3 {
+		t.Errorf("calls:\n%s", calls)
+	}
+
+	f = newSandboxFixture(t)
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	if calls := f.read("calls"); strings.Contains(calls, "AIMUX_IN=") || strings.Contains(calls, "upload") {
+		t.Errorf("without inputs:\n%s", calls)
+	}
+}
+
+func TestSandboxRun_InputsThatDoNotGetThereAreSentAgain(t *testing.T) {
+	t.Parallel()
+	f, want := withInputs(t)
+	f.set("remote", "true")
+	f.set("upload-once", "")
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	f.got(want)
+	f.ran(1)
+	if !strings.Contains(f.out.String(), "not ready") {
+		t.Errorf("said:\n%s", f.out)
+	}
+}
+
+// The command may be at work once the mark is there, so after that only the mark is sent again.
+func TestSandboxRun_InputsAreNotSentOverARunningJob(t *testing.T) {
+	t.Parallel()
+	f, want := withInputs(t)
+	f.set("remote", "true")
+	f.set("mark-once", "")
+	f.set("after-gets", "6") // still at work when the mark is sent again
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	if files := f.read("box-*/files"); strings.Count(files, want) != 1 || strings.Count(files, "/in.") != 2 {
+		t.Errorf("it got:\n%s", files)
+	}
+	f.ran(1)
+}
+
+// A later start may not send them: the owner can have changed what is in those places, or in the settings.
+func TestSandboxRun_StoppedWhileItSendsTheInputs(t *testing.T) {
+	t.Parallel()
+	f, _ := withInputs(t)
+	f.set("upload-stuck", "")
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		for !f.has("asked") {
+			time.Sleep(time.Millisecond)
+		}
+		stop()
+	}()
+	if err := f.r.Run(ctx, f.job); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	f.unset("upload-stuck")
+	f.unset("wants-files")
+	f.job.Inputs = nil
+	if err := f.run(); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.read("calls")
+	if strings.Count(calls, "sandbox upload") != 1 || strings.Count(calls, "sandbox create") != 2 || strings.Count(calls, "sandbox delete") != 2 {
+		t.Errorf("calls:\n%s", calls)
+	}
+	if !strings.Contains(f.out.String(), "before its inputs were there") {
+		t.Errorf("said:\n%s", f.out)
+	}
+}
+
+// A run that ended without its inputs, and whose log could not be fetched. Its sandbox can also be started again on the
+// gateway, which makes it one that runs and has no inputs.
+func TestSandboxRun_ALaterStartNeverSendsInputs(t *testing.T) {
+	t.Parallel()
+	for again, creates := range map[bool]int{false: 2, true: 1} {
+		f, _ := withInputs(t)
+		f.unset("wants-files")
+		f.set("after-gets", "0")
+		f.set("ends", "1")
+		f.set("no-download", "")
+		if err := f.run(); err == nil {
+			t.Fatal("it worked")
+		}
+		f.unset("no-download")
+		if again {
+			f.set("after-gets", "10")
+		}
+		f.job.Inputs = nil
+		if err := f.run(); err == nil {
+			t.Error("its failure was not told")
+		}
+		calls := f.read("calls")
+		if strings.Contains(calls, "sandbox upload") || strings.Count(calls, "sandbox create") != creates {
+			t.Errorf("started again %v, calls:\n%s", again, calls)
+		}
+		if strings.Count(f.out.String(), "the end") != creates { // the log of each run
+			t.Errorf("started again %v, a log was not fetched:\n%s", again, f.out)
+		}
+	}
+}
+
+func TestSandboxRun_InputsGoToItsOwnSandboxOnly(t *testing.T) {
+	t.Parallel()
+	f, _ := withInputs(t)
+	f.set("swap-in", "")
+	if err := f.run(); err == nil || !strings.Contains(err.Error(), "is gone") {
+		t.Errorf("err = %v", err)
+	}
+	if calls := f.read("calls"); strings.Count(calls, "sandbox upload") != 1 || strings.Contains(calls, "sandbox delete") {
+		t.Errorf("calls:\n%s", calls)
+	}
+}
+
+func TestSandboxRun_InputsThatNeverGetThereEndTheRun(t *testing.T) {
+	t.Parallel()
+	f, _ := withInputs(t)
+	f.set("upload-stuck", "")
+	f.job.Timeout = 300 * time.Millisecond
+	began := time.Now()
+	if err := f.run(); err == nil || !strings.Contains(err.Error(), "inputs") {
+		t.Errorf("err = %v", err)
+	}
+	if took := time.Since(began); took > 20*time.Second {
+		t.Errorf("it took %s", took)
+	}
+	if calls := f.read("calls"); !strings.Contains(calls, "sandbox delete") {
+		t.Errorf("calls:\n%s", calls)
+	}
+}
+
+func TestSandboxRun_InputsItCannotSend(t *testing.T) {
+	t.Parallel()
+	f, _ := withInputs(t)
+	link, pipe := filepath.Join(f.home, "link"), filepath.Join(f.home, "a-pipe")
+	if err := errors.Join(os.Symlink(f.job.Inputs[0], link), syscall.Mkfifo(pipe, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, pipe, filepath.Join(f.home, "none")} {
+		f.job.Inputs = []string{path}
+		if err := f.run(); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("%s: err = %v", path, err)
+		}
+	}
+	if calls := f.read("calls"); strings.Contains(calls, "sandbox create") {
+		t.Errorf("calls:\n%s", calls)
+	}
+}
+
+// The shell that starts the job in the sandbox, as it is.
+func TestSandboxShell_WaitsForTheInputs(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	in, out := filepath.Join(home, "in"), filepath.Join(home, "out")
+	start := func(wait string) *exec.Cmd {
+		cmd := exec.Command("/bin/sh", "-c", sandboxShell, "sh", "/bin/sh", "-c", `cat "$AIMUX_IN/a"; echo "$1"`, "sh", "x y") // #nosec G204 -- the test's own words
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "AIMUX_OUT=" + out, "AIMUX_IN=" + in, "AIMUX_READY=" + in + ".X", "AIMUX_IN_WAIT=" + wait}
+		return cmd
+	}
+	late := start("1")
+	if err := late.Run(); err == nil {
+		t.Error("it started without its files")
+	}
+	if log, _ := os.ReadFile(filepath.Join(out, "log")); !strings.Contains(string(log), "input files") { // #nosec G304 -- the test's own file
+		t.Errorf("its log says %q", log)
+	}
+	cmd := start("60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(in, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(in, "a"), "from the Mac\n", 0o600)
+	write(t, in+".X", "", 0o600)
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(filepath.Join(out, "log")); string(log) != "from the Mac\nx y\n" { // #nosec G304 -- the test's own file
+		t.Errorf("its log says %q", log)
 	}
 }
 

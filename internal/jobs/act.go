@@ -233,7 +233,8 @@ func (l *Launchd) loadFile(ctx context.Context, f jobFile, raw []byte) error {
 const maxJobFile = 1 << 20
 
 // readRegular reads a job file as strictly as launchctl does, which sees only the copy: a regular file that belongs to
-// this user or root and that nobody else can write to.
+// this user or root and that nobody else can write to. With the error for a file it refuses comes what is in it, which
+// only serves to tell whose file it is.
 func readRegular(path string) ([]byte, error) {
 	in, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- a job file launchd reads too
 	if err != nil {
@@ -244,20 +245,23 @@ func readRegular(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	switch {
-	case !info.Mode().IsRegular():
+	if !info.Mode().IsRegular() {
 		return nil, errors.New("its job file is not a file")
-	case !ok || !trusted(owner.Uid, os.Getuid()):
-		return nil, errors.New("its job file belongs to another user")
-	case info.Mode().Perm()&0o022 != 0:
-		return nil, errors.New("other users can write to its job file")
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, maxJobFile+1))
-	if err == nil && len(raw) > maxJobFile {
-		return nil, errors.New("its job file is too big")
+	if err != nil {
+		return nil, err
 	}
-	return raw, err
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	switch {
+	case !ok || !trusted(owner.Uid, os.Getuid()):
+		return raw, errors.New("its job file belongs to another user")
+	case info.Mode().Perm()&0o022 != 0:
+		return raw, errors.New("other users can write to its job file")
+	case len(raw) > maxJobFile:
+		return raw, errors.New("its job file is too big")
+	}
+	return raw, nil
 }
 
 // trusted says whether a job file of this owner may be loaded by user me.
