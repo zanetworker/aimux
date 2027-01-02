@@ -21,8 +21,18 @@ import (
 // SandboxOut is where a job leaves its results in the sandbox; its command finds it in AIMUX_OUT.
 const SandboxOut = "/sandbox/out"
 
-// sandboxShell runs the job's command with its output in a file beside the results: OpenShell does not keep it.
-const sandboxShell = `mkdir -p "$AIMUX_OUT" && exec "$@" >"$AIMUX_OUT/log" 2>&1`
+// sandboxIn is where a job finds its inputs; its command finds it in AIMUX_IN.
+const sandboxIn = "/sandbox/in"
+
+// sandboxShell runs the job's command with its output in a file beside the results: OpenShell does not keep it. OpenShell
+// takes files only once the sandbox runs, so the command waits for its inputs, an hour at most: the Mac can fall asleep.
+const sandboxShell = `mkdir -p "$AIMUX_OUT" && exec >"$AIMUX_OUT/log" 2>&1 || exit 1
+left=${AIMUX_IN_WAIT:-3600}
+while [ -n "$AIMUX_READY" ] && [ ! -e "$AIMUX_READY" ]; do
+  [ "$left" -gt 0 ] || { echo "aimux: the input files did not come"; exit 1; }
+  left=$((left - 1)); sleep 1
+done
+exec "$@"`
 
 // maxLogCopy is how much of the end of a run's log goes into the job's own log on the Mac.
 const maxLogCopy = 1 << 20
@@ -36,6 +46,7 @@ type SandboxJob struct {
 	Command   []string
 	Policy    string
 	Providers []string
+	Inputs    []string      // files and folders on the Mac that each run gets a copy of, by whole path
 	After     []string      // runs on the Mac in the folder with the results, once the command ended with 0
 	Timeout   time.Duration // how long to wait for a run, and then for After; 3 hours when 0
 }
@@ -66,8 +77,12 @@ type sandboxRun struct {
 	Problem   string    `json:"problem,omitempty"`
 	Refused   bool      `json:"refused,omitempty"` // the results were not fit to publish
 	After     []string  `json:"after,omitempty"`   // the command its results are for
+	Inputs    []string  `json:"inputs,omitempty"`
+	Sent      bool      `json:"sent,omitempty"`   // the inputs are in the sandbox
+	Marked    bool      `json:"marked,omitempty"` // and so is the mark that says so, which the command waits for
 
 	dir string
+	own bool // this start made its sandbox, so it may send the inputs
 }
 
 // tokenLabel is the label with a run's token.
@@ -113,6 +128,16 @@ func (r *SandboxRunner) Run(ctx context.Context, job SandboxJob) error {
 		if err := gateways.Has(old.Gateway); err != nil && !old.Collected {
 			if err := r.giveUp(old, err.Error()); err != nil {
 				return err
+			}
+			continue
+		}
+		if old.unsent() {
+			r.say("the earlier run %s was stopped before its inputs were there, so its command never began", old.Sandbox)
+			if err := r.drop(ctx, old, "it was stopped before its inputs were there"); err != nil {
+				return err
+			}
+			if !old.Done {
+				left = fmt.Errorf("the sandbox of the earlier run %s is still to be deleted", old.Sandbox)
 			}
 			continue
 		}
@@ -175,9 +200,12 @@ func (r *SandboxRunner) giveUp(run *sandboxRun, why string) error {
 
 // start writes the run down first and then asks for its sandbox, so a sandbox is never one nobody knows of.
 func (r *SandboxRunner) start(ctx context.Context, job SandboxJob, dir string) (*sandboxRun, error) {
+	if err := CheckInputs(job.Inputs); err != nil {
+		return nil, err
+	}
 	now := time.Now()
-	run := &sandboxRun{Token: rand.Text(), Gateway: job.Gateway, Workspace: job.Workspace, After: job.After, Started: now, Sandbox: sandboxName(job.Name)}
-	run.dir = filepath.Join(dir, now.Format("20060102-150405.000"))
+	run := &sandboxRun{Token: rand.Text(), Gateway: job.Gateway, Workspace: job.Workspace, After: job.After, Inputs: job.Inputs, Started: now, Sandbox: sandboxName(job.Name)}
+	run.dir, run.own = filepath.Join(dir, now.Format("20060102-150405.000")), true
 	if err := os.Mkdir(run.dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -188,6 +216,9 @@ func (r *SandboxRunner) start(ctx context.Context, job SandboxJob, dir string) (
 	args := []string{"sandbox", "create", "--detach", "--name", run.Sandbox, "--label", "aimux.job=" + job.Name,
 		"--label", tokenLabel + "=" + run.Token,
 		"--no-auto-providers", "--from", job.Image, "--env", "AIMUX_OUT=" + SandboxOut, "-o", "json"}
+	if len(job.Inputs) > 0 {
+		args = append(args, "--env", "AIMUX_IN="+sandboxIn, "--env", "AIMUX_READY="+filepath.Dir(sandboxIn)+"/"+run.mark())
+	}
 	if job.Policy != "" {
 		args = append(args, "--policy", job.Policy)
 	}
@@ -321,9 +352,15 @@ func (j SandboxJob) limit() time.Duration { return cmp.Or(j.Timeout, 3*time.Hour
 // wait waits for the command's end. The Mac may sleep or be offline meanwhile: the gateway keeps the exit code.
 func (r *SandboxRunner) wait(ctx context.Context, job SandboxJob, run *sandboxRun) error {
 	limit := job.limit()
-	deadline, lastErr, broken := time.Now().Add(limit), "", 0
+	deadline, lastErr, broken, tries := time.Now().Add(limit), "", 0, 0
+	timed, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	for {
 		seen, err := r.look(ctx, run)
+		if err == nil && seen.ended() == "" && len(run.Inputs) > 0 && !run.Marked && (run.own || run.Sent) {
+			tries++
+			err = r.send(timed, run)
+		}
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
@@ -332,7 +369,7 @@ func (r *SandboxRunner) wait(ctx context.Context, job SandboxJob, run *sandboxRu
 		case err != nil:
 			if err.Error() != lastErr { // once for each kind, not at every poll
 				lastErr = err.Error()
-				r.say("cannot ask the gateway, trying on: %v", err)
+				r.say("no answer from the gateway, trying on: %v", err)
 			}
 		case seen.ended() == "broken" && broken < 4: // the exit code can come a moment later
 			broken++
@@ -343,6 +380,9 @@ func (r *SandboxRunner) wait(ctx context.Context, job SandboxJob, run *sandboxRu
 			run.Exit = seen.ExitCode
 			return run.save()
 		}
+		if run.unsent() && (tries >= 20 || time.Now().After(deadline)) {
+			return errors.Join(fmt.Errorf("its inputs did not get to the sandbox: %s", lastErr), r.drop(ctx, run, "its inputs did not get there"))
+		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the sandbox %s still runs after %s; the next run joins it, or delete it: %s", run.Sandbox, limit, run.deleteLine())
 		}
@@ -350,6 +390,75 @@ func (r *SandboxRunner) wait(ctx context.Context, job SandboxJob, run *sandboxRu
 			return ctx.Err()
 		}
 	}
+}
+
+// send gives the sandbox its inputs, and then the mark that they are all there. Only the start that made the sandbox
+// sends them, and never after the mark: then the command may be at work on them.
+func (r *SandboxRunner) send(ctx context.Context, run *sandboxRun) error {
+	if !run.Sent {
+		for _, path := range run.Inputs {
+			if err := r.upload(ctx, run, sandboxIn+"/", path); err != nil {
+				return err
+			}
+		}
+		run.Sent = true
+		if err := run.save(); err != nil {
+			run.Sent = false
+			return err
+		}
+	}
+	mark := filepath.Join(run.dir, run.mark())
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		return err
+	}
+	if err := r.upload(ctx, run, filepath.Dir(sandboxIn)+"/", mark, "--no-git-ignore"); err != nil { // ~/.aimux can be ignored
+
+		return err
+	}
+	run.Marked = true
+	return run.save()
+}
+
+// upload copies one file or folder. In a git repository OpenShell leaves out what .gitignore names, unless a flag says
+// otherwise. It takes the sandbox's name only, so look comes first. Another sandbox can still get the name in between,
+// but only from someone in the workspace, and those can open this one and read its inputs there.
+func (r *SandboxRunner) upload(ctx context.Context, run *sandboxRun, to, path string, flags ...string) error {
+	if _, err := r.look(ctx, run); err != nil {
+		return err
+	}
+	args := append([]string{"sandbox", "upload", run.Sandbox, path, to}, flags...)
+	if _, err := r.ask(ctx, 10*time.Minute, run, args...); err != nil {
+		return fmt.Errorf("send %s: %w", path, err)
+	}
+	return nil
+}
+
+// mark is the name of the file that tells the command its inputs are there, one that no image has.
+func (run *sandboxRun) mark() string { return filepath.Base(sandboxIn) + "." + run.Token }
+
+// unsent is a run whose command cannot have begun, since not all its inputs are there.
+func (run *sandboxRun) unsent() bool { return len(run.Inputs) > 0 && !run.Sent && run.Exit == nil }
+
+// drop ends a run whose command never began. While its sandbox cannot be deleted it stays unfinished, for the next start.
+func (r *SandboxRunner) drop(ctx context.Context, run *sandboxRun, why string) error {
+	if run.Released = r.release(ctx, run); run.Released {
+		run.Problem, run.Done = why, true
+	}
+	return errors.Join(run.save(), ctx.Err())
+}
+
+// CheckInputs is an error when one of these cannot be copied into a sandbox. A link would arrive as a link to nowhere.
+func CheckInputs(paths []string) error {
+	for _, path := range paths {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return fmt.Errorf("its inputs: %w", err)
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return fmt.Errorf("its inputs: %s is no file or folder; of a link, give the place it leads to", path)
+		}
+	}
+	return nil
 }
 
 // collect copies the results home.

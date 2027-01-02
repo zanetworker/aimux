@@ -24,8 +24,14 @@ var workspaceName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // ApplyJobs gives the OpenShell jobs in the settings to launchd, takes back the ones no longer there, and says what
 // it did. aimux is the program launchd starts, path the PATH it gets.
 func ApplyJobs(ctx context.Context, cfg config.JobsConfig, home, aimux, path string) ([]string, error) {
-	if _, err := sandboxJobs(cfg, home); err != nil {
+	all, err := sandboxJobs(cfg, home)
+	if err != nil {
 		return nil, err
+	}
+	for i, j := range all { // not for a run: an earlier one can be finished without them
+		if err := jobs.CheckInputs(j.Inputs); err != nil {
+			return nil, fmt.Errorf("jobs.openshell[%d] (%s): %w", i, j.Name, err)
+		}
 	}
 	if len(cfg.Openshell) > 0 {
 		gateways, err := jobs.Gateways(ctx, "")
@@ -84,6 +90,19 @@ func sandboxJobs(cfg config.JobsConfig, home string) ([]jobs.SandboxJob, error) 
 		}
 		j := jobs.SandboxJob{Name: c.Name, Gateway: c.Gateway, Workspace: c.Workspace, Image: c.Image, Command: c.Command,
 			Providers: c.Providers, After: atHome(home, c.After)}
+		names := map[string]bool{}
+		for _, path := range atHome(home, c.Inputs) {
+			path = filepath.Clean(path)
+			name := filepath.Base(path)
+			switch {
+			case !filepath.IsAbs(path) || path == "/":
+				return nil, bad(errors.New("its inputs need whole paths, ones that start with / or ~/"))
+			case names[name]:
+				return nil, bad(fmt.Errorf("two of its inputs are called %s, and they go to one folder", name))
+			}
+			names[name] = true
+			j.Inputs = append(j.Inputs, path)
+		}
 		if len(j.After) > 0 && !filepath.IsAbs(j.After[0]) {
 			// A path would be looked for in the results, which come from the sandbox, and a bare name on a PATH that can change.
 			return nil, bad(errors.New("the program in `after` needs a whole path, one that starts with / or ~/"))

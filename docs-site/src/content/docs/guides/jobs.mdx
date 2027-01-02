@@ -58,9 +58,11 @@ jobs:
   openshell:
     - name: web-research
       gateway: my-cluster              # a name from `openshell gateway list`
+      workspace: my-jobs               # optional: your own workspace on a shared gateway
       image: ghcr.io/example/jobs:1.0  # needs /bin/sh and tar
       schedule: "Sun,Wed 01:00"
       command: [/jobs/web-research]    # leaves its results in $AIMUX_OUT
+      inputs: [~/notes, ~/bin/research.sh]  # optional: copied to $AIMUX_IN for each run
       after: [~/bin/publish-research]  # optional: runs on your Mac, in the folder with the results
 ```
 
@@ -74,6 +76,7 @@ The job is then in your list like any other, also in the TUI and on the phone. l
 
 - **Nothing runs twice by accident.** If aimux is stopped halfway, the next start joins the run that still goes on, or fetches its results first.
 - **A failed `after` is tried again** at the next start, with the results it already has. The new run follows. If you changed the command in your settings meanwhile, the old results are not given to it: the log says where they are. When 10 runs of a job wait to be finished, it starts no new one until you fix what is in the way. If your Mac went down while `after` ran, it runs again too, so let it check `$AIMUX_RUN`: the name of the run, the same each time.
+- **`inputs` are copies.** Each run gets the files and folders side by side in `$AIMUX_IN` (`$AIMUX_IN/notes`, `$AIMUX_IN/research.sh`), and its command starts once they are all there. From a git repository, files that `.gitignore` names stay behind. On a shared gateway, everyone in the workspace can read your inputs. What the job changes in them stays in the sandbox: put what you want back in `$AIMUX_OUT`, and let `after` merge it. A file you may not run itself is started with its interpreter, such as `command: [bash, /sandbox/in/research.sh]`.
 - **No secrets in `command`.** Use `providers` for logins; a sandbox gets no GitHub login from aimux, so publish in `after`.
 - **Treat the results as untrusted.** They come from the sandbox, so `after` should not run them. Results with a link that leads out of their folder are not published. Give the program in `after` with its whole path (`~/bin/publish`).
 - **Finished sandboxes** are deleted on a local gateway once the results are on your Mac. On a remote one they stay, and the log has the command that deletes each.
